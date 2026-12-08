@@ -10,15 +10,12 @@ export type { ModelingProtocolOperation, ModelingProtocolResult } from './protoc
 export type { ProtocolCapability, ProtocolCapabilityStatus } from './protocolCapabilities'
 import { createParameterService } from './parameterService'
 import type { CrossSectionShapeSurface, CrossSectionSurface, EngineParameter, ParameterReadAdapter } from './parameterService'
-import { createWriteService, type CreateGeometryInput, type MoveGeometryInput } from './writeService'
-import { createParameterWriteService, type ParameterWriteInput } from './parameterWriteService'
 import { createWingService } from './wingService'
 import { createFuselageService } from './fuselageService'
 
 export * from './contracts'
 export type { ModelingReadAdapter } from './readService'
 export { createParameterService } from './parameterService'
-export type { ParameterOwner, ParameterWriteAdapter, ParameterWriteInput } from './parameterWriteService'
 export type { CrossSectionShapeSurface, CrossSectionSurface, EngineParameter, ParameterReadAdapter } from './parameterService'
 
 /** Identity guarding detects replacement at each engine job, not concurrent edits or reentrancy. */
@@ -90,16 +87,6 @@ export function createBrowserModelingService(measurement?: NativeJobMeasurement)
       get: (owner, id, parm) => call<EngineParameter>(owner === 'geometry' ? 'geomParm' : 'xsecParm', id, parm),
     }
     const parameter = createParameterService(adapter, controller.signal)
-    const write = createWriteService({
-      model: () => call<ModelTree>('model'),
-      geomTypes: () => call<string[]>('geomTypes'),
-      addGeom: (type, parent) => call<{ id: string }>('addGeom', type, parent ?? ''),
-      geomOrigin: (id) => call<[number, number, number]>('origin', id),
-      moveGeoms: (ids, delta) => call<{ ok: boolean }>('move', ids.join(','), delta.join(',')),
-    }, controller.signal)
-    const parameterWrite = createParameterWriteService({
-      set: (owner, ownerId, parameterId, value) => call<{ actual: number }>(owner === 'geometry' ? 'geomSetParm' : 'xsecSetParm', ownerId, parameterId, value),
-    }, controller.signal)
     const sets = async () => {
       const [count, tree, uiSets] = await Promise.all([
         call<number>('liveNumSets'),
@@ -132,7 +119,7 @@ export function createBrowserModelingService(measurement?: NativeJobMeasurement)
       }
       return result
     }
-    return { read: readScoped, parameter, write, parameterWrite, sets, wing: createWingService({ geometry: readScoped.geometry, parameters: parameter }), fuselage: createFuselageService(readScoped.geometry, parameter), dispose }
+    return { read: readScoped, parameter, sets, wing: createWingService({ geometry: readScoped.geometry, parameters: parameter }), fuselage: createFuselageService(readScoped.geometry, parameter), dispose }
   }
   async function run<T>(token: ModelIdentity, fn: (scope: ReturnType<typeof scoped>, token: ModelIdentity) => Promise<T>): Promise<T> {
     const t = identity(token), scope = scoped(t)
@@ -163,7 +150,7 @@ export function createBrowserModelingService(measurement?: NativeJobMeasurement)
     },
     capabilities() {
       const result = read.capabilities()
-      return { ...result, features: result.features.map((c) => ['parameter.read', 'wing.read', 'fuselage.read', 'parameter.write', 'geometry.create', 'geometry.move'].includes(c.name) ? { name: c.name, status: 'supported' as const } : c) }
+      return { ...result, features: result.features.map((c) => ['parameter.read', 'wing.read', 'fuselage.read'].includes(c.name) ? { name: c.name, status: 'supported' as const } : c) }
     },
     model: {
       getInfo: (token?: ModelIdentity) => token === undefined ? read.model.getInfo() : run(token, (s, t) => s.read.model.getInfo(t)),
@@ -183,11 +170,6 @@ export function createBrowserModelingService(measurement?: NativeJobMeasurement)
       listCrossSectionParameterIds: (id: string, token: ModelIdentity) => run(token, (s, t) => s.parameter.listCrossSectionParameterIds(id, t)),
       getGeometryParameter: (id: string, parm: string, token: ModelIdentity) => run(token, (s, t) => s.parameter.getGeometryParameter(id, parm, t)),
       getCrossSectionParameter: (id: string, parm: string, token: ModelIdentity) => run(token, (s, t) => s.parameter.getCrossSectionParameter(id, parm, t)),
-      set: (input: ParameterWriteInput, token: ModelIdentity) => run(token, (s, t) => s.parameterWrite.set(input, t)),
-    },
-    write: {
-      create: (input: CreateGeometryInput, token: ModelIdentity) => run(token, (s, t) => s.write.create(input, t)),
-      move: (input: MoveGeometryInput, token: ModelIdentity) => run(token, (s, t) => s.write.move(input, t)),
     },
     wing: {
       get: (id: string, token: ModelIdentity) => run(token, (s, t) => s.wing.get(id, t)),

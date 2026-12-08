@@ -3,13 +3,17 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-Metric = Literal["span", "area", "mass", "xcg", "ycg", "zcg", "drag", "static_margin", "mission_energy"]
+Metric = Literal[
+    "span", "area", "mass", "xcg", "ycg", "zcg", "drag", "static_margin",
+    "mission_energy", "mission_fuel", "range",
+]
 ProvenanceTag = Literal["native_evidence", "verified_prior", "user_input", "explicit_assumption"]
 VehicleClass = Literal["ga", "uav", "transport", "evtol", "glider", "helicopter", "airship", "supersonic", "hybrid", "custom"]
 VehiclePropulsion = Literal["electric", "fuel", "evtol", "unpowered", "hybrid", "other"]
+SizingPropulsion = Literal["electric", "fuel", "evtol", "hybrid", "unpowered"]
 METRIC_UNITS = {
     "span": "m", "area": "m²", "mass": "kg", "xcg": "m", "ycg": "m", "zcg": "m",
-    "drag": "1", "static_margin": "1", "mission_energy": "Wh",
+    "drag": "1", "static_margin": "1", "mission_energy": "Wh", "mission_fuel": "kg", "range": "km",
 }
 
 
@@ -95,7 +99,7 @@ class Segment(Strict):
 
 class MissionSpec(Strict):
     name: str = Field(min_length=1, max_length=120)
-    propulsion_type: Literal["electric", "fuel", "evtol"] = "electric"
+    propulsion_type: SizingPropulsion = "electric"
     engine_type: Literal["jet", "turboprop", "piston"] | None = None
     segments: list[Segment] = Field(default_factory=list, max_length=16)
     reserve_fraction: float = Field(default=0, ge=0, lt=1)
@@ -104,9 +108,11 @@ class MissionSpec(Strict):
     tsfc_kg_n_hr: float | None = Field(default=None, gt=0, le=5)
     bsfc_kg_kw_hr: float | None = Field(default=None, gt=0, le=5)
     propulsive_efficiency: float | None = Field(default=None, gt=0, le=1)
+    hybrid_power_ratio: float | None = Field(default=None, ge=0.0, le=0.95)
     hover_disk_loading_pa: float | None = Field(default=None, gt=0, le=5000)
     figure_of_merit: float | None = Field(default=None, gt=0.1, le=1.0)
     hover_drivetrain_efficiency: float | None = Field(default=None, gt=0.1, le=1.0)
+    release_altitude_m: float | None = Field(default=None, ge=100.0, le=10000.0)
     cd_wave: float | None = Field(default=None, ge=0, le=2.0)
     mode_binding: dict[str, str] | None = None
     cl_max: float | None = Field(default=None, gt=0, le=6)
@@ -136,11 +142,15 @@ class LedgerUpdate(Strict):
     specs: list[DesignSpec] | None = Field(default=None, max_length=24)
     mission: MissionSpec | None = None
     load_cases: list[LoadCase] | None = Field(default=None, max_length=24)
+    vehicle_profile: VehicleProfile | None = None
 
     @model_validator(mode="after")
     def changes(self):
-        if all(value is None for value in (self.baseline_ref, self.specs, self.mission, self.load_cases)):
-            raise ValueError("Provide a baseline, constraints, mission or loading cases")
+        if all(
+            value is None
+            for value in (self.baseline_ref, self.specs, self.mission, self.load_cases, self.vehicle_profile)
+        ):
+            raise ValueError("Provide a baseline, constraints, mission, loading cases, or vehicle profile")
         if bool(self.baseline_ref) != bool(self.length_unit) or (self.des_path and not self.baseline_ref):
             raise ValueError("Baseline updates require length_unit and can include des_path")
         ids = [item.id for item in self.specs or []]
@@ -207,10 +217,14 @@ class ExternalCurveInput(Strict):
 
 
 class ScreenOptions(Strict):
-    propulsion_type: Literal["electric", "fuel", "evtol"] = "electric"
+    propulsion_type: SizingPropulsion = "electric"
+    engine_type: Literal["jet", "turboprop", "piston"] | None = None
+    cd0: float | None = Field(default=None, gt=0, le=1.0)
     cd_wave: float | None = Field(default=None, ge=0, le=2.0)
+    hover_altitude_m: float = Field(default=0.0, ge=-500, le=6000)
     hover_disk_loading_pa: float | None = Field(default=None, gt=0, le=5000)
     figure_of_merit: float | None = Field(default=None, gt=0.1, le=1.0)
+    hover_drivetrain_efficiency: float = Field(default=0.85, gt=0.1, le=1.0)
     hover_power_weight_available_w_n: float | None = Field(default=None, gt=0, le=500)
 
 
@@ -228,7 +242,11 @@ class ScreenInput(Strict):
     @classmethod
     def normalize_options(cls, data):
         if isinstance(data, dict):
-            extra_keys = ("propulsion_type", "cd_wave", "hover_disk_loading_pa", "figure_of_merit", "hover_power_weight_available_w_n")
+            extra_keys = (
+                "propulsion_type", "engine_type", "cd0", "cd_wave",
+                "hover_altitude_m", "hover_disk_loading_pa", "figure_of_merit",
+                "hover_drivetrain_efficiency", "hover_power_weight_available_w_n",
+            )
             if any(k in data for k in extra_keys):
                 data = dict(data)
                 opts = dict(data.get("options") or {})
@@ -240,8 +258,9 @@ class ScreenInput(Strict):
 
 
 class TradeoffStudy(Strict):
-    propulsion_type: Literal["electric", "fuel", "evtol"] = "electric"
+    propulsion_type: SizingPropulsion = "electric"
     engine_type: Literal["jet", "turboprop", "piston"] | None = None
+    hybrid_power_ratio: float | None = Field(default=None, ge=0.0, le=0.95)
     altitude_m: float = Field(ge=-500, le=25000)
     speed_m_s: float = Field(gt=0, le=900)
     duration_s: float = Field(gt=0, le=604800)
@@ -259,6 +278,8 @@ class TradeoffStudy(Strict):
     hover_duration_s: float | None = Field(default=None, ge=0, le=7200)
     hover_disk_loading_pa: float | None = Field(default=None, gt=0, le=5000)
     figure_of_merit: float | None = Field(default=None, gt=0.1, le=1.0)
+    hover_drivetrain_efficiency: float | None = Field(default=None, gt=0.1, le=1.0)
+    hover_power_weight_available_w_n: float | None = Field(default=None, gt=0, le=500)
     propulsive_efficiency: float = Field(default=0.72, gt=0.1, le=1.0)
     reserve_fraction: float = Field(default=0.15, ge=0, lt=0.8)
     cd0: float | None = Field(default=None, gt=0, le=2.0)

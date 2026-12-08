@@ -47,6 +47,19 @@ def test_vv_joby_s4_class_evtol() -> None:
     pr = perf["payload_range"]
     assert 130.0 <= pr["harmonic_range_km"] <= 320.0  # Published ~161-241 km mission
     assert pr["ferry_range_km"] >= pr["harmonic_range_km"]
+    # Realistic wingborne climb rate (decoupled from hover T/W=1.45)
+    assert 4.0 <= perf["climb_ceiling"]["sea_level_roc_m_s"] <= 18.0
+
+    # Hybrid-electric eVTOL routes to hybrid model with VTOL field mode and hover energy deduction
+    hyb_evtol = analyze_performance({
+        "aircraft_class": "evtol", "propulsion_type": "hybrid", "engine_type": "piston",
+        "mtow_kg": 2404.0, "oew_kg": 1350.0, "max_payload_kg": 454.0, "max_fuel_or_battery_kg": 600.0,
+        "sref_m2": 13.0, "aspect_ratio": 10.5, "cd0": 0.026, "oswald_e": 0.80, "cl_max": 1.45,
+        "thrust_weight_sl": 1.45, "propulsive_efficiency": 0.82, "battery_wh_kg": 235.0,
+        "reserve_fraction": 0.20, "evtol_hover_wh": 18000.0, "cruise_altitude_m": 600.0, "v_cruise_m_s": 85.0,
+    })
+    assert hyb_evtol["configuration_model"] == "hybrid"
+    assert hyb_evtol["field_performance"]["mode"] == "vtol"
 
     c2 = class2_component_weights({
         "aircraft_class": "evtol",
@@ -127,3 +140,57 @@ def test_vv_constraint_screening_and_ipopt_pareto() -> None:
     # Sensitivity ranking must report finite elasticities with CD0 / empty weight / battery energy
     sens_vars = {r["variable"] for r in trade["sensitivity"]["ranked_sensitivities"]}
     assert {"cd0", "empty_weight_fraction", "battery_specific_energy_wh_kg"} <= sens_vars
+
+    # Multi-propulsion mission closure + glider AD sensitivity + hybrid fuel/battery separation
+    from app.engineering.sizing import mission_closure
+    from app.engineering.sizing_opti import analytical_sensitivity
+
+    b_mc = {
+        "length_unit": "m",
+        "reference": {"sref": 13.0, "bref": 11.7, "cref": 1.11},
+        "condition": {"mach": 0.25, "rho": 1.15, "vinf": 85.0, "cl": 0.43},
+        "lift": 0.43,
+        "drag": {"parasite": 0.026, "induced": 0.007, "total": 0.033},
+    }
+    loaded = [{"name": "mtow", "mass_kg": 2404.0}]
+    for prop in ("electric", "fuel", "hybrid", "evtol"):
+        mc = mission_closure(
+            {
+                "propulsion_type": prop, "engine_type": "piston", "assumption_source": "V&V",
+                "energy_available_wh": 150000.0, "fuel_available_kg": 200.0,
+                "propulsive_efficiency": 0.82, "bsfc_kg_kw_hr": 0.28,
+                "hover_disk_loading_pa": 450.0, "figure_of_merit": 0.72,
+                "segments": [
+                    {"name": "hover_to", "kind": "hover", "altitude_m": 0.0, "speed_m_s": 0.0, "climb_m_s": 1.5, "duration_s": 60.0},
+                    {"name": "cruise", "kind": "cruise", "altitude_m": 600.0, "speed_m_s": 85.0, "climb_m_s": 0.0, "duration_s": 1200.0},
+                ],
+            },
+            b_mc, loaded, 1.45,
+        )
+        assert mc["status"] in {"pass", "fail"}
+        assert mc["range_km"] > 90.0
+
+    gl_sens = analytical_sensitivity({
+        "propulsion_type": "unpowered", "altitude_m": 1000.0, "speed_m_s": 28.0, "duration_s": 1800.0,
+        "payload_mass_kg": 180.0, "aspect_ratio": 16.1, "wing_loading_pa": 330.0, "cd0": 0.010,
+        "oswald_e": 0.85, "empty_weight_fraction": 0.60, "propulsive_efficiency": 1.0, "reserve_fraction": 0.0,
+    })
+    e_row = next(r for r in gl_sens["ranked_sensitivities"] if r["variable"] == "oswald_e")
+    assert e_row["elasticity_energy"] < -0.2
+
+    hyb_trade = pareto_tradeoff(
+        {
+            "propulsion_type": "hybrid", "engine_type": "piston", "hybrid_power_ratio": 0.30,
+            "altitude_m": 3000.0, "speed_m_s": 72.0, "duration_s": 7200.0, "payload_mass_kg": 320.0,
+            "ar_bounds": [7.0, 14.0], "ws_bounds": [600.0, 1400.0], "n_points": 5, "cl_max": 1.5,
+            "thrust_weight_available": 0.35, "oswald_e": 0.82, "empty_weight_fraction": 0.52,
+            "battery_specific_energy_wh_kg": 240.0, "bsfc_kg_kw_hr": 0.28,
+            "propulsive_efficiency": 0.82, "reserve_fraction": 0.15, "cd0": 0.024,
+            "assumption_source": "V&V hybrid Pareto",
+        },
+        buildup,
+    )
+    assert hyb_trade["status"] == "pass"
+    pt0 = hyb_trade["pareto_front"][0]
+    assert pt0["fuel_mass_fraction"] < pt0["propulsion_mass_fraction"]
+    assert pt0["battery_mass_fraction"] > 0.0

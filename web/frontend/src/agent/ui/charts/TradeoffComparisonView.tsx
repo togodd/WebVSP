@@ -1,10 +1,15 @@
 /** Pure-SVG 2D IPOPT Pareto front + CasADi AD sensitivity + 3D/FLTK/ADB reconciliation table. */
 import { useState, type ReactNode } from 'react'
 import { convertFromSi, displayUnit, useUnitStore } from '../../../domain/units/unitSystem'
-import type { LedgerTradeoff, LedgerVerifiedCandidate } from '../../transport/ledgerClient'
+import type { LedgerParetoPoint, LedgerTradeoff, LedgerVerifiedCandidate } from '../../transport/ledgerClient'
 
 function fmt(value: number | null | undefined, digits = 3): string {
   return typeof value === 'number' && Number.isFinite(value) ? Number(value.toPrecision(digits)).toString() : '—'
+}
+
+function paretoObjective(p: LedgerParetoPoint): number {
+  const v = p.objective_value ?? p.fuel_mass_kg ?? p.sink_rate_m_s ?? p.energy_wh ?? 0
+  return typeof v === 'number' && Number.isFinite(v) ? v : 0
 }
 
 export function TradeoffComparisonView({
@@ -31,9 +36,18 @@ export function TradeoffComparisonView({
   const massU = displayUnit('kg', unitSystem)
   const dLen = (v: number | null | undefined) => (typeof v === 'number' ? convertFromSi(v, 'm', unitSystem).value : v)
   const dMass = (v: number | null | undefined) => (typeof v === 'number' ? convertFromSi(v, 'kg', unitSystem).value : v)
-  const isFuel = (tradeoff as { propulsion_type?: string }).propulsion_type === 'fuel'
-  const yUnit = isFuel ? massU : 'Wh'
-  const dCost = (v: number) => (isFuel ? convertFromSi(v, 'kg', unitSystem).value : v)
+  const propType = (tradeoff as { propulsion_type?: string }).propulsion_type
+  const rawObjUnit = pareto[0]?.objective_unit ?? (propType === 'fuel' || propType === 'hybrid' ? 'kg' : propType === 'unpowered' ? 'm/s' : 'Wh')
+  const isMassObj = rawObjUnit === 'kg'
+  const isSinkObj = rawObjUnit === 'm/s'
+  const yUnit = isMassObj ? massU : isSinkObj ? displayUnit('m/s', unitSystem) : rawObjUnit
+  const dCost = (v: number) =>
+    isMassObj ? convertFromSi(v, 'kg', unitSystem).value : isSinkObj ? convertFromSi(v, 'm/s', unitSystem).value : v
+  const chartTitle = isMassObj
+    ? l('2D Pareto 前沿（翼展 vs 燃油）', '2D Pareto Front (Span vs Fuel)')
+    : isSinkObj
+      ? l('2D Pareto 前沿（翼展 vs 下沉率）', '2D Pareto Front (Span vs Sink Rate)')
+      : l('2D Pareto 前沿（翼展 vs 能量）', '2D Pareto Front (Span vs Energy)')
 
   const runAction = async (key: string, fn: () => Promise<void>) => {
     setBusyKey(key)
@@ -51,7 +65,7 @@ export function TradeoffComparisonView({
     const pw = w - pad.l - pad.r
     const ph = h - pad.t - pad.b
     const spans = pareto.map(p => p.span_m)
-    const costs = pareto.map(p => p.energy_wh)
+    const costs = pareto.map(paretoObjective)
     const xMin = Math.min(...spans) * 0.96
     const xMax = Math.max(...spans) * 1.04
     const yMin = Math.min(...costs) * 0.94
@@ -59,12 +73,12 @@ export function TradeoffComparisonView({
     const sx = (v: number) => pad.l + ((v - xMin) / Math.max(xMax - xMin, 1e-6)) * pw
     const sy = (v: number) => pad.t + ph - ((v - yMin) / Math.max(yMax - yMin, 1e-6)) * ph
     const sorted = [...pareto].sort((a, b) => a.span_m - b.span_m)
-    const poly = sorted.map(p => `${sx(p.span_m).toFixed(1)},${sy(p.energy_wh).toFixed(1)}`).join(' ')
+    const poly = sorted.map(p => `${sx(p.span_m).toFixed(1)},${sy(paretoObjective(p)).toFixed(1)}`).join(' ')
     const topKeys = new Set((tradeoff.top_candidates ?? []).map(c => `${c.aspect_ratio}:${c.wing_loading_pa}`))
     paretoSvg = (
       <div className="wb-led-chart" data-testid="wb-svg-pareto">
         <div className="wb-led-chart-title">
-          <span>{isFuel ? l('2D Pareto 前沿（翼展 vs 燃油）', '2D Pareto Front (Span vs Fuel)') : l('2D Pareto 前沿（翼展 vs 能量）', '2D Pareto Front (Span vs Energy)')}</span>
+          <span>{chartTitle}</span>
           <small>IPOPT + AD</small>
         </div>
         <svg viewBox={`0 0 ${w} ${h}`} className="wb-led-svg" role="img" aria-label="2D Pareto front">
@@ -73,7 +87,7 @@ export function TradeoffComparisonView({
           <polyline fill="none" stroke="#38bdf8" strokeWidth="1.5" points={poly} />
           {sorted.map((pt, i) => {
             const isTop = topKeys.has(`${pt.aspect_ratio}:${pt.wing_loading_pa}`)
-            return <circle key={i} cx={sx(pt.span_m)} cy={sy(pt.energy_wh)} r={isTop ? 3.8 : 2.3} fill={isTop ? '#facc15' : '#38bdf8'} />
+            return <circle key={i} cx={sx(pt.span_m)} cy={sy(paretoObjective(pt))} r={isTop ? 3.8 : 2.3} fill={isTop ? '#facc15' : '#38bdf8'} />
           })}
           <text x={pad.l + pw / 2} y={h - 5} textAnchor="middle" fontSize="8.5" fill="currentColor" fillOpacity="0.8">{l(`翼展 (${lenU})`, `Span (${lenU})`)}</text>
           <text x={4} y={pad.t + 9} fontSize="8.5" fill="currentColor" fillOpacity="0.7">{fmt(dCost(yMax), 3)} {yUnit}</text>

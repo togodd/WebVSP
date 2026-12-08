@@ -1,4 +1,5 @@
 """Combine attributable native measurements at a common frozen flight point."""
+from math import cos, radians
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -16,6 +17,7 @@ class BuildupInput(BaseModel):
     evidence: dict[str, str] = Field(min_length=1, max_length=5)
     alpha_deg: float | None = None
     required_cl: float | None = None
+    cd_wave: float | None = Field(default=None, ge=0.0, le=2.0)
     include_dynamics: bool = True
     dynamics: dict[str, Any] | None = None
     include_loads_weight: bool = False
@@ -30,7 +32,42 @@ class BuildupInput(BaseModel):
         return self
 
 
-def build(snapshot_sha256, length_unit, records, sources, request, loaded, valid_cgs=None):
+def _transonic_cd_wave_from_airfoil(mach: float, airfoil_studies: list[dict[str, Any]] | None) -> tuple[float | None, str | None]:
+    """Estimate transonic wave drag via Lock's 4th-power law from recorded NeuralFoil/Korn airfoil study."""
+    for study in reversed(airfoil_studies or []):
+        if not isinstance(study, dict):
+            continue
+        sm = study.get("summary") or {}
+        cond = study.get("condition") or {}
+        m_dd_2d = sm.get("mach_dd")
+        if not finite(m_dd_2d) or float(m_dd_2d) <= 0.0:
+            continue
+        raw_sweep = (
+            cond.get("sweep_c4_deg")
+            if finite(cond.get("sweep_c4_deg"))
+            else (study.get("sweep_c4_deg") if finite(study.get("sweep_c4_deg")) else sm.get("sweep_c4_deg"))
+        )
+        sweep_deg = float(raw_sweep) if finite(raw_sweep) else 0.0
+        cos_l = max(0.35, cos(radians(sweep_deg)))
+        # Swept wing drag-divergence Mach scales ~ 1/cos(Lambda)^0.5 (Raymer/Korn simple sweep correction)
+        m_dd_3d = float(sm["mach_dd_3d"]) if finite(sm.get("mach_dd_3d")) else float(m_dd_2d) / (cos_l ** 0.5)
+        m_crit_3d = m_dd_3d - 0.108
+        cd_w = 20.0 * max(0.0, mach - m_crit_3d) ** 4
+        return round(float(cd_w), 6), f"airfoil_2d_lock_transonic({study.get('airfoil', 'study')}, sweep={sweep_deg:.1f}deg, Mdd3D={m_dd_3d:.3f})"
+    return None, None
+
+
+def build(
+    snapshot_sha256,
+    length_unit,
+    records,
+    sources,
+    request,
+    loaded,
+    valid_cgs=None,
+    airfoil_studies=None,
+    mission=None,
+):
     gaps = {}
     summary = {"method_version": METHOD, "snapshot_sha256": snapshot_sha256,
                "length_unit": length_unit, "sources": sources, "gaps": gaps,
@@ -59,6 +96,14 @@ def build(snapshot_sha256, length_unit, records, sources, request, loaded, valid
                 f"re-run vsp_analyze(analyses=['vspaero_sweep', 'vspaero_stability']) on the SAME snapshot_ref with "
                 f"options.settings Xcg={cg0[0]:.6f}, Ycg={cg0[1]:.6f}, Zcg={cg0[2]:.6f} (and reuse the existing comp_mass & parasite_drag evidence)."
             )
+    flow = dict(flow)
+    lu_norm = str(length_unit or "m").strip().lower()
+    if lu_norm == "m":
+        flow.setdefault("vinf_unit", "m/s")
+        flow.setdefault("rho_unit", "kg/m**3")
+    elif lu_norm == "ft":
+        flow.setdefault("vinf_unit", "ft/s")
+        flow.setdefault("rho_unit", "slug/ft**3")
     summary.update(reference=reference, condition=flow, log10_max_residual=case["log10_max_residual"],
                    convergence_grade=convergence_grade(case["log10_max_residual"]),
                    lift=case["cl"], pitching_moment=case.get("cmy"))
@@ -151,8 +196,13 @@ def build(snapshot_sha256, length_unit, records, sources, request, loaded, valid
         wave_mach = fields.get("Mach")
         if flow["mach"] <= 1 or not match(wave_mach, flow["mach"]):
             raise ValueError(
-                f"WaveDrag needs the same supersonic Mach (got wave_drag Mach={wave_mach!r} vs sweep Mach={flow['mach']!r}). "
-                f"Re-run vsp_analyze(wave_drag) with inputs.Mach={{'type':'double','values':[{flow['mach']:.6f}]}}."
+                f"OpenVSP WaveDrag is Eminton-Lord supersonic-only (M > 1.0) and requires matching Mach "
+                f"(got wave_drag Mach={wave_mach!r} vs sweep Mach={flow['mach']!r}). "
+                + (
+                    "For transonic Mach in [0.7, 1.0], omit wave_drag from evidence and pass cd_wave on buildup/mission or run design_ledger(action='airfoil')."
+                    if flow["mach"] <= 1.0
+                    else f"Re-run vsp_analyze(wave_drag) with inputs.Mach={{'type':'double','values':[{flow['mach']:.6f}]}}."
+                )
             )
         value = fields.get("CDWave")
         if not finite(value) or value < 0:
@@ -172,8 +222,40 @@ def build(snapshot_sha256, length_unit, records, sources, request, loaded, valid
             }
         else:
             drag["wave"] = value
-    elif flow["mach"] >= 0.7:
-        gaps["wave_drag"] = "Wave contribution unresolved at this Mach"
+        summary["wave_drag_source"] = "native_openvsp_wavedrag"
+    elif 0.7 <= flow["mach"] <= 1.0:
+        req_cd_w = getattr(request, "cd_wave", None)
+        mission_cd_w = (mission or {}).get("cd_wave") if isinstance(mission, dict) else None
+        if finite(req_cd_w) and float(req_cd_w) >= 0.0:
+            drag["wave"] = float(req_cd_w)
+            summary["wave_drag_source"] = "buildup_cd_wave"
+            summary["wave_applicability"] = (
+                f"Transonic buildup (Mach={flow['mach']:.3f}) closed with declared buildup cd_wave "
+                "(OpenVSP Eminton-Lord WaveDrag applies only to supersonic M > 1.0)."
+            )
+        elif finite(mission_cd_w) and float(mission_cd_w) >= 0.0:
+            drag["wave"] = float(mission_cd_w)
+            summary["wave_drag_source"] = "mission_cd_wave"
+            summary["wave_applicability"] = (
+                f"Transonic buildup (Mach={flow['mach']:.3f}) closed with mission.cd_wave "
+                "(OpenVSP Eminton-Lord WaveDrag applies only to supersonic M > 1.0)."
+            )
+        else:
+            est_w, est_src = _transonic_cd_wave_from_airfoil(flow["mach"], airfoil_studies)
+            if est_w is not None:
+                drag["wave"] = est_w
+                summary["wave_drag_source"] = est_src
+                summary["wave_applicability"] = (
+                    f"Transonic buildup (Mach={flow['mach']:.3f}) closed via {est_src} "
+                    "(OpenVSP Eminton-Lord WaveDrag applies only to supersonic M > 1.0)."
+                )
+            else:
+                gaps["wave_drag"] = (
+                    f"Transonic Mach={flow['mach']:.3f} in [0.7, 1.0] cannot use supersonic-only OpenVSP WaveDrag; "
+                    "run design_ledger(action='airfoil') for NeuralFoil/Lock transonic wave drag or supply cd_wave."
+                )
+    elif flow["mach"] > 1.0:
+        gaps["wave_drag"] = "Supersonic Mach > 1.0 requires matching native OpenVSP WaveDrag in evidence."
     else:
         summary["wave_applicability"] = "Low-subsonic buildup assumes no wave contribution (Mach < 0.7)"
     if {"induced", "parasite"} <= drag.keys() and "freestream" not in gaps:

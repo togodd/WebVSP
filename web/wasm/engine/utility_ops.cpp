@@ -258,7 +258,9 @@ bool TryUtilityOps( const Job &j )
         vsp::GetUWTess01( j.a, static_cast<int>( index ), us, ws );
         const string err = TakeErrors();
         if ( !err.empty() ) return Result( j.id, err, "" );
-        return Result( j.id, "", "[" + LiveDoubleArray( us ) + "," + LiveDoubleArray( ws ) + "]" );
+        const string ujson = LiveDoubleArray( us ), wjson = LiveDoubleArray( ws );
+        if ( ujson.empty() || wjson.empty() ) return Result( j.id, "Non-finite or oversized UWTess01 values", "" );
+        return Result( j.id, "", "[" + ujson + "," + wjson + "]" );
     }
         }();
         return true;

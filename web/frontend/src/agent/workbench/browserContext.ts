@@ -184,7 +184,11 @@ export async function captureBrowserContext(): Promise<UiContext | undefined> {
     peekManualEditDiff().catch(() => undefined),
   ])
   const current = useStore.getState()
-  if (current.tree !== tree || current.selectedId !== selectedId || current.valuesRev !== valuesRev) return undefined
+  // Only discard the entire context if the model epoch itself changed (different model loaded).
+  // A benign rev/valuesRev tick during sendTurn should still preserve manual_edit_diff & pinned_parms.
+  if (!current.tree || current.tree.modelEpoch !== tree.modelEpoch) return undefined
+  const dimsAndSetsFresh =
+    current.tree === tree && current.selectedId === selectedId && current.valuesRev === valuesRev
 
   const wireManualDiff = serializeManualEditDiffForWire(manualDiff)
   if (wireManualDiff) {
@@ -207,22 +211,24 @@ export async function captureBrowserContext(): Promise<UiContext | undefined> {
     }
   }
 
-  for (const [key, value] of Object.entries(dimensions)) {
-    if (!selected) break
-    // The backend may serialize integers with a decimal suffix.
-    const previous = selected.dimensions
-    selected.dimensions = { ...previous, [key]: value }
-    const bytes = encoder.encode(JSON.stringify(context)).length
-    if (bytes + 4 * Object.keys(selected.dimensions).length > UI_CONTEXT_LIMIT) {
-      if (previous) selected.dimensions = previous
-      else delete selected.dimensions
+  if (dimsAndSetsFresh) {
+    for (const [key, value] of Object.entries(dimensions)) {
+      if (!selected) break
+      // The backend may serialize integers with a decimal suffix.
+      const previous = selected.dimensions
+      selected.dimensions = { ...previous, [key]: value }
+      const bytes = encoder.encode(JSON.stringify(context)).length
+      if (bytes + 4 * Object.keys(selected.dimensions).length > UI_CONTEXT_LIMIT) {
+        if (previous) selected.dimensions = previous
+        else delete selected.dimensions
+      }
     }
-  }
-  if (sets?.revision === tree.rev) {
-    context.named_sets = []
-    for (const item of sets.sets.slice(0, 16)) {
-      context.named_sets.push({ ...item, name: boundedString(item.name, 80) })
-      if (!fits()) context.named_sets.pop()
+    if (sets?.revision === tree.rev) {
+      context.named_sets = []
+      for (const item of sets.sets.slice(0, 16)) {
+        context.named_sets.push({ ...item, name: boundedString(item.name, 80) })
+        if (!fits()) context.named_sets.pop()
+      }
     }
   }
   return context

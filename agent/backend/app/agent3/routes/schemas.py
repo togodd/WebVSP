@@ -152,7 +152,7 @@ class PinnedParmIn(BaseModel):
     group: str = Field(default='', max_length=80)
     parm: str = Field(min_length=1, max_length=80)
     parm_id: str | None = Field(default=None, max_length=64)
-    value: float
+    value: FiniteScalar
     unit: str | None = Field(default=None, max_length=24)
 
 

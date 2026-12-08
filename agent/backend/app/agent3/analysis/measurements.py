@@ -174,8 +174,8 @@ def static_margin(record, reference, flow, aft_cg):
     if diffs:
         raise ValueError(
             "Stability flow, reference area or aft loaded moment center differs: "
-            f"{'; '.join(diffs)}. Re-run vsp_analyze(analysis='vspaero_stability') with the expected "
-            f"settings (Xcg={expected['xcg']}, Ycg={expected['ycg']}, Zcg={expected['zcg']})."
+            f"{'; '.join(diffs)}. Re-run vsp_analyze(options={{'analysis':'vspaero_stability', 'settings':{{'Xcg':{expected['xcg']}, 'Ycg':{expected['ycg']}, 'Zcg':{expected['zcg']}}}}}) "
+            "at the matched alpha/flow."
         )
     margin = scalar(fields.get("SM"))
     neutral = scalar(fields.get("X_np"))

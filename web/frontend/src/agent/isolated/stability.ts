@@ -122,23 +122,6 @@ export async function readStability(engine: IsolatedEngine, request: SweepReques
     if (lines.length !== 1 || !finite(value)) throw new Error(`Missing scalar stability setup ${name}`)
     return value
   }
-  // -acstab solves each requested alpha plus a one-degree perturbation and
-  // writes one aerodynamic-center block per alpha. Match those blocks back by
-  // the perturbed alpha instead of assuming a single alpha case.
-  const centers: Array<{ alpha: number; center: number[] }> = []
-  if (mode === 'pitch') {
-    const text = engine.fs.readFile(BASE + '.aerocenter.stab', { encoding: 'utf8' })
-    for (const block of text.split(/\*{20,}/)) {
-      const center = /Aerodynamic Center is at:\s*\(\s*([^,]+),\s*([^,]+),\s*([^)]+)\)/.exec(block)
-      if (!center) continue
-      const alpha = /AoA_\s+(-?\d+(?:\.\d+)?)\s+deg/.exec(block)
-      const values = center.slice(1).map(Number)
-      if (!alpha || !values.every(finite)) throw new Error('Invalid native aerodynamic center block')
-      centers.push({ alpha: Number(alpha[1]), center: values })
-    }
-    if (centers.length !== request.conditions.alpha_points)
-      throw new Error(`Expected ${request.conditions.alpha_points} native aerodynamic centers, found ${centers.length}`)
-  }
   const model = createModelQueries(engine.call)
   let controlGroups: Array<{ index: number; id: string | null; name: string }> = []
   try {
@@ -166,7 +149,7 @@ export async function readStability(engine: IsolatedEngine, request: SweepReques
     if (name !== 'VSPAERO_Stab') continue
     const names = await engine.call<string[]>('liveResultNames', id)
     const fields: Record<string, unknown> = {}
-    for (const name of names) fields[name] = (await engine.call<{ value: unknown }>('liveResultValues', id, name)).value
+    for (const fieldName of names) fields[fieldName] = (await engine.call<{ value: unknown }>('liveResultValues', id, fieldName)).value
     const scalar = (name: string) => {
       const values = fields[name]
       if (!Array.isArray(values) || values.length !== 1 || !finite(values[0]))
@@ -182,9 +165,21 @@ export async function readStability(engine: IsolatedEngine, request: SweepReques
     if ((mode === '6dof' || mode === 'adjoint') && !names.some(name => /^CM[lmnxyz].*_(?:Alpha|Beta|p|q|r)$/i.test(name))) throw new Error('Native stability result contains no moment derivatives')
     if (mode === 'pitch') {
       const alpha = Number((fields.FC_AoA_ as number[])[0])
-      const matches = centers.filter(item => near(item.alpha, alpha, 2e-5))
-      if (matches.length !== 1) throw new Error('Native aerodynamic center has missing or duplicate alpha coverage')
-      fields.AerodynamicCenter = matches[0].center
+      // Consume OpenVSP ResultsMgr directly (ReadStabFile populates AerodynamicCenterisat[0..2] for x,y,z).
+      const acKey = names.find((n) => n === 'AerodynamicCenterisat' || /^AerodynamicCenter/i.test(n))
+      if (!acKey) throw new Error('Native VSPAERO_Stab result missing AerodynamicCenterisat in ResultsMgr')
+      const count = await engine.call<number>('liveResultNumData', id, acKey)
+      const acCoords: number[] = []
+      for (let idx = 0; idx < count && acCoords.length < 3; idx++) {
+        const entry = (await engine.call<{ value: unknown }>('liveResultValues', id, acKey, idx)).value
+        if (Array.isArray(entry)) {
+          for (const v of entry) if (finite(v) && acCoords.length < 3) acCoords.push(Number(v))
+        }
+      }
+      if (acCoords.length !== 3 || !acCoords.every(finite)) {
+        throw new Error(`Invalid native ResultsMgr aerodynamic center coordinates (${acKey}, count=${count})`)
+      }
+      fields.AerodynamicCenter = acCoords
       // CalculateAerodynamicCenter writes its header after the +1 degree
       // perturbation solve. Keep that native header and identify the base case.
       fields.requested_alpha_deg = alpha - 1

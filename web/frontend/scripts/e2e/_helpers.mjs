@@ -66,12 +66,18 @@ export async function apiJson(baseUrl, path, opts = {}) {
   return r.body
 }
 
-export async function openWebVspPage(context, pageUrl, { query = '?python=1', openAgent = false, agentBase = null } = {}) {
+export async function openWebVspPage(context, pageUrl, { query = '?python=1', openAgent = false, agentBase = null, projectId = null } = {}) {
   const page = await context.newPage()
   const pageErrors = []
   page.on('pageerror', err => pageErrors.push(String(err)))
   if (agentBase) {
     await page.addInitScript(base => { localStorage.setItem('webvsp.agent.base', base) }, agentBase)
+  }
+  if (projectId) {
+    await page.addInitScript(pid => {
+      localStorage.setItem('webvsp.agent.project', pid)
+      localStorage.removeItem('webvsp.agent3.thread')
+    }, projectId)
   }
   const target = new URL(pageUrl)
   if (query) {
@@ -92,25 +98,37 @@ export async function openWebVspPage(context, pageUrl, { query = '?python=1', op
   return { page, pageErrors }
 }
 
-export async function waitForThreadDone(baseUrl, threadId, timeoutMs = 240_000, onEvent = null) {
+export async function waitForThreadDone(
+  baseUrl,
+  threadId,
+  timeoutMs = 240_000,
+  onEvent = null,
+  { afterEvents = 0, ignoreWaiting = false } = {},
+) {
   let lastSeq = 0
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
     const data = await apiJson(baseUrl, `/api/agent3/threads/${encodeURIComponent(threadId)}`)
+    const events = data.events || []
     if (onEvent) {
-      for (const ev of data.events || []) {
+      for (const ev of events) {
         if (ev.seq > lastSeq) { lastSeq = ev.seq; onEvent(ev) }
       }
     }
     const status = data.thread.status
-    const hasReply = (data.events || []).some(e => e.type === 'assistant_message')
+    const newEvents = afterEvents > 0 ? events.slice(afterEvents) : events
+    const hasReply = newEvents.some(e => e.type === 'assistant_message')
+    const terminalStatuses = ignoreWaiting
+      ? ['failed', 'cancelled', 'paused']
+      : ['failed', 'cancelled', 'paused', 'waiting_for_user', 'waiting_question', 'waiting_approval']
     if (
       (hasReply && ['idle', 'completed'].includes(status)) ||
-      ['failed', 'cancelled', 'paused', 'waiting_for_user', 'waiting_question', 'waiting_approval'].includes(status)
+      (newEvents.length > 0 && terminalStatuses.includes(status)) ||
+      (afterEvents === 0 && terminalStatuses.includes(status))
     ) {
       return data
     }
-    await delay(1000)
+    await delay(500)
   }
   throw new Error(`Thread ${threadId} did not finish within ${timeoutMs}ms`)
 }

@@ -1,4 +1,4 @@
-"""Direct HTTP bridge for native vsp-worker health probing and CAD export (STEP/IGES/STL/DegenGeom)."""
+"""Direct HTTP bridge for native CAD export (STEP/IGES/STL/DegenGeom) via EngineExecutor transport."""
 from __future__ import annotations
 
 import asyncio
@@ -6,12 +6,7 @@ import base64
 import hashlib
 import io
 import json
-import os
 import re
-import threading
-import time
-import urllib.error
-import urllib.request
 import zipfile
 from typing import Any
 
@@ -19,6 +14,13 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 
 from app.agent3.design.analysis_products import _verify_export_product
+from app.agent3.engine_executor import (
+    NativeWorkerUnavailable,
+    native_worker_config,
+    post_native_execute,
+    probe_native_worker as probe_native_worker,
+)
+from app.agent3.tools import ToolError
 
 
 _SUPPORTED_FORMATS = {
@@ -40,64 +42,6 @@ _MIME_BY_EXT = {
     "zip": "application/zip",
 }
 
-_PROBE_LOCK = threading.Lock()
-_PROBE_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
-_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-
-
-def _worker_config() -> tuple[str, str]:
-    url = os.environ.get("WEBVSP_NATIVE_WORKER_URL", "").strip().rstrip("/")
-    mode = os.environ.get("WEBVSP_ENGINE_EXECUTOR", "").strip().lower()
-    if mode not in {"browser", "auto", "native"}:
-        mode = "auto" if url else "browser"
-    return url, mode
-
-
-def probe_native_worker(*, force: bool = False) -> dict[str, Any]:
-    url, mode = _worker_config()
-    if not url or mode == "browser":
-        return {
-            "configured": bool(url),
-            "healthy": False,
-            "executor_mode": mode,
-            "step_export": False,
-        }
-    now = time.monotonic()
-    with _PROBE_LOCK:
-        cached = _PROBE_CACHE.get(url)
-        if not force and cached and (now - cached[0]) < 5.0:
-            return dict(cached[1])
-
-    result: dict[str, Any] = {
-        "configured": True,
-        "healthy": False,
-        "executor_mode": mode,
-        "step_export": False,
-    }
-    try:
-        req = urllib.request.Request(f"{url}/healthz", method="GET")
-        with _OPENER.open(req, timeout=2.0) as resp:
-            if resp.status == 200:
-                payload = json.loads(resp.read().decode("utf-8"))
-                result = {
-                    "configured": True,
-                    "healthy": bool(payload.get("ok", True)),
-                    "executor_mode": mode,
-                    "version": payload.get("version"),
-                    "openmp_threads": payload.get("openmp_threads"),
-                    "max_concurrency": payload.get("max_concurrency"),
-                    "active_jobs": payload.get("active_jobs"),
-                    "cache_bytes": payload.get("cache_bytes"),
-                    "cache_max_bytes": payload.get("cache_max_bytes"),
-                    "step_export": bool(payload.get("step_export", False)),
-                }
-    except Exception:
-        result["healthy"] = False
-
-    with _PROBE_LOCK:
-        _PROBE_CACHE[url] = (now, dict(result))
-    return result
-
 
 def _execute_native_export(
     vsp3_bytes: bytes,
@@ -106,7 +50,7 @@ def _execute_native_export(
     file_stem: str,
     export_options: dict[str, Any],
 ) -> tuple[bytes, str, str, dict[str, Any]]:
-    url, mode = _worker_config()
+    url, mode = native_worker_config()
     if not url or mode == "browser":
         raise HTTPException(
             status_code=503,
@@ -116,47 +60,33 @@ def _execute_native_export(
             },
         )
     sha = hashlib.sha256(vsp3_bytes).hexdigest()
-    payload = json.dumps({
-        "operation": "native_analysis",
-        "timeout_s": 300,
-        "args": {
-            "snapshot_sha256": sha,
-            "snapshot_base64": base64.b64encode(vsp3_bytes).decode("ascii"),
-            "options": {
-                "analysis": "export_cad",
-                "export_format": fmt,
-                "set": geom_set,
-                "file_stem": file_stem,
-                "export_options": export_options,
-            },
+    args = {
+        "snapshot_sha256": sha,
+        "snapshot_base64": base64.b64encode(vsp3_bytes).decode("ascii"),
+        "options": {
+            "analysis": "export_cad",
+            "export_format": fmt,
+            "set": geom_set,
+            "file_stem": file_stem,
+            "export_options": export_options,
         },
-    }).encode("utf-8")
-    req = urllib.request.Request(
-        f"{url}/execute",
-        data=payload,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
+    }
     try:
-        with _OPENER.open(req, timeout=310) as resp:
-            raw = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.URLError as exc:
-        with _PROBE_LOCK:
-            _PROBE_CACHE.pop(url, None)
+        raw = post_native_execute(url, "native_analysis", args, timeout_s=300)
+    except NativeWorkerUnavailable as exc:
         raise HTTPException(
             status_code=503,
             detail={
                 "code": "NATIVE_WORKER_UNAVAILABLE",
-                "message": f"Native OpenVSP worker unreachable: {exc.reason}",
+                "message": str(exc),
             },
         ) from exc
-    except TimeoutError as exc:
+    except ToolError as exc:
+        code = str(exc.data.get("code") or "EXPORT_FAILED")
+        status = 504 if code == "HOST_TIMEOUT" else 422
         raise HTTPException(
-            status_code=504,
-            detail={
-                "code": "EXPORT_TIMEOUT",
-                "message": "Native CAD export timed out.",
-            },
+            status_code=status,
+            detail={"code": "EXPORT_TIMEOUT" if status == 504 else code, "message": str(exc)},
         ) from exc
 
     if raw.get("ok") is False:
@@ -227,7 +157,9 @@ def build_router() -> APIRouter:
                 detail={"code": "INVALID_OPTIONS", "message": f"Invalid export options JSON: {exc}"},
             ) from exc
 
-        vsp3_bytes = await file.read()
+        from app.agent3.routes.uploads import _read_upload
+
+        vsp3_bytes = await _read_upload(file, 128 * 1024 * 1024, "Uploaded .vsp3 model exceeds 128 MiB.")
         if not vsp3_bytes:
             raise HTTPException(
                 status_code=400,

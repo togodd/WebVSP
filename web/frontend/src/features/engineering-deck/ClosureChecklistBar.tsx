@@ -31,6 +31,8 @@ const DOMAIN_META: Record<string, { zh: string; en: string; tab: DeckPanelId }> 
 
 const STATE_META: Record<ClosureState, { zh: string; en: string; cls: string }> = {
   verified: { zh: '已验证', en: 'Verified', cls: 'is-pass' },
+  fail: { zh: '未通过', en: 'Failed', cls: 'is-fail' },
+  unverified: { zh: '未验证', en: 'Unverified', cls: 'is-pending' },
   stale: { zh: '待重算', en: 'Stale', cls: 'is-pending' },
   missing_input: { zh: '缺输入', en: 'Missing', cls: 'is-neutral' },
   ready: { zh: '可运行', en: 'Ready', cls: 'is-ready' },

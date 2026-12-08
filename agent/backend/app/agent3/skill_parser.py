@@ -193,7 +193,7 @@ def model_sections(body: str, section: int | str | None = None) -> dict[str, Any
                     if score:
                         fuzzy.append((score, entry["index"], entry))
                 if fuzzy:
-                    chosen = [entry for _, _, entry in sorted(fuzzy)[:3]]
+                    chosen = [entry for _, _, entry in sorted(fuzzy, key=lambda item: (-item[0], item[1]))[:3]]
                     chosen.sort(key=lambda entry: entry["index"])
                     bodies = [
                         body[starts[e["index"] - 1]: (starts[e["index"]] if e["index"] < len(starts) else len(body))].strip()

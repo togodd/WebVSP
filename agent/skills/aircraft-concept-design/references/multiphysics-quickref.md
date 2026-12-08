@@ -45,7 +45,7 @@ Returns `summary` (`cl_max`, `cd_min`, `cm0`, `mach_dd`, `cl_max_3d_est`) and `k
   ]
 }
 ```
-(For `propulsion_type="electric"` supply `energy_available_wh`, `propulsive_efficiency`; for `engine_type="jet"` supply `tsfc_kg_n_hr`; for `evtol` also supply `hover_disk_loading_pa`, `figure_of_merit`. `specs` is optional — omit `specs` when `mission` + `load_cases` already capture your requirements; if passed, each `DesignSpec` only allows `id, name, quantity (span|area|mass|xcg|ycg|zcg|drag|static_margin|mission_energy), unit, lower, upper, hard`.)
+(For `propulsion_type="electric"` supply `energy_available_wh`, `propulsive_efficiency`; for `engine_type="jet"` supply `tsfc_kg_n_hr`; for `evtol` also supply `hover_disk_loading_pa`, `figure_of_merit`; `hybrid` accepts both `fuel_available_kg` + `energy_available_wh` + `hybrid_power_ratio`; `unpowered` supports sailplane glide closure. `specs` is optional — omit `specs` when `mission` + `load_cases` already capture your requirements; if passed, each `DesignSpec` allows `id, name, quantity (span|area|mass|xcg|ycg|zcg|drag|static_margin|mission_energy|mission_fuel|range), unit, lower, upper, hard`.)
 
 ### `action="buildup"` (Atomic Buildup + Dynamics + Mission Closure + Optional Class II / V-n)
 Pass `vsp_analyze`'s returned `evidence_map` directly:
@@ -93,7 +93,12 @@ Pass `vsp_analyze`'s returned `evidence_map` directly:
   }
 }
 ```
-(For `propulsion_type="electric"` replace `bsfc_kg_kw_hr` with `battery_specific_energy_wh_kg`; for `engine_type="jet"` use `tsfc_kg_n_hr`.)
+(For `propulsion_type="electric"` replace `bsfc_kg_kw_hr` with `battery_specific_energy_wh_kg`; for `engine_type="jet"` use `tsfc_kg_n_hr`; `hybrid` and `unpowered` are also supported.)
+
+### `action="performance"` / `action="rollback"` & `vsp_compare(action="ledger_nodes")`
+- `design_ledger(action="performance", version=..., performance={...})`: cross-configuration Payload-Range, Takeoff/Landing/VTOL field, Climb & Ceilings, $V-h$ flight envelope, Glider MacCready/Helicopter power curves, and DAPCA-IV lifecycle cost across all 8 vehicle classes.
+- `design_ledger(action="rollback", version=..., baseline_ref="<earlier_candidate_ref>", decision_note="...")`: roll back the active ledger baseline to a prior design-tree node without losing branch history.
+- `vsp_compare(action="ledger_nodes", candidate_a="...", candidate_b="...")`: compare two design-tree branches side-by-side.
 
 ### Recommended Minimal-Turn Closed Loop (5–7 tool calls total)
 1. `design_ledger(action="airfoil")` + `workspace(action="freeze_blank")` (parallel)
@@ -102,7 +107,7 @@ Pass `vsp_analyze`'s returned `evidence_map` directly:
 4. `vsp_analyze(analyses=["comp_mass", "parasite_drag", "vspaero_sweep", "vspaero_stability"], ...)` (ONE parallel batch!)
    *(Tip on CG alignment & budget: `buildup` requires all 3 axes `Xcg, Ycg, Zcg` of `vspaero_sweep` to match `comp_mass` CG within `1e-4`—high/low wings have non-zero `Zcg`! Do **not** burn repeated 4-analysis batches nudging wing X by 0.1 m; instead, once the layout/mass CG is reasonable, run **one** cheap 2-analysis call `vsp_analyze(analyses=["vspaero_sweep", "vspaero_stability"])` on the **same** `snapshot_ref` with exact `Xcg, Ycg, Zcg` from `comp_mass` and reuse the existing `comp_mass` + `parasite_drag` evidence.)*
 5. `design_ledger(action="update")` (baseline + mission + load_cases) → `design_ledger(action="buildup", include_dynamics=true, loads=...)`
-6. `workspace(action="save_candidate", snapshot_ref=..., path="/work/<name>.vsp3")` (+ optional `vsp_inspect(action="render")` self-check)
+6. `workspace(action="save_candidate", candidate_ref=..., path="/work/<name>.vsp3")` (+ optional `vsp_inspect(action="render")` self-check)
 Do **not** call `tool_contract` or `python_api` upfront—all keys above are exact and validated.
 
 ## 2. Single-Call Parallel `vsp_analyze` Multi-Modality Batch
@@ -160,4 +165,4 @@ Combine CST airfoil application, `with vk.batch():` topology + control surfaces 
 - `vk.configure_vspaero(mode="vlm", GeomSet=-1, ThinGeomSet=<set>, RefFlag=0, Sref=..., bref=..., cref=..., Xcg=..., Ycg=..., Zcg=..., Vinf=..., Rho=..., MachStart=..., ReCref=..., WakeNumIter=16)` (omit `NumWakeNodes` unless explicitly needed; OpenVSP auto-sizes wake nodes cleanly).
 - `vk.add_mode(name, geom_set, thin_geom_set, settings)` / `vk.bind_vspaero_mode(mode_id)` / `vk.add_var_preset(name, settings)` / `vk.add_adv_link(name, inputs, outputs, code)`.
 - `vk.trim(variables, residuals, *, max_evaluations=..., tolerance=...)`.
-- Note: compute ISA `(rho, a, mu)` in `vsp_python` with standard `math` formulas (sidecar Python does not bundle `ambiance`).
+- Note: standard `math` ISA formulas work identically in both browser Pyodide and native Sidecar (`ambiance` is also available in the backend/Sidecar environment when running natively).

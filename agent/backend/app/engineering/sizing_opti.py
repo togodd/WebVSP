@@ -1,4 +1,4 @@
-"""Continuous AeroSandbox IPOPT optimization, 2D Pareto front, and CasADi reverse-mode AD sensitivities."""
+"""Continuous AeroSandbox IPOPT optimization and 2D Pareto front."""
 from __future__ import annotations
 
 from math import isfinite, pi, sqrt
@@ -8,166 +8,14 @@ import aerosandbox as asb
 import casadi as ca
 import numpy as np
 
-from .sizing import G, _flight, _resolve_wave_drag, source_cards
+from .atmosphere import RHO0, propulsion_lapse
 from .fidelity import fidelity_card
-
-
-def _effective_tsfc_kg_n_hr(
-    params: dict[str, Any], speed_m_s: float, propulsive_efficiency: float
-) -> tuple[float, bool]:
-    """Return (equivalent tsfc [kg/(N*hr)], uses_bsfc) consistent with sizing.py."""
-    engine_type = (params.get("engine_type") or "").strip().lower()
-    bsfc = params.get("bsfc_kg_kw_hr")
-    tsfc = params.get("tsfc_kg_n_hr")
-    if engine_type in {"turboprop", "piston"} or (bsfc is not None and tsfc is None):
-        bsfc_val = float(bsfc if bsfc is not None else 0.30)
-        return (bsfc_val * speed_m_s) / (1000.0 * max(propulsive_efficiency, 1e-6)), True
-    return float(tsfc if tsfc is not None else 0.07), False
-
-
-def _build_ad_sizing_model(
-    propulsion_type: str,
-    rho: float,
-    speed_m_s: float,
-    duration_s: float,
-    payload_mass_kg: float,
-    oswald_e: float,
-    propulsive_efficiency: float,
-    reserve_fraction: float,
-    cd_wave: float = 0.0,
-    tsfc_kg_n_hr: float = 0.07,
-    uses_bsfc: bool = False,
-    hover_duration_s: float = 120.0,
-    hover_disk_loading_pa: float = 450.0,
-    figure_of_merit: float = 0.72,
-):
-    """Build exact CasADi symbolic sizing graph for electric, fuel (jet/turboprop/piston), or eVTOL reverse-mode AD."""
-    ar = ca.SX.sym("aspect_ratio")
-    ws = ca.SX.sym("wing_loading_pa")
-    cd0 = ca.SX.sym("cd0")
-    we_frac = ca.SX.sym("empty_weight_fraction")
-    driver5 = ca.SX.sym("propulsion_driver")
-    x = ca.vertcat(ar, ws, cd0, we_frac, driver5)
-
-    q = 0.5 * rho * speed_m_s * speed_m_s
-    k = 1.0 / (pi * ar * oswald_e)
-    cl = ws / q
-    cd = cd0 + cd_wave + k * cl * cl
-    ld = cl / cd
-
-    if propulsion_type == "fuel":
-        # driver5 == bsfc_kg_kw_hr (turboprop/piston) or tsfc_kg_n_hr (jet) -> Breguet fuel fraction
-        tsfc_eff = (driver5 * speed_m_s / (1000.0 * propulsive_efficiency)) if uses_bsfc else driver5
-        c_t_s = tsfc_eff / 3600.0
-        f_fuel_cruise = 1.0 - ca.exp(-c_t_s * G * duration_s / ld)
-        f_prop = f_fuel_cruise / (1.0 - reserve_fraction)
-        denom = 1.0 - we_frac - f_prop
-        mtow = payload_mass_kg / denom
-        objective_val = mtow * f_prop  # fuel mass [kg]
-        m0_ref = ca.SX.sym("m0_ref")
-        f_avail = (1.0 - we_frac - payload_mass_kg / m0_ref) * (1.0 - reserve_fraction)
-        range_km = (speed_m_s * ld / (G * c_t_s)) * ca.log(1.0 / ca.fmax(1.0 - f_avail, 1e-4)) / 1000.0
-    elif propulsion_type == "evtol":
-        # driver5 == battery_specific_energy_wh_kg; includes momentum hover + cruise energy
-        e_cruise = (G * speed_m_s * duration_s) / (propulsive_efficiency * ld * 3600.0)
-        p_hover_per_kg = (G / figure_of_merit) * sqrt(hover_disk_loading_pa / (2.0 * rho)) / 0.85
-        e_hover = p_hover_per_kg * hover_duration_s / 3600.0
-        e_per_kg = (e_cruise + e_hover) / (1.0 - reserve_fraction)
-        f_prop = e_per_kg / driver5
-        denom = 1.0 - we_frac - f_prop
-        mtow = payload_mass_kg / denom
-        objective_val = mtow * e_per_kg  # total energy [Wh]
-        m0_ref = ca.SX.sym("m0_ref")
-        f_batt_avail = 1.0 - we_frac - payload_mass_kg / m0_ref
-        e_cruise_avail = ca.fmax(f_batt_avail * driver5 * (1.0 - reserve_fraction) - e_hover, 1e-3)
-        range_km = (3.6 * propulsive_efficiency * ld * e_cruise_avail) / G
-    else:
-        # electric fixed-wing: driver5 == battery_specific_energy_wh_kg
-        e_per_kg = (G * speed_m_s * duration_s) / (propulsive_efficiency * ld * 3600.0 * (1.0 - reserve_fraction))
-        f_prop = e_per_kg / driver5
-        denom = 1.0 - we_frac - f_prop
-        mtow = payload_mass_kg / denom
-        objective_val = mtow * e_per_kg  # energy [Wh]
-        m0_ref = ca.SX.sym("m0_ref")
-        f_batt_avail = 1.0 - we_frac - payload_mass_kg / m0_ref
-        range_km = (3.6 * propulsive_efficiency * ld * f_batt_avail * driver5 * (1.0 - reserve_fraction)) / G
-
-    fn_vals = ca.Function("sizing_vals", [x], [mtow, objective_val, cl, cd, ld, f_prop, denom])
-    fn_grad_mtow = ca.Function("grad_mtow", [x], [ca.gradient(mtow, x)])
-    fn_grad_obj = ca.Function("grad_obj", [x], [ca.gradient(objective_val, x)])
-    fn_range = ca.Function("sizing_range", [x, m0_ref], [range_km])
-    fn_grad_range = ca.Function("grad_range", [x, m0_ref], [ca.gradient(range_km, x)])
-    return fn_vals, fn_grad_mtow, fn_grad_obj, fn_range, fn_grad_range
-
-
-def analytical_sensitivity(params: dict[str, Any]) -> dict[str, Any]:
-    """Compute exact CasADi reverse-mode AD partial derivatives & elasticities at the nominal point."""
-    prop_type = params.get("propulsion_type") or "electric"
-    flight = _flight(params["altitude_m"], params["speed_m_s"])
-    rho = float(flight.atmosphere.density())
-    cd_wave = float(params.get("cd_wave") or 0.0)
-    tsfc_eff, uses_bsfc = _effective_tsfc_kg_n_hr(params, float(params["speed_m_s"]), float(params["propulsive_efficiency"]))
-    if prop_type == "fuel":
-        if uses_bsfc:
-            driver5_name, driver5_unit, driver5_val = (
-                "bsfc_kg_kw_hr", "kg/(kW*hr)", float(params.get("bsfc_kg_kw_hr") or 0.30)
-            )
-        else:
-            driver5_name, driver5_unit, driver5_val = ("tsfc_kg_n_hr", "kg/(N*hr)", tsfc_eff)
-    else:
-        driver5_name, driver5_unit, driver5_val = (
-            "battery_specific_energy_wh_kg", "Wh/kg", float(params["battery_specific_energy_wh_kg"])
-        )
-    fn_vals, fn_g_mtow, fn_g_obj, fn_range, fn_g_range = _build_ad_sizing_model(
-        propulsion_type=prop_type, rho=rho, speed_m_s=params["speed_m_s"],
-        duration_s=params["duration_s"], payload_mass_kg=params["payload_mass_kg"],
-        oswald_e=params["oswald_e"], propulsive_efficiency=params["propulsive_efficiency"],
-        reserve_fraction=params["reserve_fraction"], cd_wave=cd_wave,
-        tsfc_kg_n_hr=tsfc_eff,
-        uses_bsfc=uses_bsfc,
-        hover_duration_s=float(params.get("hover_duration_s") or 120.0),
-        hover_disk_loading_pa=float(params.get("hover_disk_loading_pa") or 450.0),
-        figure_of_merit=float(params.get("figure_of_merit") or 0.72),
-    )
-    x0 = [float(params["aspect_ratio"]), float(params["wing_loading_pa"]),
-          float(params["cd0"]), float(params["empty_weight_fraction"]), driver5_val]
-    mtow, obj_val, cl, cd, ld, f_prop, denom = [float(v) for v in fn_vals(x0)]
-    range_km = float(fn_range(x0, mtow))
-    if denom <= 0.05 or not all(isfinite(v) for v in (mtow, obj_val, range_km)):
-        raise ValueError(f"Design point does not close mass fraction (remaining useful fraction={denom:.4f}).")
-    g_mtow = [float(v) for v in fn_g_mtow(x0).full().ravel()]
-    g_obj = [float(v) for v in fn_g_obj(x0).full().ravel()]
-    g_range = [float(v) for v in fn_g_range(x0, mtow).full().ravel()]
-    var_specs = (
-        ("aspect_ratio", "1"), ("wing_loading_pa", "Pa"), ("cd0", "1"),
-        ("empty_weight_fraction", "1"), (driver5_name, driver5_unit),
-    )
-    rows = []
-    for idx, (name, unit) in enumerate(var_specs):
-        xv = x0[idx]
-        rows.append({
-            "variable": name, "unit": unit, "value": xv,
-            "d_mtow_dx": g_mtow[idx], "d_energy_wh_dx": g_obj[idx], "d_range_km_dx": g_range[idx],
-            "elasticity_mtow": (xv / mtow) * g_mtow[idx],
-            "elasticity_energy": (xv / obj_val) * g_obj[idx],
-            "elasticity_range": (xv / range_km) * g_range[idx] if range_km > 0 else 0.0,
-        })
-    rows.sort(key=lambda r: abs(r["elasticity_energy"]), reverse=True)
-    return {
-        "method": f"AeroSandbox + CasADi reverse-mode AD ({prop_type})",
-        "propulsion_type": prop_type,
-        "aerosandbox_version": asb.__version__,
-        "design_point": {
-            "mtow_kg": mtow, "energy_wh": obj_val,
-            **({"fuel_mass_kg": obj_val} if prop_type == "fuel" else {}),
-            "range_km": range_km, "cl": cl, "cd": cd, "ld": ld,
-            "propulsion_mass_fraction": f_prop, "battery_mass_fraction": f_prop,
-            "sref_m2": (mtow * G) / params["wing_loading_pa"],
-            "span_m": sqrt(params["aspect_ratio"] * (mtow * G) / params["wing_loading_pa"]),
-        },
-        "ranked_sensitivities": rows,
-        "priors": source_cards(),
-    }
+from .sizing import G, _flight, _resolve_wave_drag, source_cards
+from .sizing_ad import (
+    _build_ad_sizing_model as _build_ad_sizing_model,
+    _effective_tsfc_kg_n_hr as _effective_tsfc_kg_n_hr,
+    analytical_sensitivity as analytical_sensitivity,
+)
 
 
 def _solve_ipopt_point(
@@ -198,29 +46,63 @@ def _solve_ipopt_point(
     cd = cd0 + cd_wave + k * cl * cl
     ld = cl / cd
     tw_req = cd / cl
-    opti.subject_to(tw_req <= tw_avail)
+    sigma = max(0.05, rho / RHO0)
+    hp_ratio = float(study.get("hybrid_power_ratio") if study.get("hybrid_power_ratio") is not None else 0.25)
+    lapse = propulsion_lapse(prop_type, study.get("engine_type"), sigma, hybrid_power_ratio=hp_ratio)
+    tw_avail_alt = tw_avail * max(0.05, lapse)
+    if prop_type != "unpowered":
+        opti.subject_to(tw_req <= tw_avail_alt)
 
+    f_fuel_expr = None
+    f_batt_expr = None
     if prop_type == "fuel":
         tsfc_eff, _ = _effective_tsfc_kg_n_hr(study, speed_m_s, eta_p)
         c_t_s = tsfc_eff / 3600.0
         f_prop = (1.0 - ca.exp(-c_t_s * G * duration_s / ld)) / (1.0 - reserve)
+        f_fuel_expr = f_prop
+    elif prop_type == "hybrid":
+        hp = min(max(hp_ratio, 0.0), 0.95)
+        tsfc_eff, _ = _effective_tsfc_kg_n_hr(study, speed_m_s, eta_p)
+        c_t_s = tsfc_eff / 3600.0
+        f_fuel_expr = (1.0 - ca.exp(-c_t_s * G * duration_s * (1.0 - hp) / ld)) / (1.0 - reserve)
+        e_batt = float(study["battery_specific_energy_wh_kg"])
+        eta_elec = eta_p * 0.90
+        f_batt_expr = ((G * speed_m_s * duration_s * hp) / (eta_elec * ld * 3600.0 * (1.0 - reserve))) / e_batt
+        f_prop = f_fuel_expr + f_batt_expr
+    elif prop_type == "unpowered":
+        f_prop = 0.0
     elif prop_type == "evtol":
         e_batt = float(study["battery_specific_energy_wh_kg"])
         h_dur = float(study.get("hover_duration_s") or 120.0)
         h_dl = float(study.get("hover_disk_loading_pa") or 450.0)
         h_fm = float(study.get("figure_of_merit") or 0.72)
+        h_eta = float(study.get("hover_drivetrain_efficiency") or 0.85)
+        pw_avail = study.get("hover_power_weight_available_w_n")
+        if pw_avail is not None:
+            p_hover_w_n = sqrt(h_dl / (2.0 * rho)) / (h_fm * h_eta)
+            if p_hover_w_n > float(pw_avail):
+                return None
         e_cruise = (G * speed_m_s * duration_s) / (eta_p * ld * 3600.0)
-        e_hover = (G / h_fm) * sqrt(h_dl / (2.0 * rho)) / 0.85 * h_dur / 3600.0
-        f_prop = ((e_cruise + e_hover) / (1.0 - reserve)) / e_batt
+        e_hover = (G / h_fm) * sqrt(h_dl / (2.0 * rho)) / h_eta * h_dur / 3600.0
+        f_batt_expr = ((e_cruise + e_hover) / (1.0 - reserve)) / e_batt
+        f_prop = f_batt_expr
     else:
         e_batt = float(study["battery_specific_energy_wh_kg"])
         e_per_kg = (G * speed_m_s * duration_s) / (eta_p * ld * 3600.0 * (1.0 - reserve))
-        f_prop = e_per_kg / e_batt
+        f_batt_expr = e_per_kg / e_batt
+        f_prop = f_batt_expr
 
     denom = 1.0 - we_frac - f_prop
     opti.subject_to(denom >= 0.05)
     mtow = payload_kg / denom
-    cost = (mtow * f_prop) if prop_type == "fuel" else (mtow * f_prop * float(study["battery_specific_energy_wh_kg"]))
+    if prop_type == "fuel":
+        cost = mtow * f_prop
+    elif prop_type == "hybrid":
+        cost = mtow * f_fuel_expr
+    elif prop_type == "unpowered":
+        cost = speed_m_s / ld
+    else:
+        cost = mtow * f_prop * float(study["battery_specific_energy_wh_kg"])
     sref = (mtow * G) / ws
     span = ca.sqrt(ar * sref)
     if span_cap is not None:
@@ -234,7 +116,10 @@ def _solve_ipopt_point(
 
     ar_v, ws_v = float(sol(ar)), float(sol(ws))
     mtow_v, cost_v, span_v, sref_v = float(sol(mtow)), float(sol(cost)), float(sol(span)), float(sol(sref))
-    cl_v, cd_v, ld_v, tw_v, fp_v = float(sol(cl)), float(sol(cd)), float(sol(ld)), float(sol(tw_req)), float(sol(f_prop))
+    cl_v, cd_v, ld_v, tw_v = float(sol(cl)), float(sol(cd)), float(sol(ld)), float(sol(tw_req))
+    fp_v = 0.0 if prop_type == "unpowered" else float(sol(f_prop))
+    ff_v = float(sol(f_fuel_expr)) if f_fuel_expr is not None else 0.0
+    fb_v = float(sol(f_batt_expr)) if f_batt_expr is not None else 0.0
     active = []
     if abs(ar_v - ar_lo) < 1e-3:
         active.append("ar_lower")
@@ -246,19 +131,33 @@ def _solve_ipopt_point(
         active.append("ws_upper")
     if abs(cl_v - cl_max) < 1e-3:
         active.append("cl_max")
-    if abs(tw_v - tw_avail) < 1e-3:
+    if prop_type != "unpowered" and abs(tw_v - tw_avail_alt) < 1e-3:
         active.append("thrust_weight_available")
     if span_cap is not None and abs(span_v - span_cap) < 1e-3:
         active.append("span_cap")
-    return {
+    obj_unit = "kg" if prop_type in {"fuel", "hybrid"} else ("m/s" if prop_type == "unpowered" else "Wh")
+    point: dict[str, Any] = {
         "aspect_ratio": round(ar_v, 4), "wing_loading_pa": round(ws_v, 3),
-        "mtow_kg": round(mtow_v, 4), "energy_wh": round(cost_v, 4),
-        **({"fuel_mass_kg": round(cost_v, 4)} if prop_type == "fuel" else {}),
+        "mtow_kg": round(mtow_v, 4),
+        "objective_value": round(cost_v, 4), "objective_unit": obj_unit,
         "span_m": round(span_v, 4), "sref_m2": round(sref_v, 4),
         "cl": round(cl_v, 5), "cd": round(cd_v, 6), "ld": round(ld_v, 4),
-        "tw_required": round(tw_v, 5), "battery_mass_fraction": round(fp_v, 5),
+        "tw_required": round(tw_v, 5),
         "propulsion_mass_fraction": round(fp_v, 5), "active_constraints": active,
     }
+    if prop_type in {"electric", "evtol"}:
+        point["energy_wh"] = round(cost_v, 4)
+        point["battery_mass_fraction"] = round(fb_v, 5)
+    elif prop_type == "fuel":
+        point["fuel_mass_kg"] = round(cost_v, 4)
+        point["fuel_mass_fraction"] = round(ff_v, 5)
+    elif prop_type == "hybrid":
+        point["fuel_mass_kg"] = round(cost_v, 4)
+        point["fuel_mass_fraction"] = round(ff_v, 5)
+        point["battery_mass_fraction"] = round(fb_v, 5)
+    elif prop_type == "unpowered":
+        point["sink_rate_m_s"] = round(cost_v, 4)
+    return point
 
 
 def pareto_tradeoff(study: dict[str, Any], buildup: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -285,7 +184,6 @@ def pareto_tradeoff(study: dict[str, Any], buildup: dict[str, Any] | None = None
     if not p_cost or not p_span:
         raise ValueError("IPOPT found no feasible design inside the declared AR/wing-loading bounds and CLmax/T-W limits")
 
-    # Continuous epsilon-constraint sweep across [p_span.span_m, p_cost.span_m] via IPOPT
     raw_front = [p_cost]
     if p_cost["span_m"] - p_span["span_m"] > 1e-3:
         caps = np.linspace(p_cost["span_m"], p_span["span_m"], n_points)[1:-1]
@@ -295,8 +193,7 @@ def pareto_tradeoff(study: dict[str, Any], buildup: dict[str, Any] | None = None
                 raw_front.append(pt)
         raw_front.append(p_span)
 
-    # Deduplicate and filter strict non-dominated Pareto front
-    raw_front.sort(key=lambda p: (p["energy_wh"], p["span_m"]))
+    raw_front.sort(key=lambda p: (p["objective_value"], p["span_m"]))
     sampled = []
     best_span = float("inf")
     for pt in raw_front:
@@ -304,17 +201,18 @@ def pareto_tradeoff(study: dict[str, Any], buildup: dict[str, Any] | None = None
             sampled.append(pt)
             best_span = pt["span_m"]
 
+    best_role = "min_fuel" if prop_type in {"fuel", "hybrid"} else ("min_sink" if prop_type == "unpowered" else "min_energy")
     if len(sampled) >= 3:
-        e_min, e_max = sampled[0]["energy_wh"], sampled[-1]["energy_wh"]
+        e_min, e_max = sampled[0]["objective_value"], sampled[-1]["objective_value"]
         s_min, s_max = sampled[-1]["span_m"], sampled[0]["span_m"]
         def _utopia(pt):
-            de = (pt["energy_wh"] - e_min) / max(e_max - e_min, 1e-9)
+            de = (pt["objective_value"] - e_min) / max(e_max - e_min, 1e-9)
             ds = (pt["span_m"] - s_min) / max(s_max - s_min, 1e-9)
             return de * de + ds * ds
         knee_idx = min(range(len(sampled)), key=lambda i: _utopia(sampled[i]))
         if knee_idx in (0, len(sampled) - 1):
             knee_idx = len(sampled) // 2
-        roles = [("min_fuel" if prop_type == "fuel" else "min_energy", sampled[0]),
+        roles = [(best_role, sampled[0]),
                  ("balanced_knee", sampled[knee_idx]), ("compact_span", sampled[-1])]
     else:
         roles = [(f"pareto_{i+1}", pt) for i, pt in enumerate(sampled)]
@@ -328,7 +226,7 @@ def pareto_tradeoff(study: dict[str, Any], buildup: dict[str, Any] | None = None
     })
     energy_gap_rel = 0.0
     if len(top_candidates) >= 2:
-        e0, e1 = top_candidates[0]["energy_wh"], top_candidates[1]["energy_wh"]
+        e0, e1 = top_candidates[0]["objective_value"], top_candidates[1]["objective_value"]
         energy_gap_rel = abs(e1 - e0) / max(e0, 1e-9)
     rank_flip = [
         {
@@ -338,12 +236,14 @@ def pareto_tradeoff(study: dict[str, Any], buildup: dict[str, Any] | None = None
         }
         for row in sens["ranked_sensitivities"]
     ]
+    obj_name = "minimize_fuel_kg" if prop_type in {"fuel", "hybrid"} else ("minimize_sink_m_s" if prop_type == "unpowered" else "minimize_energy_wh")
     return {
         "status": "pass",
         "method": f"AeroSandbox Opti (IPOPT) continuous 2D Pareto + CasADi reverse-mode AD ({prop_type})",
         "propulsion_type": prop_type,
+        "objective_unit": sampled[0]["objective_unit"] if sampled else ("kg" if prop_type in {"fuel", "hybrid"} else "Wh"),
         "aerosandbox_version": asb.__version__,
-        "objectives": ["minimize_fuel_kg" if prop_type == "fuel" else "minimize_energy_wh", "minimize_span_m"],
+        "objectives": [obj_name, "minimize_span_m"],
         "bounds": {"aspect_ratio": list(study["ar_bounds"]), "wing_loading_pa": list(study["ws_bounds"])},
         "cd0_used": float(cd0), "cd_wave_used": float(cd_w), "mach": round(mach, 4),
         "assumption_source": study["assumption_source"],

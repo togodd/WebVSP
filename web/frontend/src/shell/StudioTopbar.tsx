@@ -101,7 +101,7 @@ export function StudioTopbar({
             </Button>
           }
         >
-          <MirrorMenuBar />
+          {menuOpen ? <MirrorMenuBar registerShortcuts={false} /> : null}
         </Popover>
       </div>
 

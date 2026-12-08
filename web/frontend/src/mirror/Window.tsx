@@ -349,7 +349,7 @@ function MenuList({ bar, nodes, path, close }: { bar: MWidget; nodes: MenuNode[]
 }
 
 /** The main window's menu bar (File/Edit/Window/View/Model/Analysis/Help). */
-export function MirrorMenuBar() {
+export function MirrorMenuBar({ registerShortcuts = true }: { registerShortcuts?: boolean } = {}) {
   const bar = useMirror((s) => {
     const main = Object.values(s.windows).find((w) => w.role === 'main')
     return main ? Object.values(s.widgets).find((w) => w.win === main.id && w.k === 'menubar') : undefined
@@ -369,7 +369,7 @@ export function MirrorMenuBar() {
 
   // Menu shortcuts (Ctrl+S, F5, 'f', ...) go through the same items.
   useEffect(() => {
-    if (!bar) return
+    if (!bar || !registerShortcuts) return
     const flat: { node: MenuNode; path: string[] }[] = []
     const walk = (nodes: MenuNode[], path: string[]) =>
       nodes.forEach((n) => {
@@ -412,7 +412,7 @@ export function MirrorMenuBar() {
       window.removeEventListener('keydown', onSave, true)
       window.removeEventListener('keydown', onKey)
     }
-  }, [bar, tree])
+  }, [bar, tree, registerShortcuts])
 
   useLocale((s) => s.locale)
   if (!bar) return null

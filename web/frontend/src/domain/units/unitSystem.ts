@@ -73,6 +73,7 @@ const INPUT_TO_SI: Record<string, { siUnit: string; toSi: number }> = {
   g: { siUnit: 'kg', toSi: 0.001 },
   lb: { siUnit: 'kg', toSi: KG_PER_LB },
   lbs: { siUnit: 'kg', toSi: KG_PER_LB },
+  lbm: { siUnit: 'kg', toSi: KG_PER_LB },
   // speed -> m/s
   'm/s': { siUnit: 'm/s', toSi: 1 },
   'km/h': { siUnit: 'm/s', toSi: 1 / 3.6 },
@@ -160,13 +161,12 @@ export function parseToSi(
   }
   const entry = INPUT_TO_SI[normKey(unitTok)]
   if (!entry) return null
-  // Handle km/kW/kN target scaling when expectedSiUnit is scaled (e.g. km -> km, not m)
-  const expectedNorm = normKey(expectedSiUnit)
-  let siValue = num * entry.toSi
-  if (expectedNorm === 'km' && entry.siUnit === 'm') siValue /= 1000
-  else if (expectedNorm === 'kw' && entry.siUnit === 'W') siValue /= 1000
-  else if (expectedNorm === 'kn' && entry.siUnit === 'N') siValue /= 1000
-  return { siValue, parsedUnit: unitTok }
+  const expectedEntry = INPUT_TO_SI[normKey(expectedSiUnit)]
+  if (expectedEntry) {
+    if (entry.siUnit !== expectedEntry.siUnit) return null
+    return { siValue: (num * entry.toSi) / expectedEntry.toSi, parsedUnit: unitTok }
+  }
+  return { siValue: num * entry.toSi, parsedUnit: unitTok }
 }
 
 export function fmtInSystem(

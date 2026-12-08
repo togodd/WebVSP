@@ -245,12 +245,23 @@ def _des_rows(path, *, native_read=False):
 
 def _des_path(path):
     from pathlib import Path
-    from openvsp import _resolve_path
 
-    resolved = Path(_resolve_path(path))
-    if resolved.suffix.lower() != '.des' or resolved.resolve() != resolved:
+    resolver = getattr(vsp, '_resolve_path', None)
+    if callable(resolver):
+        resolved = Path(resolver(path))
+        if resolved.suffix.lower() != '.des' or resolved.resolve() != resolved:
+            raise ValueError("Use a regular .des workspace path without symlinks")
+        return resolved
+    raw = Path(path)
+    if raw.suffix.lower() != '.des':
         raise ValueError("Use a regular .des workspace path without symlinks")
-    return resolved
+    if raw.is_symlink():
+        raise ValueError("Symlink .des paths are not permitted")
+    cwd = Path.cwd().resolve()
+    target = (raw if raw.is_absolute() else (cwd / raw)).resolve()
+    if not (target.is_relative_to(cwd) or str(target).startswith('/tmp/')):
+        raise ValueError("Use a regular .des workspace path inside the active working directory")
+    return target
 
 
 def _verify_des(expected):

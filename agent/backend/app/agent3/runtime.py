@@ -165,7 +165,12 @@ class Runtime:
             if memory_block:
                 system = f"{system}\n\n{memory_block}"
         messages: list[dict[str, Any]] = [{"role": "system", "content": system}]
-        for event in self.store.list_events(thread_id)[-limit:]:
+        events = (
+            self.store.tail_events(thread_id, limit)
+            if hasattr(self.store, "tail_events")
+            else self.store.list_events(thread_id)[-limit:]
+        )
+        for event in events:
             payload = event.payload or {}
             if event.type == "user_message":
                 messages.append({"role": "user", "content": str(payload.get("text", ""))})

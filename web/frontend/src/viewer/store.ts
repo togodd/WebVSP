@@ -59,7 +59,7 @@ export const useViewer = create<ViewerState>((set, get) => ({
   ...DEFAULT_OPTIONS,
   setCaseIndex: (index) => {
     const s = get()
-    const total = Math.max(s.cases.length, s.adb?.caseCount ?? 0)
+    const total = s.adb ? s.adb.caseCount : s.cases.length
     const clamped = total > 0 ? Math.max(0, Math.min(Math.trunc(index), total - 1)) : 0
     set({ caseIndex: clamped })
   },
@@ -70,7 +70,7 @@ export const useViewer = create<ViewerState>((set, get) => ({
     try {
       const adbFile = new AdbFile(adb)
       const cases = parseCases(casesText)
-      const total = Math.max(cases.length, adbFile.caseCount)
+      const total = adbFile.caseCount
       const index = Math.max(0, Math.min(Math.trunc(initialCase), Math.max(0, total - 1)))
       set({
         open: true,

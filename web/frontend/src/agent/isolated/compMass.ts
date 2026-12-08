@@ -64,7 +64,13 @@ export async function computeCompMass(
     warnings: ['Native tessellation/CSG approximation; intersections, open surfaces and slice resolution can affect results. Theoretical surface area is not projected wing planform area.',
       'Density and units are user assumptions. Geometry volume alone is not physical aircraft mass.'],
   }
-  if (options.mass_mode === 'stored' && (options.densities_kg_m3 || options.length_unit === 'native' || !['kg','lbm'].includes(options.stored_mass_unit ?? ''))) throw new Error('Stored mass requires explicit m/ft and native kg/lbm mass units, without density overrides')
+  const STORED_MASS_SCALES: Record<string, number> = { kg: 1, lbm: 0.45359237, slug: 14.5939029372 }
+  if (
+    options.mass_mode === 'stored' &&
+    (options.densities_kg_m3 || options.length_unit === 'native' || !(options.stored_mass_unit && options.stored_mass_unit in STORED_MASS_SCALES))
+  ) {
+    throw new Error('Stored mass requires explicit m/ft and native kg/lbm/slug mass units, without density overrides')
+  }
   if (options.densities_kg_m3 || options.mass_mode === 'stored') {
     let excludedPointMassCount = 0
     let excludedPointMassSum = 0
@@ -98,7 +104,10 @@ export async function computeCompMass(
     const massId = await execute('MassProp', {
       Set: geomSet, NumMassSlices: options.slices ?? 40, MassSliceDir: options.slice_dir ?? 0,
     })
-    const massScale = options.mass_mode === 'stored' && options.stored_mass_unit === 'lbm' ? .45359237 : 1
+    const massScale =
+      options.mass_mode === 'stored'
+        ? (STORED_MASS_SCALES[options.stored_mass_unit ?? ''] ?? (() => { throw new Error(`Unsupported stored_mass_unit: ${options.stored_mass_unit}`) })())
+        : 1
     const mass = (await numbers(massId, 'Total_Mass'))[0] * massScale
     const cg = (await values<number[]>(massId, 'Total_CG'))[0]
     const totalVolume = (await numbers(massId, 'Total_Volume'))[0]

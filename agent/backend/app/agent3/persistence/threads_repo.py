@@ -98,6 +98,17 @@ class ThreadsRepo:
                 "DELETE FROM a3_run_hosts WHERE run_id IN (SELECT id FROM a3_runs WHERE thread_id = ?)",
                 (thread_id,),
             )
+            for stmt in (
+                "DELETE FROM a3_task_questions WHERE run_id IN (SELECT id FROM a3_runs WHERE thread_id = ?)",
+                "DELETE FROM a3_thread_attachments WHERE thread_id = ?",
+                "DELETE FROM a3_task_usage WHERE task_id IN (SELECT id FROM a3_engineering_tasks WHERE thread_id = ?)",
+                "DELETE FROM a3_task_receipts WHERE task_id IN (SELECT id FROM a3_engineering_tasks WHERE thread_id = ?)",
+                "DELETE FROM a3_engineering_tasks WHERE thread_id = ?",
+            ):
+                try:
+                    connection.execute(stmt, (thread_id,))
+                except sqlite3.OperationalError:
+                    pass  # Lazy table has never been created in this store.
             connection.execute("DELETE FROM a3_runs WHERE thread_id = ?", (thread_id,))
             connection.execute(
                 "DELETE FROM a3_approvals WHERE thread_id = ?", (thread_id,)
@@ -105,22 +116,12 @@ class ThreadsRepo:
             connection.execute(
                 "DELETE FROM a3_grants WHERE thread_id = ?", (thread_id,)
             )
-            for stmt in (
-                "DELETE FROM a3_thread_attachments WHERE thread_id = ?",
-                "DELETE FROM a3_task_usage WHERE task_id IN (SELECT id FROM a3_engineering_tasks WHERE thread_id = ?)",
-                "DELETE FROM a3_task_receipts WHERE task_id IN (SELECT id FROM a3_engineering_tasks WHERE thread_id = ?)",
-                "DELETE FROM a3_task_questions WHERE run_id IN (SELECT id FROM a3_runs WHERE thread_id = ?)",
-                "DELETE FROM a3_engineering_tasks WHERE thread_id = ?",
-            ):
-                try:
-                    connection.execute(stmt, (thread_id,))
-                except sqlite3.OperationalError:
-                    pass  # Lazy table has never been created in this store.
             connection.execute("DELETE FROM a3_threads WHERE id = ?", (thread_id,))
 
     def delete_project_data(self, project_id: str) -> list[str]:
         """Remove all agent3 project-scoped records after verifying no thread is running."""
-        with closing(self._connect(load_vec=False)) as connection, connection:
+        load_vec = bool(getattr(self, "vec_enabled", False))
+        with closing(self._connect(load_vec=load_vec)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             rows = connection.execute(
                 "SELECT t.id AS id, t.status AS phase, r.status AS owner "
@@ -146,29 +147,37 @@ class ThreadsRepo:
                     "DELETE FROM a3_run_hosts WHERE run_id IN (SELECT id FROM a3_runs WHERE thread_id = ?)",
                     (tid,),
                 )
-                connection.execute("DELETE FROM a3_runs WHERE thread_id = ?", (tid,))
-                connection.execute("DELETE FROM a3_approvals WHERE thread_id = ?", (tid,))
                 for stmt in (
+                    "DELETE FROM a3_task_questions WHERE run_id IN (SELECT id FROM a3_runs WHERE thread_id = ?)",
                     "DELETE FROM a3_thread_attachments WHERE thread_id = ?",
                     "DELETE FROM a3_task_usage WHERE task_id IN (SELECT id FROM a3_engineering_tasks WHERE thread_id = ?)",
                     "DELETE FROM a3_task_receipts WHERE task_id IN (SELECT id FROM a3_engineering_tasks WHERE thread_id = ?)",
-                    "DELETE FROM a3_task_questions WHERE run_id IN (SELECT id FROM a3_runs WHERE thread_id = ?)",
                     "DELETE FROM a3_engineering_tasks WHERE thread_id = ?",
                 ):
                     try:
                         connection.execute(stmt, (tid,))
                     except sqlite3.OperationalError:
                         pass
+                connection.execute("DELETE FROM a3_runs WHERE thread_id = ?", (tid,))
+                connection.execute("DELETE FROM a3_approvals WHERE thread_id = ?", (tid,))
                 connection.execute("DELETE FROM a3_threads WHERE id = ?", (tid,))
             # Delete project-scoped knowledge/skills/memory/assets/grants/policy (never builtins)
             if project_id not in {"reference", "builtin"}:
                 try:
                     connection.execute(
-                        "DELETE FROM a3_knowledge_fts WHERE rowid IN (SELECT rowid FROM a3_knowledge_chunks WHERE project_id = ?)",
+                        "DELETE FROM a3_knowledge_fts WHERE project_id = ?",
                         (project_id,),
                     )
                 except sqlite3.OperationalError:
                     pass
+                if load_vec:
+                    try:
+                        connection.execute(
+                            "DELETE FROM vec_chunks WHERE project_id = ?",
+                            (project_id,),
+                        )
+                    except sqlite3.OperationalError:
+                        pass
                 for table in (
                     "a3_knowledge_chunks",
                     "a3_knowledge_sources",

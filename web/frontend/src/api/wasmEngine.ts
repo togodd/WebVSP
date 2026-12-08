@@ -41,6 +41,7 @@ import { facadeSubmit } from './facadeSubmit'
 import { stageImportWithMetadata } from './importStaging'
 import { safelyNotifyPartialImport } from './partialImportNotice'
 import { createWorkspacePersistence, WORKSPACE_ROOT } from './workspacePersistence'
+import { checkedWorkspacePath } from './pythonSharedFs'
 import {
   createWorkspaceChanges,
   type WorkspaceChanges,
@@ -209,7 +210,10 @@ export async function downloadEngineFile(path: string, suggestedName?: string): 
   setTimeout(() => URL.revokeObjectURL(a.href), 10000)
 }
 
-export async function uploadWorkspaceFiles(files: readonly File[]): Promise<string[]> {
+export async function uploadWorkspaceFiles(
+  files: readonly File[],
+  targetDir: string = WORKSPACE_ROOT,
+): Promise<string[]> {
   const staged = await stageImportWithMetadata(
     files,
     async (file) => new Uint8Array(await file.arrayBuffer()),
@@ -222,13 +226,14 @@ export async function uploadWorkspaceFiles(files: readonly File[]): Promise<stri
   )
   const fs = await workspaceEngineFs()
   assertWorkspaceWritable()
-  let dir = WORKSPACE_ROOT
+  const baseDir = checkedWorkspacePath(fs, targetDir || WORKSPACE_ROOT)
+  let dir = baseDir
   const exists = (path: string) =>
     fs.analyzePath(path).exists ||
     fs.readdir(dirname(path)).includes(path.slice(path.lastIndexOf('/') + 1))
-  if (staged.some((file) => exists(WORKSPACE_ROOT + '/' + file.name))) {
+  if (staged.some((file) => exists(baseDir + '/' + file.name))) {
     let n = 2
-    while (exists((dir = WORKSPACE_ROOT + '/upload ' + n++))) {
+    while (exists((dir = baseDir + '/upload ' + n++))) {
       /* find a free batch directory */
     }
   }

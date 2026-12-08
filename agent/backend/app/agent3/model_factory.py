@@ -108,14 +108,11 @@ def _to_langchain_model(state: Any, token: Any = None, run_id: str | None = None
     `ChatOpenAI` can bind our tools natively. The hand-written JSON-action protocol is
     not used here; the engine relies on LangChain's tool calling.
     """
-    import os
-
     override = getattr(state, "a3llm_override", None)
     if override is not None:
         return override
     config = state.llm.config
     output_limit, output_field = configured_output_token_limit()
-    os.environ.setdefault("OPENAI_API_KEY", config.api_key)
     # trust_env=False and an explicit proxy: a bracketed IPv6 in no_proxy makes httpx fail.
     from app.models.client import _proxy_for
 

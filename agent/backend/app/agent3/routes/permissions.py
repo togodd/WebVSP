@@ -1,17 +1,12 @@
 """Agent permissions endpoints."""
 from __future__ import annotations
-from app.agent3.routes.context import ctx
-from typing import Any
-from fastapi import APIRouter, Request
 
-from app.agent3.routes.schemas import (
-    PermissionPolicyIn, SafeSettingsRoute,
-)
-MAX_KNOWLEDGE_BYTES = 25 * 1024 * 1024
-MAX_SKILL_ZIP_BYTES = 20 * 1024 * 1024
-MAX_SKILL_UNPACKED_BYTES = 50 * 1024 * 1024
-MAX_SKILL_FILES = 500
-MAX_ASSET_BYTES = 128 * 1024 * 1024
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request
+
+from app.agent3.routes.context import ctx
+from app.agent3.routes.schemas import PermissionPolicyIn, SafeSettingsRoute
 
 
 def build_router() -> APIRouter:
@@ -23,8 +18,17 @@ def build_router() -> APIRouter:
         return store.list_grants(project_id)
 
     @router.delete("/grants/{grant_id}")
-    def delete_grant(grant_id: str, request: Request) -> dict[str, Any]:
+    def delete_grant(
+        grant_id: str, request: Request, project_id: str | None = None
+    ) -> dict[str, Any]:
         _, store = ctx(request)
+        if project_id is not None:
+            with store._connect() as connection:
+                row = connection.execute(
+                    "SELECT project_id FROM a3_grants WHERE id = ?", (grant_id,)
+                ).fetchone()
+            if row is None or row["project_id"] != project_id:
+                raise HTTPException(status_code=404, detail="grant not found in project")
         store.delete_grant(grant_id)
         return {"deleted": grant_id}
 

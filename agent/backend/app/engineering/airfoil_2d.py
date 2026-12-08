@@ -111,14 +111,20 @@ def analyze_airfoil_2d(request: dict[str, Any], buildup: dict[str, Any] | None =
     # Convert to Kulfan CST weights compatible with Step 4 vspkit.set_airfoil
     kf = af if isinstance(af, asb.KulfanAirfoil) else af.to_kulfan_airfoil(n_weights_per_side=n_weights)
     kp = kf.kulfan_parameters
+    lem_val = round(float(np.asarray(kp["leading_edge_weight"]).ravel()[0]), 6)
     kulfan_out = {
         "upper_weights": [round(float(v), 6) for v in np.asarray(kp["upper_weights"]).ravel()],
         "lower_weights": [round(float(v), 6) for v in np.asarray(kp["lower_weights"]).ravel()],
         "TE_thickness": round(float(np.asarray(kp["TE_thickness"]).ravel()[0]), 6),
-        "leading_edge_weight": round(float(np.asarray(kp["leading_edge_weight"]).ravel()[0]), 6),
+        "leading_edge_weight": lem_val,
     }
 
     warnings: list[str] = []
+    if abs(lem_val) > 1e-4:
+        warnings.append(
+            f"Kulfan leading_edge_weight={lem_val:.5f} is non-zero; OpenVSP native XS_CST_AIRFOIL omits the "
+            "leading-edge modification term (minor nose-radius shift when exported to 3D CST)."
+        )
     min_conf = float(np.min(conf))
     mean_conf = float(np.mean(conf))
     if min_conf < 0.8:
@@ -128,10 +134,18 @@ def analyze_airfoil_2d(request: dict[str, Any], buildup: dict[str, Any] | None =
         )
     if reynolds < 1e4 or reynolds > 1e8:
         warnings.append(f"Reynolds number {reynolds:.2e} is outside NeuralFoil primary training range [1e4, 1e8].")
-    if mach >= m_dd0:
-        warnings.append(f"Freestream Mach {mach:.3f} >= M_dd ({m_dd0:.3f}): transonic drag divergence active.")
-    elif mach >= m_crit0:
-        warnings.append(f"Freestream Mach {mach:.3f} >= M_crit ({m_crit0:.3f}): local supersonic pockets expected.")
+    cos_sw = max(0.35, cos(radians(sweep_c4_deg)))
+    m_dd_3d = m_dd0 / (cos_sw ** 0.5)
+    m_crit_3d = m_crit0 / (cos_sw ** 0.5)
+    if mach >= m_dd_3d:
+        warnings.append(
+            f"Freestream Mach {mach:.3f} >= swept M_dd ({m_dd_3d:.3f}, 2D M_dd={m_dd0:.3f}, sweep={sweep_c4_deg:.1f} deg): "
+            "transonic drag divergence active."
+        )
+    elif mach >= m_crit_3d:
+        warnings.append(
+            f"Freestream Mach {mach:.3f} >= swept M_crit ({m_crit_3d:.3f}, 2D M_crit={m_crit0:.3f}): local supersonic pockets expected."
+        )
 
     # Optional 3D coupling check against current OpenVSP VSPAERO buildup
     coupling_3d: dict[str, Any] | None = None
@@ -151,8 +165,10 @@ def analyze_airfoil_2d(request: dict[str, Any], buildup: dict[str, Any] | None =
             coupling_warnings.append(f"3D VSPAERO CL={cl_3d:.3f} exceeds estimated 3D CLmax={cl_max_3d_est:.3f} (inviscid VLM does not model stall).")
         if sec_stall_margin is not None and sec_stall_margin < 0:
             coupling_warnings.append(f"Peak sectional cl={sec_cl_max:.3f} exceeds 2D NeuralFoil Clmax={cl_max:.3f}: local wing stall onset predicted.")
-        if m_3d >= m_dd0:
-            coupling_warnings.append(f"3D flight Mach={m_3d:.3f} >= airfoil M_dd={m_dd0:.3f}: inviscid VSPAERO underpredicts transonic wave drag.")
+        if m_3d >= m_dd_3d:
+            coupling_warnings.append(
+                f"3D flight Mach={m_3d:.3f} >= swept wing M_dd={m_dd_3d:.3f} (2D={m_dd0:.3f}): inviscid VSPAERO underpredicts transonic wave drag."
+            )
         coupling_3d = {
             "cl_3d": round(cl_3d, 5),
             "cl_max_3d_est": round(cl_max_3d_est, 5),
@@ -160,7 +176,8 @@ def analyze_airfoil_2d(request: dict[str, Any], buildup: dict[str, Any] | None =
             "peak_sectional_cl": round(sec_cl_max, 5) if sec_cl_max is not None else None,
             "sectional_stall_margin_cl": round(sec_stall_margin, 5) if sec_stall_margin is not None else None,
             "mach_3d": round(m_3d, 4),
-            "mach_dd_margin": round(m_dd0 - m_3d, 4),
+            "mach_dd_3d": round(m_dd_3d, 4),
+            "mach_dd_margin": round(m_dd_3d - m_3d, 4),
             "warnings": coupling_warnings,
         }
         warnings.extend(coupling_warnings)
@@ -192,6 +209,9 @@ def analyze_airfoil_2d(request: dict[str, Any], buildup: dict[str, Any] | None =
             "ld_max_2d": round(ld_max_2d, 3),
             "mach_crit": round(m_crit0, 4),
             "mach_dd": round(m_dd0, 4),
+            "sweep_c4_deg": round(sweep_c4_deg, 3),
+            "mach_crit_3d": round(m_crit_3d, 4),
+            "mach_dd_3d": round(m_dd_3d, 4),
             "cl_max_3d_est": round(cl_max_3d_est, 5),
             "confidence_min": round(min_conf, 4),
             "confidence_mean": round(mean_conf, 4),

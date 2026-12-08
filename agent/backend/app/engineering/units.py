@@ -11,8 +11,6 @@ from dataclasses import dataclass
 
 from pint import UnitRegistry
 
-from app.domain.schemas import Confidence, Quantity, QuantityStatus, Source
-
 NUMBER = r"(?P<value>\d+(?:[.,]\d+)?)"
 _UNITS = UnitRegistry()
 _UNIT_ALIASES: dict[str, tuple[str, str]] = {
@@ -138,26 +136,19 @@ def find_number(text: str, unit: str) -> ParsedNumber | None:
     return None
 
 
-def quantity(
-    parsed: ParsedNumber,
-    *,
-    status: QuantityStatus = QuantityStatus.target,
-    confidence: Confidence = Confidence.confirmed,
-    source: Source = Source.user,
-) -> Quantity:
-    return Quantity(
-        value=parsed.value,
-        unit=parsed.unit,
-        normalized_value=round(parsed.normalized_value, 6),
-        normalized_unit=parsed.normalized_unit,
-        status=status,
-        confidence=confidence,
-        source=source,
-    )
-
-
 _DIMENSIONLESS_TOKENS = frozenset({"", "-", "—", "none", "unitless", "dimensionless", "n/a"})
 _PERCENT_TOKENS = frozenset({"%mac", "pct", "percent", "%_mac"})
+_PINT_UNIT_ALIASES = {
+    "lbm": "lb",
+    "kts": "knot",
+    "kt": "knot",
+    "nm": "nautical_mile",
+    "nmi": "nautical_mile",
+    "psf": "lbf/ft**2",
+    "sqft": "ft**2",
+    "ft2": "ft**2",
+    "m2": "m**2",
+}
 
 
 def _normalize_pint_unit(unit: str) -> str:
@@ -167,6 +158,8 @@ def _normalize_pint_unit(unit: str) -> str:
         return "1"
     if low in _PERCENT_TOKENS:
         return "%"
+    if low in _PINT_UNIT_ALIASES:
+        return _PINT_UNIT_ALIASES[low]
     return s
 
 

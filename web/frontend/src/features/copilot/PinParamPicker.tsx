@@ -1,12 +1,14 @@
 /**
  * Dynamic Full-Parameter PinParamPicker (E3):
- * - Discovers 100% of linkable native OpenVSP parameters for the selected geometry
- *   via `api.geomParmIds(geomId)` + chunked `api.geomParm(geomId, pid)` (no 16-parm whitelist!).
- * - Disambiguates multi-section parameters by `(group, name)` (e.g. `XSec_1.Sweep` vs `XSec_2.Sweep`).
- * - Supports instant search across group, parameter name, or `group.name`.
+ * - Discovers native OpenVSP parameters for the selected geometry in ONE batched
+ *   `agentGeometryInspectV1` RPC (replacing 300-600 per-parm RPCs).
+ * - Disambiguates multi-section parameters using real OpenVSP section indices from
+ *   the engine's own `sections` container map, never fabricating synthetic `${group}_${n}`.
+ * - Caches on `(geomId, tree.rev, query)` so slider/value ticks do not nuke the cache;
+ *   when engine parameter output is truncated, debounced search queries the engine directly.
  */
 import { useEffect, useMemo, useState } from 'react'
-import { api } from '../../api/client'
+import { agentGeometryInspectV1 } from '../../api/wasmEngine'
 import { Popover } from '../../design-system/primitives'
 import { pinKey, useRelayStore } from '../../domain/relay/relayStore'
 import { geomTypeLabel, useLocale } from '../../i18n'
@@ -17,7 +19,17 @@ interface NativeParmItem {
   name: string
   group: string
   value: number
+  dupHint?: string
 }
+
+interface InspectCacheEntry {
+  items: NativeParmItem[]
+  truncated: boolean
+}
+
+const encoder = new TextEncoder()
+const packet = (fields: string[]) =>
+  `${fields.length};${fields.map((field) => `${encoder.encode(field).length}:${field}`).join('')}`
 
 const PRIMARY_GROUPS = new Map<string, number>([
   ['WingGeom', 0],
@@ -35,112 +47,100 @@ function groupRank(group: string): number {
   return 60
 }
 
-const parmListCache = new Map<string, NativeParmItem[]>()
-const MAX_CACHE = 16
+const parmListCache = new Map<string, InspectCacheEntry>()
+const MAX_CACHE = 32
 
-function cachePut(key: string, items: NativeParmItem[]) {
+function cachePut(key: string, entry: InspectCacheEntry) {
   parmListCache.delete(key)
-  parmListCache.set(key, items)
+  parmListCache.set(key, entry)
   if (parmListCache.size > MAX_CACHE) {
     const oldest = parmListCache.keys().next().value
     if (oldest) parmListCache.delete(oldest)
   }
 }
 
-async function fetchAllGeomParms(geomId: string, isAlive: () => boolean): Promise<NativeParmItem[]> {
-  const [ids, surfs] = await Promise.all([
-    api.geomParmIds(geomId),
-    api.geomXSecs(geomId).catch(() => []),
-  ])
-  if (!isAlive() || !Array.isArray(ids) || ids.length === 0) return []
-
-  // Map every XSec parm ID (and XSec container ID) to its exact OpenVSP section index (XSec_0, XSec_1, XSec_2...)
-  const xsecIdxByParmId = new Map<string, number>()
-  const xsecIdxByContainerId = new Map<string, number>()
-  const xsecList: Array<{ id: string; idx: number }> = []
-  for (const surf of surfs) {
-    for (let i = 0; i < (surf.xsecs?.length ?? 0) && xsecList.length < 32; i++) {
-      const xid = surf.xsecs[i]
-      if (!xid) continue
-      xsecIdxByContainerId.set(xid, i)
-      xsecList.push({ id: xid, idx: i })
-    }
+async function fetchGeomParmsBatched(
+  geomId: string,
+  query: string,
+  isAlive: () => boolean,
+): Promise<InspectCacheEntry> {
+  // Single batched engine call: sections=1, parameters=1, dimensions=0, query=<filter>
+  const payload = packet(['none', '', '', '1', '1', '0', query.trim(), '0', '0'])
+  const reply = (await agentGeometryInspectV1(geomId, payload)) as {
+    ok?: boolean
+    missing?: string[]
+    sections?: Array<{ id?: unknown; index?: unknown }>
+    parameters?: Array<{
+      id?: unknown
+      name?: unknown
+      group?: unknown
+      groupName?: unknown
+      container?: unknown
+      value?: unknown
+      active?: unknown
+    }>
   }
-  if (xsecList.length > 0) {
-    const xsecParmLists = await Promise.all(
-      xsecList.map((entry) =>
-        api
-          .xsecParmIds(entry.id)
-          .then((pids) => ({ idx: entry.idx, pids }))
-          .catch(() => ({ idx: entry.idx, pids: [] as string[] })),
-      ),
-    )
-    if (!isAlive()) return []
-    for (const { idx, pids } of xsecParmLists) {
-      for (const pid of pids) {
-        if (!xsecIdxByParmId.has(pid)) xsecIdxByParmId.set(pid, idx)
-      }
+  if (!isAlive() || !reply || reply.ok === false) {
+    return { items: [], truncated: false }
+  }
+
+  const xsecIdxByContainerId = new Map<string, number>()
+  for (const sec of reply.sections ?? []) {
+    if (typeof sec.id === 'string' && typeof sec.index === 'number') {
+      xsecIdxByContainerId.set(sec.id, sec.index)
     }
   }
 
   const out: NativeParmItem[] = []
   const seen = new Set<string>()
-  const CHUNK = 28
-  for (let i = 0; i < ids.length; i += CHUNK) {
-    if (!isAlive()) return []
-    const slice = ids.slice(i, i + CHUNK)
-    const metas = await Promise.all(
-      slice.map((pid) =>
-        api
-          .geomParm(geomId, pid)
-          .then((m) => ({ pid, meta: m }))
-          .catch(() => null),
-      ),
-    )
-    for (const entry of metas) {
-      if (!entry?.meta) continue
-      const { pid, meta } = entry
-      if (meta.active === false) continue
-      if (typeof meta.name !== 'string' || !meta.name) continue
-      if (typeof meta.value !== 'number' || !Number.isFinite(meta.value)) continue
-      const rawGroup = typeof meta.group === 'string' && meta.group ? meta.group : (meta.groupName ?? '')
-      const secIdx =
-        xsecIdxByParmId.get(pid) ??
-        (typeof meta.container === 'string' ? xsecIdxByContainerId.get(meta.container) : undefined)
-      let group = rawGroup
-      if (secIdx !== undefined && (rawGroup === 'XSec' || rawGroup === 'XSecCurve')) {
-        group = `${rawGroup}_${secIdx}`
-      }
-      const dedup = pid || `${group}::${meta.name}`
-      if (seen.has(dedup)) continue
-      seen.add(dedup)
-      out.push({
-        id: typeof meta.id === 'string' && meta.id ? meta.id : pid,
-        name: meta.name,
-        group,
-        value: Number(meta.value.toPrecision(5)),
-      })
-    }
+  for (const meta of reply.parameters ?? []) {
+    if (!meta || meta.active === false) continue
+    if (typeof meta.name !== 'string' || !meta.name) continue
+    if (typeof meta.value !== 'number' || !Number.isFinite(meta.value)) continue
+    const pid = typeof meta.id === 'string' ? meta.id : ''
+    const rawGroup =
+      typeof meta.group === 'string' && meta.group
+        ? meta.group
+        : typeof meta.groupName === 'string'
+          ? meta.groupName
+          : ''
+    const secIdx =
+      typeof meta.container === 'string' ? xsecIdxByContainerId.get(meta.container) : undefined
+    const group =
+      secIdx !== undefined && (rawGroup === 'XSec' || rawGroup === 'XSecCurve')
+        ? `${rawGroup}_${secIdx}`
+        : rawGroup
+    const dedup = pid || `${group}::${meta.name}`
+    if (seen.has(dedup)) continue
+    seen.add(dedup)
+    out.push({
+      id: pid,
+      name: meta.name,
+      group,
+      value: Number(meta.value.toPrecision(5)),
+    })
   }
 
-  // Final collision guard: if any distinct parm IDs still share (group, name), suffix group deterministically
+  // Never fabricate synthetic `${group}_${n}` names; show short native parm ID hint only on visual collision.
   const counts = new Map<string, number>()
   for (const item of out) {
     const k = `${item.group}::${item.name}`
     counts.set(k, (counts.get(k) ?? 0) + 1)
   }
-  const seenDup = new Map<string, number>()
   for (const item of out) {
-    const k = `${item.group}::${item.name}`
-    if ((counts.get(k) ?? 0) > 1) {
-      const n = (seenDup.get(k) ?? 0) + 1
-      seenDup.set(k, n)
-      item.group = item.group ? `${item.group}_${n}` : `Group_${n}`
+    if ((counts.get(`${item.group}::${item.name}`) ?? 0) > 1 && item.id) {
+      item.dupHint = item.id.slice(0, 6)
     }
   }
 
-  out.sort((a, b) => groupRank(a.group) - groupRank(b.group) || a.group.localeCompare(b.group) || a.name.localeCompare(b.name))
-  return out
+  out.sort(
+    (a, b) =>
+      groupRank(a.group) - groupRank(b.group) ||
+      a.group.localeCompare(b.group) ||
+      a.name.localeCompare(b.name),
+  )
+  const truncated = Array.isArray(reply.missing) && reply.missing.includes('parameter_results_truncated')
+  return { items: out, truncated }
 }
 
 export function PinParamPicker() {
@@ -154,29 +154,58 @@ export function PinParamPicker() {
 
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
+  const [debouncedQuery, setDebouncedQuery] = useState('')
   const [loading, setLoading] = useState(false)
   const [items, setItems] = useState<NativeParmItem[]>([])
+  const [truncated, setTruncated] = useState(false)
 
   const targetGeomId = selectedId ?? tree?.active?.[0] ?? tree?.geoms?.[0]?.id ?? null
   const targetGeom = targetGeomId ? geomsById[targetGeomId] : null
   const pinCount = Object.keys(pinned).length
-  const cacheKey = targetGeomId ? `${targetGeomId}:${tree?.rev ?? 0}:${valuesRev}` : ''
+  const epochKey = tree?.modelEpoch ?? 'none'
+  const baseKey = targetGeomId ? `${epochKey}:${targetGeomId}:${tree?.rev ?? 0}:${valuesRev}:` : ''
+
+  useEffect(() => {
+    setTruncated(false)
+    setDebouncedQuery('')
+  }, [targetGeomId, epochKey])
+
+  // Debounce server-side query ONLY when initial unfiltered page was truncated
+  useEffect(() => {
+    const trimmed = query.trim().toLowerCase()
+    if (!trimmed) {
+      setDebouncedQuery('')
+      return
+    }
+    const baseCached = baseKey ? parmListCache.get(baseKey) : undefined
+    if (baseCached && !baseCached.truncated) {
+      setDebouncedQuery('')
+      return
+    }
+    const t = window.setTimeout(() => setDebouncedQuery(trimmed), 180)
+    return () => window.clearTimeout(t)
+  }, [query, baseKey])
+
+  const effectiveQuery = truncated ? debouncedQuery : ''
+  const cacheKey = targetGeomId ? `${baseKey}${effectiveQuery}` : ''
 
   useEffect(() => {
     if (!open || !targetGeomId) return
     const cached = parmListCache.get(cacheKey)
     if (cached) {
-      setItems(cached)
+      setItems(cached.items)
+      setTruncated((prev) => (effectiveQuery === '' ? cached.truncated : prev))
       setLoading(false)
       return
     }
     let active = true
     setLoading(true)
-    void fetchAllGeomParms(targetGeomId, () => active)
+    void fetchGeomParmsBatched(targetGeomId, effectiveQuery, () => active)
       .then((next) => {
         if (!active) return
         cachePut(cacheKey, next)
-        setItems(next)
+        setItems(next.items)
+        if (effectiveQuery === '') setTruncated(next.truncated)
       })
       .catch(() => {
         if (active) setItems([])
@@ -187,7 +216,7 @@ export function PinParamPicker() {
     return () => {
       active = false
     }
-  }, [open, targetGeomId, cacheKey])
+  }, [open, targetGeomId, cacheKey, effectiveQuery])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -240,7 +269,7 @@ export function PinParamPicker() {
           </span>
           {!loading && items.length > 0 && (
             <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-              {filtered.length}/{items.length}
+              {filtered.length}/{items.length}{truncated ? '+' : ''}
             </span>
           )}
         </div>
@@ -298,6 +327,7 @@ export function PinParamPicker() {
                     )}
                     <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {item.name}
+                      {item.dupHint ? ` (${item.dupHint})` : ''}
                     </span>
                   </span>
                   <span className="pin-picker-val">{item.value}</span>

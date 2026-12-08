@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import re
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -106,14 +107,6 @@ def extract(path: Path) -> list[tuple[int | None, str]]:
 # ------------------------------------------------------------------- ingestion
 
 
-def _next_generation(store: AgentStore, project_id: str, collection: str) -> int:
-    with store._connect() as connection:
-        row = connection.execute(
-            "SELECT MAX(generation) AS g FROM a3_knowledge_sources WHERE project_id = ? AND collection = ?",
-            (project_id, collection)).fetchone()
-    return int(row["g"] or 0) + 1
-
-
 def ingest(store: AgentStore, project_id: str, collection: str, path: Path) -> dict[str, Any]:
     from app.agent3.prior_knowledge import BUILTIN_PROJECT
 
@@ -128,40 +121,68 @@ def ingest(store: AgentStore, project_id: str, collection: str, path: Path) -> d
     if not chunks:
         raise ValueError("文件没有可索引的文本（扫描版 PDF 需要先 OCR）")
     digest = hashlib.sha256(path.read_bytes()).hexdigest()[:32]
-    generation = _next_generation(store, project_id, collection)
     source_id = new_id("ks_")
-    with store._connect() as connection:
+    superseded_ids: list[str] = []
+    connection = store._connect(load_vec=store.vec_enabled)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        gen_row = connection.execute(
+            "SELECT MAX(generation) AS g FROM a3_knowledge_sources WHERE project_id = ? AND collection = ?",
+            (project_id, collection),
+        ).fetchone()
+        generation = int(gen_row["g"] or 0) + 1
         connection.execute(
             "INSERT INTO a3_knowledge_sources (id, project_id, collection, path, sha256,"
             " version, status, created_at, generation)"
             " VALUES (?, ?, ?, ?, ?, 1, 'building', datetime('now'), ?)",
-            (source_id, project_id, collection, str(path), digest, generation))
-        inserted = 0
+            (source_id, project_id, collection, str(path), digest, generation),
+        )
         for ordinal, (page, heading, text) in enumerate(chunks, start=1):
             chunk_id = new_id("kc_")
             connection.execute(
                 "INSERT INTO a3_knowledge_chunks (id, source_id, project_id, path, page,"
                 " heading, text, generation, ordinal) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (chunk_id, source_id, project_id, str(path), page, heading, text, generation, ordinal))
+                (chunk_id, source_id, project_id, str(path), page, heading, text, generation, ordinal),
+            )
             connection.execute(
                 "INSERT INTO a3_knowledge_fts (chunk_id, source_id, project_id, path, heading,"
                 " text, generation) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (chunk_id, source_id, project_id, str(path), heading, text, generation))
-            inserted += 1
-        if inserted != len(chunks):
-            connection.execute("DELETE FROM a3_knowledge_sources WHERE id = ?", (source_id,))
-            connection.execute("DELETE FROM a3_knowledge_chunks WHERE source_id = ?", (source_id,))
-            connection.execute("DELETE FROM a3_knowledge_fts WHERE source_id = ?", (source_id,))
-            raise ValueError("索引构建不完整，已回滚；旧 generation 不受影响")
-        connection.execute(
-            "UPDATE a3_knowledge_sources SET status = 'superseded'"
+                (chunk_id, source_id, project_id, str(path), heading, text, generation),
+            )
+        superseded_rows = connection.execute(
+            "SELECT id FROM a3_knowledge_sources"
             " WHERE project_id = ? AND collection = ? AND path = ? AND id != ? AND status = 'active'",
-            (project_id, collection, str(path), source_id))
-        connection.execute("UPDATE a3_knowledge_sources SET status = 'active' WHERE id = ?",
-                           (source_id,))
+            (project_id, collection, str(path), source_id),
+        ).fetchall()
+        superseded_ids = [str(r["id"]) for r in superseded_rows]
+        if superseded_ids:
+            placeholders = ",".join("?" for _ in superseded_ids)
+            connection.execute(
+                f"UPDATE a3_knowledge_sources SET status = 'superseded' WHERE id IN ({placeholders})",
+                superseded_ids,
+            )
+            connection.execute(
+                f"DELETE FROM a3_knowledge_fts WHERE source_id IN ({placeholders})",
+                superseded_ids,
+            )
+            if store.vec_enabled:
+                connection.execute(
+                    f"DELETE FROM vec_chunks WHERE source_id IN ({placeholders})",
+                    superseded_ids,
+                )
+        connection.execute(
+            "UPDATE a3_knowledge_sources SET status = 'active' WHERE id = ?",
+            (source_id,),
+        )
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
     _index_vectors(store, project_id, source_id)
     return {"source_id": source_id, "path": str(path), "collection": collection,
-            "generation": generation, "chunks": inserted, "sha256": digest,
+            "generation": generation, "chunks": len(chunks), "sha256": digest,
             "paginated": path.suffix.lower() in PDF_SUFFIXES}
 
 
@@ -185,15 +206,22 @@ def _index_vectors(store: AgentStore, project_id: str, source_id: str) -> None:
 
 
 def reindex(store: AgentStore, project_id: str | None = None) -> dict[str, int]:
-    """Rebuild vectors for every stored chunk (used after switching providers)."""
-    query = ("SELECT c.id, c.project_id, c.text FROM a3_knowledge_chunks c"
-             " JOIN a3_knowledge_sources s ON s.id = c.source_id WHERE s.status = 'active'")
+    """Rebuild vectors without wiping unrelated projects when project_id is scoped."""
+    if not getattr(store, "vec_available", False):
+        raise ValueError("the sqlite-vec extension is unavailable")
+    base_query = (
+        "SELECT c.id, c.project_id, c.source_id, c.text FROM a3_knowledge_chunks c"
+        " JOIN a3_knowledge_sources s ON s.id = c.source_id WHERE s.status = 'active'"
+    )
     params: tuple = ()
+    query = base_query + (" AND c.project_id = ?" if project_id else "")
     if project_id:
-        query += " AND c.project_id = ?"
         params = (project_id,)
-    with store._connect() as connection:
+    with closing(store._connect()) as connection:
         rows = connection.execute(query, params).fetchall()
+        vec_row = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE name = 'vec_chunks'"
+        ).fetchone()
     if not rows:
         return {"chunks": 0}
     try:
@@ -202,16 +230,43 @@ def reindex(store: AgentStore, project_id: str | None = None) -> dict[str, int]:
         raise ValueError(f"embedding provider failed: {error}") from error
     if not vectors:
         return {"chunks": 0}
-    # The provider may have changed dimension: recreate the table, then insert in a
-    # fresh connection so this transaction sees the new schema.
-    store.rebuild_vec_table(len(vectors[0]))
-    with store._connect(load_vec=True) as connection:
+    dim = len(vectors[0])
+    existing_sql = str(vec_row["sql"] or "") if vec_row is not None else ""
+    table_matches_dim = bool(existing_sql and f"float[{dim}]" in existing_sql)
+
+    if project_id and table_matches_dim:
+        # Scoped update: preserve every other project and built-in reference vectors intact.
+        with closing(store._connect(load_vec=True)) as connection, connection:
+            connection.execute("DELETE FROM vec_chunks WHERE project_id = ?", (project_id,))
+            connection.executemany(
+                "INSERT INTO vec_chunks (chunk_id, project_id, source_id, embedding) VALUES (?, ?, ?, ?)",
+                [(row["id"], row["project_id"], row["source_id"], _vector_bytes(vector))
+                 for row, vector in zip(rows, vectors)],
+            )
+        store.vec_enabled = True
+        store.vec_mismatch = None
+        return {"chunks": len(rows)}
+
+    # Full rebuild required (global reindex OR embedding dimension changed): re-embed ALL active
+    # chunks across all projects so no project or shared reference library is ever wiped.
+    if project_id:
+        with closing(store._connect()) as connection:
+            rows = connection.execute(base_query).fetchall()
+        try:
+            vectors = embed_many([row["text"] for row in rows])
+        except Exception as error:  # noqa: BLE001 - reported to the caller
+            raise ValueError(f"embedding provider failed: {error}") from error
+        if not vectors:
+            return {"chunks": 0}
+        dim = len(vectors[0])
+    store.rebuild_vec_table(dim)
+    with closing(store._connect(load_vec=True)) as connection, connection:
         connection.execute("DELETE FROM vec_chunks")
         connection.executemany(
-            "INSERT INTO vec_chunks (chunk_id, project_id, source_id, embedding)"
-            " VALUES (?, ?, (SELECT source_id FROM a3_knowledge_chunks WHERE id = ?), ?)",
-            [(row["id"], row["project_id"], row["id"], _vector_bytes(vector))
-             for row, vector in zip(rows, vectors)])
+            "INSERT INTO vec_chunks (chunk_id, project_id, source_id, embedding) VALUES (?, ?, ?, ?)",
+            [(row["id"], row["project_id"], row["source_id"], _vector_bytes(vector))
+             for row, vector in zip(rows, vectors)],
+        )
     return {"chunks": len(rows)}
 
 
@@ -303,17 +358,22 @@ def _current_path(store: AgentStore, stored: str) -> str:
     return str(store.resolve_data_path(stored))
 
 
+def _escape_like(term: str) -> str:
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def _substring(store: AgentStore, connection: sqlite3.Connection, project_id: str,
                query: str, limit: int, collection: str | None = None) -> list[KnowledgeChunk]:
     for term in re.split(r"\s+", query.strip()):
         if len(term) < 2:
             continue
+        escaped = f"%{_escape_like(term)}%"
         rows = connection.execute(
             "SELECT c.id, c.project_id, c.source_id, c.path, c.page, c.heading, c.text, c.generation, s.status"
             " FROM a3_knowledge_chunks c JOIN a3_knowledge_sources s ON s.id = c.source_id"
-            " WHERE c.project_id IN (?, ?) AND s.status = 'active' AND c.text LIKE ?"
+            " WHERE c.project_id IN (?, ?) AND s.status = 'active' AND c.text LIKE ? ESCAPE '\\'"
             " AND (? IS NULL OR s.collection = ?) LIMIT ?",
-            (project_id, REFERENCE_PROJECT, f"%{term}%", collection, collection, limit)).fetchall()
+            (project_id, REFERENCE_PROJECT, escaped, collection, collection, limit)).fetchall()
         if rows:
             return [KnowledgeChunk(id=row["id"], project_id=row["project_id"], source_id=row["source_id"],
                                    source_path=_current_path(store, row["path"]), page=row["page"],

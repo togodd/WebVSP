@@ -22,7 +22,7 @@ ACTIONS = {
         'candidate': 'design_candidate_inspect', 'candidates': 'design_candidate_list',
         'assets': 'asset.list', 'artifact': 'artifact_get',
         'contract': 'tool_contract', 'python_api': 'python_api', 'render': 'vsp_render'},
-    'vsp_compare': {'candidates': 'design_candidate_compare'},
+    'vsp_compare': {'candidates': 'design_candidate_compare', 'ledger_nodes': 'ledger_compare_nodes'},
     'workspace': {'freeze_live': 'design_snapshot', 'freeze_blank': 'design_new_base', 'list': 'workspace_list', 'read': 'workspace_read', 'mkdir': 'workspace_mkdir',
         'save_candidate': 'workspace_save_candidate', 'write_text': 'workspace_write_text',
         'plan_cleanup': 'workspace_plan_change', 'apply_cleanup': 'workspace_apply_change',
@@ -32,10 +32,11 @@ ACTIONS = {
     'design_ledger': {'get': 'ledger_get', 'update': 'ledger_update', 'buildup': 'ledger_buildup',
         'screen': 'ledger_screen', 'tradeoff': 'ledger_tradeoff',
         'airfoil': 'ledger_airfoil', 'loads_weight': 'ledger_loads_weight', 'dynamics': 'ledger_dynamics',
-        'bind': 'ledger_bind', 'import_csv': 'ledger_import_csv', 'report': 'ledger_report'},
+        'performance': 'ledger_performance', 'bind': 'ledger_bind', 'import_csv': 'ledger_import_csv',
+        'rollback': 'ledger_rollback'},
 }
 DIRECT = ('vsp_edit', 'vsp_python', 'vsp_analyze', 'ask_user')
-DEFAULT_RETRY_TOOLS = ('vsp_inspect', 'vsp_compare', 'knowledge')
+DEFAULT_RETRY_TOOLS = ('vsp_inspect', 'vsp_compare')
 CONTEXT_PRESERVE_TOOLS = ('design_ledger', 'ask_user', 'vsp_edit', 'vsp_analyze', 'vsp_inspect', 'workspace')
 
 
@@ -54,13 +55,13 @@ def provider_tool_schema(tool):
         'description': tool.description, 'parameters': deepcopy(schema)}}
 
 
-_LOOP_BLOCK_TOKENS = (
-    'REPEATED_FAILURE_BLOCKED',
-    'DUPLICATE_PYTHON_SCRIPT',
-    'DUPLICATE_ANALYSIS_SKIPPED',
-    'DUPLICATE_ARTIFACT_READ',
-    'DUPLICATE_NOOP_EDIT_BLOCKED',
+# Only hard-strip single-purpose tools on severe terminal error loops; multi-action facades
+# (vsp_inspect, workspace, design_ledger) stay available so other actions remain usable while
+# BreakerState blocks identical retries at the per-action level.
+_HARD_STRIP_TOOLS = {'vsp_python', 'vsp_edit', 'vsp_analyze'}
+_HARD_STRIP_TOKENS = (
     'REPEATED_PYTHON_ERROR_BLOCKED',
+    'DUPLICATE_NOOP_EDIT_BLOCKED',
     'SWEEP_CONVERGENCE_CHURN_BLOCKED',
 )
 
@@ -69,12 +70,12 @@ class ProviderSchemaMiddleware(AgentMiddleware):
     def wrap_model_call(self, request, handler):
         tools = [provider_tool_schema(tool) for tool in request.tools]
         blocked = set()
-        recent = list(getattr(request, 'messages', None) or [])[-8:]
+        recent = list(getattr(request, 'messages', None) or [])[-4:]
         for msg in recent:
             if getattr(msg, 'type', None) == 'tool':
                 text = str(getattr(msg, 'content', '') or '')
                 tname = getattr(msg, 'name', None)
-                if tname and any(tok in text for tok in _LOOP_BLOCK_TOKENS):
+                if tname in _HARD_STRIP_TOOLS and any(tok in text for tok in _HARD_STRIP_TOKENS):
                     blocked.add(tname)
         if blocked:
             filtered = [t for t in tools if (t.get('function') or {}).get('name') not in blocked]
@@ -83,12 +84,12 @@ class ProviderSchemaMiddleware(AgentMiddleware):
         return handler(request.override(tools=tools))
 
 DESCRIPTIONS = {
-    'vsp_inspect': 'Inspect models, parms, python_api, contracts.',
+    'vsp_inspect': 'Inspect models, parms, python_api, contracts, render.',
     'vsp_edit': 'Edits on candidate_ref (label<=64); e.g. operations=[{"kind":"set_parameter","target":{"geometry_id":"id"},"parameter":{"group":"WingGeom","name":"TotalSpan"},"value":16.4}].',
-    'vsp_compare': 'Compare candidates with matched evidence.',
+    'vsp_compare': 'Compare candidates or ledger_nodes with matched evidence.',
     'workspace': 'freeze_live/freeze_blank, save_candidate(candidate_ref,path), /work IO, receipts.',
     'knowledge': 'Load skills, vision, KB search, memory.',
-    'design_ledger': 'Ledger: constraints, buildup, Pareto, NeuralFoil, Class II/V-n, dynamics, tree.',
+    'design_ledger': 'Ledger: constraints, buildup, Pareto, NeuralFoil, Class II/V-n, dynamics, performance, rollback.',
     'vsp_python': 'Python (openvsp/vspkit) on snapshot; set max_solver_launches.',
     'vsp_analyze': 'Run single/parallel native analyses on snapshot, or import .polar.',
 }
@@ -261,25 +262,28 @@ def _wire_schema(name, raw):
         schema['properties']['options'].update({key: options[key] for key in ('minItems', 'maxItems')})
     if name == 'vsp_inspect' and isinstance(schema.get('properties'), dict):
         props = schema['properties']
-        if 'include' in props:
-            props['include'] = {'type': ['array', 'null'], 'items': {'type': 'string'}}
-        if 'geometry_filter' in props:
-            props['geometry_filter'] = {'type': ['object', 'null']}
-        if 'section' in props:
-            props['section'] = {'type': ['object', 'null']}
+        for arr_key in ('include', 'parameter_names', 'geometry_ids'):
+            if arr_key in props:
+                props[arr_key] = {'type': ['array', 'null']}
+        for obj_key in ('geometry_filter', 'section', 'range'):
+            if obj_key in props:
+                props[obj_key] = {'type': ['object', 'null']}
         if 'annotations' in props:
             props['annotations'] = {'type': 'object'}
-        if 'range' in props:
-            props['range'] = {'type': ['object', 'null']}
+    if name == 'vsp_compare' and isinstance(schema.get('properties'), dict):
+        if 'parameter_names' in schema['properties']:
+            schema['properties']['parameter_names'] = {'type': ['array', 'null']}
     if name == 'workspace' and isinstance(schema.get('properties'), dict):
         props = schema['properties']
         if 'scope' in props:
             props['scope'] = {'type': 'object'}
+        if 'exclude_paths' in props:
+            props['exclude_paths'] = {'type': 'array'}
     if name == 'vsp_edit':
         flattened = _flatten_choices(schema['properties']['operations']['items'], definitions, 'kind')
         op_props = flattened['properties']
         for key, kind in (('target', ['object', 'null']), ('section', ['object', 'null']),
-                          ('parameter', 'object'), ('values', 'array'), ('properties', 'object')):
+                          ('parameter', 'object'), ('values', 'array'), ('drivers', 'array'), ('properties', 'object')):
             if key in op_props:
                 op_props[key] = {'type': kind}
         schema['properties']['operations']['items'] = flattened
@@ -291,16 +295,19 @@ def _wire_schema(name, raw):
             'conditions': {'type': 'object'}, 'settings': {'type': 'object'},
             'mass': {'type': 'object'}, 'inputs': {'type': 'object'},
         }}
+        if 'analyses' in schema['properties']:
+            schema['properties']['analyses'] = {'type': ['array', 'null']}
         if 'batch_options' in schema['properties']:
             schema['properties']['batch_options'] = {'type': ['object', 'null']}
     if name == 'design_ledger' and isinstance(schema.get('properties'), dict):
         # Nested shapes are discoverable via vsp_inspect(action='contract').
         for field, kind in (('specs', 'array'), ('load_cases', 'array'), ('conditions', 'array'),
-                            ('mission', 'object'), ('evidence', 'object'),
-                            ('study', 'object'), ('candidates', 'array'), ('options', 'object'),
-                            ('airfoil', 'object'), ('loads', 'object'), ('dynamics', 'object')):
+                            ('wing_loadings_pa', 'array'), ('mission', 'object'), ('evidence', 'object'),
+                            ('vehicle_profile', 'object'), ('study', 'object'), ('candidates', 'array'),
+                            ('options', 'object'), ('airfoil', 'object'), ('loads', 'object'),
+                            ('dynamics', 'object'), ('performance', 'object')):
             if field in schema['properties']:
-                schema['properties'][field] = {'type': [kind, 'null']} if field in ('specs', 'load_cases', 'mission', 'study', 'candidates', 'options', 'dynamics', 'loads') else {'type': kind}
+                schema['properties'][field] = {'type': [kind, 'null']} if field in ('specs', 'load_cases', 'mission', 'vehicle_profile', 'study', 'candidates', 'options', 'dynamics', 'loads') else {'type': kind}
     reachable = _reachable_definitions(schema, definitions)
     if reachable:
         schema['$defs'] = reachable
@@ -550,6 +557,8 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
     if spec is None:
         raise ToolError('This action requires a browser-bound run.', code='ACTION_UNAVAILABLE')
     _repair_inspection_scope(target, arguments)
+    if target == 'ledger_rollback' and 'baseline_ref' not in arguments and isinstance(arguments.get('candidate_ref'), str):
+        arguments['baseline_ref'] = arguments.pop('candidate_ref')
     if target == 'vsp_edit' and 'candidate_ref' not in arguments and isinstance(arguments.get('base_ref'), str):
         arguments['candidate_ref'] = arguments.pop('base_ref')
     if target == 'vsp_edit':
@@ -590,15 +599,17 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
         invalid_argument['next_action'] = 'Use semantic_summary already returned or pass parameter_names=[...] to vsp_inspect.'
         raise ToolError('parameter_query is a single short substring (up to 48 characters), not a regex.',
                         **invalid_argument)
-    errors = sorted(Draft202012Validator(spec.parameters).iter_errors(arguments),
-                    key=lambda error: str(list(error.path)))
-    if errors:
-        detail = '; '.join(f"{'.'.join(map(str, error.path)) or 'arguments'}: {error.message}" for error in errors[:3])
-        raise ToolError(detail[:1200], **invalid_argument)
-    try:
-        registry.validate(target, arguments)
-    except (ValidationError, ValueError) as error:
-        raise ToolError(str(error)[:1200], **invalid_argument) from error
+    if registry.has_validator(target):
+        try:
+            registry.validate(target, arguments)
+        except (ValidationError, ValueError) as error:
+            raise ToolError(str(error)[:1200], **invalid_argument) from error
+    else:
+        errors = sorted(Draft202012Validator(spec.parameters).iter_errors(arguments),
+                        key=lambda error: str(list(error.path)))
+        if errors:
+            detail = '; '.join(f"{'.'.join(map(str, error.path)) or 'arguments'}: {error.message}" for error in errors[:3])
+            raise ToolError(detail[:1200], **invalid_argument)
     return call.model_copy(update={'name': target, 'arguments': deepcopy(arguments)})
 
 

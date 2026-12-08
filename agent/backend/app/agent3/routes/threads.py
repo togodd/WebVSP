@@ -49,7 +49,7 @@ def build_router() -> APIRouter:
         return {
             "thread": thread.model_dump(mode="json"),
             "events": [
-                event.model_dump(mode="json") for event in store.list_events(thread_id)
+                event.model_dump(mode="json") for event in store.tail_events(thread_id, 600)
             ],
         }
 
@@ -59,7 +59,7 @@ def build_router() -> APIRouter:
         thread = store.get_thread(thread_id)
         if thread is None:
             raise HTTPException(status_code=404, detail="thread not found")
-        events = store.list_events(thread_id)
+        events = store.iter_all_events(thread_id)
         lines: list[str] = [
             f"# {thread.title or 'Design Thread'}",
             "",
@@ -451,32 +451,8 @@ def build_router() -> APIRouter:
             )
         runs = service(request)
         reason = body.reason.strip() if isinstance(body.reason, str) and body.reason.strip() else None
-        completed, outcome = runs.submit_approval(claimed, body.approved, reason=reason)
-        completed.wait(_APPROVAL_WAIT_SECONDS)
-        if "error" in outcome:
-            raise HTTPException(
-                status_code=500,
-                detail={
-                    "code": "APPROVAL_RESUME_FAILED",
-                    "message": "The approval was recorded but the turn could not resume.",
-                },
-            )
-        if completed.is_set() and not outcome.get("resumed"):
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "code": "APPROVAL_NOT_RESUMABLE",
-                    "message": "这个批准已不可恢复；请检查运行状态。",
-                },
-            )
         grant = None
-        decided_run = store.get_run(claimed.run_id)
-        if (
-            body.approved
-            and body.scope in ("thread", "project")
-            and decided_run
-            and decided_run.status not in {"cancelled", "failed"}
-        ):
+        if body.approved and body.scope in ("thread", "project"):
             project_id = claimed.project_id or (
                 store.get_thread(claimed.thread_id).project_id
                 if store.get_thread(claimed.thread_id)
@@ -485,6 +461,32 @@ def build_router() -> APIRouter:
             grant = store.add_grant(
                 project_id, claimed.thread_id, claimed.call.name, body.scope
             )
+        completed, outcome = runs.submit_approval(claimed, body.approved, reason=reason)
+        completed.wait(_APPROVAL_WAIT_SECONDS)
+        if "error" in outcome:
+            if grant:
+                store.delete_grant(grant["id"])
+            raise HTTPException(
+                status_code=500,
+                detail={
+                    "code": "APPROVAL_RESUME_FAILED",
+                    "message": "The approval was recorded but the turn could not resume.",
+                },
+            )
+        if completed.is_set() and not outcome.get("resumed"):
+            if grant:
+                store.delete_grant(grant["id"])
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "APPROVAL_NOT_RESUMABLE",
+                    "message": "这个批准已不可恢复；请检查运行状态。",
+                },
+            )
+        decided_run = store.get_run(claimed.run_id)
+        if grant and decided_run and decided_run.status in {"cancelled", "failed"}:
+            store.delete_grant(grant["id"])
+            grant = None
         return {
             "approval": store.get_approval(claimed.id).model_dump(mode="json"),
             "status": "resumed" if completed.is_set() else "accepted",

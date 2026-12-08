@@ -2,7 +2,7 @@
 
 ## Executable recipes
 
-Replace the candidate/geometry IDs with values returned by the preceding call. A blank base returns `base_…`; pass that exact token to `create`.
+Replace the candidate/geometry IDs with values returned by the preceding call. A blank base returns `base_…`; pass that exact token as `snapshot_ref` to `vsp_python` (or `candidate_ref` to `vsp_edit`).
 
 Recipe: workspace(action="freeze_blank")
 ```json

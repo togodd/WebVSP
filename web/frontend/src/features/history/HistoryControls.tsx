@@ -235,7 +235,12 @@ export function HistoryControls() {
                 }}
               >
                 <span>{zh ? '最近一次 AI 候选应用' : 'Latest AI Candidate Apply'}</span>
-                <Button variant="ghost" size="xs" disabled={busy} onClick={() => void performUndo()}>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  disabled={busy}
+                  onClick={() => void useHistoryStore.getState().revertCandidateApply()}
+                >
                   {zh ? '撤回' : 'Revert'}
                 </Button>
               </div>

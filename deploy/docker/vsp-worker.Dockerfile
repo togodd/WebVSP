@@ -67,7 +67,7 @@ RUN --mount=type=cache,target=/root/.cache/ccache \
 # Build the native Python 3.12 openvsp extension (_vsp.so + vsp.py) via SWIG against the exact same libraries.
 RUN --mount=type=cache,target=/root/.cache/ccache \
     set -eu; \
-    pip install --no-cache-dir numpy; \
+    pip install --no-cache-dir numpy six; \
     mkdir -p /build/py /opt/openvsp/openvsp; \
     PY_INC="$(python3 -c 'import sysconfig; print(sysconfig.get_path("include"))')"; \
     NP_INC="$(python3 -c 'import numpy; print(numpy.get_include())')"; \
@@ -91,12 +91,15 @@ RUN --mount=type=cache,target=/root/.cache/ccache \
         -o /opt/openvsp/openvsp/_vsp.so; \
     cp /build/py/vsp.py /opt/openvsp/openvsp/vsp.py; \
     cp /src/src/python_api/packages/openvsp/openvsp/*.py /opt/openvsp/openvsp/; \
-    printf 'from .vsp import *\nfrom . import vsp as _vsp_mod\n' > /opt/openvsp/openvsp/__init__.py; \
+    cp -r /src/src/python_api/packages/degen_geom/degen_geom /opt/openvsp/degen_geom; \
+    cp -r /src/src/python_api/packages/utilities/utilities /opt/openvsp/utilities; \
+    printf 'from .vsp import *\nfrom . import vsp as _vsp_mod\nfrom . import degen_geom_parse, surface_patches, utilities\nfrom .degen_geom_parse import parse_degen_geom\nfrom .surface_patches import Surface, SurfaceComponent, SurfacePatch, export_surface_patches\nfrom .utilities import get_wing_reference_quantities, parse_results_object\n' > /opt/openvsp/openvsp/__init__.py; \
     cp /build/vsp/vsp_aero/Solver/vspaero /usr/local/bin/vspaero; \
     cp /build/vsp/vsp_aero/Adb2Load/vsploads /usr/local/bin/vsploads; \
     chmod 0755 /usr/local/bin/vspaero /usr/local/bin/vsploads; \
     ldd /usr/local/bin/vspaero | grep -i gomp; \
-    PYTHONPATH=/opt/openvsp python3 -c "import pathlib, openvsp as vsp; \
+    PYTHONPATH=/opt/openvsp python3 -c "import pathlib, openvsp as vsp, degen_geom, utilities; \
+assert hasattr(vsp, 'parse_results_object') and hasattr(vsp, 'parse_degen_geom') and hasattr(vsp, 'get_wing_reference_quantities'); \
 print('OpenVSP native:', vsp.GetVSPVersion()); \
 vsp.AddGeom('WING'); vsp.Update(); \
 p = pathlib.Path('/tmp/selftest.stp'); \
@@ -125,7 +128,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libgomp1 libxml2 \
     && rm -rf /var/lib/apt/lists/* \
-    && pip install --no-cache-dir fastapi uvicorn pydantic numpy \
+    && pip install --no-cache-dir fastapi uvicorn pydantic numpy scipy ambiance matplotlib six \
     && groupadd --gid 1000 webvsp \
     && useradd --uid 1000 --gid 1000 --no-create-home --shell /usr/sbin/nologin webvsp
 

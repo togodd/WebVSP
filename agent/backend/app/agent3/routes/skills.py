@@ -17,7 +17,7 @@ from app.agent3.routes.schemas import (
     SkillToggleIn,
     SafeSettingsRoute,
 )
-from app.agent3.routes.uploads import _uploads_dir, _read_upload
+from app.agent3.routes.uploads import _uploads_dir, _read_upload, safe_project_dir
 MAX_KNOWLEDGE_BYTES = 25 * 1024 * 1024
 MAX_SKILL_ZIP_BYTES = 20 * 1024 * 1024
 MAX_SKILL_UNPACKED_BYTES = 50 * 1024 * 1024
@@ -95,7 +95,8 @@ def build_router() -> APIRouter:
                     status_code=422,
                     detail={"code": "SKILL_INVALID", "message": "Skill Markdown 必须是 UTF-8"},
                 ) from error
-            permanent = _uploads_dir(state) / project_id / new_id("skill_")
+            project_dir = safe_project_dir(_uploads_dir(state), project_id)
+            permanent = project_dir / new_id("skill_")
             permanent.mkdir(parents=True, exist_ok=True)
             try:
                 if text.startswith("---"):
@@ -120,24 +121,42 @@ def build_router() -> APIRouter:
             result["path"] = str(permanent)
             return result
 
+        project_dir = safe_project_dir(_uploads_dir(state), project_id)
         work = Path(tempfile.mkdtemp(prefix="skill-upload-"))
         archive = work / "skill.zip"
         archive.write_bytes(await _read_upload(file, MAX_SKILL_ZIP_BYTES, "Skill zip 超过 20 MiB"))
         target = work / "package"
         target.mkdir()
-        permanent = _uploads_dir(state) / project_id / new_id("skill_")
+        target_resolved = target.resolve()
+        permanent = project_dir / new_id("skill_")
         try:
             with zipfile.ZipFile(archive) as bundle:
                 infos = bundle.infolist()
-                if len(infos) > MAX_SKILL_FILES or sum(max(0, info.file_size) for info in infos) > MAX_SKILL_UNPACKED_BYTES:
-                    raise ValueError("zip 解压后超过 50 MiB 或 500 个文件")
+                if len(infos) > MAX_SKILL_FILES:
+                    raise ValueError("zip 解压后超过 500 个文件")
+                total_unpacked = 0
                 for info in infos:
-                    name = Path(info.filename)
-                    if name.is_absolute() or ".." in name.parts:
-                        raise ValueError("zip 包含越界路径")
                     if (info.external_attr >> 16) & 0o170000 == 0o120000:
                         raise ValueError("zip 不能包含符号链接")
-                bundle.extractall(target)
+                    name = Path(info.filename)
+                    if name.is_absolute() or ".." in name.parts or "\x00" in info.filename:
+                        raise ValueError("zip 包含越界路径")
+                    dest = (target / name).resolve()
+                    if not dest.is_relative_to(target_resolved):
+                        raise ValueError("zip 包含越界路径")
+                    if info.is_dir():
+                        dest.mkdir(parents=True, exist_ok=True)
+                        continue
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    with bundle.open(info, "r") as src, dest.open("wb") as dst:
+                        while True:
+                            chunk = src.read(65536)
+                            if not chunk:
+                                break
+                            total_unpacked += len(chunk)
+                            if total_unpacked > MAX_SKILL_UNPACKED_BYTES:
+                                raise ValueError("zip 实际解压体积超过 50 MiB")
+                            dst.write(chunk)
             roots = [item for item in target.iterdir() if item.is_dir()]
             package = (
                 roots[0]
@@ -184,7 +203,7 @@ def build_router() -> APIRouter:
         _, store = ctx(request)
         try:
             return skills.install(
-                store, body.project_id, store.resolve_data_path(body.path), body.enable
+                store, body.project_id, store.resolve_contained_data_path(body.path), body.enable
             )
         except skills.SkillPolicyError as error:
             raise _skill_http(error, fallback=error.status_code) from error

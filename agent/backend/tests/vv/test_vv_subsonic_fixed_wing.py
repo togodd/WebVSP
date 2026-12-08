@@ -134,6 +134,7 @@ def test_vv_atr_72_600_regional_turboprop() -> None:
         "payload_mass_kg": 7500.0,
     })
     assert 10500.0 <= c2["breakdown_kg"]["empty_total"] <= 16200.0  # Within +/-22% of 13,500 kg
+    assert 95.0 <= c2["breakdown_kg"]["vtail"] <= 350.0  # Raymer Eq. 15.27 full V-tail factors (default 0.10*Sref)
 
 
 def test_vv_airbus_a320_200_subsonic_jet() -> None:
@@ -192,3 +193,19 @@ def test_vv_airbus_a320_200_subsonic_jet() -> None:
         "payload_mass_kg": 20000.0,
     })
     assert 33000.0 <= c2["breakdown_kg"]["empty_total"] <= 51500.0  # Within +/-23% of 42,600 kg
+    assert 400.0 <= c2["breakdown_kg"]["htail"] <= 850.0
+    assert 350.0 <= c2["breakdown_kg"]["vtail"] <= 800.0
+
+    # FAR 25.337(c) n_min=-1.0 and FAR 25.341 high-altitude gust attenuation above 20,000 ft
+    lw_sl = analyze_loads_weight({
+        "aircraft_class": "transport", "category": "transport", "mtow_kg": 78000.0,
+        "sref_m2": 122.6, "aspect_ratio": 9.5, "fuselage_length_m": 37.57,
+        "fuselage_diameter_m": 3.95, "v_cruise_m_s": 230.0, "altitude_m": 3000.0,
+    })
+    lw_hi = analyze_loads_weight({
+        "aircraft_class": "transport", "category": "transport", "mtow_kg": 78000.0,
+        "sref_m2": 122.6, "aspect_ratio": 9.5, "fuselage_length_m": 37.57,
+        "fuselage_diameter_m": 3.95, "v_cruise_m_s": 230.0, "altitude_m": 11000.0,
+    })
+    assert lw_hi["vn_envelope"]["load_factors"]["n_min_maneuver"] == -1.0
+    assert lw_hi["vn_envelope"]["load_factors"]["n_gust_vc_pos"] < lw_sl["vn_envelope"]["load_factors"]["n_gust_vc_pos"]

@@ -23,7 +23,9 @@ import {
 } from './_helpers.mjs'
 
 const pageUrl = process.env.WEBVSP_TEST_PAGE ?? 'http://127.0.0.1:8090'
-const providerHost = process.env.WEBVSP_PROVIDER_HOST ?? '127.0.0.1'
+const providerHost =
+  process.env.WEBVSP_PROVIDER_HOST ??
+  (process.env.WEBVSP_TEST_PROD === '1' ? 'host.docker.internal' : '127.0.0.1')
 assertLocalTarget(pageUrl)
 
 function buildTurbopropCode(kulfan) {
@@ -87,8 +89,12 @@ try {
     }),
   })
 
+  const createdProject = await apiJson(baseUrl, '/api/projects', {
+    method: 'POST',
+    body: JSON.stringify({ name: `E2E-2 Aero MDO ${Date.now()}` }),
+  })
   const context = await browser.newContext({ serviceWorkers: 'block', locale: 'en-US', viewport: { width: 1440, height: 900 } })
-  const { page, pageErrors } = await openWebVspPage(context, pageUrl, { openAgent: false })
+  const { page, pageErrors } = await openWebVspPage(context, pageUrl, { openAgent: false, projectId: createdProject.id })
 
   // 0. Create clean Wing, configure VLM VSPAERO settings via Python console, and save /work/fltk_ref.vsp3 via FLTK File -> Save As...
   console.log('[E2E-2] 0. Configuring VLM Wing & saving clean /work/fltk_ref.vsp3 via FLTK File -> Save As...')

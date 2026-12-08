@@ -35,6 +35,7 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
   const zh = useLocale((s) => s.locale === 'zh')
   const projectId = useAgent((s) => s.projectId)
   const [busyKey, setBusyKey] = useState<string | null>(null)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
   const items = useMemo(() => {
     const out: DeliverableItem[] = []
@@ -206,18 +207,25 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
 
   const runItem = async (item: DeliverableItem) => {
     if (busyKey) return
+    setErrorMsg(null)
     if (item.kind === 'script' && item.code) {
       useConsole.getState().requestScript(item.code)
       useLayoutStore.getState().setDeckOpen(true, 'python')
       return
     }
-    if (item.kind === 'file' && item.ref) {
-      window.open(artifactRawUrl(projectId, item.ref), '_blank', 'noopener,noreferrer')
-      return
-    }
     setBusyKey(item.key)
     try {
-      if (item.kind === 'candidate' && item.ref) {
+      if (item.kind === 'file' && item.ref) {
+        const resp = await fetch(artifactRawUrl(projectId, item.ref), { cache: 'no-store' })
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+        const blob = await resp.blob()
+        const url = URL.createObjectURL(blob)
+        const a = document.createElement('a')
+        a.href = url
+        a.download = item.label || 'artifact'
+        a.click()
+        window.setTimeout(() => URL.revokeObjectURL(url), 10000)
+      } else if (item.kind === 'candidate' && item.ref) {
         await previewProjectCandidate(projectId, item.ref)
       } else if (item.kind === 'adb' && item.ref) {
         await openProjectAdbArtifact({
@@ -228,6 +236,8 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
           name: item.label,
         })
       }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err))
     } finally {
       setBusyKey(null)
     }
@@ -260,6 +270,11 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
           </button>
         )
       })}
+      {errorMsg && (
+        <span className="deliverable-error" role="alert" style={{ fontSize: 11, color: 'var(--danger)' }}>
+          {errorMsg}
+        </span>
+      )}
     </div>
   )
 }

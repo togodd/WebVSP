@@ -318,8 +318,10 @@ return Result( j.id, "", "{\"version\":1,\"max_ids\":32,\"max_id_bytes\":128,\"m
             return Result( j.id, "Unknown result ID", "" );
         std::set< string > seen;
         string objects;
-        LiveTreeAppend( j.a, seen, objects, 0 );
-        return Result( j.id, "", "{\"root\":" + Quote( j.a ) + ",\"objects\":[" + objects + "]}" );
+        bool truncated = false;
+        LiveTreeAppend( j.a, seen, objects, 0, &truncated );
+        return Result( j.id, "", "{\"root\":" + Quote( j.a ) + ",\"truncated\":" +
+                                 string( truncated ? "true" : "false" ) + ",\"objects\":[" + objects + "]}" );
     }
         }();
         return true;
@@ -434,6 +436,8 @@ return Result( j.id, "", LiveStringArray( vsp::GetAllResultsNames() ) );
         [&]() {
 {
         if ( j.a.empty() || j.b.empty() ) return Result( j.id, "Invalid result field", "" );
+        if ( !std::isfinite( j.value ) || j.value < 0 || j.value > 2147483647 || std::floor( j.value ) != j.value )
+            return Result( j.id, "Invalid result index", "" );
         const int index = static_cast< int >( j.value );
         const int type = vsp::GetResultsType( j.a, j.b );
         if ( TakeParmErrors( true ) != "" ) return Result( j.id, "Unknown result field", "" );
@@ -441,6 +445,12 @@ return Result( j.id, "", LiveStringArray( vsp::GetAllResultsNames() ) );
         if ( type == vsp::DOUBLE_MATRIX_DATA )
         {
             const auto m = vsp::GetDoubleMatResults( j.a, j.b, index );
+            rows = m.size();
+            for ( const auto &r : m ) { cols = std::max( cols, r.size() ); total += r.size(); }
+        }
+        else if ( type == vsp::INT_MATRIX_DATA )
+        {
+            const auto m = ResultsMgrSingleton::getInstance().GetIntMatResults( j.a, j.b, index );
             rows = m.size();
             for ( const auto &r : m ) { cols = std::max( cols, r.size() ); total += r.size(); }
         }
@@ -500,13 +510,26 @@ return Result( j.id, "", LiveStringArray( vsp::GetAllResultsNames() ) );
         if ( sep1 != string::npos )
         {
             const size_t sep2 = field.find( '\x1f', sep1 + 1 );
-            if ( sep2 == string::npos ) return Result( j.id, "Invalid result chunk", "" );
-            offset = std::stoul( field.substr( sep1 + 1, sep2 - sep1 - 1 ) );
-            limit = std::stoul( field.substr( sep2 + 1 ) );
+            if ( sep2 == string::npos || field.find( '\x1f', sep2 + 1 ) != string::npos )
+                return Result( j.id, "Invalid result chunk", "" );
+            auto parse_uint = []( const string &s, size_t &n ) {
+                if ( s.empty() ) return false;
+                n = 0;
+                for ( char c : s )
+                {
+                    if ( c < '0' || c > '9' || n > ( UINT32_MAX - static_cast< size_t >( c - '0' ) ) / 10 ) return false;
+                    n = n * 10 + static_cast< size_t >( c - '0' );
+                }
+                return true;
+            };
+            if ( !parse_uint( field.substr( sep1 + 1, sep2 - sep1 - 1 ), offset ) ||
+                 !parse_uint( field.substr( sep2 + 1 ), limit ) )
+                return Result( j.id, "Invalid result chunk", "" );
             field = field.substr( 0, sep1 );
         }
+        if ( !std::isfinite( j.value ) || j.value < 0 || j.value > 2147483647 || std::floor( j.value ) != j.value )
+            return Result( j.id, "Invalid result index", "" );
         const int index = static_cast< int >( j.value );
-        if ( index < 0 ) return Result( j.id, "Invalid result index", "" );
         const int type = vsp::GetResultsType( j.a, field );
         if ( TakeParmErrors( true ) != "" ) return Result( j.id, "Unknown result field", "" );
         auto slice = [&]( size_t n, size_t &from, size_t &count ) {
@@ -527,7 +550,7 @@ return Result( j.id, "", LiveStringArray( vsp::GetAllResultsNames() ) );
             if ( !limit && LiveTooLarge( all.size(), err ) ) return Result( j.id, err, "" );
             const vector< int > v( all.begin() + from, all.begin() + from + count );
             value = LiveIntArray( v );
-            if ( !limit ) value += "";
+            if ( value.empty() && !v.empty() ) return Result( j.id, "Result field exceeds the transport", "" );
         }
         else if ( type == vsp::DOUBLE_DATA )
         {
@@ -561,8 +584,14 @@ return Result( j.id, "", LiveStringArray( vsp::GetAllResultsNames() ) );
         else if ( type == vsp::INT_MATRIX_DATA )
         {
             string out = "[";
-            const auto rows = ResultsMgrSingleton::getInstance().GetIntMatResults( j.a, j.b, index );
-            for ( size_t i = 0; i < rows.size(); ++i ) out += ( i ? "," : "" ) + IntArrayJson( rows[i] );
+            const auto rows = ResultsMgrSingleton::getInstance().GetIntMatResults( j.a, field, index );
+            for ( size_t i = 0; i < rows.size(); ++i )
+            {
+                const string row = IntArrayJson( rows[i] );
+                if ( row.empty() || out.size() + row.size() > LIVE_MAX_CHARS )
+                    return Result( j.id, "Invalid or oversized int matrix result", "" );
+                out += ( i ? "," : "" ) + row;
+            }
             value = out + "]";
         }
         else return Result( j.id, "Unsupported result type", "" );

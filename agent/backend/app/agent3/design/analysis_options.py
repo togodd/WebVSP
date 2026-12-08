@@ -107,8 +107,8 @@ class NativeOptions(Strict):
                     raise ValueError("Use finite native settings and select stability_mode explicitly")
                 if key == "WakeNumIter" and value > 64:
                     raise ValueError("WakeNumIter above 64 is not permitted; use 16..32 (24 for trim).")
-                if key == "NumWakeNodes" and value > 32:
-                    raise ValueError("NumWakeNodes above 32 is not permitted in bounded WASM sweeps; omit it or use 16.")
+                if key == "NumWakeNodes" and value > 64:
+                    raise ValueError("NumWakeNodes above 64 is not permitted; use 16..32 (WASM) or up to 64 (Native).")
                 if key in limits and (not limits[key][0] <= value <= limits[key][1] or (key in integers and not value.is_integer())):
                     raise ValueError(f"Outside native VSPAERO limits: {key}")
         if self.settings and self.analysis not in (_VSPAERO_ANALYSES | {"parasite_drag"}):
@@ -302,11 +302,20 @@ class AnalyzeInput(Strict):
                 if vs:
                     base["settings"] = vs
                 if self.options.conditions is not None:
-                    base["conditions"] = (
-                        {"alpha_start_deg": 0.0, "alpha_end_deg": 0.0, "alpha_points": 1}
-                        if (name == "vspaero_stability" and "vspaero_sweep" in self.analyses and "conditions" not in override)
-                        else self.options.conditions.model_dump()
-                    )
+                    if name == "vspaero_stability" and "vspaero_sweep" in self.analyses and "conditions" not in override:
+                        c = self.options.conditions
+                        # Pick an exact alpha point inside the sweep grid (prefer 0.0 if on grid, else midpoint grid sample)
+                        # so batch vspaero_stability always matches vspaero_sweep for buildup().
+                        n_pts = max(1, int(c.alpha_points))
+                        grid = (
+                            [c.alpha_start_deg]
+                            if n_pts == 1
+                            else [c.alpha_start_deg + i * (c.alpha_end_deg - c.alpha_start_deg) / (n_pts - 1) for i in range(n_pts)]
+                        )
+                        stab_alpha = next((a for a in grid if abs(a) < 1e-6), grid[len(grid) // 2])
+                        base["conditions"] = {"alpha_start_deg": stab_alpha, "alpha_end_deg": stab_alpha, "alpha_points": 1}
+                    else:
+                        base["conditions"] = self.options.conditions.model_dump()
                 if name == "vspaero_sweep" and self.options.flight_grid is not None:
                     base["flight_grid"] = self.options.flight_grid.model_dump(exclude_none=True)
                 if name == "vspaero_stability":

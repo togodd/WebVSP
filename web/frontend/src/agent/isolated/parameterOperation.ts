@@ -56,22 +56,18 @@ export async function applyParameterOperation(
       /^(Taper|Sweep|Sweep_Location|Sec_Sweep|Sec_Sweep_Location|Dihedral|Root_Chord|Tip_Chord|Avg_Chord|Span|Area|Aspect)$/.test(
         op.parameter.name,
       )
-    if (
-      geom?.type.toUpperCase() === 'WING' &&
-      station?.surface_index === 0 &&
-      station.section_index === 0 &&
-      wingPanelDriver
-    ) {
-      // Redirect only the WingGeom panel driver fields. Station 0's root-airfoil
-      // data is real; reject other non-curve station fields instead of guessing.
+    if (geom?.type.toUpperCase() === 'WING' && station?.surface_index === 0 && station.section_index === 0) {
       if ('name' in op.parameter && /^(Twist|Twist_Location)$/.test(op.parameter.name)) {
         throw new Error(
           `${op.parameter.name} is root-section data and station 0 has no physical panel; ` +
             'set twist at the actual tip section (section_index: 1), after checking the root-airfoil station.',
         )
       }
-      station = { surface_index: 0, section_index: 1 }
-      sectionResolution = 'ghost_panel_redirect'
+      if (wingPanelDriver) {
+        // Redirect only the WingGeom panel driver fields. Station 0's root-airfoil data is real.
+        station = { surface_index: 0, section_index: 1 }
+        sectionResolution = 'ghost_panel_redirect'
+      }
     }
     if (!station && panelInput && (!spelled || spelled === 'XSec')) {
       if (geom?.type.toUpperCase() === 'WING') {

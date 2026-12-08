@@ -329,6 +329,21 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
           /* no bbox available for this part */
         }
       }
+      // Fetch off-page parent bboxes so detached checks stay accurate across pagination boundaries.
+      const geomIdSet = new Set(geoms.map((g) => g.id))
+      for (const geom of page(geoms)) {
+        if (geom.parent && !boxes.has(geom.parent) && geomIdSet.has(geom.parent)) {
+          try {
+            const [min, max] = await Promise.all([
+              call<[number, number, number]>('liveGeomBBoxMin', geom.parent, '1', 0),
+              call<[number, number, number]>('liveGeomBBoxMax', geom.parent, '1', 0),
+            ])
+            if (Array.isArray(min) && Array.isArray(max)) boxes.set(geom.parent, { min, max })
+          } catch {
+            /* no parent bbox available */
+          }
+        }
+      }
       // Parts are placed by transform, never welded: a gap means the numbers do not
       // overlap. Flag it so a detached wing or tail is visible without eyeballing.
       for (const geom of page(geoms)) {

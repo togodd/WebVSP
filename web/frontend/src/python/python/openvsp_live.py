@@ -2242,6 +2242,11 @@ def _decode_vro1(data):
                 if n > 32768: raise ValueError('too many values')
                 add_items(n)
                 value = [text() for _ in range(n)]
+            elif kind == INT_MATRIX_DATA:
+                n = number()
+                if n > 32768: raise ValueError('too many values')
+                add_items(n)
+                value = [vector('i') for _ in range(n)]
             elif kind == DOUBLE_MATRIX_DATA:
                 n = number()
                 if n > 32768: raise ValueError('too many values')

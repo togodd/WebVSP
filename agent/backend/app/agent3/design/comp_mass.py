@@ -11,7 +11,7 @@ from .common import Identifier, Number, Strict
 class CompMassOptions(Strict):
     length_unit: Literal['m','ft','native']
     mass_mode: Literal['stored','effective_solid'] | None = None
-    stored_mass_unit: Literal['kg','lbm'] | None = None
+    stored_mass_unit: Literal['kg','lbm','slug'] | None = None
     reference_area: Number | None = Field(default=None,gt=0,description='Explicit native squared length units for Swet/Sref.')
     densities_kg_m3: dict[Identifier,Number] | None = Field(default=None,max_length=64,description='Effective SOLID density by every nonblank geometry_id; compute no mass if omitted. Stored point/shell masses are excluded. No physical material defaults.')
     geom_set: int | None = Field(default=None, ge=0, le=999)

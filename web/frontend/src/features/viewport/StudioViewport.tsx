@@ -7,7 +7,6 @@ import { useLocale } from '../../i18n'
 import { useMirror } from '../../mirror/store'
 import { useLayoutStore, type ViewportBg } from '../../shell/layoutStore'
 import { useStore, type Layout, type ViewName } from '../../store'
-import { useViewer } from '../../viewer/store'
 import { useViewKeys } from '../../viewport/camera'
 import { useGridPlace } from '../../viewport/GroundGrid'
 import { Scene, type BoxSelectRequest } from '../../viewport/PaneCanvas'
@@ -144,7 +143,7 @@ export function StudioViewport({ snapshot }: { snapshot: StudioSnapshot }) {
   }, [panes, active, layout, storeToggleOrtho])
 
   const keysActive = useCallback(
-    () => !document.querySelector('.modal-backdrop, .studio-modal-backdrop, .cmd-backdrop') && !useViewer.getState().open,
+    () => !document.querySelector('.modal-backdrop, .studio-modal-backdrop, .cmd-backdrop'),
     [],
   )
   useViewKeys(requestView, toggleOrtho, keysActive)
@@ -177,6 +176,8 @@ export function StudioViewport({ snapshot }: { snapshot: StudioSnapshot }) {
         e.preventDefault()
         setBoxSelectMode((v) => !v)
       } else if (e.key === 'Escape' && boxSelectMode) {
+        e.preventDefault()
+        e.stopPropagation()
         setBoxSelectMode(false)
         setBoxDrag(null)
       }
@@ -320,9 +321,10 @@ export function StudioViewport({ snapshot }: { snapshot: StudioSnapshot }) {
                     void api.pick('')
                   }
                 }}
-                onCreated={({ gl }) => {
+                onCreated={({ gl, invalidate }) => {
                   gl.localClippingEnabled = true
                   gl.domElement.addEventListener('webglcontextlost', (ev) => ev.preventDefault())
+                  gl.domElement.addEventListener('webglcontextrestored', () => invalidate())
                 }}
               >
                 <Scene

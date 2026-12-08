@@ -276,6 +276,9 @@ export async function runCadExport(req: CadExportRequest): Promise<CadExportResu
     )
   }
 
+  if (req.signal?.aborted) {
+    throw new DOMException('Export cancelled', 'AbortError')
+  }
   const res = await runIsolatedNativeAnalysis(
     { bytes: vsp3Bytes, name: modelName },
     {
@@ -286,22 +289,29 @@ export async function runCadExport(req: CadExportRequest): Promise<CadExportResu
       export_options: optsPayload,
     },
   )
-  const product = res.products[0]
-  if (!product) {
+  if (req.signal?.aborted) {
+    throw new DOMException('Export cancelled', 'AbortError')
+  }
+  const products = res.products ?? []
+  const primary = products[0]
+  if (!primary) {
     throw new Error(req.zh ? '浏览器 WASM 导出未生成文件。' : 'Browser WASM export produced no file.')
   }
   let workspacePath: string | undefined
-  if (req.saveToWorkspace) {
-    workspacePath = `/work/${product.name}`
-    await engineWriteFile(workspacePath, product.bytes)
+  for (const prod of products) {
+    if (req.saveToWorkspace) {
+      const path = `/work/${prod.name}`
+      await engineWriteFile(path, prod.bytes)
+      if (!workspacePath) workspacePath = path
+    }
+    triggerDownload(prod.bytes, prod.name)
   }
-  triggerDownload(product.bytes, product.name)
   return {
-    filename: product.name,
-    sizeBytes: product.bytes.byteLength,
+    filename: products.length > 1 ? products.map((p) => p.name).join(', ') : primary.name,
+    sizeBytes: products.reduce((acc, p) => acc + p.bytes.byteLength, 0),
     engine: 'browser_wasm_fallback',
     fallbackReason,
-    sha256: product.sha256,
+    sha256: primary.sha256,
     workspacePath,
   }
 }

@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any
 from fastapi import Request, WebSocket
 
-from app.api.routers.native_export import probe_native_worker
+from app.agent3.engine_executor import probe_native_worker
 from app.bootstrap import AppState
 from fastapi import APIRouter
 

@@ -8,14 +8,21 @@ from app.store.sqlite_store import Database
 
 
 def empty_ledger():
-    return {"version": 0, "baseline": None, "specs": {}, "evidence": {}, "mission": None, "load_cases": [],
-            "constraint_envelope": None, "weight_balance": None, "buildup": None, "mission_closure": None,
-            "external_curves": [], "tradeoff": None, "design_tree": []}
+    return {
+        "version": 0, "baseline": None, "vehicle_profile": None,
+        "specs": {}, "evidence": {}, "mission": None, "load_cases": [],
+        "constraint_envelope": None, "weight_balance": None, "buildup": None,
+        "mission_closure": None, "airfoil_studies": [], "loads_weight": None,
+        "dynamics": None, "performance": None,
+        "external_curves": [], "tradeoff": None, "design_tree": [],
+    }
 
 
 class LedgerRepo(Protocol):
     def read(self, project_id: str) -> dict: ...
-    def change(self, project_id: str, edit: Callable[[dict], None]) -> dict: ...
+    def change(
+        self, project_id: str, edit: Callable[[dict], None], *, expected_version: int | None = None
+    ) -> dict: ...
 
 
 class SQLiteLedgerRepo:
@@ -31,10 +38,17 @@ class SQLiteLedgerRepo:
         row = connection.execute("SELECT payload FROM design_ledgers WHERE project_id=?", (project_id,)).fetchone()
         return {**empty_ledger(), **json.loads(row["payload"])} if row else empty_ledger()
 
-    def change(self, project_id: str, edit: Callable[[dict], None]) -> dict:
+    def change(
+        self, project_id: str, edit: Callable[[dict], None], *, expected_version: int | None = None
+    ) -> dict:
         with self.database.transaction() as connection:
             connection.execute("BEGIN IMMEDIATE")
             current = self._read(connection, project_id)
+            if expected_version is not None and current["version"] != expected_version:
+                raise ValueError(
+                    f"Ledger version conflict (expected {expected_version}, current {current['version']}). "
+                    "Read the project ledger before mutating."
+                )
             before = json.dumps(current, sort_keys=True)
             edit(current)
             if json.dumps(current, sort_keys=True) != before:

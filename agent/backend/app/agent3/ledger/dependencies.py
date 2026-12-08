@@ -12,6 +12,8 @@ DEPENDENCIES = {
     "ycg": {"geometry", "loading"}, "zcg": {"geometry", "loading"},
     "static_margin": {"geometry", "loading"},
     "mission_energy": {"geometry", "loading", "mission", "airfoil"},
+    "mission_fuel": {"geometry", "loading", "mission", "airfoil"},
+    "range": {"geometry", "loading", "mission", "airfoil"},
 }
 
 

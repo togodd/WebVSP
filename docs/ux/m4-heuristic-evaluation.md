@@ -2,7 +2,7 @@
 
 > **Recorded**: 2026-12-07 (`refactor/agent-v2-native`, zero-mock real Chromium + production `web/frontend/dist` + real OpenVSP 3.55.0 WASM + real FastAPI Agent backend).
 >
-> **Baselines & Protocols**: [Core Tasks T1–T4](core-tasks-t1-t4.md) · [M1 Baseline Report (E1)](m1-baseline-report.md) · **Harness**: [e2e-m4-acceptance.mjs](../../web/frontend/scripts/e2e/e2e-m4-acceptance.mjs) · **V&V Suite**: [tests/vv](../../agent/backend/tests/vv/test_vv_subsonic_fixed_wing.py)
+> **Baselines & Protocols**: [Core Tasks T1–T4](core-tasks-t1-t4.md) · [M1 Baseline Report (E1)](m1-baseline-report.md) · **Harness**: `e2e-m4-acceptance.mjs` (consolidated into Golden E2E suite) · **V&V Suite**: [tests/vv](../../agent/backend/tests/vv/test_vv_subsonic_fixed_wing.py)
 
 ---
 

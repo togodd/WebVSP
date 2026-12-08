@@ -313,7 +313,7 @@ class TaskBudgetMiddleware(AgentMiddleware):
                 return ToolMessage(content=receipt['content'], artifact=receipt.get('artifact'),
                                    status=receipt.get('status', 'success'), tool_call_id=proposed['id'],
                                    name=proposed['name'])
-        if task['status'] != 'active' and call.name not in {'ledger_get', 'ledger_report', 'artifact_get'}:
+        if task['status'] != 'active' and call.name not in {'ledger_get', 'artifact_get'}:
             return refused('TASK_NOT_ACTIVE', 'This task is suspended.')
         costs = _tool_cost(call.name, call.arguments)
         try:

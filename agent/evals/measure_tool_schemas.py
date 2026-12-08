@@ -43,7 +43,7 @@ def measure():
 
         encoded = encode(definitions)
         missing = [(tool, action, target) for tool, actions in ACTIONS.items() for action, target in actions.items()
-                   if target != '__schema__' and registry.get(target) is None]
+                   if registry.get(target) is None]
         report = {'count': len(definitions), 'bytes': len(encoded), 'sha256': hashlib.sha256(encoded).hexdigest(),
                   'encoding': 'UTF-8 compact JSON, same separators as the HTTP request',
                   'default_separators_bytes': len(json.dumps(definitions, ensure_ascii=False).encode('utf-8')),

@@ -31,16 +31,32 @@ FIDELITY_CATALOG: dict[str, dict[str, Any]] = {
         "title": "Conceptual Constraint Envelope (W/S vs T/W)",
         "level": "L2_Conceptual_Analytical",
         "method": "Raymer point-mass parabolic drag polar screening (ISA 1976)",
-        "regime": "Subsonic fixed-wing & eVTOL hover/cruise screening (M < 0.7 without cd_wave)",
+        "regime": "Subsonic fixed-wing, eVTOL, hybrid, glider & transonic/supersonic screening (M < 0.7 without cd_wave)",
         "assumptions": [
             "Parabolic polar CD = CD0 + k·CL² with constant Oswald efficiency and user-declared CLmax",
-            "Quasi-steady flight conditions at constant weight and ISA density",
+            "Quasi-steady flight conditions at ISA density with propulsion-regime altitude thrust lapse",
         ],
         "limitations": [
             "No trim drag penalty, compressibility drag rise (unless cd_wave supplied), or OEI yaw drag",
-            "eVTOL hover power uses momentum-theory disk loading & constant Figure of Merit",
+            "eVTOL hover power uses momentum-theory disk loading, Figure of Merit & hover drivetrain efficiency",
         ],
         "reference": "Raymer Ch. 5; Gudmundsson Ch. 3; Leishman Ch. 2",
+    },
+    "mission_closure": {
+        "domain": "mission_closure",
+        "title": "Multi-Segment Mission Energy / Fuel / Glide Closure",
+        "level": "L2_Conceptual_Analytical",
+        "method": "Segment-wise Breguet (jet/prop), battery energy, momentum hover, parallel-hybrid or sailplane glide closure",
+        "regime": "Conceptual fixed-wing, eVTOL, parallel-hybrid, transonic/supersonic (with wave drag), and glider missions",
+        "assumptions": [
+            "Steady segment-level quasi-equilibrium with parabolic polar coupled to native buildup",
+            "Constant segment SFC/BSFC or propulsive efficiency and declared reserve fraction",
+        ],
+        "limitations": [
+            "Does not integrate full 6-DOF trajectory optimization, wind gradients, or battery Peukert voltage sag",
+            "Transonic/supersonic segments require declared/NeuralFoil cd_wave or native WaveDrag",
+        ],
+        "reference": "Raymer Ch. 3 & Ch. 17; Gudmundsson Ch. 21; Thomas Sailplane Design",
     },
     "pareto_tradeoff": {
         "domain": "pareto_tradeoff",

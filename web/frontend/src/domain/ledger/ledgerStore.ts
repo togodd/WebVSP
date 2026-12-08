@@ -33,6 +33,9 @@ interface LedgerStoreState {
   reset: () => void
 }
 
+let ledgerRefreshGen = 0
+let compareNodesGen = 0
+
 export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
   projectId: null,
   ledger: null,
@@ -44,12 +47,15 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
 
   refresh: async (projectId) => {
     if (!projectId) return null
+    const gen = ++ledgerRefreshGen
     set({ loading: true, projectId })
     try {
       const ledger = await ledgerClient.get(projectId)
+      if (gen !== ledgerRefreshGen || get().projectId !== projectId) return null
       set({ ledger, loading: false, error: '' })
       return ledger
     } catch (err) {
+      if (gen !== ledgerRefreshGen || get().projectId !== projectId) return null
       set({ loading: false, error: err instanceof Error ? err.message : String(err) })
       return null
     }
@@ -57,30 +63,38 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
 
   runAction: async (projectId, action) => {
     if (!projectId) return null
+    const prevProjectId = get().projectId
+    const gen = ++ledgerRefreshGen
     set({ saving: true, error: '', projectId })
     try {
-      let current = get().ledger
-      if (!current || get().projectId !== projectId) {
+      let current = prevProjectId === projectId ? get().ledger : null
+      if (!current) {
         current = await ledgerClient.get(projectId)
+        if (gen !== ledgerRefreshGen || get().projectId !== projectId) return null
       }
       const next = await action(current.version)
+      if (gen !== ledgerRefreshGen || get().projectId !== projectId) return null
       set({ ledger: next, saving: false, error: '' })
       return next
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       // On version conflict, re-sync latest ledger once and retry cleanly
-      if (/Ledger version changed/i.test(msg)) {
+      if (/Ledger version (changed|conflict)/i.test(msg)) {
         try {
           const fresh = await ledgerClient.get(projectId)
+          if (gen !== ledgerRefreshGen || get().projectId !== projectId) return null
           const retried = await action(fresh.version)
+          if (gen !== ledgerRefreshGen || get().projectId !== projectId) return null
           set({ ledger: retried, saving: false, error: '' })
           return retried
         } catch (retryErr) {
-          set({ saving: false, error: retryErr instanceof Error ? retryErr.message : String(retryErr) })
+          if (gen === ledgerRefreshGen && get().projectId === projectId) {
+            set({ saving: false, error: retryErr instanceof Error ? retryErr.message : String(retryErr) })
+          }
           return null
         }
       }
-      set({ saving: false, error: msg })
+      if (gen === ledgerRefreshGen && get().projectId === projectId) set({ saving: false, error: msg })
       return null
     }
   },
@@ -113,31 +127,43 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
 
   rollback: async (projectId, candidateRef, note) => {
     if (!projectId) return null
-    set({ loading: true })
+    const gen = ++ledgerRefreshGen
+    set({ loading: true, projectId })
     try {
       const ledger = await ledgerClient.rollback(projectId, candidateRef, note)
+      if (gen !== ledgerRefreshGen || get().projectId !== projectId) return null
       set({ ledger, loading: false, error: '', comparison: null })
       return ledger
     } catch (err) {
-      set({ loading: false, error: err instanceof Error ? err.message : String(err) })
+      if (gen === ledgerRefreshGen && get().projectId === projectId) {
+        set({ loading: false, error: err instanceof Error ? err.message : String(err) })
+      }
       return null
     }
   },
 
   compareNodes: async (projectId, candidateA, candidateB) => {
     if (!projectId) return null
+    const gen = ++compareNodesGen
     set({ comparing: true })
     try {
       const comparison = await ledgerClient.compareNodes(projectId, candidateA, candidateB)
+      if (gen !== compareNodesGen || get().projectId !== projectId) return null
       set({ comparison, comparing: false })
       return comparison
     } catch (err) {
-      set({ comparing: false, error: err instanceof Error ? err.message : String(err) })
+      if (gen === compareNodesGen && get().projectId === projectId) {
+        set({ comparing: false, error: err instanceof Error ? err.message : String(err) })
+      }
       return null
     }
   },
 
   clearError: () => set({ error: '' }),
   clearComparison: () => set({ comparison: null }),
-  reset: () => set({ projectId: null, ledger: null, loading: false, saving: false, error: '', comparison: null }),
+  reset: () => {
+    ++ledgerRefreshGen
+    ++compareNodesGen
+    set({ projectId: null, ledger: null, loading: false, saving: false, error: '', comparison: null, comparing: false })
+  },
 }))

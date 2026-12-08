@@ -66,7 +66,8 @@ const roundCompact = (n: number) => (Math.abs(n) < 1e-12 ? 0 : Number(n.toPrecis
 const boundText = (value: string, max: number) => Array.from(value).slice(0, max).join('')
 
 let baseline: ManualBaselineSnapshot | null = null
-let relaySeq = 0
+let baselineSeq = 0
+let previewSeq = 0
 
 function collectGeoms(geomsById: Record<string, { name: string; type: string }>) {
   const out: Record<string, { name: string; type: string }> = {}
@@ -100,33 +101,37 @@ async function resolveParmOwners(
 ) {
   const owners = new Map<string, { geom_id: string; geom_name: string; group: string }>()
   if (!changedIds.size || !changedNames.length) return owners
-  const uniqueNames = [...new Set(changedNames)].slice(0, 20)
+  const uniqueNames = [...new Set(changedNames)].slice(0, 64)
   const payload = packet(['none', '', '', '0', '1', '0', '', String(uniqueNames.length), ...uniqueNames, '0'])
-  const geomIds = Object.keys(geoms).slice(0, 32)
-  await Promise.all(
-    geomIds.map(async (geomId) => {
-      try {
-        const reply = (await agentGeometryInspectV1(geomId, payload)) as {
-          ok?: boolean
-          modelEpoch?: string
-          parameters?: Array<{ id?: unknown; group?: unknown }>
-        }
-        if (!reply || reply.ok === false || (reply.modelEpoch && reply.modelEpoch !== epoch)) return
-        const meta = geoms[geomId]
-        for (const p of reply.parameters ?? []) {
-          if (typeof p.id === 'string' && changedIds.has(p.id) && !owners.has(p.id)) {
-            owners.set(p.id, {
-              geom_id: geomId,
-              geom_name: meta?.name ?? geomId,
-              group: typeof p.group === 'string' ? boundText(p.group, 32) : '',
-            })
+  const allGeomIds = Object.keys(geoms)
+  // Resolve across all geoms in bounded batches of 32 so complex 50+ part models never lose ownership.
+  for (let i = 0; i < allGeomIds.length && owners.size < changedIds.size; i += 32) {
+    const batch = allGeomIds.slice(i, i + 32)
+    await Promise.all(
+      batch.map(async (geomId) => {
+        try {
+          const reply = (await agentGeometryInspectV1(geomId, payload)) as {
+            ok?: boolean
+            modelEpoch?: string
+            parameters?: Array<{ id?: unknown; group?: unknown }>
           }
+          if (!reply || reply.ok === false || (reply.modelEpoch && reply.modelEpoch !== epoch)) return
+          const meta = geoms[geomId]
+          for (const p of reply.parameters ?? []) {
+            if (typeof p.id === 'string' && changedIds.has(p.id) && !owners.has(p.id)) {
+              owners.set(p.id, {
+                geom_id: geomId,
+                geom_name: meta?.name ?? geomId,
+                group: typeof p.group === 'string' ? boundText(p.group, 32) : '',
+              })
+            }
+          }
+        } catch {
+          /* best-effort owner resolution */
         }
-      } catch {
-        /* best-effort owner resolution */
-      }
-    }),
-  )
+      }),
+    )
+  }
   return owners
 }
 
@@ -272,7 +277,7 @@ async function computeManualDiff(advanceBaseline: boolean): Promise<ManualEditDi
   }
 
   rawChanges.sort((a, b) => parmPriority(a.name) - parmPriority(b.name) || a.name.localeCompare(b.name))
-  const candidates = rawChanges.slice(0, 24)
+  const candidates = rawChanges.slice(0, 64)
   const owners = await resolveParmOwners(
     epoch,
     currGeoms,
@@ -307,7 +312,8 @@ async function computeManualDiff(advanceBaseline: boolean): Promise<ManualEditDi
 }
 
 export async function syncManualBaseline(): Promise<void> {
-  const seq = ++relaySeq
+  const seq = ++baselineSeq
+  ++previewSeq
   const { tree } = useStore.getState()
   if (!tree || !tree.modelEpoch || tree.modelEpochValid === false) {
     baseline = null
@@ -316,7 +322,7 @@ export async function syncManualBaseline(): Promise<void> {
   }
   useRelayStore.setState({ previewDiff: null })
   const parms = await readParmSnapshot(tree.modelEpoch)
-  if (!parms || seq !== relaySeq) return
+  if (!parms || seq !== baselineSeq) return
   const current = useStore.getState()
   if (!current.tree || current.tree.modelEpoch !== tree.modelEpoch) return
   baseline = {
@@ -366,7 +372,8 @@ export function rebindPinnedEpoch(nextEpoch: string): void {
 }
 
 export function restoreManualBaseline(snap: ManualBaselineSnapshot | null, nextEpoch?: string): void {
-  ++relaySeq
+  ++baselineSeq
+  ++previewSeq
   const targetEpoch = nextEpoch ?? snap?.epoch ?? null
   baseline = snap
     ? {
@@ -388,7 +395,8 @@ export function restoreManualBaseline(snap: ManualBaselineSnapshot | null, nextE
 }
 
 export function clearManualBaseline(): void {
-  ++relaySeq
+  ++baselineSeq
+  ++previewSeq
   baseline = null
   useRelayStore.setState({ previewDiff: null, baselineRev: null, baselineEpoch: null })
 }
@@ -400,9 +408,10 @@ export async function peekManualEditDiff(): Promise<ManualEditDiff | undefined> 
 
 /** Consuming capture called ONLY when a user turn is sent to Agent. */
 export async function commitManualEditDiff(): Promise<ManualEditDiff | undefined> {
-  const seq = ++relaySeq
+  const seq = ++baselineSeq
+  ++previewSeq
   const diff = await computeManualDiff(true)
-  if (seq === relaySeq) {
+  if (seq === baselineSeq) {
     useRelayStore.setState({
       previewDiff: null,
       baselineRev: baseline?.rev ?? null,
@@ -436,9 +445,10 @@ export const useRelayStore = create<RelayState>((set, get) => ({
   pinned: {},
 
   refreshPreview: async () => {
-    const seq = ++relaySeq
+    const pSeq = ++previewSeq
+    const bSeq = baselineSeq
     const diff = await peekManualEditDiff()
-    if (seq === relaySeq) set({ previewDiff: diff ?? null })
+    if (pSeq === previewSeq && bSeq === baselineSeq) set({ previewDiff: diff ?? null })
   },
 
   togglePin: (parm) => {

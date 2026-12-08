@@ -42,6 +42,15 @@ def test_vv_naca2412_neuralfoil_and_kulfan_cst() -> None:
     assert abs(rt["summary"]["cl_max"] - s["cl_max"]) <= 0.08
     assert abs(rt["summary"]["cm0"] - s["cm0"]) <= 0.01
 
+    # Swept 25 deg transonic wave drag must strictly drop vs unswept wing in buildup coupling
+    from app.agent3.analysis.buildup import _transonic_cd_wave_from_airfoil
+
+    af_unswept = analyze_airfoil_2d({"name": "naca2412", "reynolds": 1e7, "mach": 0.78, "sweep_c4_deg": 0.0})
+    af_swept = analyze_airfoil_2d({"name": "naca2412", "reynolds": 1e7, "mach": 0.78, "sweep_c4_deg": 25.0})
+    cdw_0, _ = _transonic_cd_wave_from_airfoil(0.78, [af_unswept])
+    cdw_25, _ = _transonic_cd_wave_from_airfoil(0.78, [af_swept])
+    assert cdw_0 is not None and cdw_25 is not None and cdw_25 < cdw_0 * 0.5
+
 
 def test_vv_4dof_dynamics_cessna_182_textbook() -> None:
     """Textbook Cessna 182 cruise stability derivatives (Roskam Part I / Nelson) -> MIL-F-8785C Level 1."""
@@ -112,6 +121,39 @@ def test_vv_4dof_dynamics_cessna_182_textbook() -> None:
 
     assert dyn["trim"]["status"] == "pass"
     assert dyn["trim"]["peak_abs_deflection_deg"] <= 25.0
+
+    # Imperial ft model (slug/ft^3 & ft/s) must yield identical 4-DOF eigenvalues as SI m model
+    from app.engineering.units import convert
+
+    m_to_ft = convert(1.0, "m", "ft")
+    buildup_ft = {
+        **buildup,
+        "length_unit": "ft",
+        "mass": {
+            "mass_kg": 1202.0,
+            "cg": [2.2 * m_to_ft, 0.0, 0.0],
+            "inertia_kg_length2": {
+                "Ixx": 1285.0 * m_to_ft**2,
+                "Iyy": 1825.0 * m_to_ft**2,
+                "Izz": 2667.0 * m_to_ft**2,
+                "Ixz": 0.0,
+            },
+        },
+        "reference": {
+            "sref": 16.17 * m_to_ft**2,
+            "bref": 10.97 * m_to_ft,
+            "cref": 1.49 * m_to_ft,
+            "xcg": 2.2 * m_to_ft,
+        },
+        "condition": {
+            "rho": convert(1.058, "kg/m**3", "slug/ft**3"),
+            "vinf": 67.1 * m_to_ft,
+        },
+    }
+    dyn_ft = analyze_dynamics(buildup_ft)
+    assert dyn_ft["status"] == "pass"
+    assert abs(dyn_ft["longitudinal"]["short_period"]["omega_n_rad_s"] - sp["omega_n_rad_s"]) < 1e-3
+    assert abs(dyn_ft["longitudinal"]["short_period"]["zeta"] - sp["zeta"]) < 1e-3
 
 
 def test_vv_dynamics_refuses_fabricated_inertia() -> None:

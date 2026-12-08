@@ -249,7 +249,7 @@ string LiveTreeNumber( double value );
 string LiveTreeValue( const NameValData *data );
 vector< uint8_t > LiveBinaryObject( Results *result );
 vector< uint8_t > LiveBinaryField( const NameValData *data, size_t row, size_t offset );
-void LiveTreeAppend( const string &id, std::set< string > &seen, string &out, int depth = 0 );
+void LiveTreeAppend( const string &id, std::set< string > &seen, string &out, int depth = 0, bool *truncated = nullptr );
 vector< string > SplitCsv( const string &s );
 #ifdef WEBVSP_SCRIPT_GUARD_TEST
 void InjectWriteError( const char *point );

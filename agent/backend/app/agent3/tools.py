@@ -49,6 +49,9 @@ class Registry:
         if validator is not None:
             self._validators[spec.name] = validator
 
+    def has_validator(self, name: str) -> bool:
+        return name in self._validators
+
     def validate(self, name: str, arguments: dict[str, Any]) -> None:
         """Run semantic validation without effects, before approval or reservation."""
         if validator := self._validators.get(name):

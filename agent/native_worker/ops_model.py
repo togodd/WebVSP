@@ -20,13 +20,10 @@ from native_worker.common import (
 )
 from native_worker.ops_edit_helpers import (
     apply_add_parm_link,
-    apply_rescale_wing,
     apply_set_geom_set,
     apply_set_parameter,
     find_parm_owner,
-    get_surfaces,
     resolve_target,
-    section_id_for,
 )
 
 _HEADLINE_TOTALS = ("TotalSpan", "TotalArea", "TotalLength", "TotalChord", "TotalAR", "TotalProjectedSpan")
@@ -48,15 +45,65 @@ def run_blank(workdir: Path) -> dict[str, Any]:
 
 
 def run_python(snapshot_path: Path, args: dict[str, Any], workdir: Path) -> dict[str, Any]:
-    vsp.SetVSPAEROPath("/usr/local/bin")
+    import sys
+    import numpy as np
+
+    if not hasattr(np, "trapz") and hasattr(np, "trapezoid"):
+        np.trapz = np.trapezoid  # NumPy 2 compatibility shim matching browser Pyodide
+
+    max_launches = int(args.get("max_solver_launches") if args.get("max_solver_launches") is not None else 0)
+    if max_launches > 0:
+        vsp.SetVSPAEROPath("/usr/local/bin")
     vsp.ClearVSPModel()
     vsp.ReadVSPFile(str(snapshot_path))
     vsp.Update()
     stdout_buf = io.StringIO()
     code = str(args.get("code") or "")
-    ns: dict[str, Any] = {"__name__": "__main__"}
-    with contextlib.redirect_stdout(stdout_buf):
-        exec(compile(code, "<vsp_python>", "exec"), ns, ns)
+
+    import vspkit as vk
+
+    sys.modules.setdefault("vsp", vsp)
+    sys.modules.setdefault("vk", vk)
+    # Match Browser Pyodide pre-injected globals (vsp/openvsp, vk/vspkit; scripts import numpy explicitly).
+    ns: dict[str, Any] = {"__name__": "__main__", "__file__": "/work/candidate.py", "vsp": vsp, "openvsp": vsp, "vk": vk, "vspkit": vk}
+
+    solver_launches = 0
+    orig_exec = vsp.ExecAnalysis
+    vsp_mod = getattr(vsp, "_vsp_mod", None)
+    orig_mod_exec = getattr(vsp_mod, "ExecAnalysis", None) if vsp_mod is not None else None
+    vsp_c = getattr(vsp_mod, "_vsp", None) if vsp_mod is not None else getattr(vsp, "_vsp", None)
+    orig_c_exec = getattr(vsp_c, "ExecAnalysis", None) if vsp_c is not None else None
+
+    def _guarded_exec(analysis_name: str):
+        nonlocal solver_launches
+        if str(analysis_name) == "VSPAEROSweep":
+            if solver_launches >= max_launches:
+                raise RuntimeError(
+                    f"SOLVER_LAUNCH_LIMIT_EXCEEDED: max_solver_launches={max_launches} forbids running VSPAEROSweep inside vsp_python."
+                )
+            solver_launches += 1
+        return orig_exec(analysis_name)
+
+    vsp.ExecAnalysis = _guarded_exec
+    if vsp_mod is not None and orig_mod_exec is not None:
+        vsp_mod.ExecAnalysis = _guarded_exec
+    if vsp_c is not None and orig_c_exec is not None:
+        try:
+            setattr(vsp_c, "ExecAnalysis", _guarded_exec)
+        except (AttributeError, TypeError):
+            pass
+    try:
+        with contextlib.redirect_stdout(stdout_buf):
+            exec(compile(code, "<vsp_python>", "exec"), ns, ns)
+    finally:
+        vsp.ExecAnalysis = orig_exec
+        if vsp_mod is not None and orig_mod_exec is not None:
+            vsp_mod.ExecAnalysis = orig_mod_exec
+        if vsp_c is not None and orig_c_exec is not None:
+            try:
+                setattr(vsp_c, "ExecAnalysis", orig_c_exec)
+            except (AttributeError, TypeError):
+                pass
     vsp.Update()
     out_path = workdir / "python-candidate.vsp3"
     vsp.WriteVSPFile(str(out_path), vsp.SET_ALL)
@@ -64,8 +111,7 @@ def run_python(snapshot_path: Path, args: dict[str, Any], workdir: Path) -> dict
     geoms = geom_tree()
     model_summary, summary_error = None, None
     try:
-        import vspkit
-        model_summary = vspkit.model_summary()
+        model_summary = vk.model_summary()
     except Exception as exc:
         summary_error = str(exc)
     return {
@@ -75,12 +121,12 @@ def run_python(snapshot_path: Path, args: dict[str, Any], workdir: Path) -> dict
         "geometry_count": len(geoms),
         "geometry_types": list(vsp.GetGeomTypes()),
         "geometries": geoms,
-        "stdout": stdout_buf.getvalue()[:32000],
+        "stdout": stdout_buf.getvalue()[:64000],
         "value": "",
         "profile": None,
         "model_summary": model_summary,
         "summary_error": summary_error,
-        "solver_launches": 0,
+        "solver_launches": solver_launches,
     }
 
 
@@ -89,7 +135,12 @@ def _apply_batch_or_props(op: dict[str, Any], gid: str, checks: list[dict[str, A
     rows = [parm_info(p) for p in vsp.GetGeomParmIDs(gid)]
     by_id = {r["id"]: r for r in rows}
     if kind == "batch_set_parameters":
-        pairs = [(item["parameter_ref"], float(item["value"])) for item in op["values"]]
+        raw_vals = list(op.get("values") or [])
+        if not raw_vals or len(raw_vals) > 128:
+            raise ValueError("batch_set_parameters requires 1 to 128 parameter entries")
+        pairs = [(item["parameter_ref"], float(item["value"])) for item in raw_vals]
+        if len({pid for pid, _ in pairs}) != len(pairs):
+            raise ValueError("batch_set_parameters contains duplicate parameter_ref entries")
         if any(pid not in by_id for pid, _ in pairs):
             raise ValueError("Batch parameter does not belong to the selected geometry")
         details: dict[str, Any] = {}
@@ -105,21 +156,8 @@ def _apply_batch_or_props(op: dict[str, Any], gid: str, checks: list[dict[str, A
                 raise ValueError(f"Native property {k} is missing or ambiguous")
             pairs.append((m[0]["id"], float(val)))
         details = {"units": "Native model mass and length units; no density or equipment assumptions inferred"}
-    else:  # transform_geometry
-        vals: dict[str, float] = {}
-        if op.get("translation") is not None:
-            for axis, v in zip("XYZ", op["translation"]):
-                vals[f"{axis}_Rel_Location"] = float(v)
-        if op.get("rotation_deg") is not None:
-            for axis, v in zip("XYZ", op["rotation_deg"]):
-                vals[f"{axis}_Rel_Rotation"] = float(v)
-        pairs = []
-        for k, val in vals.items():
-            m = [r for r in rows if r["name"] == k]
-            if len(m) != 1:
-                raise ValueError(f"Native property {k} is missing or ambiguous")
-            pairs.append((m[0]["id"], val))
-        details = {}
+    else:
+        raise ValueError(f"Unsupported batch/props operation: {kind}")
 
     writes = [(pid, val) for pid, val in pairs if by_id[pid]["value"] != val]
     for pid, val in writes:
@@ -171,7 +209,15 @@ def run_candidate_create(snapshot_path: Path, snapshot_sha: str, args: dict[str,
             readback.append(entry)
         elif kind == "set_container_parameter":
             cname_req = op.get("container_name")
-            cid = op.get("container_id") or (vspaero_settings_container() if cname_req == "VSPAEROSettings" else vsp.FindContainer(cname_req, 0))
+            if op.get("container_id"):
+                cid = op["container_id"]
+            elif cname_req == "VSPAEROSettings":
+                cid = vspaero_settings_container()
+            else:
+                matches_c = list(vsp.FindContainersWithName(str(cname_req or "")))
+                if len(matches_c) != 1:
+                    raise ValueError(f"Container name {cname_req!r} matched {len(matches_c)} native containers")
+                cid = matches_c[0]
             c_rows = [parm_info(p) for p in vsp.FindContainerParmIDs(cid)]
             pspec = op["parameter"]
             matches = [r for r in c_rows if (r["id"] == pspec["parameter_ref"] if "parameter_ref" in pspec else (r["name"] == pspec["name"] and (not pspec.get("group") or r["groupName"] == pspec["group"] or r["group"] == pspec["group"])))]
@@ -196,7 +242,7 @@ def run_candidate_create(snapshot_path: Path, snapshot_sha: str, args: dict[str,
                                 "actual": after["value"], "requested": val, "container": cid,
                                 "groupName": before["groupName"], "group": before["group"]}],
             })
-        elif kind in ("batch_set_parameters", "set_mass_props", "transform_geometry"):
+        elif kind in ("batch_set_parameters", "set_mass_props"):
             gid = resolve_target(op["target"], refs, ids, names)
             entry, mutated = _apply_batch_or_props(op, gid, checks)
             any_mutated = any_mutated or mutated
@@ -216,7 +262,13 @@ def run_candidate_create(snapshot_path: Path, snapshot_sha: str, args: dict[str,
             any_mutated = True
         elif kind == "set_driver_group":
             gid = resolve_target(op["target"], refs, ids, names)
-            si, drv = int(op["section_index"]), [int(d) for d in op["drivers"]]
+            si = int(op["section_index"])
+            raw_drv = list(op.get("drivers") or [])
+            if si < 1 or len(raw_drv) != 3:
+                raise ValueError("set_driver_group requires section_index >= 1 and exactly 3 drivers")
+            drv = [int(d) for d in raw_drv]
+            if len(set(drv)) != 3 or any(d < 0 or d > 7 for d in drv):
+                raise ValueError(f"set_driver_group requires 3 distinct driver indices in 0..7 (got {drv})")
             prev_drv = list(vsp.GetDriverGroup(gid, si))
             vsp.SetDriverGroup(gid, si, drv[0], drv[1], drv[2])
             vsp.Update()
@@ -225,65 +277,9 @@ def run_candidate_create(snapshot_path: Path, snapshot_sha: str, args: dict[str,
                 raise ValueError("Native driver combination is invalid or was recomputed")
             any_mutated = True
             readback.append({"kind": kind, "geometry_id": gid, "details": {"section_index": si, "drivers": act_drv, "previous_drivers": prev_drv}})
-        elif kind == "rescale_wing":
-            gid = resolve_target(op["target"], refs, ids, names)
-            readback.append(apply_rescale_wing(op, gid, checks))
-            any_mutated = True
         elif kind == "add_parm_link":
             readback.append(apply_add_parm_link(op))
             any_mutated = True
-        elif kind == "add_geometry":
-            parent = resolve_target(op["parent"], refs, ids, names) if op.get("parent") else ""
-            gid = vsp.AddGeom(op["type"], parent)
-            if op.get("name"):
-                vsp.SetGeomName(gid, op["name"])
-            vsp.Update()
-            refs[op["ref"]] = gid
-            ids.add(gid)
-            names[gid] = vsp.GetGeomName(gid)
-            any_mutated = True
-            readback.append({"kind": kind, "geometry_id": gid, "ref": op["ref"], "name": names[gid], "type": vsp.GetGeomTypeName(gid)})
-        elif kind == "delete_geometry":
-            gid = resolve_target(op["target"], refs, ids, names)
-            vsp.DeleteGeom(gid)
-            vsp.Update()
-            ids.discard(gid)
-            names.pop(gid, None)
-            any_mutated = True
-            readback.append({"kind": kind, "geometry_id": gid, "parameters": []})
-        elif kind == "reparent_geometry":
-            gid = resolve_target(op["target"], refs, ids, names)
-            parent = resolve_target(op["parent"], refs, ids, names) if op.get("parent") else ""
-            vsp.SetGeomParent(gid, parent)
-            vsp.Update()
-            any_mutated = True
-            readback.append({"kind": kind, "geometry_id": gid, "parameters": []})
-        elif kind == "set_section_shape":
-            gid = resolve_target(op["target"], refs, ids, names)
-            sec_id = section_id_for(gid, op["section"])
-            if vsp.GetXSecShape(sec_id) != int(op["shape"]):
-                vsp.ChangeXSecShape(vsp.GetXSecSurf(gid, int(op["section"]["surface_index"])), int(op["section"]["section_index"]), int(op["shape"]))
-                vsp.Update()
-                any_mutated = True
-            readback.append({"kind": kind, "geometry_id": gid, "section_id": sec_id, "parameters": []})
-        elif kind == "add_section":
-            gid = resolve_target(op["target"], refs, ids, names)
-            surfs = get_surfaces(gid)
-            xsecs = surfs[0]["xsecs"]
-            idx = int(op["index"]) if op.get("index") is not None else len(xsecs) - 1
-            shape = int(op["shape"]) if op.get("shape") is not None else vsp.GetXSecShape(xsecs[idx])
-            vsp.InsertXSec(gid, idx - 1, shape)
-            vsp.Update()
-            new_id = get_surfaces(gid)[0]["xsecs"][idx]
-            any_mutated = True
-            readback.append({"kind": kind, "geometry_id": gid, "section_id": new_id, "details": {"index": idx, "shape": shape}})
-        elif kind == "delete_section":
-            gid = resolve_target(op["target"], refs, ids, names)
-            sec_id = section_id_for(gid, op["section"])
-            vsp.CutXSec(gid, int(op["section"]["section_index"]))
-            vsp.Update()
-            any_mutated = True
-            readback.append({"kind": kind, "geometry_id": gid, "section_id": sec_id, "parameters": []})
         else:
             raise ValueError(f"Unsupported native candidate_create operation: {kind}")
 

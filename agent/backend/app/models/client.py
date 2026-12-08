@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import threading
 import time
 import uuid
@@ -74,22 +73,7 @@ def load_llm_config() -> LLMConfig:
     )
 
 
-def _no_proxy_hosts() -> set[str]:
-    """httpx chokes on bracketed IPv6 entries such as `[::1]`; strip them."""
-    hosts: set[str] = set()
-    for entry in re.split(r"[,\s]+", os.environ.get("no_proxy") or os.environ.get("NO_PROXY") or ""):
-        entry = entry.strip().lower()
-        if not entry or entry == "*":
-            continue
-        hosts.add(entry.strip("[]"))
-    return hosts
-
-
-def _proxy_for(host: str) -> str | None:
-    if host in _no_proxy_hosts():
-        return None
-    return (os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
-            or os.environ.get("ALL_PROXY") or os.environ.get("all_proxy"))
+from .proxy import proxy_for as _proxy_for
 
 
 class ChatClient:

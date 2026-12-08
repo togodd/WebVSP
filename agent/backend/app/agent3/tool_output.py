@@ -6,15 +6,11 @@ from typing import Any
 
 MAX_TOOL_MESSAGE_BYTES = 12_000
 MAX_DOC_TOOL_MESSAGE_BYTES = 16_000
-MAX_CALCULATION_MESSAGE_BYTES = 3500
 def is_document_response(tool: str, arguments: dict) -> bool:
     """Classify resolved tools and equivalent public audit call names."""
-    if tool in {'skill.load', 'tool_contract'}:
+    if tool == 'skill.load':
         return True
-    if tool == 'knowledge':
-        return arguments.get('action') == 'skill_load'
-    return (tool == 'physics_compute' or tool == 'flight_mechanics' and arguments.get('action') == 'physics') \
-        and arguments.get('method') == 'contract'
+    return tool == 'knowledge' and arguments.get('action') == 'skill_load'
 
 # Identifiers, evidence status and small scalars are never replaced by malformed JSON.
 _PROTECTED = {'ok','summary','code','effect_state','durability_status','candidate_ref','base_ref','run_id',
@@ -176,29 +172,6 @@ def _compact_analysis_batch(batch: list, count: int) -> list:
     return rows
 
 
-def _calculation_view(payload: dict, limit: int, dump, size) -> tuple[str, bool]:
-    raw = payload['data']
-    assigned = raw['assigned']
-    result = {**payload, 'data': {'assigned': assigned, 'value': raw['value']}}
-    if size(result) <= limit:
-        return dump(result), False
-    visible = {}
-    result['truncated'] = True
-    data = result['data'] = {'assigned': visible, 'value': raw['value'],
-                             'assigned_returned': 0, 'assigned_total': len(assigned)}
-    # Keep final value and the count even at smaller caller-provided budgets.
-    summary = result.get('summary')
-    if isinstance(summary, str) and len(summary.encode()) > limit // 4:
-        result['summary'] = summary.encode()[:limit // 4].decode('utf-8', errors='ignore') + '…'
-    for key, value in assigned.items():
-        visible[key] = value
-        data['assigned_returned'] = len(visible)
-        if size(result) > limit:
-            del visible[key]
-            data['assigned_returned'] = len(visible)
-    return dump(result), True
-
-
 def _clip_text(value: Any, length: int) -> Any:
     if not isinstance(value, str) or length <= 0:
         return value
@@ -250,93 +223,6 @@ def _prior_projection(payload, limit, dump, size):
     return dump(result), True
 
 
-def _physics_projection(payload, limit, dump, size):
-    source = payload.get('data')
-    if not isinstance(source, dict):
-        return None
-    capability = source.get('capability')
-    if isinstance(capability, str) and capability.startswith('physics.') and isinstance(source.get('schema'), dict):
-        schema = source['schema']
-        data = {key: value for key, value in source.items() if key != 'schema'}
-        data.update(fields=list(schema.get('properties', {})), definitions=list(schema.get('$defs', {})),
-                    next_action='Use method=contract with capability and field; dotted field names expand nested binding and assembly contracts.')
-        # Keep the selected property's own rules. Nested definitions are available by dotted field queries.
-        data['schema'] = {key: value for key, value in schema.items() if key != '$defs'}
-        item = schema.get('items', schema)
-        if '$ref' in item:
-            key = item['$ref'].split('/')[-1]
-            definition = schema.get('$defs', {}).get(key)
-            if definition:
-                data['fields'] = list(definition.get('properties', {}))
-                data['schema']['$defs'] = {key: definition}
-        result = {'ok': payload.get('ok', True), 'summary': 'Physics input contract', 'truncated': True, 'data': data}
-        if size(result) > limit:
-            data['schema'] = {key: value for key, value in schema.items() if key in {'type', 'title', 'required', 'additionalProperties'}}
-        if size(result) > limit:
-            data.pop('definitions', None)
-        if size(result) > limit:
-            result = {'ok': payload.get('ok', True), 'truncated': True, 'data': {
-                'capability': capability, 'field': source.get('field'), 'next_action': 'Query one dotted contract field.'}}
-        return dump(result), True
-    if source.get('method') != 'physics.mission' or 'input_ledger' not in source or 'prior_provenance' not in source:
-        return None
-    keys = ('method', 'stage', 'status', 'validation_status', 'certification_status', 'integration_performed',
-            'mtow_kg', 'converged', 'propulsion_feasible', 'source_energy_wh', 'energy_masses_kg',
-            'required_energy_masses_kg', 'final_mass_kg', 'closure_error_kg',
-            'battery_capacity_wh', 'artifact_ref', 'artifact_sha256', 'ledger_summary', 'next_action',
-            'analysis_launches', 'analysis_usage_verified', 'python_executions', 'python_usage_verified',
-            'solver_launches', 'solver_usage_verified')
-    data = {key: source[key] for key in keys if key in source}
-    context = source.get('context') or {}
-    data['context'] = {key: context[key] for key in ('project_id', 'task_id', 'task_version', 'method_version', 'snapshot_sha256') if key in context}
-    evidence = source.get('evidence_item') or {}
-    if evidence:
-        validity = evidence.get('validity') or {}
-        data['evidence_item'] = {'snapshot_sha256': evidence.get('snapshot_sha256'),
-                                 'fidelity': validity.get('fidelity'), 'convergence_status': validity.get('convergence_status')}
-    records = []
-    for item in source['prior_provenance']:
-        row = {key: item[key] for key in ('target_source_id', 'target_field', 'classification', 'adoption_status',
-                                          'nominal_pack_energy_wh', 'assembled_pack_mass_kg', 'value', 'unit', 'derived_value') if key in item}
-        card = item['frozen_prior']
-        row.update({key: card[key] for key in ('card_id', 'source_id', 'version', 'card_sha256', 'release_sha256')})
-        row['original_sha256'] = card['source']['original_sha256']
-        records.append(row)
-    data.update(prior_provenance=records, prior_provenance_total=len(records),
-                artifact_query='prior_provenance[0]' if records else 'input_ledger')
-    if source.get('missing'):
-        data['missing'] = source['missing']
-    if source.get('conflicts'):
-        data['conflicts'] = source['conflicts']
-    result = {'ok': payload.get('ok', True), 'summary': 'Mission calculation and input provenance', 'truncated': True, 'data': data}
-    while size(result) > limit and len(records) > 1:
-        records.pop()
-    for key in ('conflicts', 'missing'):
-        while size(result) > limit and len(data.get(key, [])) > 1:
-            data[key] = data[key][:-1]
-    if size(result) > limit:
-        data['prior_provenance'] = [{key: row[key] for key in ('card_id', 'target_source_id', 'classification',
-                                                            'adoption_status', 'nominal_pack_energy_wh', 'value', 'unit') if key in row}
-                                    for row in records]
-    if size(result) > limit:
-        for key in ('source_energy_wh', 'energy_masses_kg', 'required_energy_masses_kg', 'battery_capacity_wh'):
-            if isinstance(data.get(key), dict) and len(data[key]) > 2:
-                data[key] = dict(list(data[key].items())[:2])
-                data['source_metrics_truncated'] = True
-    if size(result) > limit:
-        data = result['data'] = {key: value for key, value in data.items()
-                                if key in {'artifact_ref', 'artifact_query', 'status', 'validation_status',
-                                           'certification_status', 'prior_provenance', 'next_action', 'mtow_kg', 'converged', 'propulsion_feasible',
-                                           'source_energy_wh', 'battery_capacity_wh'}}
-    if size(result) > limit:
-        data.pop('prior_provenance', None)
-        data.pop('next_action', None)
-    if size(result) > limit:
-        result = {'ok': payload.get('ok', True), 'truncated': True, 'data': {
-            key: data[key] for key in ('artifact_ref', 'artifact_query', 'status', 'validation_status') if key in data}}
-    return dump(result), True
-
-
 def _has_artifact_ref(value: Any, depth: int = 0) -> bool:
     """Return True only when payload data exposes a real retrievable artifact_ref."""
     if depth > 3:
@@ -352,8 +238,30 @@ def _has_artifact_ref(value: Any, depth: int = 0) -> bool:
     return False
 
 
-def _compact_airfoil_study(study: dict, *, keep_polar: bool = False) -> dict:
-    out = {k: v for k, v in study.items() if k not in {'polar', 'coordinates', 'points', 'alpha_deg', 'CL', 'CD', 'CM'}}
+def _compact_fidelity_and_priors(key: str, value: Any) -> Any:
+    if key == 'fidelity' and isinstance(value, dict):
+        keep = ('method', 'level', 'fidelity_tier', 'solver', 'status')
+        compact = {k: value[k] for k in keep if k in value}
+        return compact or {'method': str(value.get('label') or 'compact')}
+    if key == 'priors' and isinstance(value, list):
+        return [
+            (item.get('card_id') or item.get('id') or item.get('name') or 'prior')
+            if isinstance(item, dict) else item
+            for item in value[:8]
+        ]
+    return value
+
+
+def _compact_airfoil_study(study: dict, *, keep_polar: bool = False, strip_prose: bool = False) -> dict:
+    drop = {'polar', 'coordinates', 'points', 'alpha_deg', 'CL', 'CD', 'CM'}
+    out = {}
+    for k, v in study.items():
+        if k in drop:
+            continue
+        if strip_prose and k in {'fidelity', 'priors'}:
+            out[k] = _compact_fidelity_and_priors(k, v)
+        else:
+            out[k] = v
     for arr_key in ('polar', 'coordinates', 'points'):
         arr = study.get(arr_key)
         if isinstance(arr, list):
@@ -363,8 +271,16 @@ def _compact_airfoil_study(study: dict, *, keep_polar: bool = False) -> dict:
     return out
 
 
-def _compact_tradeoff(tradeoff: dict, *, front_sample: int = 4) -> dict:
-    out = {k: v for k, v in tradeoff.items() if k not in {'pareto_front', 'frontier', 'grid', 'samples'}}
+def _compact_tradeoff(tradeoff: dict, *, front_sample: int = 4, strip_prose: bool = False) -> dict:
+    drop = {'pareto_front', 'frontier', 'grid', 'samples'}
+    out = {}
+    for k, v in tradeoff.items():
+        if k in drop:
+            continue
+        if strip_prose and k in {'fidelity', 'priors'}:
+            out[k] = _compact_fidelity_and_priors(k, v)
+        else:
+            out[k] = v
     for arr_key in ('pareto_front', 'frontier'):
         arr = tradeoff.get(arr_key)
         if isinstance(arr, list):
@@ -375,26 +291,50 @@ def _compact_tradeoff(tradeoff: dict, *, front_sample: int = 4) -> dict:
     return out
 
 
-def _compact_plot_section(section: Any) -> Any:
+def _compact_buildup(buildup: Any, *, strip_prose: bool = False) -> Any:
+    if not isinstance(buildup, dict):
+        return buildup
+    out = {}
+    for k, v in buildup.items():
+        if k in {'spanwise', 'spanwise_profile'} and isinstance(v, list):
+            out[f'{k}_count'] = len(v)
+        elif k == 'mass' and isinstance(v, dict):
+            m = {mk: mv for mk, mv in v.items() if mk != 'components'}
+            if isinstance(v.get('components'), list):
+                m['component_count'] = len(v['components'])
+            if strip_prose and isinstance(m.get('approximation'), str):
+                m['approximation'] = _clip_text(m['approximation'], 96)
+            out[k] = m
+        elif strip_prose and k in {'fidelity', 'priors'}:
+            out[k] = _compact_fidelity_and_priors(k, v)
+        else:
+            out[k] = v
+    return out
+
+
+def _compact_plot_section(section: Any, *, strip_prose: bool = False) -> Any:
     if not isinstance(section, dict):
         return section
     out = {}
     for k, v in section.items():
-        if isinstance(v, list) and len(v) > 8 and k in {
+        if strip_prose and k in {'fidelity', 'priors'}:
+            out[k] = _compact_fidelity_and_priors(k, v)
+        elif isinstance(v, list) and len(v) > 8 and k in {
             'points', 'curve', 'curves', 'samples', 'polar', 'envelope', 'gust_lines',
             'maneuver_curve', 'speed_sweep', 'altitude_sweep', 'trajectory', 'time_series',
+            'stations', 'spanwise', 'spanwise_profile',
         }:
             out[f'{k}_count'] = len(v)
         elif isinstance(v, dict):
-            out[k] = _compact_plot_section(v)
+            out[k] = _compact_plot_section(v, strip_prose=strip_prose)
         else:
             out[k] = v
     return out
 
 
 def _ledger_projection(payload: dict, limit: int, dump, size) -> tuple[str, bool] | None:
-    """Preserve high-value ledger outputs (CST Kulfan, Pareto candidates, buildup, gates)
-    by stripping bulky UI plot/polar arrays first instead of truncating core values."""
+    """Preserve high-value ledger outputs (CST Kulfan, Pareto candidates, buildup, weight_balance, gates)
+    by stripping bulky UI plot/polar/component/prose arrays first instead of truncating core values."""
     source = payload.get('data')
     if not isinstance(source, dict):
         return None
@@ -402,28 +342,46 @@ def _ledger_projection(payload: dict, limit: int, dump, size) -> tuple[str, bool
         return None
     projection = {
         'note': (
-            'Bulky plot/polar arrays were compacted to fit the message budget while preserving '
-            'kulfan_parameters, top_candidates, verified_candidates, buildup, specs and gates. '
+            'Bulky plot/polar/component arrays were compacted to fit the message budget while preserving '
+            'kulfan_parameters, top_candidates, verified_candidates, weight_balance, buildup, specs and gates. '
             'design_ledger does NOT create a project artifact_ref — do NOT call vsp_inspect(action="artifact") '
             'or pass task_* IDs to artifact_get.'
         ),
     }
-    for front_sample, max_studies, drop_checklist in ((4, 6, False), (2, 4, False), (0, 2, False), (0, 1, True)):
+    tiers = (
+        (4, 6, False, False, False),
+        (2, 4, False, True, False),
+        (0, 2, True, True, False),
+        (0, 1, True, True, True),
+    )
+    for front_sample, max_studies, drop_checklist, strip_prose, core_only in tiers:
         data = {}
         for key, value in source.items():
+            if core_only and key in {'external_curves', 'applicability', 'specs', 'evidence'}:
+                continue
             if key == 'airfoil_studies' and isinstance(value, list):
-                data[key] = [_compact_airfoil_study(s) for s in value[-max_studies:] if isinstance(s, dict)]
+                data[key] = [
+                    _compact_airfoil_study(s, strip_prose=strip_prose)
+                    for s in value[-max_studies:] if isinstance(s, dict)
+                ]
                 if len(value) > max_studies:
                     data['airfoil_studies_total'] = len(value)
             elif key == 'tradeoff' and isinstance(value, dict):
-                data[key] = _compact_tradeoff(value, front_sample=front_sample)
+                data[key] = _compact_tradeoff(value, front_sample=front_sample, strip_prose=strip_prose)
+            elif key == 'buildup' and isinstance(value, dict):
+                data[key] = _compact_buildup(value, strip_prose=strip_prose)
+            elif key == 'design_tree' and core_only and isinstance(value, list):
+                data[key] = [
+                    {k: row[k] for k in ('candidate_id', 'label', 'active') if k in row}
+                    for row in value[-8:] if isinstance(row, dict)
+                ]
             elif key == 'closure_checklist' and drop_checklist and isinstance(value, list):
                 data[key] = [
                     {k: row[k] for k in ('domain', 'status') if k in row}
                     for row in value if isinstance(row, dict)
                 ]
             elif key in {'constraint_envelope', 'loads_weight', 'performance', 'dynamics', 'mission_closure'}:
-                data[key] = _compact_plot_section(value)
+                data[key] = _compact_plot_section(value, strip_prose=strip_prose)
             else:
                 data[key] = value
         result = {
@@ -439,7 +397,7 @@ def _ledger_projection(payload: dict, limit: int, dump, size) -> tuple[str, bool
     return None
 
 
-def project_output(payload: dict, limit: int = MAX_TOOL_MESSAGE_BYTES, *, calculation: bool = False) -> tuple[str, bool]:
+def project_output(payload: dict, limit: int = MAX_TOOL_MESSAGE_BYTES) -> tuple[str, bool]:
     """Bound UTF-8 ToolMessages; the unchanged full receipt stays in the artifact.
 
     Prefer attributable digests and identifiers over raw solver arrays. Every reduction
@@ -449,24 +407,16 @@ def project_output(payload: dict, limit: int = MAX_TOOL_MESSAGE_BYTES, *, calcul
         return json.dumps(value, ensure_ascii=False, default=str, separators=(',', ':'))
     def size(value):
         return len(dump(value).encode('utf-8'))
-    if calculation:
-        if limit < 256:
-            raise ValueError('ToolMessage byte budget must be at least 256')
-        return _calculation_view(payload, limit, dump, size)
     if size(payload) <= limit:
         return dump(payload), False
     if limit < 256:
         raise ValueError('ToolMessage byte budget must be at least 256')
-    if not calculation:
-        physics_message = _physics_projection(payload, limit, dump, size)
-        if physics_message is not None:
-            return physics_message
-        prior_message = _prior_projection(payload, limit, dump, size)
-        if prior_message is not None:
-            return prior_message
-        ledger_message = _ledger_projection(payload, limit, dump, size)
-        if ledger_message is not None:
-            return ledger_message
+    prior_message = _prior_projection(payload, limit, dump, size)
+    if prior_message is not None:
+        return prior_message
+    ledger_message = _ledger_projection(payload, limit, dump, size)
+    if ledger_message is not None:
+        return ledger_message
     def text(value, length):
         raw = value.encode('utf-8')
         return value if len(raw) <= length else raw[:length].decode('utf-8', errors='ignore') + '…'

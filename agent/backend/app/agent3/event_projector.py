@@ -119,10 +119,13 @@ class EventProjector:
         """
         if getattr(self, '_publication_thread', None) != thread.id:
             self._publication_thread = thread.id
-            self._published_tool_events = {
-                (event.type, event.payload['call_id']) for event in self.store.list_events(thread.id)
-                if event.type in {'tool_call','tool_result'} and event.payload.get('call_id')
-            }
+            if hasattr(self.store, "published_tool_call_keys"):
+                self._published_tool_events = self.store.published_tool_call_keys(thread.id)
+            else:
+                self._published_tool_events = {
+                    (event.type, event.payload['call_id']) for event in self.store.list_events(thread.id)
+                    if event.type in {'tool_call', 'tool_result'} and event.payload.get('call_id')
+                }
         key = (kind, payload.get('call_id'))
         if key[1] and key in self._published_tool_events:
             return False

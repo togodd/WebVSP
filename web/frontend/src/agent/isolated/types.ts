@@ -148,38 +148,13 @@ export interface IsolatedStabilityResult {
 
 export type DesignTarget = { geometry_id: string } | { ref: string } | { name: string }
 export type DesignStation = { surface_index: number; section_index: number }
-export type AirfoilProfile =
-  | { family: 'naca4'; code: string }
-  | { family: 'naca5'; code: string }
-  | { family: 'six_series'; series: '63' | '64' | '65' | '66' | '67' | '63A' | '64A' | '65A'; thickness_ratio: number; ideal_cl: number; a: number }
-  | { family: 'cst'; upper: number[]; lower: number[] }
-  | { family: 'biconvex' | 'wedge'; thickness_ratio: number }
-  | { family: 'coordinates'; data: string }
-  | { family: 'naca4_modified'; thickness_ratio: number; camber: number; camber_location: number; thickness_location: number; leading_edge_radius_index: number }
-  | { family: 'naca5_modified'; thickness_ratio: number; ideal_cl: number; camber_location: number; thickness_location: number; leading_edge_radius_index: number }
-  | { family: 'one_six_series'; thickness_ratio: number; ideal_cl: number }
-  | { family: 'vkt'; epsilon: number; kappa: number; tau_deg: number }
 export type DesignOperation =
   | { kind: 'set_driver_group'; target: DesignTarget; section_index: number; drivers: number[] }
-  | { kind: 'rescale_wing'; target: DesignTarget; projected_span: number; area?: number }
-  | { kind: 'add_geometry_analysis'; primary: DesignTarget; secondary: DesignTarget }
-  | { kind: 'add_fea_struct'; target: DesignTarget; surface_index: number; skin: boolean }
-  | { kind: 'add_fea_part'; target: DesignTarget; structure_index: number; part_type: number }
-  | { kind: 'configure_actuator_disk'; target: DesignTarget; diameter: number; rpm: number; ct: number; cp: number }
   | { kind: 'batch_set_parameters'; target: DesignTarget; values: { parameter_ref: string; value: number }[] }
   | { kind: 'set_geom_set'; target: DesignTarget; set_index?: number; enabled: boolean; name?: string }
   | { kind: 'set_mass_props'; target: DesignTarget; properties: Partial<Record<'Density' | 'Mass_Area' | 'Shell_Flag' | 'PointMass' | 'CGx' | 'CGy' | 'CGz' | 'Ixx' | 'Iyy' | 'Izz' | 'Ixy' | 'Ixz' | 'Iyz', number>> }
-  | { kind: 'transform_geometry'; target: DesignTarget; translation?: [number, number, number]; rotation_deg?: [number, number, number] }
   | { kind: 'add_parm_link'; source: string; destination: string; scale: number; offset: number }
-  | { kind: 'add_control_surface'; target: DesignTarget; name: string; surface_index: number; u_start: number; u_end: number; chord_fraction: number; deflection_mode?: 'symmetric' | 'antisymmetric' | 'custom'; gains?: number[] }
   | { kind: 'set_container_parameter'; container_id?: string; container_name?: string; parameter: { parameter_ref: string } | { name: string; group?: string }; value: number }
-  | {
-      kind: 'add_geometry'
-      ref: string
-      type: string
-      name?: string
-      parent?: DesignTarget
-    }
   | {
       kind: 'set_parameter'
       target?: DesignTarget
@@ -190,38 +165,7 @@ export type DesignOperation =
       delta?: number
       delta_percent?: number
     }
-  | {
-      kind: 'set_airfoil'
-      target: DesignTarget
-      section: DesignStation
-      naca4?: string
-      profile?: AirfoilProfile
-    }
-  | {
-      kind: 'add_section'
-      target: DesignTarget
-      section?: { surface_index: number; section_index?: number }
-      shape?: number
-      index?: number
-    }
   | { kind: 'rename_geometry'; target: DesignTarget; name: string }
-  | {
-      kind: 'reparent_geometry'
-      target: DesignTarget
-      parent: DesignTarget | null
-    }
-  | { kind: 'delete_geometry'; target: DesignTarget }
-  | { kind: 'vspaero_auto_group' }
-  | { kind: 'vspaero_group_name'; index: number; name: string }
-  | { kind: 'vspaero_add_all'; index: number }
-  | { kind: 'vspaero_ref_wing'; target: DesignTarget }
-  | { kind: 'delete_section'; target: DesignTarget; section: DesignStation }
-  | {
-      kind: 'set_section_shape'
-      target: DesignTarget
-      section: DesignStation
-      shape: number
-    }
 
 export interface DesignReadback {
   kind: DesignOperation['kind']
@@ -245,6 +189,9 @@ export interface DesignReadback {
     actual: number
     requested?: number
     recomputed?: boolean
+    container?: string
+    groupName?: string
+    group?: string
   }[]
 }
 
@@ -403,7 +350,7 @@ export interface IsolatedPythonResult extends IsolatedBlankBase {
 export interface CompMassOptions {
   length_unit: 'm' | 'ft' | 'native'
   mass_mode?: 'stored' | 'effective_solid'
-  stored_mass_unit?: 'kg' | 'lbm'
+  stored_mass_unit?: 'kg' | 'lbm' | 'slug'
   /** Native squared length units; supplied explicitly, never guessed from tessellation. */
   reference_area?: number
   densities_kg_m3?: Record<string, number>
@@ -502,7 +449,7 @@ export interface NativeAnalysisOptions {
   mass?: CompMassOptions
   fea_structure_id?: string
   inputs?: Record<string, { type: 'int' | 'double' | 'string'; values: (string | number)[] }>
-  export_format?: 'iges' | 'stl' | 'obj' | 'degen_geom' | 'svg' | 'dxf' | 'cart3d' | 'gmsh' | 'plot3d' | 'selig_airfoil' | 'iges_stitch' | 'bem'
+  export_format?: 'iges' | 'stl' | 'obj' | 'degen_geom' | 'svg' | 'dxf' | 'cart3d' | 'gmsh' | 'plot3d' | 'selig_airfoil' | 'iges_stitch' | 'step' | 'step_stitch' | 'bem'
   export_options?: Record<string, unknown>
   file_stem?: string
   prop_id?: string

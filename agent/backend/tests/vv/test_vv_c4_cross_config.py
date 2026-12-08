@@ -143,14 +143,14 @@ def test_vv_c4_northrop_f5e_supersonic_jet() -> None:
 
     sup = perf["supersonic_summary"]
     assert sup["cd_wave_cruise"] > 0.010
-    assert sup["cd_wave_source"] == "verified_prior"
+    assert sup["cd_wave_source"] == "explicit_assumption"
     assert 1.35 <= sup["max_ab_mach"] <= 1.85  # Published 1.63
     assert sup["max_ab_mach"] > sup["max_dry_mach"]
     assert 12500.0 <= perf["climb_ceiling"]["service_ceiling_m"] <= 18000.0  # Published 15,800 m
     assert perf["flight_envelope"]["max_level_mach"] >= 1.35
     assert perf["payload_range"]["ferry_range_km"] > 900.0
 
-    # When native WaveDrag is present in buildup, provenance must upgrade to native_evidence
+    # When native WaveDrag is present in buildup, provenance upgrades to native_evidence and magnitude is preserved
     perf_native = analyze_performance(
         {
             "aircraft_class": "supersonic",
@@ -168,6 +168,7 @@ def test_vv_c4_northrop_f5e_supersonic_jet() -> None:
         buildup={"drag": {"parasite": 0.020, "wave": 0.0195}},
     )
     assert perf_native["supersonic_summary"]["cd_wave_source"] == "native_evidence"
+    assert perf_native["supersonic_summary"]["cd_wave_cruise"] == pytest.approx(0.0195, abs=1e-4)
 
     c2 = class2_component_weights({
         "aircraft_class": "supersonic",
@@ -185,6 +186,8 @@ def test_vv_c4_northrop_f5e_supersonic_jet() -> None:
         "fuel_mass_kg": 3000.0,
     })
     assert 3500.0 <= c2["breakdown_kg"]["empty_total"] <= 5250.0  # Published 4,349 kg
+    assert 50.0 <= c2["breakdown_kg"]["htail"] <= 160.0
+    assert 700.0 <= c2["breakdown_kg"]["fuselage"] <= 1500.0
 
 
 def test_vv_c4_parallel_hybrid_fixed_wing() -> None:

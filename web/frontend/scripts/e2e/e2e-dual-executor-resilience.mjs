@@ -20,7 +20,9 @@ import {
 const pageUrl = process.env.WEBVSP_TEST_PAGE ?? 'http://127.0.0.1:8090'
 const nativeHostUrl = process.env.WEBVSP_NATIVE_HOST_URL ?? ''
 const composeProject = process.env.WEBVSP_COMPOSE_PROJECT ?? ''
-const providerHost = process.env.WEBVSP_PROVIDER_HOST ?? '127.0.0.1'
+const providerHost =
+  process.env.WEBVSP_PROVIDER_HOST ??
+  (process.env.WEBVSP_TEST_PROD === '1' ? 'host.docker.internal' : '127.0.0.1')
 assertLocalTarget(pageUrl)
 
 const AIRCRAFT_CODE = `
@@ -68,6 +70,11 @@ const provider = await startScriptedProvider(Number(process.env.WEBVSP_PROVIDER_
 const browser = await launchBrowser()
 try {
   const baseUrl = new URL('/', pageUrl).toString()
+  const health = await apiJson(baseUrl, '/api/health')
+  const nativeAvailable = Boolean(health?.native_worker?.healthy || nativeHostUrl)
+  if (process.env.WEBVSP_TEST_PROD === '1' || composeProject) {
+    assert.ok(nativeAvailable, `Production/CI stack requires healthy Native Sidecar; /api/health=${JSON.stringify(health)}`)
+  }
   await apiJson(baseUrl, '/api/agent3/providers/e2e_scripted', {
     method: 'PUT',
     body: JSON.stringify({
@@ -77,8 +84,12 @@ try {
     }),
   })
 
+  const createdProject = await apiJson(baseUrl, '/api/projects', {
+    method: 'POST',
+    body: JSON.stringify({ name: `E2E-3 Dual Executor ${Date.now()}` }),
+  })
   const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1440, height: 900 } })
-  const { page, pageErrors } = await openWebVspPage(context, pageUrl, { openAgent: true })
+  const { page, pageErrors } = await openWebVspPage(context, pageUrl, { openAgent: true, projectId: createdProject.id })
   page.on('console', msg => { if (msg.type() === 'error') console.error('[browser console.error]', msg.text()) })
 
   // 1) Browser WASM vs Native Sidecar full-modality numerical parity (all modalities!)
@@ -97,9 +108,10 @@ try {
     const src = { bytes: built.bytes, name: 'parity' }
     const tPar = performance.now()
     const cm = await step('comp_mass', () => api.runIsolatedNativeAnalysis(src, { analysis: 'comp_mass', mass: { length_unit: 'm', mass_mode: 'stored', stored_mass_unit: 'kg' } }, { timeoutMs: 180_000 }))
+    const cg = cm.data?.mass_properties?.cg || [2.581, -0.012375, 0.1281875]
     const pd = await step('parasite_drag', () => api.runIsolatedNativeAnalysis(src, { analysis: 'parasite_drag', settings: { LengthUnit: 2, VelocityUnit: 1, AltLengthUnit: 1, FreestreamPropChoice: 0, Vinf: 85.0, Altitude: 3000.0, Sref: 14.0, RefFlag: 0, GeomSet: 0 } }, { timeoutMs: 180_000 }))
-    const sw = await step('vspaero_sweep', () => api.runIsolatedNativeAnalysis(src, { analysis: 'vspaero_sweep', conditions: { alpha_start_deg: 0, alpha_end_deg: 4, alpha_points: 3 }, settings: { GeomSet: -1, ThinGeomSet: lifting, RefFlag: 0, Sref: 14.0, bref: 11.2, cref: 1.25, Xcg: 2.45, Ycg: 0, Zcg: 0.1, Vinf: 85, Rho: rho, MachStart: mach, ReCref: reCref, WakeNumIter: 8 } }, { timeoutMs: 180_000 }))
-    const st = await step('vspaero_stability', () => api.runIsolatedNativeAnalysis(src, { analysis: 'vspaero_stability', conditions: { alpha_start_deg: 2, alpha_end_deg: 2, alpha_points: 1 }, settings: { GeomSet: -1, ThinGeomSet: lifting, RefFlag: 0, Sref: 14.0, bref: 11.2, cref: 1.25, Xcg: 2.45, Ycg: 0, Zcg: 0.1, Vinf: 85, Rho: rho, MachStart: mach, ReCref: reCref, WakeNumIter: 8 } }, { timeoutMs: 180_000 }))
+    const sw = await step('vspaero_sweep', () => api.runIsolatedNativeAnalysis(src, { analysis: 'vspaero_sweep', conditions: { alpha_start_deg: 0, alpha_end_deg: 4, alpha_points: 3 }, settings: { GeomSet: -1, ThinGeomSet: lifting, RefFlag: 0, Sref: 14.0, bref: 11.2, cref: 1.25, Xcg: cg[0], Ycg: cg[1], Zcg: cg[2], Vinf: 85, Rho: rho, MachStart: mach, ReCref: reCref, WakeNumIter: 8 } }, { timeoutMs: 180_000 }))
+    const st = await step('vspaero_stability', () => api.runIsolatedNativeAnalysis(src, { analysis: 'vspaero_stability', conditions: { alpha_start_deg: 2, alpha_end_deg: 2, alpha_points: 1 }, settings: { GeomSet: -1, ThinGeomSet: lifting, RefFlag: 0, Sref: 14.0, bref: 11.2, cref: 1.25, Xcg: cg[0], Ycg: cg[1], Zcg: cg[2], Vinf: 85, Rho: rho, MachStart: mach, ReCref: reCref, WakeNumIter: 8 } }, { timeoutMs: 180_000 }))
     const wasmWallMs = Math.round(performance.now() - tPar)
     const extra = {}
     for (const [k, opts] of [
@@ -121,7 +133,7 @@ try {
     return {
       b64: btoa(text), sha: built.snapshotSha256, wingId, propId, lifting, rho, mach, reCref, wasmWallMs,
       cg: cm.data?.mass_properties?.cg || [2.581, -0.012375, 0.1281875],
-      cm: cm.results, pd: pd.results, sw: sw.data, st: st.data, extra,
+      cmData: cm.data, cm: cm.results, pd: pd.results, sw: sw.data, st: st.data, extra,
       editedSpan: inspected.parameters?.find(p => p.name === 'TotalSpan')?.value,
     }
   }, AIRCRAFT_CODE)
@@ -136,16 +148,27 @@ try {
     const [ncm, npd, nsw, nst] = await Promise.all([
       runSidecar('native_analysis', { ...baseArgs, options: { analysis: 'comp_mass', mass: { length_unit: 'm', mass_mode: 'stored', stored_mass_unit: 'kg' } } }),
       runSidecar('native_analysis', { ...baseArgs, options: { analysis: 'parasite_drag', settings: { LengthUnit: 2, VelocityUnit: 1, AltLengthUnit: 1, FreestreamPropChoice: 0, Vinf: 85.0, Altitude: 3000.0, Sref: 14.0, RefFlag: 0, GeomSet: 0 } } }),
-      runSidecar('native_analysis', { ...baseArgs, options: { analysis: 'vspaero_sweep', conditions: { alpha_start_deg: 0, alpha_end_deg: 4, alpha_points: 3 }, settings: { GeomSet: -1, ThinGeomSet: wasmBundle.lifting, RefFlag: 0, Sref: 14.0, bref: 11.2, cref: 1.25, Xcg: 2.45, Ycg: 0, Zcg: 0.1, Vinf: 85, Rho: wasmBundle.rho, MachStart: wasmBundle.mach, ReCref: wasmBundle.reCref, WakeNumIter: 8 } } }),
-      runSidecar('native_analysis', { ...baseArgs, options: { analysis: 'vspaero_stability', conditions: { alpha_start_deg: 2, alpha_end_deg: 2, alpha_points: 1 }, settings: { GeomSet: -1, ThinGeomSet: wasmBundle.lifting, RefFlag: 0, Sref: 14.0, bref: 11.2, cref: 1.25, Xcg: 2.45, Ycg: 0, Zcg: 0.1, Vinf: 85, Rho: wasmBundle.rho, MachStart: wasmBundle.mach, ReCref: wasmBundle.reCref, WakeNumIter: 8 } } }),
+      runSidecar('native_analysis', { ...baseArgs, options: { analysis: 'vspaero_sweep', conditions: { alpha_start_deg: 0, alpha_end_deg: 4, alpha_points: 3 }, settings: { GeomSet: -1, ThinGeomSet: wasmBundle.lifting, RefFlag: 0, Sref: 14.0, bref: 11.2, cref: 1.25, Xcg: wasmBundle.cg[0], Ycg: wasmBundle.cg[1], Zcg: wasmBundle.cg[2], Vinf: 85, Rho: wasmBundle.rho, MachStart: wasmBundle.mach, ReCref: wasmBundle.reCref, WakeNumIter: 8 } } }),
+      runSidecar('native_analysis', { ...baseArgs, options: { analysis: 'vspaero_stability', conditions: { alpha_start_deg: 2, alpha_end_deg: 2, alpha_points: 1 }, settings: { GeomSet: -1, ThinGeomSet: wasmBundle.lifting, RefFlag: 0, Sref: 14.0, bref: 11.2, cref: 1.25, Xcg: wasmBundle.cg[0], Ycg: wasmBundle.cg[1], Zcg: wasmBundle.cg[2], Vinf: 85, Rho: wasmBundle.rho, MachStart: wasmBundle.mach, ReCref: wasmBundle.reCref, WakeNumIter: 8 } } }),
     ])
     const nativeWallMs = Math.round(performance.now() - tNat)
-    // Numerical parity checks: CL, CD, CD0, Total_Mass
+    // Numerical parity checks: CL, CD, CD0, Total_Mass, Stability
     const wasmCL = wasmBundle.sw.cases[1].cl, natCL = nsw.data.cases[1].cl
     const wasmCD = wasmBundle.sw.cases[1].cd, natCD = nsw.data.cases[1].cd
     assert.ok(Math.abs(wasmCL - natCL) < 5e-4, `CL parity mismatch: WASM=${wasmCL} vs Native=${natCL}`)
     assert.ok(Math.abs(wasmCD - natCD) < 5e-4, `CD parity mismatch: WASM=${wasmCD} vs Native=${natCD}`)
-    for (const [k, opts] of [
+    const wasmMass = wasmBundle.cmData?.mass_properties?.mass_kg
+    const natMass = ncm.data?.mass_properties?.mass_kg
+    if (Number.isFinite(wasmMass) && Number.isFinite(natMass) && wasmMass > 0) {
+      assert.ok(Math.abs(wasmMass - natMass) / wasmMass < 1e-3, `Mass parity mismatch: WASM=${wasmMass} vs Native=${natMass}`)
+    }
+    const wasmCd0 = wasmBundle.pd?.Total_CD_Total?.[0]
+    const natCd0 = npd.results?.Total_CD_Total?.[0]
+    if (Number.isFinite(wasmCd0) && Number.isFinite(natCd0)) {
+      assert.ok(Math.abs(wasmCd0 - natCd0) < 5e-4, `CD0 parity mismatch: WASM=${wasmCd0} vs Native=${natCd0}`)
+    }
+    assert.ok(Array.isArray(nst.data?.stability) && nst.data.stability.length >= 1, 'Native stability returned no rows')
+    for (const [_k, opts] of [
       ['wave_drag', { analysis: 'wave_drag', inputs: { Mach: { type: 'double', values: [1.4] } } }],
       ['blade_element', { analysis: 'blade_element', inputs: { PropID: { type: 'string', values: [wasmBundle.propId] }, ExportBEMFlag: { type: 'int', values: [1] }, BEMFileName: { type: 'string', values: ['/work/p.bem'] } } }],
       ['surface_intersection', { analysis: 'surface_intersection', inputs: { SelectedSetIndex: { type: 'int', values: [wasmBundle.lifting] } } }],
@@ -213,29 +236,114 @@ try {
   assert.equal(afterRollback.baseline.snapshot_ref, T.branchA)
   console.log(`[E2E-3]    PASS Design Tree UI (3 nodes, diff table, rollback -> ${T.branchA.slice(0, 10)})`)
 
-  // Mid-solve browser disconnect survival when Native Sidecar is active
-  if (nativeHostUrl) {
-    console.log('[E2E-3] 3. Verifying mid-solve browser tab close survival on Native Sidecar...')
+  // 2b) Studio × Agent HITL Contracts: approval reject reason -> LangGraph, ask_user inline Q&A, Esc Stop + draft preservation
+  console.log('[E2E-3] 2b. Testing HITL approval reject redirect, ask_user Q&A, and Esc Stop draft preservation...')
+  const prevHitlEvents = (await apiJson(baseUrl, `/api/agent3/threads/${encodeURIComponent(activeThreadId)}`)).events.length
+  let appPlanStep = 0
+  provider.setPlan(() => {
+    appPlanStep++
+    if (appPlanStep === 1) {
+      return ['workspace', { action: 'save_candidate', candidate_ref: T.branchA, path: '/work/e2e3_approval_test.vsp3', overwrite: true }]
+    }
+    return { content: ['Approval rejection acknowledged.'] }
+  })
+  const compInput = page.locator('[data-testid="copilot-input"]')
+  await compInput.fill('E2E-3: test approval reject redirect.')
+  await compInput.press('Enter')
+  const appCard = page.locator('[data-testid="card-approval"]')
+  await appCard.waitFor({ state: 'visible', timeout: 30_000 })
+  const redirectReason = 'Keep root chord fixed; adjust tip taper only'
+  await appCard.locator('.rt-card-input').fill(redirectReason)
+  await appCard.locator('button', { hasText: /Reject|拒绝/ }).click()
+  const tdReject = await waitForThreadDone(baseUrl, activeThreadId, 60_000, null, { afterEvents: prevHitlEvents, ignoreWaiting: true })
+  const decidedEv = (tdReject.events || []).slice(prevHitlEvents).find(e => e.type === 'approval_decided')
+  assert.equal(decidedEv?.payload?.reason, redirectReason, `Expected reject reason in approval_decided: ${JSON.stringify(decidedEv)}`)
+  const hasRejectInPrompt = provider.getRequests().some(req =>
+    Array.isArray(req.messages) && req.messages.some(m => m.role === 'tool' && JSON.stringify(m.content ?? '').includes(redirectReason)),
+  )
+  assert.ok(hasRejectInPrompt, 'LangGraph did not deliver approval reject reason to LLM')
+
+  // ask_user inline clarification Q&A
+  const prevQEvents = (tdReject.events || []).length
+  let qStep = 0
+  provider.setPlan(() => {
+    qStep++
+    if (qStep === 1) {
+      return ['ask_user', {
+        question: 'Select cruise altitude band?',
+        options: [
+          { id: 'alt_3000', label: '3000 m', recommended: true },
+          { id: 'alt_5000', label: '5000 m' },
+        ],
+      }]
+    }
+    return { content: ['Altitude band confirmed.'] }
+  })
+  await compInput.fill('E2E-3: test ask_user Q&A.')
+  await compInput.press('Enter')
+  const qCard = page.locator('[data-testid="card-question"]')
+  await qCard.waitFor({ state: 'visible', timeout: 30_000 })
+  await qCard.locator('.rt-option', { hasText: '3000 m' }).click()
+  await qCard.locator('button', { hasText: /Submit|提交/ }).click()
+  await page.locator('[data-testid="answered-question-record"]').last().waitFor({ state: 'visible', timeout: 15_000 })
+  await waitForThreadDone(baseUrl, activeThreadId, 60_000, null, { afterEvents: prevQEvents, ignoreWaiting: true })
+
+  // Mid-stream Esc Stop + draft preservation
+  provider.setPlan(() => ({
+    reasoning: ['Thinking before Esc stop...'],
+    content: ['Partial aero ', 'assessment before stop. ', ...Array(30).fill('detail ')],
+    delayMs: 120,
+  }))
+  await compInput.fill('E2E-3: stream then Esc stop.')
+  await compInput.press('Enter')
+  await page.locator('[data-testid="live-turn-tail"] .msg-assistant-streaming, [data-testid="live-turn-tail"] .proc-disclosure.status-running').first().waitFor({ state: 'visible', timeout: 20_000 })
+  const draftText = 'Follow-up draft survives Esc stop'
+  await compInput.fill(draftText)
+  await compInput.press('Escape')
+  assert.equal(await compInput.inputValue(), draftText, 'Draft text was wiped by Esc stop')
+  await page.waitForFunction(
+    () => document.querySelector('.studio-root')?.getAttribute('data-phase') !== 'running',
+    null,
+    { timeout: 15_000 },
+  )
+  assert.equal(await compInput.inputValue(), draftText, 'Draft text disappeared after stop settled')
+  await compInput.fill('')
+  console.log('[E2E-3]    PASS HITL approval reject redirect + ask_user Q&A + Esc Stop draft preservation')
+
+  // Mid-solve browser disconnect survival + WASM↔Sidecar parity when Native Sidecar is active
+  if (nativeAvailable) {
+    console.log('[E2E-3] 3. Verifying mid-solve browser tab close survival & parity on Native Sidecar...')
     provider.setPlan(receipts => receipts.length === 0 ? ['vsp_analyze', {
-      snapshot_ref: T.branchA,
+      snapshot_ref: T.base,
       analyses: ['comp_mass', 'parasite_drag', 'vspaero_sweep'],
       options: {
         analysis: 'vspaero_sweep',
         conditions: { alpha_start_deg: 0, alpha_end_deg: 4, alpha_points: 3 },
-        settings: { GeomSet: -1, ThinGeomSet: wasmBundle.lifting, RefFlag: 0, Sref: 14.0, bref: 11.2, cref: 1.25, Xcg: wasmBundle.cg[0], Ycg: wasmBundle.cg[1], Zcg: wasmBundle.cg[2], Vinf: 85, Rho: wasmBundle.rho, MachStart: wasmBundle.mach, ReCref: wasmBundle.reCref, WakeNumIter: 12 },
+        settings: { GeomSet: -1, ThinGeomSet: wasmBundle.lifting, RefFlag: 0, Sref: 14.0, bref: 11.2, cref: 1.25, Xcg: wasmBundle.cg[0], Ycg: wasmBundle.cg[1], Zcg: wasmBundle.cg[2], Vinf: 85, Rho: wasmBundle.rho, MachStart: wasmBundle.mach, ReCref: wasmBundle.reCref, WakeNumIter: 8 },
         mass: { length_unit: 'm', mass_mode: 'stored', stored_mass_unit: 'kg' },
       },
       batch_options: { parasite_drag: { settings: { LengthUnit: 2, VelocityUnit: 1, AltLengthUnit: 1, FreestreamPropChoice: 0, Vinf: 85.0, Altitude: 3000.0, Sref: 14.0, RefFlag: 0, GeomSet: 0 } } },
     }] : null)
+    const prevSurviveEvents = (await apiJson(baseUrl, `/api/agent3/threads/${encodeURIComponent(activeThreadId)}`)).events.length
     await apiJson(baseUrl, `/api/agent3/threads/${encodeURIComponent(activeThreadId)}/turns`, {
       method: 'POST', body: JSON.stringify({ text: 'Run native analysis while tab closes.' }),
     })
     await delay(500)
     await page.close() // Close tab mid-solve!
-    const survived = await waitForThreadDone(baseUrl, activeThreadId, 120_000)
+    const survived = await waitForThreadDone(baseUrl, activeThreadId, 120_000, null, { afterEvents: prevSurviveEvents })
     const analyzeEv = survived.events.find(e => e.type === 'tool_result' && e.payload?.tool === 'vsp_analyze' && e.payload?.ok === true)
     assert.ok(analyzeEv, 'Native Sidecar solve did not survive browser tab close')
     T.survivedEvMap = analyzeEv.payload?.data?.evidence_map || null
+    const batchArr = analyzeEv.payload?.data?.batch || analyzeEv.payload?.data?.results || []
+    const sweepItem = batchArr.find(r => r.analysis === 'vspaero_sweep')
+    assert.equal(sweepItem?.digest?.case_count, 3, `Expected 3 Sidecar sweep cases in ${JSON.stringify(sweepItem).slice(0, 300)}`)
+    const sidecarCase = sweepItem?.digest?.cases?.[0] || sweepItem?.summary?.cases?.[0] || sweepItem?.cases?.[0]
+    assert.ok(sidecarCase && typeof sidecarCase.cl === 'number' && typeof sidecarCase.cd === 'number', `Missing Sidecar sweep CL/CD in ${JSON.stringify(sweepItem).slice(0, 300)}`)
+    const wasmCase = wasmBundle.sw.cases.find(c => Math.abs(c.alpha_deg - sidecarCase.alpha_deg) < 1e-4)
+    assert.ok(wasmCase, `Missing matching WASM sweep case for alpha=${sidecarCase.alpha_deg}`)
+    assert.ok(Math.abs(wasmCase.cl - sidecarCase.cl) < 5e-4, `Sidecar vs WASM CL parity mismatch: WASM=${wasmCase.cl} vs Sidecar=${sidecarCase.cl}`)
+    assert.ok(Math.abs(wasmCase.cd - sidecarCase.cd) < 5e-4, `Sidecar vs WASM CD parity mismatch: WASM=${wasmCase.cd} vs Sidecar=${sidecarCase.cd}`)
+    console.log(`[E2E-3]    PASS Sidecar↔WASM parity via backend (alpha=${sidecarCase.alpha_deg}°, |dCL|=${Math.abs(wasmCase.cl - sidecarCase.cl).toExponential(1)}, |dCD|=${Math.abs(wasmCase.cd - sidecarCase.cd).toExponential(1)})`)
     console.log('[E2E-3]    PASS mid-solve browser disconnect survival on Native Sidecar!')
   }
 
@@ -260,9 +368,13 @@ try {
   // design_review_report.html embeds real native Spanwise + Constraint SVG charts!
   if (T.survivedEvMap) {
     const curLedger = await apiJson(baseUrl, `/api/agent3/ledger?project_id=${encodeURIComponent(projectId)}`)
+    const aligned = await apiJson(baseUrl, `/api/agent3/ledger/update?project_id=${encodeURIComponent(projectId)}`, {
+      method: 'POST',
+      body: JSON.stringify({ version: curLedger.version, baseline_ref: T.base, length_unit: 'm', decision_note: 'Align baseline to analyzed T.base for review buildup' }),
+    })
     const builtLed = await apiJson(baseUrl, `/api/agent3/ledger/buildup?project_id=${encodeURIComponent(projectId)}`, {
       method: 'POST',
-      body: JSON.stringify({ version: curLedger.version, evidence: T.survivedEvMap, alpha_deg: 2.0 }),
+      body: JSON.stringify({ version: aligned.version, evidence: T.survivedEvMap, alpha_deg: 2.0 }),
     })
     await apiJson(baseUrl, `/api/agent3/ledger/screen?project_id=${encodeURIComponent(projectId)}`, {
       method: 'POST',

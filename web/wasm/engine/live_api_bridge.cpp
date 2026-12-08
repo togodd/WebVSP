@@ -93,69 +93,84 @@ void HandleLiveApiBatch( const Job &j )
         calls.push_back( { { j.id, std::move( fields[0] ), std::move( fields[1] ), std::move( fields[2] ), val, false, "" }, route, is_write } );
     }
 
-    if ( any_write && !BeginGuardedWrite() )
-        return Result( j.id, "SCRIPT_REENTRY_BLOCKED", "" );
-
     string out = "[";
     size_t out_chars = 2;
     bool mutated = false;
     string failure;
+    bool reentry_blocked = false;
 
     {
-        struct RestoreCapture
+        // Note: Do NOT activate ExecuteScriptGuard around arbitrary liveApiBatch writes:
+        // OpenVSP AdvLink::UpdateLink() and CustomGeom legitimately execute AngelScript
+        // during SetParmValUpdate/Update, matching Native Sidecar behavior. Only honor an
+        // already-active outer GuardedWriteState if the caller entered one.
+        if ( any_write && g_GuardedWrite && !BeginGuardedWrite() )
         {
-            BatchResultCapture *prev;
-            explicit RestoreCapture( BatchResultCapture *p ) : prev( p ) {}
-            ~RestoreCapture() { g_BatchCapture = prev; }
-        } restore( g_BatchCapture );
+            reentry_blocked = true;
+        }
+        else
+        {
+            {
+                struct RestoreCapture
+                {
+                    BatchResultCapture *prev;
+                    explicit RestoreCapture( BatchResultCapture *p ) : prev( p ) {}
+                    ~RestoreCapture() { g_BatchCapture = prev; }
+                } restore( g_BatchCapture );
 
-        for ( size_t i = 0; i < calls.size(); ++i )
-        {
-            BatchResultCapture cap;
-            g_BatchCapture = &cap;
-            TakeErrors();
-            bool handled = false;
-            switch ( calls[i].route )
-            {
-            case BatchRoute::Bridge:    handled = TryLiveApiBridge( calls[i].job ); break;
-            case BatchRoute::Parameter: handled = TryParameterOps( calls[i].job ); break;
-            case BatchRoute::Utility:   handled = TryUtilityOps( calls[i].job ); break;
-            case BatchRoute::Section:   handled = TrySectionOps( calls[i].job ); break;
-            default: break;
+                for ( size_t i = 0; i < calls.size(); ++i )
+                {
+                    BatchResultCapture cap;
+                    g_BatchCapture = &cap;
+                    TakeErrors();
+                    bool handled = false;
+                    switch ( calls[i].route )
+                    {
+                    case BatchRoute::Bridge:    handled = TryLiveApiBridge( calls[i].job ); break;
+                    case BatchRoute::Parameter: handled = TryParameterOps( calls[i].job ); break;
+                    case BatchRoute::Utility:   handled = TryUtilityOps( calls[i].job ); break;
+                    case BatchRoute::Section:   handled = TrySectionOps( calls[i].job ); break;
+                    default: break;
+                    }
+                    if ( g_GuardedWrite && g_GuardedWrite->guard.Attempted() )
+                    {
+                        reentry_blocked = true;
+                        failure = "SCRIPT_REENTRY_BLOCKED at liveApiBatch[" + std::to_string( i ) + "]";
+                        break;
+                    }
+                    if ( !handled )
+                    {
+                        failure = "liveApiBatch[" + std::to_string( i ) + "] unhandled op: " + calls[i].job.op;
+                        break;
+                    }
+                    if ( !cap.ok )
+                    {
+                        failure = "liveApiBatch[" + std::to_string( i ) + "] " + calls[i].job.op +
+                                  ( calls[i].job.a.empty() ? string() : "(" + calls[i].job.a + ")" ) +
+                                  ": " + ( cap.error.empty() ? string( "failed" ) : cap.error );
+                        break;
+                    }
+                    if ( calls[i].is_write ) mutated = true;
+                    if ( i ) { out += ","; ++out_chars; }
+                    out_chars += cap.value_json.size();
+                    if ( out_chars > LIVE_MAX_CHARS )
+                    {
+                        failure = "liveApiBatch[" + std::to_string( i ) + "] response exceeds transport limit";
+                        break;
+                    }
+                    out += cap.value_json;
+                }
             }
+
+            if ( mutated )
+                Watch( failure.empty() ? "Batch live API" : "Batch live API partial", true );
             if ( g_GuardedWrite && g_GuardedWrite->guard.Attempted() )
-            {
-                failure = "SCRIPT_REENTRY_BLOCKED at liveApiBatch[" + std::to_string( i ) + "]";
-                break;
-            }
-            if ( !handled )
-            {
-                failure = "liveApiBatch[" + std::to_string( i ) + "] unhandled op: " + calls[i].job.op;
-                break;
-            }
-            if ( !cap.ok )
-            {
-                failure = "liveApiBatch[" + std::to_string( i ) + "] " + calls[i].job.op +
-                          ( calls[i].job.a.empty() ? string() : "(" + calls[i].job.a + ")" ) +
-                          ": " + ( cap.error.empty() ? string( "failed" ) : cap.error );
-                break;
-            }
-            if ( calls[i].is_write ) mutated = true;
-            if ( i ) { out += ","; ++out_chars; }
-            out_chars += cap.value_json.size();
-            if ( out_chars > LIVE_MAX_CHARS )
-            {
-                failure = "liveApiBatch[" + std::to_string( i ) + "] response exceeds transport limit";
-                break;
-            }
-            out += cap.value_json;
+                reentry_blocked = true;
         }
     }
 
-    if ( mutated )
-        Watch( failure.empty() ? "Batch live API" : "Batch live API partial", true );
-    if ( g_GuardedWrite && g_GuardedWrite->guard.Attempted() )
-        return Result( j.id, "SCRIPT_REENTRY_BLOCKED", "" );
+    if ( reentry_blocked )
+        return Result( j.id, failure.empty() ? string( "SCRIPT_REENTRY_BLOCKED" ) : failure, "" );
     if ( !failure.empty() )
         return Result( j.id, failure, "" );
     return Result( j.id, "", out + "]" );
@@ -539,14 +554,20 @@ bool TryLiveApiBridge( const Job &j )
                 if ( !need( 1 ) ) return missing();
                 const auto it = kApi_L.find( j.a );
                 if ( it == kApi_L.end() ) return missing();
-                return Result( j.id, TakeErrors(), LiveDoubleArray( it->second( items[0] ) ) );
+                const string json = LiveDoubleArray( it->second( items[0] ) );
+                const string err = TakeErrors();
+                if ( err.empty() && json.empty() ) return Result( j.id, "Non-finite or oversized result vector", "" );
+                return Result( j.id, err, json );
             }
             if ( !need( 2 ) ) return missing();
             int b;
             if ( !as_int( 1, b ) ) return Result( j.id, "Invalid integer argument", "" );
             const auto it = kApi_Li.find( j.a );
             if ( it == kApi_Li.end() ) return missing();
-            return Result( j.id, TakeErrors(), LiveDoubleArray( it->second( items[0], b ) ) );
+            const string json = LiveDoubleArray( it->second( items[0], b ) );
+            const string err = TakeErrors();
+            if ( err.empty() && json.empty() ) return Result( j.id, "Non-finite or oversized result vector", "" );
+            return Result( j.id, err, json );
         }
         if ( shape == "E" )
         {

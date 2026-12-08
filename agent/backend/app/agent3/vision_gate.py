@@ -24,7 +24,7 @@ def require_visual_ready(runtime, project_id, snapshot_sha256):
     history = [json.loads(row['report']) for row in rows if row['report']]
     if not history or (not history[-1]['report']['converged'] and len(rows) < 3):
         raise ScopeError('VISION_ALIGNMENT_PENDING', 'Complete the bounded visual loop before expensive analysis.',
-                         'Render the same orthographic views and call vision.visual_diff.')
+                         'Render the same orthographic views and call knowledge(action="vision", name="visual_diff", reference=...).')
     best = max(history, key=lambda e: min(v['silhouette_iou'] for v in e['report']['views']) - max((v['scale_error_frac'] or 0) for v in e['report']['views']))
     if best['report']['snapshot_sha256'] != snapshot_sha256:
         raise ScopeError('VISION_FROZEN_SOURCE_DIFFERS', 'Analysis must use the best visually verified frozen snapshot.',

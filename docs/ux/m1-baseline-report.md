@@ -2,7 +2,7 @@
 
 > **Recorded**: 2026-12-07 (`refactor/agent-v2-native`, isolated 3-service Docker stack on `http://127.0.0.1:18090` using real Chromium + real OpenVSP 3.55.0 WASM + real Agent backend + real hardened `vsp-worker` with STEPCode AP203; zero mocks).
 >
-> **Protocol**: [Core Tasks T1–T4](core-tasks-t1-t4.md) · **Harness**: [e2e-m1-baseline.mjs](../../web/frontend/scripts/e2e/e2e-m1-baseline.mjs)
+> **Protocol**: [Core Tasks T1–T4](core-tasks-t1-t4.md) · **Harness**: `e2e-m1-baseline.mjs` (consolidated into Golden E2E suite)
 
 ---
 

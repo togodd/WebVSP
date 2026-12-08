@@ -271,6 +271,13 @@ void ParmWriteFailure( int id, const string &error, const string &outcome, const
     // `actual` is spliced in as JSON; an empty string would produce invalid
     // output and poison every later response, so default it to null.
     const string payload = actual.empty() ? string( "null" ) : actual;
+    if ( g_BatchCapture )
+    {
+        g_BatchCapture->ok = false;
+        g_BatchCapture->error = error;
+        g_BatchCapture->value_json = payload;
+        return;
+    }
     PublishResult( "{\"t\":\"result\",\"id\":" + std::to_string( id ) +
           ",\"ok\":false,\"error\":" + Quote( error ) + ",\"outcome\":" + Quote( outcome ) +
           ",\"actual\":" + payload + "}" );

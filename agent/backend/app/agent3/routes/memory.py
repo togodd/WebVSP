@@ -1,23 +1,27 @@
 """Agent memory endpoints."""
 from __future__ import annotations
-from app.agent3.routes.context import ctx
-from typing import Any
-from fastapi import APIRouter, HTTPException, Request
-from app.agent3.models import MemoryItem
 
-from app.agent3.routes.schemas import (
-    ApprovalIn,
-    MemoryIn, SafeSettingsRoute,
-)
-MAX_KNOWLEDGE_BYTES = 25 * 1024 * 1024
-MAX_SKILL_ZIP_BYTES = 20 * 1024 * 1024
-MAX_SKILL_UNPACKED_BYTES = 50 * 1024 * 1024
-MAX_SKILL_FILES = 500
-MAX_ASSET_BYTES = 128 * 1024 * 1024
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request
+
+from app.agent3.models import MemoryItem
+from app.agent3.routes.context import ctx
+from app.agent3.routes.schemas import ApprovalIn, MemoryIn, SafeSettingsRoute
 
 
 def build_router() -> APIRouter:
     router = APIRouter(route_class=SafeSettingsRoute)
+
+    def _require_project_match(store, item_id: str, project_id: str | None) -> None:
+        if project_id is None:
+            return
+        with store._connect() as connection:
+            row = connection.execute(
+                "SELECT project_id FROM a3_memory WHERE id = ?", (item_id,)
+            ).fetchone()
+        if row is None or row["project_id"] != project_id:
+            raise HTTPException(status_code=404, detail="memory item not found in project")
 
     @router.post("/memory")
     def propose_memory(body: MemoryIn, request: Request) -> dict[str, Any]:
@@ -41,16 +45,20 @@ def build_router() -> APIRouter:
         ]
 
     @router.post("/memory/{item_id}/forget")
-    def forget_memory(item_id: str, request: Request) -> dict[str, Any]:
+    def forget_memory(
+        item_id: str, request: Request, project_id: str | None = None
+    ) -> dict[str, Any]:
         _, store = ctx(request)
+        _require_project_match(store, item_id, project_id)
         store.set_memory_status(item_id, "forgotten")
         return {"ok": True, "status": "forgotten"}
 
     @router.post("/memory/{item_id}/decide")
     def decide_memory(
-        item_id: str, body: ApprovalIn, request: Request
+        item_id: str, body: ApprovalIn, request: Request, project_id: str | None = None
     ) -> dict[str, Any]:
         _, store = ctx(request)
+        _require_project_match(store, item_id, project_id)
         status = "approved" if body.approved else "rejected"
         edited = body.text.strip() if body.text is not None else None
         if body.approved and edited == "":

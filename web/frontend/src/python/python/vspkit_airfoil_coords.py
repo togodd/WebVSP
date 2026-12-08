@@ -70,8 +70,8 @@ def _normalized_airfoil_sides(upper, lower):
             '(y_upper=%.6g, y_lower=%.6g, gap=%.6g)' % (upper[0][1], lower[0][1], le_gap)
         )
     return (
-        [[x, z, 0.0] for x, z in upper],
-        [[x, z, 0.0] for x, z in lower],
+        [vsp.vec3d(float(x), float(z), 0.0) for x, z in upper],
+        [vsp.vec3d(float(x), float(z), 0.0) for x, z in lower],
     )
 
 

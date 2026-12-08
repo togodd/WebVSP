@@ -64,10 +64,31 @@ export function BranchFilesList({ filter }: { filter: string }) {
     return () => setOpen(false)
   }, [setOpen, refresh])
 
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
   useEffect(() => {
     return () => {
       if (preview?.kind === 'image') URL.revokeObjectURL(preview.content)
     }
+  }, [preview])
+
+  useEffect(() => {
+    if (!preview) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        setPreview(null)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
   }, [preview])
 
   const shown = useMemo(
@@ -89,6 +110,7 @@ export function BranchFilesList({ filter }: { filter: string }) {
   const doOpenVsp3 = (file: WorkspaceFile) => {
     setConfirmOpenVsp3(null)
     void run(async () => {
+      useViewer.getState().close()
       await openWorkspaceModel(file.path)
       useCandidateApply.getState().clearUndo()
       useCandidateView.getState().clear()
@@ -131,9 +153,14 @@ export function BranchFilesList({ filter }: { filter: string }) {
       void run(async () => {
         if (file.kind === 'image') {
           const url = await readImagePreview(file.path)
+          if (!mountedRef.current) {
+            URL.revokeObjectURL(url)
+            return
+          }
           setPreview({ name: file.name, kind: 'image', content: url })
         } else {
           const res = await readTextPreview(file.path)
+          if (!mountedRef.current) return
           setPreview({ name: file.name, kind: 'text', content: res.text, truncated: res.truncated })
         }
       })
@@ -145,7 +172,7 @@ export function BranchFilesList({ filter }: { filter: string }) {
   const handleUpload = async (list: FileList | null) => {
     if (!list?.length) return
     try {
-      await uploadWorkspaceFiles(Array.from(list))
+      await uploadWorkspaceFiles(Array.from(list), root)
     } catch {
       // Persistence store already records conflict/checkpoint errors for both Topbar and Files banners.
     } finally {

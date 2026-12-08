@@ -189,21 +189,24 @@ export async function importProjectBundle(file: File, signal?: AbortSignal): Pro
   }
 
   // Offline browser-only import
+  if (signal?.aborted) throw new DOMException('Import cancelled', 'AbortError')
   const buf = await file.arrayBuffer()
+  if (signal?.aborted) throw new DOMException('Import cancelled', 'AbortError')
   const entries = await readZipArchive(new Uint8Array(buf))
   let workspaceFiles = 0
   let restoredLiveModel = false
   for (const entry of entries) {
+    if (signal?.aborted) throw new DOMException('Import cancelled', 'AbortError')
     if (entry.name.startsWith('workspace/')) {
       const rel = entry.name.slice('workspace/'.length)
-      if (rel) {
-        await engineWriteFile(`${WORKSPACE_ROOT}/${rel}`, entry.data)
-        workspaceFiles++
-      }
+      if (!rel || rel.endsWith('/')) continue
+      await engineWriteFile(`${WORKSPACE_ROOT}/${rel}`, entry.data)
+      workspaceFiles++
     }
   }
-  const liveEntry = entries.find((e) => e.name.startsWith('live_model/'))
+  const liveEntry = entries.find((e) => e.name.startsWith('live_model/') && !e.name.endsWith('/'))
   if (liveEntry) {
+    if (signal?.aborted) throw new DOMException('Import cancelled', 'AbortError')
     const name = liveEntry.name.slice('live_model/'.length) || 'Unnamed.vsp3'
     await restoreCheckpointModel(liveEntry.data, name)
     await useStore.getState().loadTree()

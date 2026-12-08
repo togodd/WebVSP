@@ -20,14 +20,34 @@ def _uploads_dir(state: Any) -> Path:
     path.mkdir(parents=True, exist_ok=True)
     return path
 
-def _upload_target(state: Any, project_id: str, filename: str) -> Path:
-    """Keep the original file name inside a per-upload folder."""
+
+def safe_project_dir(uploads_root: Path, project_id: str) -> Path:
+    """Validate project_id and return a resolved directory strictly inside uploads_root."""
+    from app.agent3.knowledge import REFERENCE_PROJECT
     from app.agent3.prior_knowledge import BUILTIN_PROJECT
 
-    if project_id == BUILTIN_PROJECT or Path(project_id).name != project_id or project_id in {"", ".", ".."}:
+    pid = str(project_id or "")
+    if (
+        not pid
+        or pid in {".", "..", BUILTIN_PROJECT, REFERENCE_PROJECT}
+        or "/" in pid
+        or "\\" in pid
+        or "\x00" in pid
+        or Path(pid).name != pid
+    ):
         raise HTTPException(status_code=403, detail="Invalid or read-only project scope")
+    root = uploads_root.resolve()
+    candidate = (root / pid).resolve()
+    if not candidate.is_relative_to(root) or candidate == root:
+        raise HTTPException(status_code=403, detail="Project directory traversal rejected")
+    return candidate
+
+
+def _upload_target(state: Any, project_id: str, filename: str) -> Path:
+    """Keep the original file name inside a per-upload folder."""
+    project_dir = safe_project_dir(_uploads_dir(state), project_id)
     safe = Path(filename or "upload").name.replace("\x00", "")[-120:] or "upload"
-    folder = _uploads_dir(state) / project_id / new_id("up_")
+    folder = project_dir / new_id("up_")
     folder.mkdir(parents=True, exist_ok=True)
     return folder / safe
 

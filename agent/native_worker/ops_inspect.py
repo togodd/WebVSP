@@ -112,13 +112,27 @@ def _part_summary(geom: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str,
         for r in rows:
             if r["group"] == "Design" and r["name"] == "Length" and finite(r["value"]):
                 dims["Length"] = float(r["value"])
+        max_w = max((float(r["value"]) for r in rows if r["name"] == "Width" and finite(r["value"])), default=None)
+        max_h = max((float(r["value"]) for r in rows if r["name"] == "Height" and finite(r["value"])), default=None)
+        if max_w is not None:
+            dims["MaxWidth"] = max_w
+        if max_h is not None:
+            dims["MaxHeight"] = max_h
     elif gtype in ("PROP", "PROPELLER"):
         for r in rows:
-            if r["group"] == "Design" and r["name"] in ("Diameter", "NumBlade") and finite(r["value"]):
+            if r["group"] == "Design" and r["name"] in ("Diameter", "NumBlade", "RPM") and finite(r["value"]):
+                dims[r["name"]] = float(r["value"])
+    else:
+        for r in rows:
+            if r["group"] == "Design" and r["name"] in ("Length", "Diameter", "Width", "Height", "Radius", "Span", "Chord") and finite(r["value"]):
                 dims[r["name"]] = float(r["value"])
     subs = list(vsp.GetSubSurfIDVec(geom["id"]))
     ctrl_count = sum(1 for sid in subs if vsp.GetSubSurfType(sid) == vsp.SS_CONTROL)
     out: dict[str, Any] = {"type": gtype, "dimensions": dims, "control_count": ctrl_count}
+    if gtype == "WING":
+        airfoils = _extract_airfoil_summary(geom["id"])
+        if airfoils:
+            out["airfoil_brief"] = airfoils[0]
     pm = next((r["value"] for r in rows if r["group"] == "Mass_Props" and r["name"] == "PointMass" and finite(r["value"])), None)
     if pm is not None:
         mains = vsp.GetNumMainSurfs(geom["id"])
@@ -126,6 +140,50 @@ def _part_summary(geom: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str,
         if mains > 0 and total >= mains:
             out["stored_mass_kg"] = float(pm * total / mains)
     return out
+
+
+def _extract_airfoil_summary(gid: str) -> list[dict[str, Any]]:
+    surf = vsp.GetXSecSurf(gid, 0)
+    if not surf:
+        return []
+    out: list[dict[str, Any]] = []
+    n_xsec = vsp.GetNumXSec(surf)
+    for i in range(min(n_xsec, 12)):
+        xid = vsp.GetXSec(surf, i)
+        shape = int(vsp.GetXSecShape(xid))
+        entry: dict[str, Any] = {"section_index": i, "shape": shape}
+        if shape == vsp.XS_CST_AIRFOIL:
+            entry["shape_name"] = "cst_airfoil"
+            upper = [round(float(x), 6) for x in vsp.GetUpperCSTCoefs(xid)]
+            lower = [round(float(x), 6) for x in vsp.GetLowerCSTCoefs(xid)]
+            entry["upper_cst"] = upper
+            entry["lower_cst"] = lower
+            entry["cst_coefficients"] = {"upper": upper, "lower": lower}
+        elif shape == vsp.XS_FOUR_SERIES:
+            entry["shape_name"] = "four_series"
+            pids = [parm_info(p) for p in vsp.GetXSecParmIDs(xid)]
+            m_map = {p["name"]: p["value"] for p in pids if p["value"] is not None}
+            if {"Camber", "CamberLoc", "ThickChord"} <= m_map.keys():
+                entry["naca4"] = f"{int(round(m_map['Camber'] * 100))}{int(round(m_map['CamberLoc'] * 10))}{int(round(m_map['ThickChord'] * 100)):02d}"
+        out.append(entry)
+    return out
+
+
+def _semantic_summary(geom: dict[str, Any], catalogue: list[dict[str, Any]], geom_ids: set[str]) -> dict[str, Any]:
+    gtype = geom["type"].upper()
+    summary = _part_summary(geom, catalogue)
+    if gtype == "WING":
+        summary["airfoils"] = _extract_airfoil_summary(geom["id"])
+    subs = []
+    for sid in list(vsp.GetSubSurfIDVec(geom["id"]))[:16]:
+        subs.append({"id": sid, "name": vsp.GetSubSurfName(geom["id"], sid), "type": int(vsp.GetSubSurfType(sid))})
+    if subs:
+        summary["subsurfaces"] = subs
+    bb = _bbox(geom["id"])
+    if bb:
+        summary["bounds"] = bb
+    summary["sets"] = [s["name"] for s in _read_sets(geom_ids, True) if geom["id"] in s["geometry_ids"]]
+    return summary
 
 
 def _vehicle_summary(geom_ids: set[str]) -> dict[str, Any]:
@@ -172,11 +230,15 @@ def run_inspect(snapshot_sha: str, args: dict[str, Any]) -> dict[str, Any]:
     offset = int(query.get("offset") or 0)
     limit = int(query.get("limit") or 20)
     include = list(query.get("include") or [])
-    if include == ["links"] and not any((
+    if "links" in include and not any((
         query.get("container_id"), query.get("container_name"),
         query.get("geometry_id"), query.get("geometry_ids"),
     )):
-        return {"snapshot_sha256": snapshot_sha, **_read_links(offset, limit)}
+        links_payload = _read_links(offset, limit)
+        if include == ["links"]:
+            return {"snapshot_sha256": snapshot_sha, **links_payload}
+    else:
+        links_payload = None
 
     geoms = geom_tree()
     geom_ids = {g["id"] for g in geoms}
@@ -195,7 +257,15 @@ def run_inspect(snapshot_sha: str, args: dict[str, Any]) -> dict[str, Any]:
         if query.get("container_id") and query.get("container_name"):
             raise ValueError("Use one native container selector")
         cname_req = query.get("container_name")
-        cid = query.get("container_id") or (vspaero_settings_container() if cname_req == "VSPAEROSettings" else vsp.FindContainer(cname_req, 0))
+        if query.get("container_id"):
+            cid = query["container_id"]
+        elif cname_req == "VSPAEROSettings":
+            cid = vspaero_settings_container()
+        else:
+            c_matches = list(vsp.FindContainersWithName(str(cname_req or "")))
+            if len(c_matches) > 1:
+                raise ValueError(f"Container name {cname_req!r} is ambiguous ({len(c_matches)} containers)")
+            cid = c_matches[0] if c_matches else ""
         if not cid:
             raise ValueError("Unknown native container")
         c_parms = [parm_info(p) for p in vsp.FindContainerParmIDs(cid)]
@@ -245,6 +315,13 @@ def run_inspect(snapshot_sha: str, args: dict[str, Any]) -> dict[str, Any]:
             bb = _bbox(g["id"])
             if bb:
                 boxes[g["id"]] = bb
+        # Fetch off-page parent bboxes so detached checks work consistently across pagination boundaries.
+        for g in paged:
+            par_id = g.get("parent")
+            if par_id and par_id not in boxes and par_id in geom_ids:
+                pbb = _bbox(par_id)
+                if pbb:
+                    boxes[par_id] = pbb
         for g in paged:
             rows = [parm_info(p) for p in vsp.GetGeomParmIDs(g["id"])]
             usable = [p for p in rows if p["active"] and p["value"] is not None and _DRIVER_RE.search(p["name"]) and not _is_wing_source_parm(g["type"], p)]
@@ -267,6 +344,7 @@ def run_inspect(snapshot_sha: str, args: dict[str, Any]) -> dict[str, Any]:
             "vehicle_summary": _vehicle_summary(geom_ids),
             **({"analysis_settings": analysis_settings} if analysis_settings is not None else {}),
             **({"sets": sets} if sets is not None else {}),
+            **({"links": links_payload["links"], "links_total": links_payload["total"]} if links_payload is not None else {}),
             "total": len(geoms), "next_offset": _next(len(geoms)),
         }
 
@@ -319,6 +397,7 @@ def run_inspect(snapshot_sha: str, args: dict[str, Any]) -> dict[str, Any]:
                       "origin": item["origin"], **({"totals": tots} if tots else {})})
     out: dict[str, Any] = {
         "snapshot_sha256": snapshot_sha, "geometry": geom, "surfaces": surfaces,
+        "semantic_summary": _semantic_summary(geom, catalogue, geom_ids),
         **({"section_id": section_id} if section_id is not None else {}),
         "parameters": _page(chosen), "fleet": fleet,
         **({"analysis_settings": analysis_settings} if analysis_settings is not None else {}),

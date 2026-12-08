@@ -10,10 +10,49 @@ from app.agent3.model_tools import resolve_call
 from app.agent3.workspace_save_guard import SAVE_TOOL, WorkspaceSaveGuard
 from app.agent3.run_audit import result_markers, tool_event
 
+LOOP_BLOCK_TOKENS = (
+    "REPEATED_FAILURE_BLOCKED",
+    "DUPLICATE_PYTHON_SCRIPT",
+    "DUPLICATE_ANALYSIS_SKIPPED",
+    "DUPLICATE_ARTIFACT_READ",
+    "DUPLICATE_NOOP_EDIT_BLOCKED",
+    "REPEATED_PYTHON_ERROR_BLOCKED",
+    "SWEEP_CONVERGENCE_CHURN_BLOCKED",
+    "DUPLICATE_INSPECT_BLOCKED",
+    "DUPLICATE_LEDGER_MUTATION_BLOCKED",
+    "DUPLICATE_PYTHON_API_BLOCKED",
+    "MISSING_ARTIFACT_BLOCKED",
+)
+
+_BLOCKED_BUDGET_FIELDS = {"solver_launches": 0, "solver_usage_verified": True, "effect_state": "no_change"}
+
+
+class BreakerState:
+    """Shared per-run circuit-breaker state across all tools bound to one LangGraph run."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.repeat_failures: dict[str, tuple[int, str]] = {}
+        self.python_code_runs: dict[tuple[str, str], tuple[str, int]] = {}
+        self.noop_edit_runs: dict[str, int] = {}
+        self.noop_edit_by_cand: dict[str, int] = {}
+        self.analyze_successes: dict[str, int] = {}
+        self.sweep_churn_runs: dict[str, int] = {}
+        self.inspect_successes: dict[str, int] = {}
+        self.ledger_read_successes: dict[str, int] = {}
+        self.artifact_reads: dict[str, int] = {}
+        self.missing_artifact_failures: dict[str, int] = {}
+        self.ledger_mutation_successes: dict[str, int] = {}
+        self.python_api_reads: dict[str, int] = {}
+        self.total_python_api_reads: int = 0
+        self.consecutive_py_failures: int = 0
+        self.last_py_error: str = ""
+        self.py_error_counts: dict[str, int] = {}
+
 
 def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, active: Any = None,
                     save_guard: WorkspaceSaveGuard | None = None, image_block: Any = None, vision_enabled: bool | None = None,
-                    permission: Any = None) -> StructuredTool:
+                    permission: Any = None, breaker: BreakerState | None = None) -> StructuredTool:
     """Expose one registry tool to LangChain; the registry still enforces effects."""
 
     from app.agent3.tools import ToolError
@@ -41,32 +80,37 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
         # Include artifact-producing tools: candidate creation can archive into
         # the workspace. Keep the evidence check under the same lock as dispatch.
         actual_spec = registry.get(call.name)
-        if lock is not None and actual_spec.effect in {"write", "execute", "artifact", "network"}:
-            with lock:
-                return dispatch(call)
-        return dispatch(call)
+        try:
+            if lock is not None and actual_spec.effect in {"write", "execute", "artifact", "network"}:
+                with lock:
+                    return dispatch(call)
+            return dispatch(call)
+        except Exception as err:
+            from app.compute.host import Cancelled
+            if isinstance(err, (ToolError, Cancelled)) or actual_spec.effect == "read":
+                raise
+            # Never allow ToolRetryMiddleware to replay non-read actions (e.g. vsp_inspect(render)).
+            raise RuntimeError(f"NON_READ_NO_RETRY: {err}") from err
 
     if vision_enabled is None:
         from app.models.capabilities import capabilities
         vision_enabled = capabilities('')['vision']
 
-    repeat_lock = threading.Lock()
-    repeat_failures: dict[str, tuple[int, str]] = {}
-    python_code_runs: dict[str, tuple[str, int]] = {}
-    noop_edit_runs: dict[str, int] = {}
-    noop_edit_by_cand: dict[str, int] = {}
-    analyze_successes: dict[str, int] = {}
-    sweep_churn_runs: dict[str, int] = {}
-    inspect_successes: dict[str, int] = {}
-    ledger_read_successes: dict[str, int] = {}
-    artifact_reads: dict[str, int] = {}
-    missing_artifact_failures: dict[str, int] = {}
-    ledger_mutation_successes: dict[str, int] = {}
-    python_api_reads: dict[str, int] = {}
-    total_python_api_reads = 0
-    consecutive_py_failures = 0
-    last_py_error = ""
-    py_error_counts: dict[str, int] = {}
+    st = breaker if breaker is not None else BreakerState()
+    repeat_lock = st.lock
+    repeat_failures = st.repeat_failures
+    python_code_runs = st.python_code_runs
+    noop_edit_runs = st.noop_edit_runs
+    noop_edit_by_cand = st.noop_edit_by_cand
+    analyze_successes = st.analyze_successes
+    sweep_churn_runs = st.sweep_churn_runs
+    inspect_successes = st.inspect_successes
+    ledger_read_successes = st.ledger_read_successes
+    artifact_reads = st.artifact_reads
+    missing_artifact_failures = st.missing_artifact_failures
+    ledger_mutation_successes = st.ledger_mutation_successes
+    python_api_reads = st.python_api_reads
+    py_error_counts = st.py_error_counts
 
     def _normalize_py_error(err_text: str) -> str:
         head = err_text.split(" [", 1)[0].strip()
@@ -98,64 +142,68 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
         return f"{snap}:{json.dumps(flow_sig, sort_keys=True, default=str)}"
 
     def run(**kwargs: Any) -> tuple[Any, dict[str, Any]]:
-        nonlocal consecutive_py_failures, last_py_error, total_python_api_reads
         from app.agent3.models import ToolResult
-        call = ToolCall(name=spec.name, arguments=kwargs)
-        sig = f"{spec.name}:{json.dumps(kwargs, sort_keys=True, ensure_ascii=False, default=str)}"
-        py_code = kwargs.get("code").strip() if spec.name == "vsp_python" and isinstance(kwargs.get("code"), str) else None
+        raw_call = ToolCall(name=spec.name, arguments=kwargs)
+        resolved_call: ToolCall | None = None
+        resolve_error: ToolError | None = None
+        try:
+            resolved_call = resolve_call(registry, raw_call)
+        except ToolError as error:
+            resolve_error = error
+        call = resolved_call if resolved_call is not None else raw_call
+        canon_name = call.name
+        canon_args = call.arguments
+        sig = f"{canon_name}:{json.dumps(canon_args, sort_keys=True, ensure_ascii=False, default=str)}"
+        py_code = canon_args.get("code").strip() if canon_name == "vsp_python" and isinstance(canon_args.get("code"), str) else None
+        py_key = (str(canon_args.get("snapshot_ref") or ""), py_code) if py_code else None
         art_ref = (
-            str(kwargs.get("artifact_ref"))
-            if spec.name == "vsp_inspect" and kwargs.get("action") == "artifact" and kwargs.get("artifact_ref")
+            str(canon_args.get("artifact_ref"))
+            if canon_name == "artifact_get" and canon_args.get("artifact_ref")
             else None
         )
         py_api_key = (
-            f"{str(kwargs.get('module') or 'vspkit').strip().lower()}:{str(kwargs.get('query') or '').strip().lower()}"
-            if (spec.name == "vsp_inspect" and kwargs.get("action") == "python_api") or spec.name == "python_api"
+            f"{str(canon_args.get('module') or 'vspkit').strip().lower()}:{str(canon_args.get('query') or '').strip().lower()}"
+            if canon_name == "python_api"
             else None
         )
         ledger_mut_key = None
         ledger_read_key = None
-        if spec.name == "design_ledger":
-            act = kwargs.get("action")
-            if act in ("get", "report"):
-                ledger_read_key = f"design_ledger:{act}"
-            elif act is not None:
-                norm_ledger = {k: v for k, v in kwargs.items() if k != "version"}
-                ledger_mut_key = f"design_ledger:{json.dumps(norm_ledger, sort_keys=True, ensure_ascii=False, default=str)}"
+        if canon_name.startswith("ledger_"):
+            if canon_name == "ledger_get":
+                ledger_read_key = "design_ledger:get"
+            elif canon_name != "ledger_compare_nodes":
+                norm_ledger = {k: v for k, v in canon_args.items() if k != "version"}
+                ledger_mut_key = f"{canon_name}:{json.dumps(norm_ledger, sort_keys=True, ensure_ascii=False, default=str)}"
         edit_sem_key = None
         edit_cand_ref = None
-        if spec.name == "vsp_edit":
-            edit_cand_ref = str(kwargs.get("candidate_ref") or "")
+        if canon_name == "vsp_edit":
+            edit_cand_ref = str(canon_args.get("candidate_ref") or "")
             edit_sem_key = (
                 f"vsp_edit:{edit_cand_ref}:"
-                f"{json.dumps(kwargs.get('operations'), sort_keys=True, ensure_ascii=False, default=str)}"
+                f"{json.dumps(canon_args.get('operations'), sort_keys=True, ensure_ascii=False, default=str)}"
             )
-        churn_key = _sweep_churn_key(spec.name, kwargs)
+        churn_key = _sweep_churn_key(canon_name, canon_args)
         with repeat_lock:
             prior_count, prior_err = repeat_failures.get(sig, (0, ""))
-            py_prior = python_code_runs.get(py_code) if py_code else None
+            py_prior = python_code_runs.get(py_key) if py_key else None
             noop_edit_hits = noop_edit_runs.get(edit_sem_key, 0) if edit_sem_key else 0
             noop_cand_hits = noop_edit_by_cand.get(edit_cand_ref, 0) if edit_cand_ref else 0
-            an_hits = analyze_successes.get(sig, 0) if spec.name == "vsp_analyze" else 0
+            an_hits = analyze_successes.get(sig, 0) if canon_name == "vsp_analyze" else 0
             churn_hits = sweep_churn_runs.get(churn_key, 0) if churn_key else 0
             ledger_mut_hits = ledger_mutation_successes.get(ledger_mut_key, 0) if ledger_mut_key else 0
             ledger_read_hits = ledger_read_successes.get(ledger_read_key, 0) if ledger_read_key else 0
-            is_immutable_inspect = (
-                spec.name == "vsp_inspect"
-                and not art_ref
-                and py_api_key is None
-                and bool(kwargs.get("candidate_ref") or kwargs.get("model_ref") or kwargs.get("action") == "contract")
-            )
+            # Only frozen candidate snapshots and static contracts are immutable (model_ref is mutable live state).
+            is_immutable_inspect = canon_name in {"design_candidate_inspect", "tool_contract"}
             inspect_hits = inspect_successes.get(sig, 0) if is_immutable_inspect else 0
             art_hits = artifact_reads.get(art_ref, 0) if art_ref else 0
             missing_art_hits = missing_artifact_failures.get(art_ref, 0) if art_ref else 0
             py_api_hits = python_api_reads.get(py_api_key, 0) if py_api_key else 0
-            py_api_total = total_python_api_reads if py_api_key else 0
-            py_streak = consecutive_py_failures if spec.name == "vsp_python" else 0
-            py_last_err = last_py_error if spec.name == "vsp_python" else ""
+            py_api_total = st.total_python_api_reads if py_api_key else 0
+            py_streak = st.consecutive_py_failures if canon_name == "vsp_python" else 0
+            py_last_err = st.last_py_error if canon_name == "vsp_python" else ""
             py_same_err_hits = (
                 py_error_counts.get(_normalize_py_error(py_last_err), 0)
-                if spec.name == "vsp_python" and py_last_err
+                if canon_name == "vsp_python" and py_last_err
                 else 0
             )
         if py_same_err_hits >= 6:
@@ -168,17 +216,15 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                     "with vsp_inspect(action='python_api', query=...), switch to vsp_edit, or report the blocker honestly."
                 ),
                 data={
+                    **_BLOCKED_BUDGET_FIELDS,
                     "code": "REPEATED_PYTHON_ERROR_BLOCKED",
                     "same_error_count": py_same_err_hits,
-                    "effect_state": "no_change",
                     "prior_error": py_last_err[:240],
                 },
             )
         elif py_streak >= 4:
-            # Temporary 1-call cooldown: reset streak to 1 so the model's NEXT genuinely
-            # fixed script executes instead of permanently deadlocking vsp_python!
             with repeat_lock:
-                consecutive_py_failures = 1
+                st.consecutive_py_failures = 1
             same_note = (
                 f" This exact error has occurred {py_same_err_hits} times — change the argument types/structure, not labels or comments."
                 if py_same_err_hits >= 3
@@ -194,10 +240,10 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                     + same_note
                 ),
                 data={
+                    **_BLOCKED_BUDGET_FIELDS,
                     "code": "TEMPORARY_PYTHON_COOLDOWN",
                     "consecutive_failures": py_streak,
                     "same_error_count": py_same_err_hits,
-                    "effect_state": "no_change",
                     "prior_error": py_last_err[:240],
                 },
             )
@@ -213,12 +259,12 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                     "Project ledger results (tradeoff, airfoil kulfan_parameters, buildup) come directly from "
                     "design_ledger(action='get'), not artifact_get. Only pass artifact_ref values explicitly returned by vsp_analyze or vsp_python."
                 ),
-                data={"code": "MISSING_ARTIFACT_BLOCKED", "artifact_ref": art_ref, "effect_state": "no_change"},
+                data={**_BLOCKED_BUDGET_FIELDS, "code": "MISSING_ARTIFACT_BLOCKED", "artifact_ref": art_ref},
             )
         elif py_api_key is not None and (py_api_hits >= 1 or py_api_total >= 18):
             with repeat_lock:
                 python_api_reads[py_api_key] = py_api_hits + 1
-                total_python_api_reads += 1
+                st.total_python_api_reads += 1
             reason = (
                 f"DUPLICATE_PYTHON_API_BLOCKED (query '{py_api_key}' already read {py_api_hits} time(s)): "
                 if py_api_hits >= 1
@@ -232,7 +278,7 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                     + "STOP querying python_api! Use the verified signatures already in your context "
                     "and proceed immediately to vsp_python, vsp_edit, or vsp_analyze."
                 ),
-                data={"code": "DUPLICATE_PYTHON_API_BLOCKED", "effect_state": "no_change"},
+                data={**_BLOCKED_BUDGET_FIELDS, "code": "DUPLICATE_PYTHON_API_BLOCKED"},
             )
         elif ledger_read_hits >= 2:
             with repeat_lock:
@@ -245,7 +291,7 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                     "project ledger twice with zero intervening mutations. STOP calling design_ledger(action='get') "
                     "and proceed immediately to vsp_edit, vsp_analyze, workspace, or your response."
                 ),
-                data={"code": "DUPLICATE_INSPECT_BLOCKED", "effect_state": "no_change"},
+                data={**_BLOCKED_BUDGET_FIELDS, "code": "DUPLICATE_INSPECT_BLOCKED"},
             )
         elif inspect_hits >= 2:
             with repeat_lock:
@@ -258,7 +304,7 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                     "vsp_inspect query twice with identical results. STOP re-inspecting the same target "
                     "and proceed immediately to vsp_edit, vsp_analyze, workspace, or your response."
                 ),
-                data={"code": "DUPLICATE_INSPECT_BLOCKED", "effect_state": "no_change"},
+                data={**_BLOCKED_BUDGET_FIELDS, "code": "DUPLICATE_INSPECT_BLOCKED"},
             )
         elif art_hits >= 5:
             with repeat_lock:
@@ -271,7 +317,7 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                     "5 times. STOP reading individual fields; use the digest values already returned and "
                     "proceed directly to workspace(save_candidate), design_ledger, or your final report."
                 ),
-                data={"code": "DUPLICATE_ARTIFACT_READ", "effect_state": "no_change"},
+                data={**_BLOCKED_BUDGET_FIELDS, "code": "DUPLICATE_ARTIFACT_READ"},
             )
         elif churn_hits >= 3:
             with repeat_lock:
@@ -286,7 +332,7 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                     "on the tail or high alpha. Either narrow alpha_end_deg (e.g. 0..6 deg), align Vinf/Rho/MachStart "
                     "with parasite_drag, or proceed directly to design_ledger(action='buildup') / bind and disclose the residual grade."
                 ),
-                data={"code": "SWEEP_CONVERGENCE_CHURN_BLOCKED", "effect_state": "no_change"},
+                data={**_BLOCKED_BUDGET_FIELDS, "code": "SWEEP_CONVERGENCE_CHURN_BLOCKED"},
             )
         elif ledger_mut_hits >= 1:
             with repeat_lock:
@@ -301,7 +347,7 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                     "STOP repeating identical ledger mutations with incremented version numbers — "
                     "proceed directly to your next engineering step or write your final report."
                 ),
-                data={"code": "DUPLICATE_LEDGER_MUTATION_BLOCKED", "action": act, "effect_state": "no_change"},
+                data={**_BLOCKED_BUDGET_FIELDS, "code": "DUPLICATE_LEDGER_MUTATION_BLOCKED", "action": act},
             )
         elif an_hits >= 1:
             with repeat_lock:
@@ -314,7 +360,7 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                     "succeeded earlier in this run. STOP repeating identical solver calls; either change "
                     "settings/snapshot_ref or proceed directly to design_ledger(action='buildup') / final report."
                 ),
-                data={"code": "DUPLICATE_ANALYSIS_SKIPPED", "effect_state": "no_change"},
+                data={**_BLOCKED_BUDGET_FIELDS, "code": "DUPLICATE_ANALYSIS_SKIPPED"},
             )
         elif noop_edit_hits >= 1 or noop_cand_hits >= 3:
             with repeat_lock:
@@ -334,22 +380,22 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                     "STOP repeating no-op vsp_edit calls with different notes! Either edit the active driving "
                     f"parameters (e.g. Root_Chord/Tip_Chord/Span), or pass snapshot_ref='{cand_hint}' directly to vsp_analyze."
                 ),
-                data={"code": "DUPLICATE_NOOP_EDIT_BLOCKED", "effect_state": "no_change"},
+                data={**_BLOCKED_BUDGET_FIELDS, "code": "DUPLICATE_NOOP_EDIT_BLOCKED"},
             )
         elif py_prior is not None and py_prior[1] >= 1:
             prior_cand, prior_hits = py_prior
             with repeat_lock:
-                python_code_runs[py_code] = (prior_cand, prior_hits + 1)
+                python_code_runs[py_key] = (prior_cand, prior_hits + 1)
             result = ToolResult(
                 call_id=call.id,
                 ok=False,
                 error=(
                     f"DUPLICATE_PYTHON_SCRIPT (attempt #{prior_hits + 1}): This exact Python code already ran "
-                    f"and produced candidate_ref='{prior_cand}' (unchanged model bytes). STOP re-running the "
+                    f"on this snapshot and produced candidate_ref='{prior_cand}' (unchanged model bytes). STOP re-running the "
                     f"same script with a new label; use candidate_ref='{prior_cand}' with "
                     "workspace(action='save_candidate') and vsp_analyze now."
                 ),
-                data={"code": "DUPLICATE_PYTHON_SCRIPT", "candidate_ref": prior_cand, "effect_state": "no_change"},
+                data={**_BLOCKED_BUDGET_FIELDS, "code": "DUPLICATE_PYTHON_SCRIPT", "candidate_ref": prior_cand},
             )
         elif prior_count >= 2:
             new_count = prior_count + 1
@@ -363,20 +409,22 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                     f"because it already failed ({prior_err[:180]}). STOP sending the same JSON! "
                     f"Call vsp_inspect(action='contract', tool_name='{spec.name}') or change the argument keys now."
                 ),
-                data={"code": "REPEATED_FAILURE_BLOCKED", "attempt": new_count, "effect_state": "no_change", "prior_error": prior_err[:240]},
+                data={**_BLOCKED_BUDGET_FIELDS, "code": "REPEATED_FAILURE_BLOCKED", "attempt": new_count, "prior_error": prior_err[:240]},
             )
         else:
-            try:
-                call = resolve_call(registry, call)
-                result = execute(call)
-            except ToolError as error:
-                result = ToolResult(call_id=call.id, ok=False, error=str(error), data=error.data)
+            if resolve_error is not None:
+                result = ToolResult(call_id=call.id, ok=False, error=str(resolve_error), data=resolve_error.data)
+            else:
+                try:
+                    result = execute(call)
+                except ToolError as error:
+                    result = ToolResult(call_id=call.id, ok=False, error=str(error), data=error.data)
             with repeat_lock:
                 if result.ok:
                     repeat_failures.pop(sig, None)
                     if spec.name == "vsp_python":
-                        consecutive_py_failures = 0
-                        last_py_error = ""
+                        st.consecutive_py_failures = 0
+                        st.last_py_error = ""
                         py_error_counts.clear()
                     if spec.name == "vsp_analyze":
                         analyze_successes[sig] = analyze_successes.get(sig, 0) + 1
@@ -386,11 +434,11 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                         artifact_reads[art_ref] = artifact_reads.get(art_ref, 0) + 1
                     elif py_api_key:
                         python_api_reads[py_api_key] = python_api_reads.get(py_api_key, 0) + 1
-                        total_python_api_reads += 1
+                        st.total_python_api_reads += 1
                     elif is_immutable_inspect:
                         inspect_successes[sig] = inspect_successes.get(sig, 0) + 1
-                    if py_code and isinstance(result.data, dict) and result.data.get("candidate_ref"):
-                        python_code_runs[py_code] = (str(result.data["candidate_ref"]), 1)
+                    if py_key and isinstance(result.data, dict) and result.data.get("candidate_ref"):
+                        python_code_runs[py_key] = (str(result.data["candidate_ref"]), 1)
                     if (
                         spec.name == "vsp_edit"
                         and (
@@ -431,11 +479,11 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                     ):
                         missing_artifact_failures[art_ref] = missing_artifact_failures.get(art_ref, 0) + 1
                     if spec.name == "vsp_python":
-                        consecutive_py_failures += 1
-                        last_py_error = err_text
+                        st.consecutive_py_failures += 1
+                        st.last_py_error = err_text
                         norm_err = _normalize_py_error(err_text)
                         py_error_counts[norm_err] = py_error_counts.get(norm_err, 0) + 1
-                        if consecutive_py_failures == 3:
+                        if st.consecutive_py_failures == 3:
                             result = result.model_copy(update={
                                 "error": err_text + " [3rd consecutive vsp_python failure: STOP guessing OpenVSP API names — call vsp_inspect(action='python_api', query=...) first, or use vsp_edit/vsp_inspect configuration_counts & adv_link_readback. Next failure will temporarily block vsp_python.]"
                             })
@@ -449,20 +497,18 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
         payload: dict[str, Any] = {"ok": result.ok, "summary": result.summary or result.error, "warnings": result.error}
         if result.data is not None:
             payload["data"] = result.data
-        from app.agent3.tool_output import (MAX_CALCULATION_MESSAGE_BYTES, MAX_DOC_TOOL_MESSAGE_BYTES,
-                                            MAX_TOOL_MESSAGE_BYTES, is_document_response, project_output)
-        is_calculation = call.name == 'calculate' and result.ok
-        if is_calculation:
-            limit = MAX_CALCULATION_MESSAGE_BYTES
-        elif is_document_response(call.name, call.arguments or {}):
-            limit = MAX_DOC_TOOL_MESSAGE_BYTES
-        else:
-            limit = MAX_TOOL_MESSAGE_BYTES
-        content, truncated = project_output(payload, limit=limit, calculation=is_calculation)
+        from app.agent3.tool_output import (
+            MAX_DOC_TOOL_MESSAGE_BYTES,
+            MAX_TOOL_MESSAGE_BYTES,
+            is_document_response,
+            project_output,
+        )
+        limit = MAX_DOC_TOOL_MESSAGE_BYTES if is_document_response(call.name, call.arguments or {}) else MAX_TOOL_MESSAGE_BYTES
+        content, truncated = project_output(payload, limit=limit)
         artifact = {"tool": call.name, "call_id": call.id, "data": result.data,
                     "duration_ms": result.duration_ms, "evidence_id": result.evidence_id, "ok": result.ok,
                     "model_output_truncated": truncated}
-        if spec.name == "vsp_render" and result.ok and image_block is not None and vision_enabled:
+        if call.name == "vsp_render" and result.ok and image_block is not None and vision_enabled:
             # Vision remains opt-in; the authorized text model continues to get
             # attributable metadata when no vision capability was configured.
             data = result.data or {}

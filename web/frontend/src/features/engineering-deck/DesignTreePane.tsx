@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useAgent } from '../../agent/store'
 import { DesignTreeView } from '../../agent/ui/LedgerCharts'
 import { Button } from '../../design-system/primitives'
@@ -9,12 +10,23 @@ export function DesignTreePane() {
   const zh = useLocale((s) => s.locale === 'zh')
   const ledger = useLedgerStore((s) => s.ledger)
   const loading = useLedgerStore((s) => s.loading)
+  const storeError = useLedgerStore((s) => s.error)
   const refresh = useLedgerStore((s) => s.refresh)
   const rollback = useLedgerStore((s) => s.rollback)
   const projectId = useAgent((s) => s.projectId)
+  const [actionError, setActionError] = useState<string | null>(null)
   const l = (cn: string, en: string) => (zh ? cn : en)
 
   const nodes = ledger?.design_tree ?? []
+
+  const wrap = async (fn: () => Promise<void>) => {
+    setActionError(null)
+    try {
+      await fn()
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : String(e))
+    }
+  }
 
   return (
     <div data-testid="design-tree-pane">
@@ -33,6 +45,12 @@ export function DesignTreePane() {
         )}
       </div>
 
+      {(storeError || actionError) && (
+        <div className="deck-error" style={{ margin: '4px 12px' }}>
+          {storeError || actionError}
+        </div>
+      )}
+
       {!nodes.length ? (
         <div className="deck-empty">
           {l(
@@ -47,26 +65,23 @@ export function DesignTreePane() {
             activeRef={ledger?.baseline?.snapshot_ref}
             onPreviewCandidate={
               projectId
-                ? async (candidateRef) => {
-                    await previewProjectCandidate(projectId, candidateRef)
-                  }
+                ? (candidateRef) => wrap(() => previewProjectCandidate(projectId, candidateRef).then(() => undefined))
                 : undefined
             }
             onCompareCandidates={
               projectId
-                ? async (refA, refB, labelA, labelB) => {
-                    await overlayProjectCandidates(projectId, [
-                      { ref: refA, label: labelA },
-                      { ref: refB, label: labelB },
-                    ])
-                  }
+                ? (refA, refB, labelA, labelB) =>
+                    wrap(() =>
+                      overlayProjectCandidates(projectId, [
+                        { ref: refA, label: labelA },
+                        { ref: refB, label: labelB },
+                      ]).then(() => undefined),
+                    )
                 : undefined
             }
             onRollback={
               projectId
-                ? async (candidateRef) => {
-                    await rollback(projectId, candidateRef)
-                  }
+                ? (candidateRef) => wrap(() => rollback(projectId, candidateRef).then(() => undefined))
                 : undefined
             }
             l={l}

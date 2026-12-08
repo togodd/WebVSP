@@ -213,7 +213,13 @@ const optionalInstalls = new Map<string, Promise<void>>()
 function ensureOptional(pyodide: PyodideInterface, pkg: string): Promise<void> {
   let install = optionalInstalls.get(pkg)
   if (!install) {
-    install = pyodide.loadPackage([pkg], { checkIntegrity: true }).then(() => undefined)
+    install = pyodide
+      .loadPackage([pkg], { checkIntegrity: true })
+      .then(() => undefined)
+      .catch((err) => {
+        optionalInstalls.delete(pkg)
+        throw err
+      })
     optionalInstalls.set(pkg, install)
   }
   return install

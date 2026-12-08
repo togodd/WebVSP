@@ -220,9 +220,13 @@ class RunService:
             last = aware(datetime.fromisoformat(last_text)) if last_text else started
             idle_seconds = (now - max(started, last)).total_seconds()
             age_seconds = (now - started).total_seconds()
-            if idle_seconds < 600 and age_seconds < 1800:
+            if idle_seconds < 600 and age_seconds < 3600:
                 continue
-            reason = "长时间没有进展；本轮已中断，检查点可继续。"
+            reason = (
+                "长时间没有进展；本轮已中断，检查点可继续。"
+                if idle_seconds >= 600
+                else "单轮运行已达最大时长上限（60 分钟）；本轮已暂停，检查点可继续。"
+            )
             if self.store.finish_execution(thread.id, run.id, "failed", "paused", reason=reason, task_status="paused",
                                            expected_activity=(run.started_at.isoformat(), last_text)):
                 runtime = self.runtime_factory(thread.id)

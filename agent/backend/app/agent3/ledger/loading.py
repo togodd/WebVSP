@@ -26,11 +26,17 @@ def weight_balance(buildup, cases):
     rows = combine_cases(buildup.get("mass"), cases)
     stability = buildup.get("stability")
     result = {"status": "unverified", "cases": rows, "forward_cg_m": None, "aft_cg_m": None,
+              "max_mass_kg": None, "min_mass_kg": None,
               "min_static_margin": None, "snapshot_sha256": buildup["snapshot_sha256"],
               "reason": "A matching MassProp baseline and converged 6-DOF point are required"}
     if not rows:
         return result
-    result.update(forward_cg_m=min(row["cg_m"][0] for row in rows), aft_cg_m=max(row["cg_m"][0] for row in rows))
+    result.update(
+        forward_cg_m=min(row["cg_m"][0] for row in rows),
+        aft_cg_m=max(row["cg_m"][0] for row in rows),
+        max_mass_kg=max(row["mass_kg"] for row in rows),
+        min_mass_kg=min(row["mass_kg"] for row in rows),
+    )
     if not stability or stability.get("status") != "pass":
         return result
     unit = buildup["length_unit"]

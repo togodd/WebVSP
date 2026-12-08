@@ -79,7 +79,21 @@ def create_inline_skill(
         raise SkillPolicyError("SKILL_BODY_REQUIRED", "方法正文不能为空。", 422)
     if len(body.encode("utf-8")) > MAX_INLINE_BODY_BYTES:
         raise SkillPolicyError("SKILL_BODY_TOO_LARGE", "方法正文不能超过 24,000 字节。", 422)
-    directory = uploads_root / project_id / new_id("skill_")
+    pid = str(project_id or "")
+    if (
+        not pid
+        or pid in {".", "..", "reference", "__builtin_engineering_priors__"}
+        or "/" in pid
+        or "\\" in pid
+        or "\x00" in pid
+        or Path(pid).name != pid
+    ):
+        raise SkillPolicyError("SKILL_PROJECT_INVALID", "无效或只读的项目范围。", 403)
+    root = uploads_root.resolve()
+    project_dir = (root / pid).resolve()
+    if not project_dir.is_relative_to(root) or project_dir == root:
+        raise SkillPolicyError("SKILL_PROJECT_INVALID", "拒绝非法项目目录路径。", 403)
+    directory = project_dir / new_id("skill_")
     directory.mkdir(parents=True, exist_ok=False)
     (directory / "SKILL.md").write_text(build_skill_document(name, description, body), encoding="utf-8")
     installed = None

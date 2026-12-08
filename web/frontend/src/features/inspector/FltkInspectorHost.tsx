@@ -77,9 +77,12 @@ export function FltkInspectorHost({ windows }: { windows: MWindow[] }) {
     dockSplit && windows.length >= 2
       ? windows.find((w) => w.id !== primary?.id)
       : undefined
-  const showCsv = Boolean(
-    primary && (isNativeResultsScreen(primary.screen, primary.title) || (secondary && isNativeResultsScreen(secondary.screen, secondary.title))),
-  )
+  const resultsWin =
+    primary && isNativeResultsScreen(primary.screen, primary.title)
+      ? primary
+      : secondary && isNativeResultsScreen(secondary.screen, secondary.title)
+        ? secondary
+        : undefined
 
   return (
     <div className="fltk-inspector" data-testid="fltk-inspector">
@@ -92,7 +95,7 @@ export function FltkInspectorHost({ windows }: { windows: MWindow[] }) {
               : 'Parameters'}
         </span>
         <div className="fltk-inspector-actions">
-          {showCsv && <NativeResultsCsvButton screen={primary?.screen} title={primary?.title} compact />}
+          {resultsWin && <NativeResultsCsvButton screen={resultsWin.screen} title={resultsWin.title} compact />}
           {windows.length >= 2 && (
             <Button
               variant={dockSplit ? 'accent' : 'ghost'}

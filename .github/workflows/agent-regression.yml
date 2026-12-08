@@ -10,6 +10,7 @@ on:
       - 'agent/packs/**'
       - 'web/frontend/**'
       - 'web/wasm/**'
+      - 'src/geom_api/VSP_Geom_API.h'
       - 'scripts/**'
       - 'docs/**'
       - '**/*.md'
@@ -24,6 +25,7 @@ on:
       - 'agent/packs/**'
       - 'web/frontend/**'
       - 'web/wasm/**'
+      - 'src/geom_api/VSP_Geom_API.h'
       - 'scripts/**'
       - 'docs/**'
       - '**/*.md'
@@ -142,6 +144,8 @@ jobs:
       run: {working-directory: web/frontend}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -153,6 +157,7 @@ jobs:
       - run: npm run check:cycles
       - run: npm run lint
       - run: npm test
+      - run: npm run test:python-live
       - run: npm run build
 
   runtime-inputs:
@@ -166,25 +171,3 @@ jobs:
         with: {python-version: '3.12'}
       - run: python3 scripts/check-doc-links.py
       - run: python3 scripts/check-python-cycles.py
-
-  full-manual:
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    defaults:
-      run: {working-directory: agent/backend}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: {python-version: '3.12'}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: web/frontend/package-lock.json
-      - uses: astral-sh/setup-uv@v6
-      - run: uv sync --locked --extra dev
-      - run: uv run --locked --extra dev pytest -q
-      - run: npm --prefix ../../web/frontend ci
-      - run: npm --prefix ../../web/frontend run lint
-      - run: npm --prefix ../../web/frontend test

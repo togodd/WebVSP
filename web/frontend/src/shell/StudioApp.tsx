@@ -131,7 +131,31 @@ export function StudioApp() {
   const incomingScript = useConsole((s) => s.incomingScript)
   const persistState = useWorkspacePersistence((s) => s.state)
   const bundleInputRef = useRef<HTMLInputElement>(null)
+  const bundleNoticeTimerRef = useRef<number | null>(null)
+  const prevProjectIdRef = useRef<string | null>(null)
   const [bundleNotice, setBundleNotice] = useState<string | null>(null)
+
+  const showBundleNotice = useCallback((msg: string | null, autoClearMs?: number) => {
+    if (bundleNoticeTimerRef.current !== null) {
+      window.clearTimeout(bundleNoticeTimerRef.current)
+      bundleNoticeTimerRef.current = null
+    }
+    setBundleNotice(msg)
+    if (msg && autoClearMs) {
+      bundleNoticeTimerRef.current = window.setTimeout(() => {
+        bundleNoticeTimerRef.current = null
+        setBundleNotice(null)
+      }, autoClearMs)
+    }
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (bundleNoticeTimerRef.current !== null) {
+        window.clearTimeout(bundleNoticeTimerRef.current)
+      }
+    }
+  }, [])
 
   const handleExportBundle = useCallback(() => {
     const controller = new AbortController()
@@ -142,10 +166,10 @@ export function StudioApp() {
       label: zh ? '打包项目包' : 'Export Bundle',
       cancel: () => controller.abort(),
     })
-    setBundleNotice(zh ? '正在打包项目包 (.zip)…' : 'Packing project bundle (.zip)…')
+    showBundleNotice(zh ? '正在打包项目包 (.zip)…' : 'Packing project bundle (.zip)…')
     void exportProjectBundle(controller.signal)
       .then((res) => {
-        setBundleNotice(
+        showBundleNotice(
           res.mode === 'full'
             ? zh
               ? `已导出完整项目包 ${res.filename ?? ''}（含 ${res.workspaceFiles} 个 /work 文件）`
@@ -153,20 +177,20 @@ export function StudioApp() {
             : zh
               ? `已离线导出 /work 工作区包 ${res.filename ?? ''}（${res.workspaceFiles} 个文件）`
               : `Exported offline /work bundle ${res.filename ?? ''} (${res.workspaceFiles} files)`,
+          5000,
         )
-        window.setTimeout(() => setBundleNotice(null), 5000)
       })
       .catch((err) => {
         if (err instanceof DOMException && err.name === 'AbortError') {
-          setBundleNotice(zh ? '项目包导出已取消。' : 'Bundle export cancelled.')
+          showBundleNotice(zh ? '项目包导出已取消。' : 'Bundle export cancelled.', 4000)
         } else {
-          setBundleNotice(err instanceof Error ? err.message : String(err))
+          showBundleNotice(err instanceof Error ? err.message : String(err))
         }
       })
       .finally(() => {
         useTaskStore.getState().finishTask(taskId)
       })
-  }, [zh])
+  }, [zh, showBundleNotice])
 
   const handleImportBundleTrigger = useCallback(() => {
     bundleInputRef.current?.click()
@@ -183,28 +207,28 @@ export function StudioApp() {
         label: zh ? '导入项目包' : 'Import Bundle',
         cancel: () => controller.abort(),
       })
-      setBundleNotice(zh ? '正在导入项目包 (.zip)…' : 'Importing project bundle (.zip)…')
+      showBundleNotice(zh ? '正在导入项目包 (.zip)…' : 'Importing project bundle (.zip)…')
       void importProjectBundle(file, controller.signal)
         .then((res) => {
-          setBundleNotice(
+          showBundleNotice(
             zh
               ? `项目包导入完成${res.projectName ? `：${res.projectName}` : ''}（恢复 ${res.workspaceFiles} 个文件${res.restoredLiveModel ? ' + 实时模型' : ''}）`
               : `Imported project bundle${res.projectName ? `: ${res.projectName}` : ''} (${res.workspaceFiles} files${res.restoredLiveModel ? ' + live model' : ''})`,
+            5000,
           )
-          window.setTimeout(() => setBundleNotice(null), 5000)
         })
         .catch((err) => {
           if (err instanceof DOMException && err.name === 'AbortError') {
-            setBundleNotice(zh ? '项目包导入已取消。' : 'Bundle import cancelled.')
+            showBundleNotice(zh ? '项目包导入已取消。' : 'Bundle import cancelled.', 4000)
           } else {
-            setBundleNotice(err instanceof Error ? err.message : String(err))
+            showBundleNotice(err instanceof Error ? err.message : String(err))
           }
         })
         .finally(() => {
           useTaskStore.getState().finishTask(taskId)
         })
     },
-    [zh],
+    [zh, showBundleNotice],
   )
 
   // 0. Guard browser tab close / reload when unsaved changes, active run, or storage errors exist
@@ -273,14 +297,19 @@ export function StudioApp() {
     return startAgentBridge()
   }, [connected, connectAgent])
 
-  // 4. Load threads & engineering ledger when Agent backend is connected; full teardown on project switch
+  // 4. Load threads & engineering ledger when Agent backend is connected; only wipe local undo/pins on genuine project switch
   useEffect(() => {
     if (!agentConnected || !projectId) return
-    useAgentStore.getState().resetForProjectSwitch()
-    useCandidateView.getState().clear()
-    useCandidateApply.getState().clearUndo()
-    useLedgerStore.getState().clearComparison()
-    useRelayStore.getState().clearPins()
+    const switched = prevProjectIdRef.current !== null && prevProjectIdRef.current !== projectId
+    prevProjectIdRef.current = projectId
+    if (switched) {
+      useAgentStore.getState().resetForProjectSwitch()
+      useCandidateView.getState().clear()
+      useCandidateApply.getState().clearUndo()
+      useHistoryStore.getState().clearCheckpoints()
+      useLedgerStore.getState().reset()
+      useRelayStore.getState().clearPins()
+    }
     void useAgentStore.getState().loadThreads(projectId)
     void useLedgerStore.getState().refresh(projectId)
   }, [agentConnected, projectId])
@@ -393,6 +422,14 @@ export function StudioApp() {
         titleZh: '展开/切换：包线与动态模态',
         titleEn: 'Open Envelopes & Modes deck',
         run: () => useLayoutStore.getState().setDeckOpen(true, 'envelopes'),
+      },
+      {
+        id: 'deck.performance',
+        groupZh: '工程',
+        groupEn: 'Deck',
+        titleZh: '展开/切换：跨构型概念性能包线',
+        titleEn: 'Open Conceptual Performance deck',
+        run: () => useLayoutStore.getState().setDeckOpen(true, 'performance'),
       },
       {
         id: 'deck.tree',

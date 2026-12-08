@@ -88,6 +88,9 @@ export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, 
   const before = new Set(fs.readdir('/work'))
   if (options.analysis === 'export_cad' && options.export_format !== 'degen_geom') {
     const format = options.export_format ?? 'stl'
+    if (format === 'step' || format === 'step_stitch') {
+      throw new Error('STEP AP203 export requires the Native Sidecar executor (WASM builds omit STEPCode); switch to iges/stl or enable native worker.')
+    }
     const type = { iges: 14, stl: 2, obj: 20, svg: 18, dxf: 16, cart3d: 6, gmsh: 10, plot3d: 13, selig_airfoil: 21, iges_stitch: 26, bem: 15 }[format]
     if (type === undefined || !Number.isInteger(options.set ?? 0) || (options.set ?? 0) < 0) throw new Error('Invalid export format or set')
     if (format === 'bem') {
@@ -98,53 +101,85 @@ export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, 
       inputs.PropID = options.prop_id
     }
     const exportOpts = options.export_options
+    const appliedOpts: Record<string, unknown> = {}
     if (exportOpts && typeof exportOpts === 'object') {
       const api = createModelQueries(call).api
-      const setParm = async (container: string, group: string, name: string, val: number) => {
-        if (!container) return
+      const setParm = async (container: string, group: string, name: string, val: number): Promise<boolean> => {
+        if (!container) return false
         const pid = await call<string>('liveParmFind', container, `${group}\x1f${name}`)
-        if (pid) await call('liveParmSetById', pid, '', val)
+        if (!pid) return false
+        await call('liveParmSetById', pid, '', val)
+        return true
       }
       const lenUnits: Record<string, number> = { mm: 0, cm: 1, m: 2, in: 3, ft: 4, yd: 5 }
       const delims: Record<string, number> = { comma: 0, underscore: 1, space: 2, none: 3 }
+      if (exportOpts.len_unit !== undefined) {
+        if (typeof exportOpts.len_unit !== 'string' || !(exportOpts.len_unit in lenUnits)) {
+          throw new Error(`Invalid export len_unit: ${String(exportOpts.len_unit)}`)
+        }
+      }
+      if (exportOpts.label_delim !== undefined) {
+        if (typeof exportOpts.label_delim !== 'string' || !(exportOpts.label_delim in delims)) {
+          throw new Error(`Invalid export label_delim: ${String(exportOpts.label_delim)}`)
+        }
+      }
+      if (exportOpts.to_cubic_tol !== undefined) {
+        if (typeof exportOpts.to_cubic_tol !== 'number' || !finite(exportOpts.to_cubic_tol) || exportOpts.to_cubic_tol <= 0) {
+          throw new Error('export_options.to_cubic_tol must be a positive finite number')
+        }
+      }
       if (format === 'iges') {
         const veh = await api<string>('FindContainer', 'Si', 'Vehicle', 0)
-        if (typeof exportOpts.len_unit === 'string' && exportOpts.len_unit in lenUnits)
-          await setParm(veh, 'IGESSettings', 'LenUnit', lenUnits[exportOpts.len_unit])
-        if (typeof exportOpts.to_cubic_tol === 'number' && finite(exportOpts.to_cubic_tol))
-          await setParm(veh, 'IGESSettings', 'ToCubicTol', exportOpts.to_cubic_tol)
-        if (typeof exportOpts.label_delim === 'string' && exportOpts.label_delim in delims)
-          await setParm(veh, 'IGESSettings', 'LabelDelim', delims[exportOpts.label_delim])
+        if (typeof exportOpts.len_unit === 'string' && await setParm(veh, 'IGESSettings', 'LenUnit', lenUnits[exportOpts.len_unit])) {
+          appliedOpts.len_unit = exportOpts.len_unit
+        }
+        if (typeof exportOpts.to_cubic_tol === 'number' && await setParm(veh, 'IGESSettings', 'ToCubicTol', exportOpts.to_cubic_tol)) {
+          appliedOpts.to_cubic_tol = exportOpts.to_cubic_tol
+        }
+        if (typeof exportOpts.label_delim === 'string' && await setParm(veh, 'IGESSettings', 'LabelDelim', delims[exportOpts.label_delim])) {
+          appliedOpts.label_delim = exportOpts.label_delim
+        }
         for (const [k, p] of [
           ['split_surfs', 'SplitSurfs'], ['split_subsurfs', 'SplitSubSurfs'],
           ['to_cubic', 'ToCubic'], ['trim_te', 'TrimTE'], ['merge_le_te', 'MergeLETE'],
+          ['export_prop_main_surf', 'ExportPropMainSurf'],
           ['label_id', 'LabelID'], ['label_name', 'LabelName'], ['label_surf_no', 'LabelSurfNo'],
           ['label_split_no', 'LabelSplitNo'], ['label_airfoil_part', 'LabelAirfoilPart'],
         ] as const) {
-          if (typeof exportOpts[k] === 'boolean') await setParm(veh, 'IGESSettings', p, exportOpts[k] ? 1 : 0)
+          if (typeof exportOpts[k] === 'boolean' && await setParm(veh, 'IGESSettings', p, exportOpts[k] ? 1 : 0)) {
+            appliedOpts[k] = exportOpts[k]
+          }
         }
       } else if (format === 'iges_stitch') {
         const isect = await api<string>('FindContainer', 'Si', 'IntersectSettings', 0)
-        if (typeof exportOpts.len_unit === 'string' && exportOpts.len_unit in lenUnits)
-          await setParm(isect, 'ExportIntersect', 'CADLenUnit', lenUnits[exportOpts.len_unit])
-        if (typeof exportOpts.to_cubic === 'boolean')
-          await setParm(isect, 'ExportIntersect', 'DemoteSurfsCubicFlag', exportOpts.to_cubic ? 1 : 0)
-        if (typeof exportOpts.to_cubic_tol === 'number' && finite(exportOpts.to_cubic_tol))
-          await setParm(isect, 'ExportIntersect', 'CubicSurfTolerance', exportOpts.to_cubic_tol)
-        if (typeof exportOpts.label_delim === 'string' && exportOpts.label_delim in delims)
-          await setParm(isect, 'ExportIntersect', 'CADLabelDelim', delims[exportOpts.label_delim])
+        if (typeof exportOpts.len_unit === 'string' && await setParm(isect, 'ExportIntersect', 'CADLenUnit', lenUnits[exportOpts.len_unit])) {
+          appliedOpts.len_unit = exportOpts.len_unit
+        }
+        if (typeof exportOpts.to_cubic === 'boolean' && await setParm(isect, 'ExportIntersect', 'DemoteSurfsCubicFlag', exportOpts.to_cubic ? 1 : 0)) {
+          appliedOpts.to_cubic = exportOpts.to_cubic
+        }
+        if (typeof exportOpts.to_cubic_tol === 'number' && await setParm(isect, 'ExportIntersect', 'CubicSurfTolerance', exportOpts.to_cubic_tol)) {
+          appliedOpts.to_cubic_tol = exportOpts.to_cubic_tol
+        }
+        if (typeof exportOpts.label_delim === 'string' && await setParm(isect, 'ExportIntersect', 'CADLabelDelim', delims[exportOpts.label_delim])) {
+          appliedOpts.label_delim = exportOpts.label_delim
+        }
         for (const [k, p] of [
           ['label_id', 'CADLabelID'], ['label_name', 'CADLabelName'],
           ['label_surf_no', 'CADLabelSurfNo'], ['label_split_no', 'CADLabelSplitNo'],
         ] as const) {
-          if (typeof exportOpts[k] === 'boolean') await setParm(isect, 'ExportIntersect', p, exportOpts[k] ? 1 : 0)
+          if (typeof exportOpts[k] === 'boolean' && await setParm(isect, 'ExportIntersect', p, exportOpts[k] ? 1 : 0)) {
+            appliedOpts[k] = exportOpts[k]
+          }
         }
       } else if (format === 'stl') {
         const veh = await api<string>('FindContainer', 'Si', 'Vehicle', 0)
-        if (typeof exportOpts.multi_solid === 'boolean')
-          await setParm(veh, 'STLSettings', 'MultiSolid', exportOpts.multi_solid ? 1 : 0)
-        if (typeof exportOpts.export_prop_main_surf === 'boolean')
-          await setParm(veh, 'STLSettings', 'ExportPropMainSurf', exportOpts.export_prop_main_surf ? 1 : 0)
+        if (typeof exportOpts.multi_solid === 'boolean' && await setParm(veh, 'STLSettings', 'MultiSolid', exportOpts.multi_solid ? 1 : 0)) {
+          appliedOpts.multi_solid = exportOpts.multi_solid
+        }
+        if (typeof exportOpts.export_prop_main_surf === 'boolean' && await setParm(veh, 'STLSettings', 'ExportPropMainSurf', exportOpts.export_prop_main_surf ? 1 : 0)) {
+          appliedOpts.export_prop_main_surf = exportOpts.export_prop_main_surf
+        }
       }
       await call('liveUpdate')
     }
@@ -152,6 +187,8 @@ export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, 
     const stem = (options.file_stem || 'model').replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^[._-]+|[._-]+$/g, '') || 'model'
     await call('exportFile', `/work/${stem}.${ext}`, String(type), options.set ?? 0)
     inputs.Set = options.set ?? 0
+    inputs.Format = format
+    if (Object.keys(appliedOpts).length) inputs.ExportOptions = appliedOpts
   } else {
     await call('liveAnalysisDefaults', analysis)
     const names = await call<string[]>('liveAnalysisInputNames', analysis)

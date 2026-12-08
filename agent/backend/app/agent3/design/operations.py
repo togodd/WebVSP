@@ -221,7 +221,7 @@ class OperationsTools:
         }
         created = self.save(_CANDIDATE_TYPE, data, description, item.id)
         archived = _archive_candidate(
-            self.runtime, created, data, args.label or item.metadata.get("label")
+            self.runtime, created, data, args.label or item.metadata.get("label"), project_id=self.project_id
         )
         recomputed = [
             {

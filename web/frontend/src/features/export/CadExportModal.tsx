@@ -101,8 +101,14 @@ export function CadExportModal() {
 
   useEffect(() => {
     if (!open) return
+    setError(null)
+    setResult(null)
+    setOptions((prev) => ({
+      ...prev,
+      len_unit: unitSystem === 'imperial' ? 'ft' : 'm',
+    }))
     void refreshHealth()
-  }, [open, refreshHealth])
+  }, [open, unitSystem, refreshHealth])
 
   useEffect(() => {
     if (!open) return

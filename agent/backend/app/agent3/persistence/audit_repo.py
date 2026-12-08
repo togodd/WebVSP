@@ -131,6 +131,58 @@ class AuditRepo:
             ).fetchall()
         return [self._event(row) for row in rows]
 
+    def iter_all_events(self, thread_id: str, page_size: int = 500) -> list[Event]:
+        """Paginate every persisted event for a thread without a 500-event ceiling."""
+        out: list[Event] = []
+        cursor = 0
+        while True:
+            batch = self.list_events(thread_id, after=cursor, limit=page_size)
+            if not batch:
+                break
+            out.extend(batch)
+            cursor = batch[-1].seq
+            if len(batch) < page_size:
+                break
+        return out
+
+    def tail_events(self, thread_id: str, limit: int = 500) -> list[Event]:
+        """Return the most recent ``limit`` events in ascending ``seq`` order."""
+        with closing(self._connect(load_vec=False)) as connection:
+            rows = connection.execute(
+                "SELECT * FROM a3_events WHERE thread_id = ? ORDER BY seq DESC LIMIT ?",
+                (thread_id, max(1, int(limit))),
+            ).fetchall()
+        return [self._event(row) for row in reversed(rows)]
+
+    def published_tool_call_keys(self, thread_id: str) -> set[tuple[str, str]]:
+        """Query all published (type, call_id) keys across the entire thread (no 500-row cap)."""
+        with closing(self._connect(load_vec=False)) as connection:
+            rows = connection.execute(
+                "SELECT type, json_extract(payload, '$.call_id') AS call_id "
+                "FROM a3_events WHERE thread_id = ? AND type IN ('tool_call', 'tool_result') "
+                "AND json_extract(payload, '$.call_id') IS NOT NULL",
+                (thread_id,),
+            ).fetchall()
+        return {(str(row["type"]), str(row["call_id"])) for row in rows if row["call_id"]}
+
+    def latest_thread_pinned_parms(self, thread_id: str) -> list[dict[str, Any]] | None:
+        """Recover user-pinned parameters from the most recent user turn when resuming a thread."""
+        with closing(self._connect(load_vec=False)) as connection:
+            row = connection.execute(
+                "SELECT payload FROM a3_events WHERE thread_id = ? AND type = 'user_message' "
+                "ORDER BY seq DESC LIMIT 1",
+                (thread_id,),
+            ).fetchone()
+        if not row:
+            return None
+        try:
+            payload = json.loads(row["payload"])
+        except ValueError:
+            return None
+        ui_ctx = payload.get("ui_context") if isinstance(payload, dict) else None
+        pinned = ui_ctx.get("pinned_parms") if isinstance(ui_ctx, dict) else None
+        return pinned if isinstance(pinned, list) and pinned else None
+
     def append_audit(
         self, thread_id: str, run_id: str, kind: str, metadata: dict[str, Any]
     ) -> None:

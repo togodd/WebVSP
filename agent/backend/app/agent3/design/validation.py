@@ -9,7 +9,6 @@ import re
 from typing import Any
 
 from app.agent3.workspace_tools import write_workspace_bytes
-from app.domain.schemas import Artifact
 
 from .common import ScopeError
 from .limits import _MAX_BYTES, _SHA256
@@ -24,47 +23,6 @@ from .operation_schemas import (
     SetParameter,
 )
 from .receipt_schemas import ReadOperation
-
-
-def reference_check(item: Artifact, overrides: dict[str, Any]) -> dict[str, Any] | None:
-    """Compare explicit VSPAERO references with the candidate's stored native totals."""
-    requested = {
-        key: overrides[key] for key in ("Sref", "bref", "cref") if key in overrides
-    }
-    if not requested:
-        return None
-    rows = []
-    matched = None
-    for entry in (item.metadata or {}).get("totals") or []:
-        values = entry.get("totals") if isinstance(entry, dict) else None
-        if not isinstance(values, dict):
-            continue
-        row = {
-            "geometry_id": entry.get("id"),
-            "name": entry.get("name"),
-            "TotalArea": values.get("TotalArea"),
-            "TotalSpan": values.get("TotalSpan"),
-            "TotalChord": values.get("TotalChord"),
-        }
-        rows.append(row)
-        if (
-            (requested.get("Sref") is None or row["TotalArea"] == requested["Sref"])
-            and (requested.get("bref") is None or row["TotalSpan"] == requested["bref"])
-            and (requested.get("cref") is None or row["TotalChord"] == requested["cref"])
-        ):
-            matched = matched or row
-    fields = {"Sref": "TotalArea", "bref": "TotalSpan", "cref": "TotalChord"}
-    missing = [key for key in requested if not any(row[fields[key]] is not None for row in rows)]
-    status = "insufficient" if missing else "matched" if matched is not None else "mismatched"
-    return {
-        "requested": requested,
-        "candidate_totals": rows[:24],
-        "matches": None if missing else matched is not None,
-        "status": status,
-        "missing_fields": missing,
-        "matched_geometry": matched,
-        "note": "Candidate totals are native stored values; a differing explicit reference is reported rather than silently normalized.",
-    }
 
 
 def _invalid_host(effect: str = "no_change", detail: str = "") -> ScopeError:
@@ -218,9 +176,20 @@ def _verify_readback(operations: list[AtomicOperation], items: list[ReadOperatio
                     raise _invalid_host(detail=f"{actual[0].name} read back {actual[0].actual}, asked {op.value}")
 
 
-def _archive_candidate(runtime: Any, item: Any, data: bytes, label: str | None) -> dict[str, Any]:
+def _archive_candidate(
+    runtime: Any, item: Any, data: bytes, label: str | None, *, project_id: str | None = None
+) -> dict[str, Any]:
     if not getattr(runtime, "_browser_session", None) or not getattr(runtime, "_browser_run", None):
         return {}
+    pid = project_id or getattr(runtime, "_project_id", None) or getattr(runtime, "_browser_project", None)
+    store = getattr(runtime, "store", None)
+    if store is not None and pid and hasattr(store, "get_permission_policy"):
+        policy = store.get_permission_policy(pid)
+        ws_decision = policy.get("workspace_write", "ask")
+        tid = getattr(runtime, "_thread_id", None)
+        granted = store.granted_tools(pid, tid) if tid and hasattr(store, "granted_tools") else set()
+        if ws_decision != "allow" and "workspace_save_candidate" not in granted:
+            return {}
     safe = re.sub(r"[^A-Za-z0-9._-]+", "_", label or "candidate").strip("._")[:60] or "candidate"
     path = f"candidates/{safe}-{item.id[:8]}.vsp3"
     try:

@@ -131,6 +131,20 @@ class AgentStore(ThreadsRepo, ResourcesRepo, AuditRepo):
                 return candidate
         return path
 
+    def resolve_contained_data_path(self, raw: str | Path) -> Path:
+        """Resolve an untrusted user/HTTP path and require it to stay inside the agent data home."""
+        home = self.path.parent.resolve()
+        candidate = self.resolve_data_path(raw)
+        if not candidate.is_absolute():
+            candidate = home / candidate
+        try:
+            resolved = candidate.resolve(strict=True)
+        except OSError as error:
+            raise ValueError(f"Path not found under agent data directory: {raw}") from error
+        if not resolved.is_relative_to(home):
+            raise ValueError("Path must reside inside the agent data directory (path traversal rejected)")
+        return resolved
+
     def rebuild_vec_table(self, dim: int) -> None:
         """Replace the vector table at the current provider's dimension (explicit reindex)."""
         if not getattr(self, "vec_available", False):

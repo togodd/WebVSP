@@ -1,7 +1,6 @@
 """Linearized 4-DOF longitudinal/lateral dynamic modes (SciPy eig) & full-envelope control trim."""
 from __future__ import annotations
 
-from math import degrees, isfinite, log, pi
 from typing import Any
 
 import numpy as np
@@ -9,55 +8,20 @@ from scipy.linalg import eig
 
 from .builtin_priors import method_cards
 from .fidelity import fidelity_card
+from .modal_rating import (
+    compute_trim_envelope as _compute_trim_envelope,
+    group_eigenvalues as _group_eigenvalues,
+    is_finite_num as _finite,
+    mode_metrics as _mode_metrics,
+    rate_dutch_roll as _rate_dutch_roll,
+    rate_phugoid as _rate_phugoid,
+    rate_roll as _rate_roll,
+    rate_short_period as _rate_short_period,
+    rate_spiral as _rate_spiral,
+    real_pair_metrics as _real_pair_metrics,
+)
 from .sizing import G
-
-
-def _finite(v: Any) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and isfinite(float(v))
-
-
-def _mode_metrics(lam: complex) -> dict[str, Any]:
-    re, im = float(lam.real), float(lam.imag)
-    wn = float(abs(lam))
-    zeta = (-re / wn) if wn > 1e-12 else 0.0
-    period = (2.0 * pi / abs(im)) if abs(im) > 1e-9 else None
-    t_half = (log(2.0) / abs(re)) if re < -1e-9 else None
-    t_double = (log(2.0) / re) if re > 1e-9 else None
-    return {
-        "eigenvalue": [round(re, 5), round(im, 5)],
-        "omega_n_rad_s": round(wn, 5),
-        "zeta": round(zeta, 5),
-        "period_s": round(period, 3) if period is not None else None,
-        "t_half_s": round(t_half, 3) if t_half is not None else None,
-        "t_double_s": round(t_double, 3) if t_double is not None else None,
-        "stable": re < 0.0,
-    }
-
-
-def _rate_short_period(m: dict[str, Any]) -> int:
-    return 3 if not m["stable"] else (1 if 0.30 <= m["zeta"] <= 2.0 else (2 if 0.20 <= m["zeta"] <= 2.0 else 3))
-
-
-def _rate_phugoid(m: dict[str, Any]) -> int:
-    return 1 if (m["stable"] and m["zeta"] >= 0.04) else (2 if (m["stable"] and m["zeta"] >= 0.0) else 3)
-
-
-def _rate_dutch_roll(m: dict[str, Any]) -> int:
-    z, wn = m["zeta"], m["omega_n_rad_s"]
-    if not m["stable"]:
-        return 3
-    if z >= 0.08 and z * wn >= 0.15 and wn >= 0.4:
-        return 1
-    return 2 if (z >= 0.02 and z * wn >= 0.05) else 3
-
-
-def _rate_roll(tau_r: float | None, stable: bool) -> int:
-    return 3 if (not stable or tau_r is None) else (1 if tau_r <= 1.4 else (2 if tau_r <= 3.0 else 3))
-
-
-def _rate_spiral(m: dict[str, Any]) -> int:
-    t2 = m["t_double_s"]
-    return 1 if (m["stable"] or t2 is None or t2 >= 20.0) else (2 if t2 >= 8.0 else 3)
+from .units import convert
 
 
 def _extract_native_inputs(buildup: dict[str, Any] | None) -> tuple[dict[str, Any] | None, list[str]]:
@@ -106,15 +70,55 @@ def _extract_native_inputs(buildup: dict[str, Any] | None) -> tuple[dict[str, An
     if missing:
         return None, missing
 
+    length_unit = str(buildup.get("length_unit") or "m").strip().lower()
+    l_scale = float(convert(1.0, length_unit, "m")) if length_unit != "m" else 1.0
+    l2_scale = l_scale * l_scale
+    vinf_unit = cond.get("vinf_unit")
+    rho_unit = cond.get("rho_unit")
+    if length_unit == "m":
+        vinf_unit = str(vinf_unit or "m/s")
+        rho_unit = str(rho_unit or "kg/m**3")
+    elif length_unit == "ft":
+        vinf_unit = str(vinf_unit or "ft/s")
+        if rho_unit is None:
+            if float(cond["rho"]) > 0.02:
+                return None, [
+                    "condition.rho_unit (ambiguous density magnitude for length_unit='ft'; "
+                    "declare rho_unit explicitly, e.g. 'slug/ft**3' or 'kg/m**3')"
+                ]
+            rho_unit = "slug/ft**3"
+        else:
+            rho_unit = str(rho_unit)
+    else:
+        if not vinf_unit or not rho_unit:
+            return None, [
+                f"condition.vinf_unit / condition.rho_unit (explicit units required for length_unit={length_unit!r})"
+            ]
+        vinf_unit = str(vinf_unit)
+        rho_unit = str(rho_unit)
+
+    try:
+        u0_si = float(convert(float(cond["vinf"]), vinf_unit, "m/s"))
+        rho_si = float(convert(float(cond["rho"]), rho_unit, "kg/m**3"))
+    except Exception as exc:
+        return None, [f"condition unit conversion failed ({vinf_unit}, {rho_unit}): {exc}"]
+
+    cd_total = (buildup.get("drag") or {}).get("total")
+    if not _finite(cd_total):
+        cd_total = (buildup.get("drag") or {}).get("sub_total")
+    if not _finite(cd_total):
+        cd_total = static_d.get("CD_Total")
+
     return {
         "m": float(mass["mass_kg"]),
-        "Ixx": float(inertia["Ixx"]), "Iyy": float(inertia["Iyy"]),
-        "Izz": float(inertia["Izz"]), "Ixz": float(inertia["Ixz"]),
-        "S": float(ref["sref"]), "b": float(ref["bref"]), "c": float(ref["cref"]),
-        "xcg": float(ref.get("xcg", mass["cg"][0])),
-        "rho": float(cond["rho"]), "U0": float(cond["vinf"]),
+        "Ixx": float(inertia["Ixx"]) * l2_scale, "Iyy": float(inertia["Iyy"]) * l2_scale,
+        "Izz": float(inertia["Izz"]) * l2_scale, "Ixz": float(inertia["Ixz"]) * l2_scale,
+        "S": float(ref["sref"]) * l2_scale, "b": float(ref["bref"]) * l_scale, "c": float(ref["cref"]) * l_scale,
+        "xcg": float(ref.get("xcg", mass["cg"][0])) * l_scale,
+        "rho": rho_si, "U0": u0_si,
         "CL0": float(static_d.get("CL_Total") if _finite(static_d.get("CL_Total")) else (buildup.get("lift") or 0.0)),
-        "CD0": float((buildup.get("drag") or {}).get("total") or static_d.get("CD_Total") or 0.02),
+        "CD0": float(cd_total) if _finite(cd_total) else 0.02,
+        "cd0_assumed": not _finite(cd_total),
         "CM0": float(static_d.get("CMm_Total") if _finite(static_d.get("CMm_Total")) else (buildup.get("pitching_moment") or 0.0)),
         "static": static_d, "damping": damp_d,
         "control_surfaces": list((derivs or {}).get("control_surfaces") or []),
@@ -149,17 +153,35 @@ def _solve_longitudinal(d: dict[str, Any]) -> dict[str, Any]:
         [0.0, 0.0, 1.0, 0.0],
     ], dtype=float)
     evals = eig(A_lon, right=False)
-    # Pair conjugate roots; classify higher-|lambda| pair as short-period, lower as phugoid
     ordered = sorted(evals, key=lambda z: abs(z), reverse=True)
-    sp_root = ordered[0]
-    ph_root = ordered[-1]
-    sp = _mode_metrics(sp_root)
-    ph = _mode_metrics(ph_root)
+    complex_pairs, real_roots = _group_eigenvalues(evals)
+    if len(complex_pairs) >= 2:
+        complex_pairs.sort(key=lambda z: abs(z), reverse=True)
+        sp = _mode_metrics(complex_pairs[0])
+        ph = _mode_metrics(complex_pairs[1])
+    elif len(complex_pairs) == 1 and len(real_roots) == 2:
+        c_root = complex_pairs[0]
+        r_max_abs = max(abs(real_roots[0]), abs(real_roots[1]))
+        if abs(c_root) > r_max_abs and c_root.real < 0.0:
+            sp = _mode_metrics(c_root)
+            ph = _real_pair_metrics(real_roots[0], real_roots[1])
+        else:
+            sp = _real_pair_metrics(real_roots[0], real_roots[1])
+            ph = _mode_metrics(c_root)
+    else:
+        reals_by_mag = sorted(real_roots, key=abs, reverse=True)
+        if len(reals_by_mag) == 4:
+            sp = _real_pair_metrics(reals_by_mag[0], reals_by_mag[1])
+            ph = _real_pair_metrics(reals_by_mag[2], reals_by_mag[3])
+        else:
+            sp = _mode_metrics(ordered[0])
+            ph = _mode_metrics(ordered[-1])
     sp["mil_level"] = _rate_short_period(sp)
     ph["mil_level"] = _rate_phugoid(ph)
     return {
         "matrix_A": [[round(float(x), 6) for x in row] for row in A_lon],
         "eigenvalues": [[round(float(z.real), 5), round(float(z.imag), 5)] for z in ordered],
+        "all_roots_stable": all(float(z.real) < 0.0 for z in evals),
         "short_period": sp,
         "phugoid": ph,
     }
@@ -200,22 +222,42 @@ def _solve_lateral(d: dict[str, Any]) -> dict[str, Any]:
         [0.0, 1.0, 0.0, 0.0],
     ], dtype=float)
     evals = eig(A_lat, right=False)
-    complex_roots = [z for z in evals if abs(z.imag) > 1e-6]
-    real_roots = sorted([z for z in evals if abs(z.imag) <= 1e-6], key=lambda z: abs(z.real), reverse=True)
+    complex_pairs, real_roots = _group_eigenvalues(evals)
+    coupled_roll_spiral = False
+    if len(complex_pairs) == 1 and len(real_roots) == 2:
+        dr = _mode_metrics(complex_pairs[0])
+        r_sorted = sorted(real_roots)
+        roll_root = complex(r_sorted[0], 0.0)
+        spiral_root = complex(r_sorted[1], 0.0)
+    elif len(complex_pairs) >= 2:
+        complex_pairs.sort(key=lambda z: abs(z.imag), reverse=True)
+        dr = _mode_metrics(complex_pairs[0])
+        coupled_roll_spiral = True
+        roll_root = complex_pairs[1]
+        spiral_root = complex_pairs[1]
+    elif len(real_roots) == 4:
+        r_sorted = sorted(real_roots)
+        roll_root = complex(r_sorted[0], 0.0)
+        spiral_root = complex(r_sorted[-1], 0.0)
+        dr = _real_pair_metrics(r_sorted[1], r_sorted[2])
+    else:
+        ordered_lat = sorted(evals, key=lambda z: abs(z), reverse=True)
+        dr = _mode_metrics(ordered_lat[0])
+        roll_root = ordered_lat[1] if len(ordered_lat) > 1 else ordered_lat[0]
+        spiral_root = ordered_lat[-1]
 
-    dr_root = max(complex_roots, key=lambda z: abs(z.imag)) if complex_roots else max(evals, key=lambda z: abs(z))
-    roll_root = real_roots[0] if len(real_roots) >= 1 else sorted(evals, key=lambda z: abs(z.real), reverse=True)[0]
-    spiral_root = real_roots[-1] if len(real_roots) >= 2 else sorted(evals, key=lambda z: abs(z.real))[0]
-
-    dr = _mode_metrics(dr_root)
     dr["mil_level"] = _rate_dutch_roll(dr)
     tau_r = (-1.0 / float(roll_root.real)) if float(roll_root.real) < -1e-9 else None
     roll = {
         **_mode_metrics(roll_root),
         "tau_r_s": round(tau_r, 4) if tau_r is not None else None,
         "mil_level": _rate_roll(tau_r, float(roll_root.real) < 0.0),
+        **({"coupled_roll_spiral": True} if coupled_roll_spiral else {}),
     }
-    spiral = _mode_metrics(spiral_root)
+    spiral = {
+        **_mode_metrics(spiral_root),
+        **({"coupled_roll_spiral": True} if coupled_roll_spiral else {}),
+    }
     spiral["mil_level"] = _rate_spiral(spiral)
     return {
         "matrix_A": [[round(float(x), 6) for x in row] for row in A_lat],
@@ -223,79 +265,6 @@ def _solve_lateral(d: dict[str, Any]) -> dict[str, Any]:
         "dutch_roll": dr,
         "roll": roll,
         "spiral": spiral,
-    }
-
-
-def _compute_trim_envelope(d: dict[str, Any], wb: dict[str, Any] | None, opts: dict[str, Any]) -> dict[str, Any]:
-    cs_list = d["control_surfaces"]
-    pitch_name = opts.get("pitch_control_name")
-    cs = None
-    if pitch_name:
-        cs = next((c for c in cs_list if c.get("name") == pitch_name), None)
-    if cs is None:
-        cs = max(
-            (c for c in cs_list if _finite(c.get("CMm_d")) and abs(float(c["CMm_d"])) > 1e-6),
-            key=lambda c: abs(float(c["CMm_d"])),
-            default=None,
-        )
-    if cs is None or not _finite(cs.get("CMm_d")):
-        return {
-            "status": "unverified",
-            "reason": "No pitch control surface derivative (CMm_d) found in native VSPAERO_Stab.",
-            "points": [],
-        }
-
-    # OpenVSP VSPAERO_Stab control derivatives are per radian
-    cm_d = float(cs["CMm_d"])
-    cl_d = float(cs["CL_d"]) if _finite(cs.get("CL_d")) else 0.0
-    cl_a = float(d["static"]["CL_alpha"])
-    cm_a_ref = float(d["static"]["CMm_alpha"])
-    cl0, cm0_ref = d["CL0"], d["CM0"]
-    m, S, c, rho, xcg_ref = d["m"], d["S"], d["c"], d["rho"], d["xcg"]
-    max_defl = float(opts.get("max_deflection_deg", 25.0))
-
-    cgs = [("nominal", xcg_ref)]
-    if isinstance(wb, dict) and _finite(wb.get("forward_cg_m")) and _finite(wb.get("aft_cg_m")):
-        cgs = [("fwd_cg", float(wb["forward_cg_m"])), ("aft_cg", float(wb["aft_cg_m"]))]
-        if abs(xcg_ref - float(wb["forward_cg_m"])) > 1e-4 and abs(xcg_ref - float(wb["aft_cg_m"])) > 1e-4:
-            cgs.insert(1, ("nominal", xcg_ref))
-
-    speeds = opts.get("trim_speeds_m_s")
-    if not speeds:
-        u0 = d["U0"]
-        speeds = [round(u0 * f, 3) for f in (0.7, 0.85, 1.0, 1.2, 1.4)]
-
-    rows = []
-    worst_abs = 0.0
-    for cg_label, xcg in cgs:
-        dx_c = (xcg - xcg_ref) / c
-        cm_a = cm_a_ref + cl_a * dx_c
-        cm0 = cm0_ref + cl0 * dx_c
-        mat = np.array([[cl_a, cl_d], [cm_a, cm_d]], dtype=float)
-        if abs(float(np.linalg.det(mat))) < 1e-9:
-            continue
-        for v in speeds:
-            q = 0.5 * rho * float(v) * float(v)
-            cl_req = (m * G) / (q * S)
-            rhs = np.array([cl_req - cl0, -cm0], dtype=float)
-            d_alpha_rad, delta_rad = np.linalg.solve(mat, rhs)
-            delta_deg = degrees(float(delta_rad))
-            worst_abs = max(worst_abs, abs(delta_deg))
-            rows.append({
-                "cg_case": cg_label, "xcg_m": round(xcg, 5), "speed_m_s": round(float(v), 3),
-                "cl_req": round(cl_req, 5), "delta_alpha_deg": round(degrees(float(d_alpha_rad)), 3),
-                "elevator_deg": round(delta_deg, 3),
-                "authority_margin_deg": round(max_defl - abs(delta_deg), 3),
-                "within_authority": abs(delta_deg) <= max_defl,
-            })
-    all_ok = bool(rows) and all(r["within_authority"] for r in rows)
-    return {
-        "status": "pass" if all_ok else ("fail" if rows else "unverified"),
-        "control_surface": cs.get("name"),
-        "CMm_d_per_rad": round(cm_d, 6), "CL_d_per_rad": round(cl_d, 6),
-        "max_deflection_deg": max_defl,
-        "peak_abs_deflection_deg": round(worst_abs, 3),
-        "points": rows,
     }
 
 
@@ -317,6 +286,8 @@ def analyze_dynamics(buildup: dict[str, Any] | None, wb: dict[str, Any] | None =
         lon["short_period"]["mil_level"], lon["phugoid"]["mil_level"],
         lat["dutch_roll"]["mil_level"], lat["roll"]["mil_level"], lat["spiral"]["mil_level"],
     ]
+    if not lon.get("all_roots_stable", True):
+        levels.append(3)
     overall = max(levels)
     return {
         "status": "pass" if overall <= 2 else "fail",

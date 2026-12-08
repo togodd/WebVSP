@@ -61,7 +61,7 @@ WebVSP 自己编写的 Python 文件在 `python/` 顶层：`openvsp_live.py`（�
   超时**不会取消**已派发的引擎工作，不要自动重试。
 - 分析执行期间引擎线程被占用，GUI 镜像与 3D 视图停止刷新，也没有取消机制；分析 OOM 或断言会连同未保存的
   修改一起结束整个页面会话。这是你本人页面里的任意 Python，不是安全沙箱。
-- 可执行的分析由显式白名单放行：`DegenGeom`、`SurfacePatches`、`MassProp`、`CompGeom`、`ParasiteDrag`、`WaveDrag`、`PlanarSlice`、`Projection`、`BladeElement`、`DegenGeomMesh`、`VSPAEROComputeGeometry`、`VSPAEROSweep`。`ListAnalysis()` 列出的是引擎知道的全部分析，不代表全部可执行；`BladeElement` 已放开但无螺旋桨时会返回原生错误，`EmintonLord` 仍被拒绝。整模分析强制全模型，集合分析按各自策略处理。执行策略会禁用 mode 和相关文件输出，分析结果留在 ResultsManager。`SetIntAnalysisInput`、`SetDoubleAnalysisInput`、`SetStringAnalysisInput` 均已提供，并按分析声明的类型校验。
+- 可执行的分析由显式白名单放行（15 个）：`DegenGeom`、`SurfacePatches`、`MassProp`、`CompGeom`、`ParasiteDrag`、`WaveDrag`、`PlanarSlice`、`Projection`、`BladeElement`、`DegenGeomMesh`、`SurfaceIntersection`、`FeaMeshAnalysis`、`GeometryAnalysis`、`VSPAEROComputeGeometry`、`VSPAEROSweep`。`ListAnalysis()` 列出的是引擎知道的全部分析，不代表全部可执行；`BladeElement` 已放开但无螺旋桨时会返回原生错误，`EmintonLord` 仍被拒绝。各分析保留原生集合（Set）与 Mode 选择（`UseModeFlag`/`ModeID` 由引擎针对 `ModeMgr` 校验），同时禁用浏览器外的文件写出，结果保留在 ResultsManager（`BladeElement` 若启用导出则限制在 `/work/` 内）。`SetIntAnalysisInput`、`SetDoubleAnalysisInput`、`SetStringAnalysisInput` 均已提供，并按分析声明的类型校验。
 - 数值字段用有界二进制分块，保留 IEEE NaN/±Inf 与不规则矩阵；字符串按最多 4096 UTF-8 字节分块，支持超过
   响应缓冲区的单个字符串。同一字段可能在不同分块之间变化，形状变化能被发现，但同形状并发修改不是原子快照。
 - `parse_results_object` 先取单对象有界快照（≤512 KiB、32,768 items、1,024 字段），不支持或超限时退回逐字段
@@ -84,7 +84,7 @@ helper（[上游 utilities.py](../../../../src/python_api/packages/openvsp/openv
 | 原生函数形状 | `AddGeom`、`SetParmVal`、`GetNumXSec`、`ExecAnalysis`、`GetNumData` 可与[原生声明](../../../../src/geom_api/VSP_Geom_API.h)对照；门面只桥接其中一部分，例如 `SetParmVal` 支持按 ID 和按名称两种原生重载。测试范围逐项见下表，不等于桌面语义全面一致。 |
 | 浏览器扩展 | `GetParmInfo`/`GetParmInfoByName`、`GetParmValByID`/`SetParmValByID`、`GetXSecSurfIDs`/`GetXSecIDs`、`GetResultShape`/`GetBinaryResults`、`GetResultSnapshotCapabilities`/`GetResultSnapshots` 是门面提供的便利或诊断接口，不能当作桌面原生同名 API；例如原生截面列表使用 `GetXSecSurfIDVec`。批量快照有明确大小和一致性边界，见上文。 |
 | 明确不支持或受限 | `ExecAnalysis` 仅开放显式白名单中的分析，`ListAnalysis` 并非可执行清单。文件 API 使用引擎虚拟文件系统，`WriteVSPFile` 只接受 `SET_ALL`，导入父几何及 STEP 导出不支持；超时不取消任务。递归结果树接口主动拒绝。细节见下方清单和文件 API。 |
-| 未验证 | 已桥接但未单独测试的截面、子表面及集合接口，以及 `get_wing_reference_quantities`、`get_propeller_thrust_vectors` 等 helper，不能由源码存在或依赖已测推断为可用。主机测试可能使用模拟桥；真实浏览器脚本的证据仅覆盖各自场景，见[几何测试](../../tests/python-live/test-live-geometry.py)及文末测试表。 |
+| 未验证 | 已桥接但未单独测试的截面、子表面及集合接口，以及 `get_wing_reference_quantities`、`get_propeller_thrust_vectors` 等 helper，不能由源码存在或依赖已测推断为可用。真实浏览器端到端回归见 [e2e-modeling-interop.mjs](../../scripts/e2e/e2e-modeling-interop.mjs) 及文末测试表。 |
 
 **路线（按风险递进）**：先为已有但未单测接口补主机参数/错误测试与真实浏览器模型测试，对照桌面返回值、
 重载和副作用；再按脚本需求补低副作用的原生查询与参数重载，逐项实现门面、桥和引擎并验证。分析与文件能力
@@ -186,8 +186,8 @@ python3 web/wasm/engine/gen_live_api.py
 | `GetNumSets`、`GetSetName`、`GetSetFlag` | ✅ | |
 | `GetSetIndex`、`GetGeomSet`、`GetGeomSetAtIndex` | ✅ | 按名/序号读集合成员；`GetSetIndex` 不存在返回 -1 |
 | `GetSetNames`、`SetSetName`、`SetSetFlag` | ✅ | 已通过真实浏览器/WASM 集合改名与成员标记回归 |
-| `ExecAnalysis` | ✅ | 可执行 11 个分析（见下）；其余名字返回 `Unknown analysis` |
-| `ExecAnalysis('ParasiteDrag'/'WaveDrag'/'PlanarSlice'/'Projection'/'DegenGeomMesh')` | ✅ | 进程内计算，强制整模集合、关模式与文件导出；真实浏览器逐个验证出结果 |
+| `ExecAnalysis` | ✅ | 可执行 15 个白名单分析（见下）；其余名字返回 `Unknown analysis` |
+| `ExecAnalysis('ParasiteDrag'/'WaveDrag'/'PlanarSlice'/'Projection'/'DegenGeomMesh'/'SurfaceIntersection'/'FeaMeshAnalysis'/'GeometryAnalysis')` | ✅ | 进程内计算，保留原生 Set 与 Mode 选择并限制文件导出；真实浏览器验证出结果 |
 | `ExecAnalysis('VSPAEROComputeGeometry'/'VSPAEROSweep')` | ✅ | 见下面 VSPAERO 章节 |
 | `ExecAnalysis('DegenGeom'/'SurfacePatches'/'MassProp'/'CompGeom')` | ✅ | 核心白名单分析 |
 | `SetAnalysisInputDefaults` | ✅ | 对任意有效分析调用原生初始化，可能产生初始化副作用 |
@@ -214,14 +214,14 @@ python3 web/wasm/engine/gen_live_api.py
 | 分析 | 状态 | 说明 |
 |---|---|---|
 | `DegenGeom`、`SurfacePatches`、`MassProp`、`CompGeom` | ✅ | 最早的白名单 |
-| `ParasiteDrag` | ✅ | 强制整模、`ExportSubCompFlag=0`、`FileName=''` |
-| `WaveDrag`、`PlanarSlice` | ✅ | 强制 `Set=SET_ALL`、`UseModeFlag=0` |
-| `Projection` | ✅ | 需要目标/边界设置，默认即可出结果 |
-| `DegenGeomMesh` | ✅ | 强制 `Set=SET_ALL` |
-| `BladeElement` | ⚠️ | 已放开，但没有螺旋桨时会返回原生错误 |
+| `ParasiteDrag` | ✅ | 保留原生 Set/Mode 与 `ExportSubCompFlag`，强制 `FileName=''` |
+| `WaveDrag`、`PlanarSlice` | ✅ | 保留原生 Set 与 Mode 选择（`ModeMgr` 校验） |
+| `Projection`、`SurfaceIntersection`、`GeometryAnalysis`、`FeaMeshAnalysis` | ✅ | 进程内执行，保留原生 Set 与 Mode 选择 |
+| `DegenGeomMesh` | ✅ | 保留原生 Set 与 Mode 选择 |
+| `BladeElement` | ⚠️ | 已放开，无螺旋桨时会返回原生错误；`ExportBEMFlag=1` 限制导出到 `/work/` |
 | `VSPAEROComputeGeometry`、`VSPAEROSweep` | ✅ | 见下文 |
 | `EmintonLord` | ❌ | 用默认（空）面积曲线会挂死引擎线程，暂不放行 |
-| `CpSlicer`、`CfdMesh*`、`GeometryAnalysis`、`SurfaceIntersection`、`VSPAERODegenGeom` 等 | ❌ | 依赖外部进程、切片文件或未桥接的子分析（`ExecAnalysis('FeaMesh…')` 同样不在白名单，FEA 网格请用 `ComputeFeaMesh` / `SetFeaMeshVal`） |
+| `CpSlicer`、`CfdMesh*`、`VSPAERODegenGeom` 等 | ❌ | 依赖外部进程、切片文件或未放行的子分析 |
 
 ### VSPAERO 使用说明
 
@@ -448,7 +448,7 @@ vsp.DeleteAllResults()                      # 清空
 之外的任意磁盘路径；`ExportFile` 的 `thin_set`/`use_mode`/`modeID` 等高级参数不支持；导出、导入与保存的
 大文件仍受浏览器内存与 WASM 内存上限约束。
 
-**测试**：`python3 tests/python-live/test-live-files.py` 覆盖路径与参数规则。
+**测试**：真实浏览器工作区与 `.vsp3`/`.des`/传统 Python 控制台互操作由 `scripts/e2e/e2e-modeling-interop.mjs` 覆盖；协议与打包守卫由 `npm run test:python-live` 覆盖。
 
 ### 未桥接接口的堵点与影响
 
@@ -497,21 +497,11 @@ vsp.DeleteAllResults()                      # 清空
 | 目标 | 命令（在 `web/frontend` 下） |
 | --- | --- |
 | 脚本与导入别名 | `python3 tests/python-live/test-live-imports.py` |
-| 控制台错误/超时语义 | `python3 tests/python-live/test-live-errors.py` |
-| 二进制与字符串协议 | `python3 tests/python-live/test-live-binary.py`、`python3 tests/python-live/test-live-strings.py` |
-| 批量快照 | `python3 tests/python-live/test-live-result-batch.py` |
-| 结果管理 | `python3 tests/python-live/test-live-results.py` |
-| 参数元数据 | `python3 tests/python-live/test-live-params.py` |
-| 几何层级/改名、原生 XS/SS 枚举对照 | `python3 tests/python-live/test-live-geometry.py` |
-| 分析发现 | `python3 tests/python-live/test-live-analysis.py` |
-| 文件 API 路径/参数 | `python3 tests/python-live/test-live-files.py` |
-| FEStruct 网格与重载 | `python3 tests/python-live/test-live-fea.py` |
-| Fit Model 目标点 | `python3 tests/python-live/test-live-fitmodel.py` |
-| 标量/索引/表类 API | `python3 tests/python-live/test-live-misc.py` |
-| 引用出参返回值 | `python3 tests/python-live/test-live-outparams.py` |
-| 向量曲面查询、椭球/VKT、矩阵 | `python3 tests/python-live/test-live-vectors.py` |
+| 二进制与字符串分块协议 | `python3 tests/python-live/test-live-binary.py`、`python3 tests/python-live/test-live-strings.py` |
+| 批量快照 (VRO1) 编码契约 | `python3 tests/python-live/test-live-result-batch.py` |
+| 全量 4 条协议与打包守卫 | `npm run test:python-live` |
+| 真实浏览器几何/工作区/分析互操作 | `node scripts/e2e/e2e-modeling-interop.mjs` |
 | 桥接表与头文件一致 | `python3 ../../web/wasm/engine/audit_live_api.py` |
-| 上游模块数值 | `python3 tests/python-live/test-native-atmosphere.py`、`test-native-uberlogging.py`、`test-native-wt-util.py` |
 | 源码一致性 | `node scripts/build/check-native-modules.mjs` |
 `?python=1` 只注册测试入口 `__runPython`；产品入口是右侧工具坞的 **Python** 标签。
 

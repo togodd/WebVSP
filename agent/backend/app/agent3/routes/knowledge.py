@@ -31,7 +31,7 @@ def build_router() -> APIRouter:
                 store,
                 body.project_id,
                 body.collection,
-                store.resolve_data_path(body.path),
+                store.resolve_contained_data_path(body.path),
             )
         except (OSError, ValueError) as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
@@ -76,12 +76,14 @@ def build_router() -> APIRouter:
             }) from None
 
     @router.post("/knowledge/remove")
-    def remove_source(source_id: str, request: Request) -> dict[str, Any]:
+    def remove_source(source_id: str, request: Request, project_id: str | None = None) -> dict[str, Any]:
         _, store = ctx(request)
         with store._connect() as connection:
             row = connection.execute(
                 "SELECT project_id FROM a3_knowledge_sources WHERE id = ?", (source_id,)
             ).fetchone()
+        if row is not None and project_id is not None and row["project_id"] != project_id:
+            raise HTTPException(status_code=404, detail="Knowledge source not found in this project")
         if row is not None and row["project_id"] == knowledge.REFERENCE_PROJECT:
             raise HTTPException(
                 status_code=403,
@@ -143,12 +145,28 @@ def build_router() -> APIRouter:
         _, store = ctx(request)
         with store._connect() as connection:
             row = connection.execute(
-                "SELECT path FROM a3_knowledge_sources WHERE id=? AND project_id IN (?, ?) AND status='active'",
+                "SELECT project_id, path FROM a3_knowledge_sources WHERE id=? AND project_id IN (?, ?) AND status='active'",
                 (source_id, project_id, knowledge.REFERENCE_PROJECT),
             ).fetchone()
         if row is None:
             raise HTTPException(status_code=404, detail="Knowledge source not found")
-        path = store.resolve_data_path(row["path"])
+        raw_path = row["path"]
+        try:
+            path = store.resolve_contained_data_path(raw_path)
+        except ValueError:
+            if row["project_id"] == knowledge.REFERENCE_PROJECT:
+                agent_root = Path(__file__).resolve().parents[4]
+                allowed_roots = ((agent_root / "docs").resolve(), (agent_root / "packs").resolve())
+                candidate = store.resolve_data_path(raw_path)
+                try:
+                    resolved = candidate.resolve(strict=True)
+                except OSError:
+                    raise HTTPException(status_code=404, detail="Knowledge source file not found") from None
+                if not any(resolved.is_relative_to(r) for r in allowed_roots):
+                    raise HTTPException(status_code=403, detail="Knowledge source path outside allowed directory") from None
+                path = resolved
+            else:
+                raise HTTPException(status_code=403, detail="Knowledge source path outside agent data directory") from None
         if path.suffix.lower() not in {".md", ".markdown", ".txt"}:
             raise HTTPException(status_code=415, detail="Only Markdown and plain text can be previewed")
         limit = 64 * 1024

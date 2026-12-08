@@ -69,14 +69,29 @@ export function Composer() {
     return () => ro.disconnect()
   }, [syncHeight])
 
+  // Global IME-safe Esc interrupt: stops active run even when focus is outside the composer textarea.
+  useEffect(() => {
+    if (!runActive || stopping) return
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      if (e.isComposing || e.keyCode === 229) return
+      if (hasBlockingOverlay()) return
+      e.preventDefault()
+      e.stopPropagation()
+      void stopRun('stop')
+    }
+    window.addEventListener('keydown', onGlobalKey)
+    return () => window.removeEventListener('keydown', onGlobalKey)
+  }, [runActive, stopping, stopRun])
+
   const submit = async () => {
     if (!connected || !text.trim() || runActive || stopping || submitting) return
     const payload = text
     setSubmitting(true)
     try {
       const ok = await sendTurn(payload)
-      // Preserve draft text whenever delivery fails or is rejected!
-      if (ok) setText('')
+      // Preserve draft text whenever delivery fails, is rejected, or user started typing a follow-up!
+      if (ok) setText((cur) => (cur === payload ? '' : cur))
     } finally {
       setSubmitting(false)
     }

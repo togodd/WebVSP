@@ -1,0 +1,582 @@
+"""Multi-propulsion mission closure solvers (electric, fuel, eVTOL, hybrid, unpowered)."""
+from __future__ import annotations
+
+from math import asin, cos, exp, isclose, pi, sqrt
+from typing import Any
+
+import aerosandbox as asb
+
+from .fidelity import fidelity_card
+
+
+def _derived_k_induced(buildup: dict, *, default_e: float = 0.80, fallback: float = 0.045) -> float:
+    """Derive parabolic induced drag factor k from native VSPAERO CDi/CL^2 or geometry AR."""
+    cl_ref = float(buildup.get("lift") or 0.0)
+    cdi_ref = float((buildup.get("drag") or {}).get("induced") or 0.0)
+    if abs(cl_ref) > 1e-3 and cdi_ref > 0.0:
+        return cdi_ref / (cl_ref * cl_ref)
+    ref = buildup.get("reference") or {}
+    bref = float(ref.get("bref") or 0.0)
+    sref = float(ref.get("sref") or 0.0)
+    if bref > 0.0 and sref > 0.0:
+        ar = (bref * bref) / sref
+        if ar > 0.5:
+            return 1.0 / (pi * ar * default_e)
+    return fallback
+
+
+def _segment_kind(seg: dict) -> str:
+    return str(seg.get("kind") or ("hover" if float(seg.get("speed_m_s", 0.0)) <= 2.0 else "cruise")).strip().lower()
+
+
+def _hover_rotor_shaft_power_w(weight_n: float, rho: float, dl_pa: float, fm: float, climb_m_s: float) -> float:
+    """Actuator-disk momentum theory axial-climb + hover profile shaft power [W].
+
+    In axial climb (Vc >= 0), ideal power is T * (Vc/2 + sqrt((Vc/2)^2 + vh^2))
+    so potential climb work T*Vc is NOT divided by figure of merit FM, while
+    profile losses remain T * vh * (1/FM - 1). Reduces exactly to T*vh/FM at Vc=0.
+    """
+    v_h = sqrt(float(dl_pa) / max(2.0 * rho, 1e-6))
+    v_c = max(0.0, float(climb_m_s))
+    p_ideal = weight_n * (0.5 * v_c + sqrt((0.5 * v_c) ** 2 + v_h * v_h))
+    p_profile = weight_n * v_h * max(0.0, (1.0 / float(fm)) - 1.0)
+    return p_ideal + p_profile
+
+
+def _safe_flight_path_angle(climb_m_s: float, speed_m_s: float) -> float | None:
+    if speed_m_s <= 1e-6 or abs(climb_m_s) >= speed_m_s:
+        return None
+    return asin(climb_m_s / speed_m_s)
+
+
+def close_electric_mission(
+    mission: dict, buildup: dict, loaded: list[dict], cl_max: float, area: float, drag: float, flow: dict,
+    *, flight_fn: Any, wave_fn: Any, source_cards_fn: Any, g: float,
+) -> dict:
+    efficiency = mission.get("propulsive_efficiency")
+    available = mission.get("energy_available_wh")
+    if not efficiency or not available or not mission.get("assumption_source"):
+        return {"status": "unverified", "reason": "Supply sourced propulsion efficiency and usable pack energy"}
+    cd0 = float(buildup["drag"].get("parasite") or 0.0)
+    buildup_wave = float(buildup["drag"].get("wave") or 0.0)
+    k_ind = _derived_k_induced(buildup)
+    dl = mission.get("hover_disk_loading_pa")
+    fm = mission.get("figure_of_merit")
+    eta_hover = float(mission.get("hover_drivetrain_efficiency") or 0.85)
+    off_design_segments: list[str] = []
+    rows = []
+    for case in loaded:
+        weight = float(case["mass_kg"]) * g
+        for segment in mission["segments"]:
+            kind = _segment_kind(segment)
+            v_raw = float(segment["speed_m_s"])
+            climb_raw = float(segment.get("climb_m_s", 0.0))
+            dt = float(segment["duration_s"])
+            if kind in {"hover", "transition"}:
+                if not dl or not fm or float(dl) <= 0.0 or float(fm) <= 0.0:
+                    return {
+                        "status": "unverified",
+                        "reason": f"Segment '{segment['name']}' ({kind}) requires positive hover_disk_loading_pa and figure_of_merit",
+                        "segment": segment["name"],
+                    }
+                flight = flight_fn(segment["altitude_m"], max(v_raw, 0.5))
+                rho = float(flight.atmosphere.density())
+                p_hover = _hover_rotor_shaft_power_w(weight, rho, float(dl), float(fm), climb_raw) / eta_hover
+                if kind == "hover":
+                    power = p_hover
+                    req_cl = None
+                else:
+                    q = float(flight.dynamic_pressure())
+                    req_cl = min(cl_max, weight / max(q * area, 1e-6))
+                    cd_tr = (cd0 + k_ind * req_cl * req_cl) if cd0 > 0 else drag
+                    p_fwd = max(0.0, q * area * cd_tr * float(flight.velocity) + weight * climb_raw) / float(efficiency)
+                    power = 0.5 * p_hover + 0.5 * p_fwd
+                rows.append({
+                    "segment": segment["name"], "kind": kind, "load_case": case["name"],
+                    "required_cl": round(req_cl, 5) if req_cl is not None else None,
+                    "source_power_w": round(power, 3), "energy_wh": round(power * dt / 3600.0, 4),
+                })
+                continue
+
+            flight = flight_fn(segment["altitude_m"], v_raw)
+            mach = float(flight.mach())
+            cd_w, wave_gap = wave_fn(mach, buildup, mission.get("cd_wave"))
+            if wave_gap:
+                return {"status": "unverified", "reason": wave_gap, "segment": segment["name"]}
+            gamma = _safe_flight_path_angle(climb_raw, float(flight.velocity))
+            if gamma is None:
+                return {"status": "fail", "reason": "Segment climb_m_s equals or exceeds airspeed",
+                        "segment": segment["name"], "load_case": case["name"]}
+            q = float(flight.dynamic_pressure())
+            required_cl = weight * cos(gamma) / (q * area)
+            if required_cl > cl_max:
+                return {"status": "fail", "reason": "Required segment CL exceeds the declared CLmax",
+                        "required_cl": required_cl, "segment": segment["name"], "load_case": case["name"]}
+            matches_point = all(
+                flow.get(key) is not None and isclose(value, float(flow[key]), rel_tol=tol)
+                for key, value, tol in (
+                    ("mach", mach, 0.02), ("rho", float(flight.atmosphere.density()), 0.02),
+                    ("vinf", float(flight.velocity), 0.01), ("cl", required_cl, 0.02),
+                )
+            )
+            if matches_point:
+                cd_seg = drag + max(0.0, float(cd_w) - buildup_wave)
+            elif cd0 > 0.0:
+                cd_seg = cd0 + k_ind * required_cl * required_cl + float(cd_w)
+                if segment["name"] not in off_design_segments:
+                    off_design_segments.append(segment["name"])
+            else:
+                return {"status": "unverified", "reason": "Segment lift and flow require a matching converged native point or ParasiteDrag polar",
+                        "required_cl": required_cl, "segment": segment["name"], "load_case": case["name"]}
+            thrust = max(0.0, q * area * cd_seg + weight * climb_raw / float(flight.velocity))
+            power = thrust * float(flight.velocity) / float(efficiency)
+            rows.append({
+                "segment": segment["name"], "kind": kind, "load_case": case["name"],
+                "mach": round(mach, 4), "required_cl": round(required_cl, 5),
+                "cd": round(cd_seg, 6), "cd_wave": round(float(cd_w), 6),
+                "source_power_w": round(power, 3), "energy_wh": round(power * dt / 3600.0, 4),
+            })
+    required = max(sum(row["energy_wh"] for row in rows if row["load_case"] == case["name"]) for case in loaded)
+    total_range_km = 0.0
+    for seg in mission["segments"]:
+        if _segment_kind(seg) == "hover":
+            continue
+        v_s = float(seg["speed_m_s"])
+        c_s = float(seg.get("climb_m_s", 0.0))
+        g_s = _safe_flight_path_angle(c_s, v_s)
+        if g_s is not None:
+            total_range_km += v_s * cos(g_s) * float(seg["duration_s"]) / 1000.0
+    usable = float(available) * (1.0 - float(mission.get("reserve_fraction", 0.0)))
+    extra_lim = (
+        [f"Off-design segment(s) {off_design_segments} evaluated via parabolic polar (CD0 + k*CL^2 + CDw) anchored to native buildup."]
+        if off_design_segments else None
+    )
+    return {
+        "status": "pass" if required <= usable else "fail", "propulsion_type": "electric",
+        "energy_wh": round(required, 4), "available_after_reserve_wh": round(usable, 4),
+        "margin_wh": round(usable - required, 4),
+        "range_km": round(total_range_km, 3),
+        "segments": rows, "assumption_source": mission["assumption_source"],
+        "aerosandbox_version": asb.__version__, "priors": source_cards_fn(),
+        "fidelity": fidelity_card("mission_closure", extra_limitations=extra_lim),
+    }
+
+
+def close_fuel_mission(
+    mission: dict, buildup: dict, loaded: list[dict], cl_max: float, area: float, drag: float,
+    *, flight_fn: Any, wave_fn: Any, source_cards_fn: Any, g: float,
+) -> dict:
+    engine_type = mission.get("engine_type") or "jet"
+    fuel_avail = mission.get("fuel_available_kg")
+    tsfc = mission.get("tsfc_kg_n_hr")
+    bsfc = mission.get("bsfc_kg_kw_hr")
+    eta_p = mission.get("propulsive_efficiency")
+    if not fuel_avail or not mission.get("assumption_source"):
+        return {"status": "unverified", "reason": "Fuel mission requires fuel_available_kg and assumption_source"}
+    if engine_type == "jet" and not tsfc:
+        return {"status": "unverified", "reason": "Jet fuel mission requires tsfc_kg_n_hr"}
+    if engine_type in {"turboprop", "piston"} and (not bsfc or not eta_p):
+        return {"status": "unverified", "reason": f"{engine_type} fuel mission requires bsfc_kg_kw_hr and propulsive_efficiency"}
+
+    cd0 = float(buildup["drag"].get("parasite") or 0.0)
+    k_ind = _derived_k_induced(buildup)
+    dl = mission.get("hover_disk_loading_pa")
+    fm = mission.get("figure_of_merit")
+    eta_hover = float(mission.get("hover_drivetrain_efficiency") or 0.92)
+
+    case_results = []
+    for case in loaded:
+        m_cur = float(case["mass_kg"])
+        m_start = m_cur
+        seg_rows = []
+        total_range_km = 0.0
+        for seg in mission["segments"]:
+            kind = _segment_kind(seg)
+            dt = float(seg["duration_s"])
+            climb_raw = float(seg.get("climb_m_s", 0.0))
+            v_raw = float(seg["speed_m_s"])
+            if kind in {"hover", "transition"}:
+                if not dl or not fm or float(dl) <= 0.0 or float(fm) <= 0.0:
+                    return {
+                        "status": "unverified",
+                        "reason": f"Segment '{seg['name']}' ({kind}) requires positive hover_disk_loading_pa and figure_of_merit",
+                        "segment": seg["name"],
+                    }
+                flight = flight_fn(seg["altitude_m"], max(v_raw, 0.5))
+                rho = float(flight.atmosphere.density())
+                if engine_type == "jet":
+                    c_t_s = float(tsfc) / 3600.0
+                    wf_ratio = exp(-c_t_s * g * dt)
+                    m_end = m_cur * wf_ratio
+                else:
+                    c_p_w = float(bsfc) / 3.6e6
+                    p_start = _hover_rotor_shaft_power_w(m_cur * g, rho, float(dl), float(fm), climb_raw) / eta_hover
+                    m_mid = max(m_cur - 0.5 * c_p_w * p_start * dt, 0.2 * m_start)
+                    p_mid = _hover_rotor_shaft_power_w(m_mid * g, rho, float(dl), float(fm), climb_raw) / eta_hover
+                    m_end = max(m_cur - c_p_w * p_mid * dt, 0.1 * m_start)
+                    wf_ratio = m_end / m_cur
+                fuel_used = m_cur - m_end
+                if kind == "transition" and v_raw > 0.0:
+                    total_range_km += (v_raw * dt) / 1000.0
+                seg_rows.append({
+                    "segment": seg["name"], "kind": kind, "load_case": case["name"], "mach": round(float(flight.mach()), 4),
+                    "mass_start_kg": round(m_cur, 4), "mass_end_kg": round(m_end, 4),
+                    "weight_ratio": round(wf_ratio, 6), "fuel_burned_kg": round(fuel_used, 4),
+                    "required_cl": None, "cd": None, "ld": None, "cd_wave": 0.0,
+                })
+                m_cur = m_end
+                continue
+
+            flight = flight_fn(seg["altitude_m"], v_raw)
+            mach = float(flight.mach())
+            cd_w, wave_gap = wave_fn(mach, buildup, mission.get("cd_wave"))
+            if wave_gap:
+                return {"status": "unverified", "reason": wave_gap, "segment": seg["name"]}
+            q = float(flight.dynamic_pressure())
+            v = float(flight.velocity)
+            gamma = _safe_flight_path_angle(climb_raw, v)
+            if gamma is None:
+                return {"status": "fail", "reason": "Segment climb_m_s equals or exceeds airspeed",
+                        "segment": seg["name"], "load_case": case["name"]}
+            cl_req = (m_cur * g * cos(gamma)) / (q * area)
+            if cl_req > cl_max:
+                return {"status": "fail", "reason": "Required segment CL exceeds declared CLmax",
+                        "required_cl": cl_req, "segment": seg["name"], "load_case": case["name"]}
+            cd_seg = (cd0 + k_ind * cl_req * cl_req + float(cd_w)) if cd0 > 0 else drag
+            ld_seg = cl_req / max(cd_seg, 1e-6)
+            tw_seg = (cd_seg / max(cl_req, 1e-6)) * cos(gamma) + climb_raw / v
+            if engine_type == "jet":
+                c_t_s = float(tsfc) / 3600.0
+                wf_ratio = exp(-c_t_s * g * dt * max(tw_seg, 0.0))
+                m_end = m_cur * wf_ratio
+            else:
+                c_p_w = float(bsfc) / 3.6e6
+                p_start = (m_cur * g * max(tw_seg, 0.0)) * v / float(eta_p)
+                m_mid = max(m_cur - 0.5 * c_p_w * p_start * dt, 0.2 * m_start)
+                cl_mid = (m_mid * g * cos(gamma)) / (q * area)
+                cd_mid = (cd0 + k_ind * cl_mid * cl_mid + float(cd_w)) if cd0 > 0 else drag
+                tw_mid = (cd_mid / max(cl_mid, 1e-6)) * cos(gamma) + climb_raw / v
+                p_mid = (m_mid * g * max(tw_mid, 0.0)) * v / float(eta_p)
+                m_end = max(m_cur - c_p_w * p_mid * dt, 0.1 * m_start)
+                wf_ratio = m_end / m_cur
+            fuel_used = m_cur - m_end
+            total_range_km += (v * cos(gamma) * dt) / 1000.0
+            seg_rows.append({
+                "segment": seg["name"], "kind": kind, "load_case": case["name"], "mach": round(mach, 4),
+                "mass_start_kg": round(m_cur, 4), "mass_end_kg": round(m_end, 4),
+                "weight_ratio": round(wf_ratio, 6), "fuel_burned_kg": round(fuel_used, 4),
+                "required_cl": round(cl_req, 5), "cd": round(cd_seg, 6), "ld": round(ld_seg, 3),
+                "cd_wave": round(float(cd_w), 6),
+            })
+            m_cur = m_end
+        fuel_total = m_start - m_cur
+        case_results.append({
+            "load_case": case["name"], "mtow_kg": round(m_start, 4), "landing_mass_kg": round(m_cur, 4),
+            "fuel_burned_kg": round(fuel_total, 4), "fuel_mass_fraction": round(fuel_total / m_start, 5),
+            "range_km": round(total_range_km, 3), "segments": seg_rows,
+        })
+
+    worst = max(case_results, key=lambda c: c["fuel_burned_kg"])
+    usable_fuel = float(fuel_avail) * (1.0 - float(mission.get("reserve_fraction", 0.0)))
+    req_fuel = worst["fuel_burned_kg"]
+    return {
+        "status": "pass" if req_fuel <= usable_fuel else "fail",
+        "propulsion_type": "fuel", "engine_type": engine_type,
+        "fuel_required_kg": req_fuel, "fuel_available_after_reserve_kg": round(usable_fuel, 4),
+        "fuel_margin_kg": round(usable_fuel - req_fuel, 4),
+        "fuel_mass_fraction": worst["fuel_mass_fraction"],
+        "range_km": worst["range_km"],
+        "cases": case_results, "segments": worst["segments"],
+        "assumption_source": mission["assumption_source"],
+        "aerosandbox_version": asb.__version__, "priors": source_cards_fn(),
+        "fidelity": fidelity_card("mission_closure"),
+    }
+
+
+def close_hybrid_mission(
+    mission: dict, buildup: dict, loaded: list[dict], cl_max: float, area: float, drag: float,
+    *, flight_fn: Any, wave_fn: Any, source_cards_fn: Any, g: float,
+) -> dict:
+    """Close a parallel-hybrid mission splitting shaft/thrust power between fuel engine and electric battery."""
+    engine_type = mission.get("engine_type") or "turboprop"
+    fuel_avail = mission.get("fuel_available_kg")
+    energy_avail = mission.get("energy_available_wh")
+    eta_p = mission.get("propulsive_efficiency")
+    hp = float(mission.get("hybrid_power_ratio") if mission.get("hybrid_power_ratio") is not None else 0.25)
+    tsfc = mission.get("tsfc_kg_n_hr")
+    bsfc = mission.get("bsfc_kg_kw_hr")
+    if not fuel_avail or not energy_avail or not eta_p or not mission.get("assumption_source"):
+        return {"status": "unverified", "reason": "Hybrid mission requires fuel_available_kg, energy_available_wh, propulsive_efficiency, and assumption_source"}
+    if engine_type == "jet" and not tsfc:
+        return {"status": "unverified", "reason": "Hybrid jet mission requires tsfc_kg_n_hr"}
+    if engine_type in {"turboprop", "piston"} and not bsfc:
+        return {"status": "unverified", "reason": f"Hybrid {engine_type} mission requires bsfc_kg_kw_hr"}
+
+    cd0 = float(buildup["drag"].get("parasite") or 0.0)
+    k_ind = _derived_k_induced(buildup)
+    eta_elec = float(eta_p) * 0.90
+    dl = mission.get("hover_disk_loading_pa")
+    fm = mission.get("figure_of_merit")
+    eta_hover = float(mission.get("hover_drivetrain_efficiency") or 0.85)
+
+    case_results = []
+    for case in loaded:
+        m_cur = float(case["mass_kg"])
+        m_start = m_cur
+        elec_wh_total = 0.0
+        total_range_km = 0.0
+        seg_rows = []
+        for seg in mission["segments"]:
+            kind = _segment_kind(seg)
+            dt = float(seg["duration_s"])
+            climb_raw = float(seg.get("climb_m_s", 0.0))
+            v_raw = float(seg["speed_m_s"])
+            if kind in {"hover", "transition"}:
+                if not dl or not fm or float(dl) <= 0.0 or float(fm) <= 0.0:
+                    return {
+                        "status": "unverified",
+                        "reason": f"Segment '{seg['name']}' ({kind}) requires positive hover_disk_loading_pa and figure_of_merit",
+                        "segment": seg["name"],
+                    }
+                flight = flight_fn(seg["altitude_m"], max(v_raw, 0.5))
+                rho = float(flight.atmosphere.density())
+                p_tot_start = _hover_rotor_shaft_power_w(m_cur * g, rho, float(dl), float(fm), climb_raw)
+                p_elec_w = (p_tot_start * hp) / eta_hover
+                seg_wh = p_elec_w * dt / 3600.0
+                elec_wh_total += seg_wh
+                if engine_type == "jet":
+                    fuel_used = (float(tsfc) / 3600.0) * (m_cur * g * (1.0 - hp)) * dt
+                else:
+                    c_p_w = float(bsfc) / 3.6e6
+                    p_fuel_start = (p_tot_start * (1.0 - hp)) / max(eta_hover, 0.5)
+                    m_mid = max(m_cur - 0.5 * c_p_w * p_fuel_start * dt, 0.2 * m_start)
+                    p_tot_mid = _hover_rotor_shaft_power_w(m_mid * g, rho, float(dl), float(fm), climb_raw)
+                    fuel_used = c_p_w * ((p_tot_mid * (1.0 - hp)) / max(eta_hover, 0.5)) * dt
+                m_end = max(m_cur - fuel_used, 0.1 * m_start)
+                fuel_used = m_cur - m_end
+                if kind == "transition" and v_raw > 0.0:
+                    total_range_km += (v_raw * dt) / 1000.0
+                seg_rows.append({
+                    "segment": seg["name"], "kind": kind, "load_case": case["name"], "mach": round(float(flight.mach()), 4),
+                    "required_cl": None, "cd": None,
+                    "fuel_burned_kg": round(fuel_used, 4), "energy_wh": round(seg_wh, 4),
+                })
+                m_cur = m_end
+                continue
+
+            flight = flight_fn(seg["altitude_m"], v_raw)
+            mach = float(flight.mach())
+            cd_w, wave_gap = wave_fn(mach, buildup, mission.get("cd_wave"))
+            if wave_gap:
+                return {"status": "unverified", "reason": wave_gap, "segment": seg["name"]}
+            q = float(flight.dynamic_pressure())
+            v = float(flight.velocity)
+            gamma = _safe_flight_path_angle(climb_raw, v)
+            if gamma is None:
+                return {"status": "fail", "reason": "Segment climb_m_s equals or exceeds airspeed",
+                        "segment": seg["name"], "load_case": case["name"]}
+            cl_req = (m_cur * g * cos(gamma)) / (q * area)
+            if cl_req > cl_max:
+                return {"status": "fail", "reason": "Required segment CL exceeds declared CLmax",
+                        "required_cl": cl_req, "segment": seg["name"], "load_case": case["name"]}
+
+            def _thrust_for_mass(mass_val: float) -> tuple[float, float, float]:
+                cl_v = (mass_val * g * cos(gamma)) / (q * area)
+                cd_v = (cd0 + k_ind * cl_v * cl_v + float(cd_w)) if cd0 > 0 else drag
+                t_v = max(0.0, q * area * cd_v + mass_val * g * (climb_raw / v))
+                return cl_v, cd_v, t_v
+
+            _, cd_seg, t_start = _thrust_for_mass(m_cur)
+            if engine_type == "jet":
+                fuel_est = (float(tsfc) / 3600.0) * (t_start * (1.0 - hp)) * dt
+            else:
+                fuel_est = (float(bsfc) / 3.6e6) * ((t_start * (1.0 - hp)) * v / max(float(eta_p), 1e-6)) * dt
+            m_mid = max(m_cur - 0.5 * fuel_est, 0.2 * m_start)
+            _, _, t_mid = _thrust_for_mass(m_mid)
+            p_elec_w = (t_mid * hp) * v / max(eta_elec, 1e-6)
+            seg_wh = p_elec_w * dt / 3600.0
+            elec_wh_total += seg_wh
+            if engine_type == "jet":
+                fuel_used = (float(tsfc) / 3600.0) * (t_mid * (1.0 - hp)) * dt
+            else:
+                p_shaft_w = (t_mid * (1.0 - hp)) * v / max(float(eta_p), 1e-6)
+                fuel_used = (float(bsfc) / 3.6e6) * p_shaft_w * dt
+            m_end = max(m_cur - fuel_used, 0.1 * m_start)
+            fuel_used = m_cur - m_end
+            total_range_km += (v * cos(gamma) * dt) / 1000.0
+            seg_rows.append({
+                "segment": seg["name"], "kind": kind, "load_case": case["name"], "mach": round(mach, 4),
+                "required_cl": round(cl_req, 5), "cd": round(cd_seg, 6),
+                "fuel_burned_kg": round(fuel_used, 4), "energy_wh": round(seg_wh, 4),
+            })
+            m_cur = m_end
+        case_results.append({
+            "load_case": case["name"], "mtow_kg": round(m_start, 4),
+            "fuel_burned_kg": round(m_start - m_cur, 4), "energy_wh": round(elec_wh_total, 4),
+            "range_km": round(total_range_km, 3), "segments": seg_rows,
+        })
+
+    worst = max(case_results, key=lambda c: c["fuel_burned_kg"])
+    reserve = float(mission.get("reserve_fraction", 0.0))
+    usable_fuel = float(fuel_avail) * (1.0 - reserve)
+    usable_wh = float(energy_avail) * (1.0 - reserve)
+    req_fuel = worst["fuel_burned_kg"]
+    req_wh = max(c["energy_wh"] for c in case_results)
+    ok = (req_fuel <= usable_fuel) and (req_wh <= usable_wh)
+    return {
+        "status": "pass" if ok else "fail",
+        "propulsion_type": "hybrid", "engine_type": engine_type, "hybrid_power_ratio": hp,
+        "fuel_required_kg": req_fuel, "fuel_available_after_reserve_kg": round(usable_fuel, 4),
+        "fuel_margin_kg": round(usable_fuel - req_fuel, 4),
+        "energy_wh": round(req_wh, 4), "available_after_reserve_wh": round(usable_wh, 4),
+        "margin_wh": round(usable_wh - req_wh, 4),
+        "range_km": worst["range_km"], "cases": case_results, "segments": worst["segments"],
+        "assumption_source": mission["assumption_source"],
+        "aerosandbox_version": asb.__version__, "priors": source_cards_fn(),
+        "fidelity": fidelity_card("mission_closure"),
+    }
+
+
+def close_unpowered_mission(
+    mission: dict, buildup: dict, loaded: list[dict], cl_max: float, area: float, drag: float,
+    *, flight_fn: Any, source_cards_fn: Any, g: float,
+) -> dict:
+    """Close an unpowered sailplane / glider mission via altitude-loss glide ratio & sink rate."""
+    cd0 = float(buildup["drag"].get("parasite") or 0.0)
+    k_ind = _derived_k_induced(buildup, default_e=0.85, fallback=0.015)
+    rel_alt = float(mission.get("release_altitude_m") or max((float(s["altitude_m"]) for s in mission["segments"]), default=1000.0))
+    rows = []
+    worst_alt_loss = 0.0
+    total_range_km = 0.0
+    for case in loaded:
+        weight = float(case["mass_kg"]) * g
+        case_alt_loss = 0.0
+        case_range_km = 0.0
+        for seg in mission["segments"]:
+            v_raw = float(seg["speed_m_s"])
+            if v_raw <= 2.0 or _segment_kind(seg) == "hover":
+                return {"status": "unverified", "reason": f"Unpowered glider segment '{seg['name']}' requires positive forward airspeed"}
+            flight = flight_fn(seg["altitude_m"], v_raw)
+            q = float(flight.dynamic_pressure())
+            v = float(flight.velocity)
+            dt = float(seg["duration_s"])
+            cl_req = weight / max(q * area, 1e-6)
+            if cl_req > cl_max:
+                return {"status": "fail", "reason": "Glider segment CL exceeds declared CLmax",
+                        "required_cl": cl_req, "segment": seg["name"], "load_case": case["name"]}
+            cd_seg = (cd0 + k_ind * cl_req * cl_req) if cd0 > 0 else drag
+            ld_seg = cl_req / max(cd_seg, 1e-6)
+            sink_m_s = v / max(ld_seg, 1e-6)
+            alt_loss = sink_m_s * dt
+            case_alt_loss += alt_loss
+            case_range_km += (v * dt) / 1000.0
+            rows.append({
+                "segment": seg["name"], "load_case": case["name"],
+                "required_cl": round(cl_req, 5), "ld": round(ld_seg, 3),
+                "sink_m_s": round(sink_m_s, 4), "altitude_loss_m": round(alt_loss, 2),
+            })
+        worst_alt_loss = max(worst_alt_loss, case_alt_loss)
+        total_range_km = max(total_range_km, case_range_km)
+    return {
+        "status": "pass" if worst_alt_loss <= rel_alt else "fail",
+        "propulsion_type": "unpowered",
+        "release_altitude_m": round(rel_alt, 2),
+        "altitude_loss_m": round(worst_alt_loss, 2),
+        "altitude_margin_m": round(rel_alt - worst_alt_loss, 2),
+        "range_km": round(total_range_km, 3),
+        "segments": rows,
+        "assumption_source": mission.get("assumption_source") or "Unpowered glider still-air polar",
+        "aerosandbox_version": asb.__version__, "priors": source_cards_fn(),
+        "fidelity": fidelity_card("mission_closure"),
+    }
+
+
+def close_evtol_mission(
+    mission: dict, buildup: dict, loaded: list[dict], cl_max: float, area: float, drag: float, baseline: dict | None,
+    *, flight_fn: Any, source_cards_fn: Any, g: float,
+) -> dict:
+    available = mission.get("energy_available_wh")
+    eta_cruise = mission.get("propulsive_efficiency")
+    dl = mission.get("hover_disk_loading_pa")
+    fm = mission.get("figure_of_merit")
+    eta_hover = float(mission.get("hover_drivetrain_efficiency") or 0.85)
+    if not available or not eta_cruise or not dl or not fm or not mission.get("assumption_source"):
+        return {"status": "unverified", "reason": "eVTOL mission requires energy_available_wh, propulsive_efficiency, hover_disk_loading_pa, figure_of_merit, and assumption_source"}
+
+    cd0 = float(buildup["drag"].get("parasite") or 0.0)
+    k_ind = _derived_k_induced(buildup)
+
+    rows = []
+    total_range_km = 0.0
+    for seg in mission["segments"]:
+        kind = _segment_kind(seg)
+        v_s = float(seg["speed_m_s"])
+        if kind != "hover" and v_s > 0.0:
+            g_s = _safe_flight_path_angle(float(seg.get("climb_m_s", 0.0)), v_s)
+            total_range_km += (v_s * (cos(g_s) if g_s is not None else 1.0) * float(seg["duration_s"])) / 1000.0
+
+    for case in loaded:
+        weight = float(case["mass_kg"]) * g
+        for seg in mission["segments"]:
+            kind = _segment_kind(seg)
+            climb_raw = float(seg.get("climb_m_s", 0.0))
+            flight = flight_fn(seg["altitude_m"], max(float(seg["speed_m_s"]), 0.5))
+            rho = float(flight.atmosphere.density())
+            p_hover = _hover_rotor_shaft_power_w(weight, rho, float(dl), float(fm), climb_raw) / eta_hover
+            if kind == "hover":
+                power = p_hover
+                req_cl = None
+            elif kind == "transition":
+                q = float(flight.dynamic_pressure())
+                req_cl = min(cl_max, weight / max(q * area, 1e-6))
+                cd_tr = (cd0 + k_ind * req_cl * req_cl) if cd0 > 0 else drag
+                p_fwd = max(0.0, q * area * cd_tr * float(flight.velocity) + weight * climb_raw) / float(eta_cruise)
+                power = 0.5 * p_hover + 0.5 * p_fwd
+            else:
+                q = float(flight.dynamic_pressure())
+                v = float(flight.velocity)
+                gamma = _safe_flight_path_angle(climb_raw, v)
+                if gamma is None:
+                    return {"status": "fail", "reason": "eVTOL cruise segment climb_m_s equals or exceeds airspeed",
+                            "segment": seg["name"], "load_case": case["name"]}
+                req_cl = weight * cos(gamma) / (q * area)
+                if req_cl > cl_max:
+                    return {"status": "fail", "reason": "eVTOL cruise segment CL exceeds declared CLmax",
+                            "required_cl": req_cl, "segment": seg["name"], "load_case": case["name"]}
+                cd_seg = (cd0 + k_ind * req_cl * req_cl) if cd0 > 0 else drag
+                thrust = max(0.0, q * area * cd_seg + weight * climb_raw / v)
+                power = thrust * v / float(eta_cruise)
+            rows.append({
+                "segment": seg["name"], "kind": kind, "load_case": case["name"],
+                "required_cl": round(req_cl, 5) if req_cl is not None else None,
+                "source_power_w": round(power, 3), "energy_wh": round(power * float(seg["duration_s"]) / 3600.0, 4),
+            })
+
+    required = max(sum(r["energy_wh"] for r in rows if r["load_case"] == case["name"]) for case in loaded)
+    usable = float(available) * (1.0 - float(mission.get("reserve_fraction", 0.0)))
+    mode_binding = mission.get("mode_binding")
+    mode_check: dict[str, Any] | None = None
+    if isinstance(mode_binding, dict):
+        native_modes = ((baseline or {}).get("native_configuration") or {}).get("modes") or []
+        known_ids = {m.get("id") for m in native_modes if isinstance(m, dict)}
+        known_names = {m.get("name") for m in native_modes if isinstance(m, dict)}
+        hover_m = mode_binding.get("hover_mode")
+        cruise_m = mode_binding.get("cruise_mode")
+        mode_check = {
+            "hover_mode": hover_m, "cruise_mode": cruise_m,
+            "hover_bound": (hover_m in known_ids or hover_m in known_names) if hover_m else False,
+            "cruise_bound": (cruise_m in known_ids or cruise_m in known_names) if cruise_m else False,
+            "available_native_modes": sorted(x for x in known_names if x),
+        }
+    return {
+        "status": "pass" if required <= usable else "fail",
+        "propulsion_type": "evtol",
+        "energy_wh": round(required, 4), "available_after_reserve_wh": round(usable, 4),
+        "margin_wh": round(usable - required, 4),
+        "range_km": round(total_range_km, 3),
+        "hover_disk_loading_pa": float(dl), "figure_of_merit": float(fm),
+        "mode_binding": mode_check, "segments": rows,
+        "assumption_source": mission["assumption_source"],
+        "aerosandbox_version": asb.__version__, "priors": source_cards_fn(),
+        "fidelity": fidelity_card("mission_closure"),
+    }

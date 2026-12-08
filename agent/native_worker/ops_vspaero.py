@@ -1,7 +1,6 @@
 """Native OpenMP VSPAERO sweep & stability execution with 100% browser parity."""
 from __future__ import annotations
 
-import re
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +23,47 @@ from native_worker.vspaero_results import (
     extract_spanwise_loads,
     extract_stability_derivatives,
 )
+
+_STAB_CLI_FLAG = {
+    "6dof": "-stab",
+    "pitch": "-acstab",
+    "adjoint": "-adjoint",
+    "roll_rate": "-pstab",
+    "pitch_rate": "-qstab",
+    "yaw_rate": "-rstab",
+}
+
+
+def _check_uniform_grid(axis: str, vals: list[Any]) -> list[float]:
+    nums = [float(v) for v in vals]
+    if not nums or not all(finite(v) for v in nums):
+        raise ValueError(f"flight_grid.{axis} requires finite numeric values")
+    if len(nums) >= 3:
+        step = (nums[-1] - nums[0]) / (len(nums) - 1)
+        for i, v in enumerate(nums):
+            expected = nums[0] + i * step
+            if abs(v - expected) > max(1e-5 * max(abs(expected), 1.0), 1e-6):
+                raise ValueError(
+                    f"flight_grid.{axis} must be uniformly spaced for native VSPAERO sweep "
+                    f"(got {nums}; expected step {step:.6g})"
+                )
+    return nums
+
+
+def _validate_geom_sets(thick_set: int | None, thin_set: int | None) -> None:
+    num_sets = vsp.GetNumSets()
+    for label, idx in (("GeomSet", thick_set), ("ThinGeomSet", thin_set)):
+        if idx is None or int(idx) == -1:
+            continue
+        if not isinstance(idx, int) or idx < 0 or idx >= num_sets:
+            raise ValueError(f"INVALID_GEOM_SET: {label}={idx} out of range (0..{num_sets - 1})")
+    thick_ids = set(vsp.GetGeomSetAtIndex(int(thick_set))) if (thick_set is not None and int(thick_set) >= 0) else set()
+    thin_ids = set(vsp.GetGeomSetAtIndex(int(thin_set))) if (thin_set is not None and int(thin_set) >= 0) else set()
+    if thick_set is not None and thin_set is not None and not thick_ids and not thin_ids:
+        raise ValueError(f"EMPTY_GEOM_SET: both GeomSet={thick_set} and ThinGeomSet={thin_set} are empty")
+    overlap = thick_ids & thin_ids
+    if overlap:
+        raise ValueError(f"OVERLAPPING_GEOM_SETS: {len(overlap)} geometry(s) appear in both GeomSet and ThinGeomSet")
 
 
 def _collect_vspaero_products(workdir: Path) -> list[dict[str, Any]]:
@@ -55,9 +95,22 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
     flight_grid = options.get("flight_grid") or {}
     if flight_grid.get("control"):
         ctrl = flight_grid["control"]
-        deltas = ctrl.get("deflection_deg") or []
+        deltas = [float(d) for d in (ctrl.get("deflection_deg") or [])]
+        if not deltas or len(deltas) > 11:
+            raise ValueError("flight_grid.control.deflection_deg requires 1 to 11 angles")
+        if any(not finite(d) or abs(d) > 90.0 for d in deltas):
+            raise ValueError("flight_grid.control.deflection_deg angles must be finite and within [-90, 90] deg")
+        cond0 = options.get("conditions") or {}
+        alpha_n0 = int(cond0.get("alpha_points", 1)) if cond0 else 1
+        grid_cases = alpha_n0 * len(deltas)
+        for ax in ("beta_deg", "mach", "reynolds"):
+            if flight_grid.get(ax):
+                grid_cases *= len(flight_grid[ax])
+        if not stability and grid_cases > 41:
+            raise ValueError(f"VSPAERO control flight grid exceeds 41-case cap (requested {grid_cases})")
+        grp_idx = int(ctrl["group_index"])
         case_bytes = (workdir / "case.vsp3").read_bytes()
-        runs, products, launches = [], [], 0
+        runs, products, launches, total_prod_bytes = [], [], 0, 0
         for idx, delta in enumerate(deltas, start=1):
             vsp.ClearVSPModel()
             sub_dir = workdir / f"ctrl_{idx}"
@@ -67,16 +120,26 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
             vsp.ReadVSPFile(str(sub_case))
             vsp.SetVSP3FileName(str(sub_case))
             groups = list(vsp.GetControlSurfaceGroupIDVec())
-            gid = groups[int(ctrl["group_index"])]
+            if grp_idx < 0 or grp_idx >= len(groups):
+                raise ValueError(f"Control surface group_index={grp_idx} out of range (0..{len(groups) - 1})")
+            gid = groups[grp_idx]
+            active_pid = vsp.FindParm(gid, "ActiveFlag", "ControlSurfaceGroup")
+            if active_pid and int(round(vsp.GetParmVal(active_pid))) != 1:
+                raise ValueError(f"Control surface group {grp_idx} is inactive (ActiveFlag != 1)")
             pid = vsp.FindParm(gid, "DeflectionAngle", "ControlSurfaceGroup")
+            if not pid:
+                raise ValueError(f"Control surface group {grp_idx} missing DeflectionAngle parameter")
             vsp.SetParmValUpdate(pid, float(delta))
             vsp.Update()
             single_opts = {**options, "flight_grid": {k: v for k, v in flight_grid.items() if k != "control"}}
             res = run_vspaero(snapshot_sha, single_opts, sub_dir, stability=stability)
             launches += res.get("solver_launches") or 0
-            runs.append({"control": {"group_index": ctrl["group_index"], "deflection_deg": delta},
+            runs.append({"control": {"group_index": grp_idx, "deflection_deg": delta},
                          "data": res["data"], "effective_inputs": res["effective_inputs"], "warnings": res["warnings"]})
             for p in res["products"]:
+                total_prod_bytes += int(p.get("size_bytes") or len(p.get("base64") or ""))
+                if total_prod_bytes > MAX_PRODUCT_BYTES:
+                    raise ValueError("Combined control-sweep viewer products exceed 32 MiB")
                 products.append({**p, "name": f"c{idx}-{p['name']}"})
         return {
             "solver_launches": launches, "snapshot_sha256": snapshot_sha,
@@ -108,15 +171,28 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
                 vsp.SetParmVal(pid, 1.0)
             vsp.SetVSPAEROModeID(mode_id)
         elif thick_set is not None or thin_set is not None:
-            if pid:
-                vsp.SetParmVal(pid, 0.0)
+            if pid and int(round(vsp.GetParmVal(pid))) == 1:
+                raise ValueError(
+                    "Frozen model already enables UseMode=1; omit GeomSet/ThinGeomSet or pass mode_id explicitly."
+                )
+    _validate_geom_sets(
+        int(thick_set) if thick_set is not None else None,
+        int(thin_set) if thin_set is not None else None,
+    )
+    valid_sweep = set(vsp.GetAnalysisInputNames("VSPAEROSweep"))
+    valid_geom = set(vsp.GetAnalysisInputNames("VSPAEROComputeGeometry"))
     for k, v in normalized.items():
         if k in ("AlphaStart", "AlphaEnd", "AlphaNpts"):
             raise ValueError(f"Set {k} through options.conditions.")
-        if vsp_container and k not in ("NumWakeNodes",):
-            pid = vsp.FindParm(vsp_container, k, "VSPAERO") or vsp.FindParm(vsp_container, f"m_{k}", "VSPAERO")
-            if pid:
-                vsp.SetParmVal(pid, float(v))
+        if k == "WakeNumIter" and int(v) > 64:
+            raise ValueError("WakeNumIter must be <= 64")
+        if k == "NCPU":
+            continue
+        pid = (vsp.FindParm(vsp_container, k, "VSPAERO") or vsp.FindParm(vsp_container, f"m_{k}", "VSPAERO")) if (vsp_container and k != "NumWakeNodes") else ""
+        if pid:
+            vsp.SetParmVal(pid, float(v))
+        elif k not in valid_sweep and k not in valid_geom:
+            raise ValueError(f"Unknown VSPAERO setting: {k}")
     vsp.Update()
 
     vsp.SetAnalysisInputDefaults("VSPAEROComputeGeometry")
@@ -132,6 +208,8 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
             vsp.SetIntAnalysisInput("VSPAEROComputeGeometry", "GeomSet", [int(thick_set)])
         if thin_set is not None:
             vsp.SetIntAnalysisInput("VSPAEROComputeGeometry", "ThinGeomSet", [int(thin_set)])
+    if "Symmetry" in normalized and "Symmetry" in valid_geom:
+        set_analysis_input("VSPAEROComputeGeometry", "Symmetry", normalized["Symmetry"])
     geom_inputs = {k: (v[0] if isinstance(v, list) and len(v) == 1 else v)
                    for k, v in collect_analysis_inputs("VSPAEROComputeGeometry").items()}
     vsp.ExecAnalysis("VSPAEROComputeGeometry")
@@ -152,11 +230,17 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
 
     ncpu = int(normalized.pop("NCPU", DEFAULT_NCPU))
     vsp.SetIntAnalysisInput("VSPAEROSweep", "NCPU", [max(1, min(ncpu, DEFAULT_NCPU))])
+    if "CpSliceFlag" in valid_sweep:
+        vsp.SetIntAnalysisInput("VSPAEROSweep", "CpSliceFlag", [0])
     cond = options.get("conditions") or {}
+    alpha_n = int(cond.get("alpha_points", 1)) if cond else 1
+    if stability and alpha_n > 5:
+        raise ValueError("vspaero_stability allows at most 5 alpha points per run")
     if cond:
         vsp.SetDoubleAnalysisInput("VSPAEROSweep", "AlphaStart", [float(cond["alpha_start_deg"])])
         vsp.SetDoubleAnalysisInput("VSPAEROSweep", "AlphaEnd", [float(cond["alpha_end_deg"])])
-        vsp.SetIntAnalysisInput("VSPAEROSweep", "AlphaNpts", [int(cond["alpha_points"])])
+        vsp.SetIntAnalysisInput("VSPAEROSweep", "AlphaNpts", [alpha_n])
+    total_cases = alpha_n
     for axis, start_k, end_k, n_k in (
         ("beta_deg", "BetaStart", "BetaEnd", "BetaNpts"),
         ("mach", "MachStart", "MachEnd", "MachNpts"),
@@ -164,10 +248,15 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
     ):
         vals = flight_grid.get(axis)
         if vals:
-            vsp.SetDoubleAnalysisInput("VSPAEROSweep", start_k, [float(vals[0])])
-            vsp.SetDoubleAnalysisInput("VSPAEROSweep", end_k, [float(vals[-1])])
-            vsp.SetIntAnalysisInput("VSPAEROSweep", n_k, [len(vals)])
-    valid_sweep = set(vsp.GetAnalysisInputNames("VSPAEROSweep"))
+            nums = _check_uniform_grid(axis, vals)
+            if stability and len(nums) > 1:
+                raise ValueError(f"vspaero_stability requires scalar {axis} (got {len(nums)} values)")
+            total_cases *= len(nums)
+            vsp.SetDoubleAnalysisInput("VSPAEROSweep", start_k, [nums[0]])
+            vsp.SetDoubleAnalysisInput("VSPAEROSweep", end_k, [nums[-1]])
+            vsp.SetIntAnalysisInput("VSPAEROSweep", n_k, [len(nums)])
+    if not stability and total_cases > 41:
+        raise ValueError(f"VSPAERO flight grid exceeds 41-case cap (requested {total_cases})")
     for k, spec in (options.get("inputs") or {}).items():
         if k in valid_sweep and isinstance(spec, dict) and "values" in spec:
             set_analysis_input("VSPAEROSweep", k, spec["values"], spec.get("type"))
@@ -186,8 +275,19 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
 
     sweep_inputs = {k: (v[0] if isinstance(v, list) and len(v) == 1 else v)
                     for k, v in collect_analysis_inputs("VSPAEROSweep").items()}
+    err_mgr = vsp.ErrorMgrSingleton.getInstance()
+    while err_mgr.GetNumTotalErrors() > 0:
+        err_mgr.PopLastError()
     root_id = vsp.ExecAnalysis("VSPAEROSweep")
-    child_ids = list(vsp.GetStringResults(root_id, "ResultsVec")) if "ResultsVec" in vsp.GetAllDataNames(root_id) else []
+    vsp_errs: list[str] = []
+    while err_mgr.GetNumTotalErrors() > 0:
+        e = err_mgr.PopLastError()
+        msg = e.GetErrorString() if hasattr(e, "GetErrorString") else str(e)
+        if msg:
+            vsp_errs.append(msg)
+    if vsp_errs and not root_id:
+        raise RuntimeError(f"VSPAEROSweep failed: {'; '.join(vsp_errs)}")
+    child_ids = list(vsp.GetStringResults(root_id, "ResultsVec")) if (root_id and "ResultsVec" in vsp.GetAllDataNames(root_id)) else []
     products = _collect_vspaero_products(workdir)
     setup_text = _read_setup_text(workdir)
     ref = {k: float(sweep_inputs[vk]) for k, vk in (("sref", "Sref"), ("bref", "bref"), ("cref", "cref"), ("xcg", "Xcg"), ("ycg", "Ycg"), ("zcg", "Zcg"))}
@@ -195,81 +295,171 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
     if stability:
         cs_groups = [{"index": i, "id": gid, "name": vsp.GetVSPAEROControlGroupNameByID(gid)}
                      for i, gid in enumerate(vsp.GetControlSurfaceGroupIDVec())]
-        centers = []
-        if stab_mode == "pitch":
-            ac_files = sorted(workdir.glob("*.aerocenter.stab"))
-            if ac_files:
-                for blk in ac_files[0].read_text(encoding="utf-8", errors="replace").split("*" * 20):
-                    m_c = re.search(r"Aerodynamic Center is at:\s*\(\s*([^,]+),\s*([^,]+),\s*([^)]+)\)", blk)
-                    m_a = re.search(r"AoA_\s+(-?\d+(?:\.\d+)?)\s+deg", blk)
-                    if m_c and m_a:
-                        centers.append({"alpha": float(m_a.group(1)), "center": [float(m_c.group(1)), float(m_c.group(2)), float(m_c.group(3))]})
         stab_rows, conv_rows = [], []
         for cid in child_ids:
             cname = vsp.GetResultsName(cid)
             if cname == "VSPAERO_History":
                 res_hist = list(vsp.GetDoubleResults(cid, "log10( MaxResidual )"))
+                if not res_hist:
+                    raise ValueError(f"VSPAERO_History {cid} returned empty log10( MaxResidual )")
                 conv_rows.append({"history_id": cid, "max_log10_residual": float(res_hist[-1])})
             elif cname == "VSPAERO_Stab":
-                fields = {f["name"]: f["value"] for f in result_object(cid)["fields"]}
+                all_entries = result_object(cid)["fields"]
+                fields = {f["name"]: f["value"] for f in all_entries if f["index"] == 0}
                 if stab_mode == "pitch":
+                    # Consume OpenVSP ResultsMgr directly (ReadStabFile stores AerodynamicCenterisat[0..2]).
+                    ac_vals = [
+                        float(v)
+                        for f in all_entries
+                        if (f["name"] == "AerodynamicCenterisat" or f["name"].lower().startswith("aerodynamiccenter"))
+                        for v in (f["value"] if isinstance(f["value"], list) else [])
+                        if finite(v)
+                    ][:3]
+                    if len(ac_vals) != 3:
+                        raise ValueError(
+                            f"Native VSPAERO_Stab ResultsMgr missing 3 aerodynamic center coordinates (got {ac_vals!r})"
+                        )
                     alpha_val = float(fields["FC_AoA_"][0])
-                    matched = [c for c in centers if near(c["alpha"], alpha_val, 2e-5)]
-                    if len(matched) == 1:
-                        fields["AerodynamicCenter"] = matched[0]["center"]
-                        fields["requested_alpha_deg"] = alpha_val - 1.0
-                        fields["alpha_perturbation_deg"] = 1.0
+                    fields["AerodynamicCenter"] = ac_vals
+                    fields["requested_alpha_deg"] = alpha_val - 1.0
+                    fields["alpha_perturbation_deg"] = 1.0
                 fields["mode"] = stab_mode
                 stab_rows.append({"id": cid, "fields": fields, "derivatives": extract_stability_derivatives(fields, cs_groups)})
         stab_rows.sort(key=lambda r: float(r["fields"]["FC_AoA_"][0]))
+        if cond and len(stab_rows) != alpha_n:
+            raise ValueError(f"Stability result does not cover every requested alpha ({len(stab_rows)} vs {alpha_n})")
+        cli_flag = _STAB_CLI_FLAG.get(stab_mode, "-stab")
         return {
             "solver_launches": 1, "snapshot_sha256": snapshot_sha, "analysis": "vspaero_stability",
             "native_analysis": "VSPAEROSweep", "effective_inputs": {"geometry": geom_inputs, "sweep": sweep_inputs},
             "results": None, "products": products, "warnings": [RAW_NATIVE_WARNING],
             "data": {
-                "snapshot_sha256": snapshot_sha, "native_analysis": "VSPAEROSweep", "reference": sweep_inputs,
+                "snapshot_sha256": snapshot_sha, "native_analysis": "VSPAEROSweep",
                 "stability": stab_rows, "convergence": conv_rows, "geometry_inputs": geom_inputs, "sweep_inputs": sweep_inputs,
-                "solver": {"exitCode": 0, "args": ["-omp", str(ncpu), "-stab"], "setup": setup_text,
+                "solver": {"exitCode": 0, "args": ["-omp", str(ncpu), cli_flag], "setup": setup_text,
                            "version": f"OpenVSP {vsp.GetVSPVersion()} Native OpenMP (NCPU={ncpu})"},
             },
         }
 
+    polar_ids = [cid for cid in child_ids if vsp.GetResultsName(cid) == "VSPAERO_Polar"]
     hist_ids = [cid for cid in child_ids if vsp.GetResultsName(cid) == "VSPAERO_History"]
     load_ids = [cid for cid in child_ids if vsp.GetResultsName(cid) == "VSPAERO_Load"]
-    if not hist_ids:
+    if not hist_ids and not polar_ids:
         n_thick = len(vsp.GetGeomSetAtIndex(int(thick_set))) if (thick_set is not None and int(thick_set) >= 0) else 0
         n_thin = len(vsp.GetGeomSetAtIndex(int(thin_set))) if (thin_set is not None and int(thin_set) >= 0) else 0
         raise ValueError(
-            f"VSPAERO did not produce any VSPAERO_History results "
+            f"VSPAERO did not produce any VSPAERO_Polar/VSPAERO_History results "
             f"(GeomSet={thick_set} [{n_thick} geoms], ThinGeomSet={thin_set} [{n_thin} geoms]; "
             "verify your lifting set index and ensure ThinGeomSet contains lifting surfaces with GeomSet=-1)"
         )
-    cases = []
+
+    # Index convergence residuals from VSPAERO_History by (alpha, beta, mach, re) AND base (alpha, beta, mach).
+    hist_by_key: list[dict[str, Any]] = []
     for hid in hist_ids:
-        names = set(vsp.GetAllDataNames(hid))
-        def _last(col: str) -> float | None:
-            if col not in names:
+        hnames = set(vsp.GetAllDataNames(hid))
+        def _hlast(col: str) -> float | None:
+            if col not in hnames:
                 return None
             vals = list(vsp.GetDoubleResults(hid, col))
             return float(vals[-1]) if vals and finite(vals[-1]) else None
-        cl, cd, cdi, cdiw = _last("CLtot"), _last("CDtot"), _last("CDi"), _last("CDiw")
-        ld_raw = _last("L/D")
-        ld = ld_raw if ld_raw is not None else ((cl / cd) if (cl is not None and cd is not None and cd != 0) else None)
-        max_res = _last("log10( MaxResidual )")
-        wake_iters = list(vsp.GetIntResults(hid, "WakeIter")) if "WakeIter" in names else []
-        cases.append({
+        wake_iters = list(vsp.GetIntResults(hid, "WakeIter")) if "WakeIter" in hnames else []
+        hist_by_key.append({
+            "history_id": hid,
             "alpha_deg": float(vsp.GetDoubleResults(hid, "FC_AoA_")[0]),
             "beta_deg": float(vsp.GetDoubleResults(hid, "FC_Beta_")[0]),
             "mach": float(vsp.GetDoubleResults(hid, "FC_Mach_")[0]),
             "reynolds": float(vsp.GetDoubleResults(hid, "FC_ReCref_")[0]),
-            "cl": cl, "cd": cd, "cdi": cdi, **({"cdi_wake": cdiw} if cdiw is not None else {}),
-            "cmy": _last("CMytot"), "cmx": _last("CMxtot"), "cmz": _last("CMztot"),
-            "cfx": _last("CFxtot"), "cfy": _last("CFytot"), "cfz": _last("CFztot"),
-            **({"ld": ld} if ld is not None else {}),
-            "log10_l2_residual": _last("log10( L2Residual )"), "log10_max_residual": max_res,
-            "wake_iteration": int(wake_iters[-1]) if wake_iters else 0, "history_id": hid,
-            "converged": bool(max_res is not None and max_res <= -2.0),
+            "log10_l2_residual": _hlast("log10( L2Residual )"),
+            "log10_max_residual": _hlast("log10( MaxResidual )"),
+            "wake_iteration": int(wake_iters[-1]) if wake_iters else 0,
+            "cl": _hlast("CLtot"), "cd": _hlast("CDtot"), "cdi": _hlast("CDi"), "cdi_wake": _hlast("CDiw"),
+            "cmy": _hlast("CMytot"), "cmx": _hlast("CMxtot"), "cmz": _hlast("CMztot"),
+            "cfx": _hlast("CFxtot"), "cfy": _hlast("CFytot"), "cfz": _hlast("CFztot"),
+            "ld": _hlast("L/D"),
         })
+
+    # Authoritative forces/moments come from VSPAERO_Polar (OpenVSP recalculates multi-Re polars there,
+    # whereas VSPAERO_History copies first-Re CL/CF/CM verbatim).
+    # Exact column names written by VSPAEROMgr::ReadPolarFile (VSPAEROMgr.cpp:2810-2851):
+    # Alpha, Beta, Mach, Re_1e6, CLtot, CDtot, CDi, CDiw, CMxtot, CMytot, CMztot, CFxtot, CFytot, CFztot, L_D
+    cases: list[dict[str, Any]] = []
+    if polar_ids:
+        for pid in polar_ids:
+            pnames = set(vsp.GetAllDataNames(pid))
+            def _pvec(col: str) -> list[float]:
+                return [float(x) for x in vsp.GetDoubleResults(pid, col)] if col in pnames else []
+            required_cols = ("Alpha", "CLtot", "CDtot")
+            missing_cols = [c for c in required_cols if c not in pnames]
+            if missing_cols:
+                raise RuntimeError(
+                    f"VSPAERO_Polar result {pid} missing required native columns: {', '.join(missing_cols)}"
+                )
+            aoas = _pvec("Alpha")
+            betas = _pvec("Beta")
+            machs = _pvec("Mach")
+            res_re_1e6 = _pvec("Re_1e6")
+            cls, cds, cdis, cdiws = _pvec("CLtot"), _pvec("CDtot"), _pvec("CDi"), _pvec("CDiw")
+            cmxs, cmys, cmzs = _pvec("CMxtot"), _pvec("CMytot"), _pvec("CMztot")
+            cfxs, cfys, cfzs = _pvec("CFxtot"), _pvec("CFytot"), _pvec("CFztot")
+            lds = _pvec("L_D")
+            for i in range(len(aoas)):
+                a = aoas[i]
+                b = betas[i] if i < len(betas) else float(sweep_inputs.get("BetaStart", 0.0))
+                m = machs[i] if i < len(machs) else float(sweep_inputs.get("MachStart", 0.0))
+                re_v = (res_re_1e6[i] * 1e6) if i < len(res_re_1e6) else float(sweep_inputs.get("ReCref", 0.0))
+                hmatch = next(
+                    (
+                        h for h in hist_by_key
+                        if near(h["alpha_deg"], a, 1e-4) and near(h["beta_deg"], b, 1e-4)
+                        and (near(h["mach"], m, 1e-4) or (m == 0.0 and near(h["mach"], 0.001, 1e-4)))
+                        and near(h["reynolds"], re_v, max(1e-3 * abs(re_v), 1.0))
+                    ),
+                    None,
+                ) or next(
+                    (
+                        h for h in hist_by_key
+                        if near(h["alpha_deg"], a, 1e-4) and near(h["beta_deg"], b, 1e-4)
+                        and (near(h["mach"], m, 1e-4) or (m == 0.0 and near(h["mach"], 0.001, 1e-4)))
+                    ),
+                    None,
+                )
+                cl = cls[i] if i < len(cls) and finite(cls[i]) else None
+                cd = cds[i] if i < len(cds) and finite(cds[i]) else None
+                cdi = cdis[i] if i < len(cdis) and finite(cdis[i]) else None
+                cdiw = cdiws[i] if i < len(cdiws) and finite(cdiws[i]) else None
+                ld = lds[i] if i < len(lds) and finite(lds[i]) else ((cl / cd) if (cl is not None and cd) else None)
+                max_res = hmatch["log10_max_residual"] if hmatch else None
+                cases.append({
+                    "alpha_deg": a, "beta_deg": b, "mach": m, "reynolds": re_v,
+                    "cl": cl, "cd": cd, "cdi": cdi, **({"cdi_wake": cdiw} if cdiw is not None else {}),
+                    "cmy": cmys[i] if i < len(cmys) and finite(cmys[i]) else None,
+                    "cmx": cmxs[i] if i < len(cmxs) and finite(cmxs[i]) else None,
+                    "cmz": cmzs[i] if i < len(cmzs) and finite(cmzs[i]) else None,
+                    "cfx": cfxs[i] if i < len(cfxs) and finite(cfxs[i]) else None,
+                    "cfy": cfys[i] if i < len(cfys) and finite(cfys[i]) else None,
+                    "cfz": cfzs[i] if i < len(cfzs) and finite(cfzs[i]) else None,
+                    **({"ld": ld} if ld is not None else {}),
+                    "log10_l2_residual": hmatch["log10_l2_residual"] if hmatch else None,
+                    "log10_max_residual": max_res,
+                    "wake_iteration": hmatch["wake_iteration"] if hmatch else 0,
+                    "history_id": hmatch["history_id"] if hmatch else None,
+                    "converged": bool(max_res is not None and max_res <= -2.0),
+                })
+    else:
+        for h in hist_by_key:
+            cl, cd, ld_raw = h["cl"], h["cd"], h["ld"]
+            ld = ld_raw if ld_raw is not None else ((cl / cd) if (cl is not None and cd) else None)
+            max_res = h["log10_max_residual"]
+            cases.append({
+                "alpha_deg": h["alpha_deg"], "beta_deg": h["beta_deg"], "mach": h["mach"], "reynolds": h["reynolds"],
+                "cl": cl, "cd": cd, "cdi": h["cdi"], **({"cdi_wake": h["cdi_wake"]} if h["cdi_wake"] is not None else {}),
+                "cmy": h["cmy"], "cmx": h["cmx"], "cmz": h["cmz"],
+                "cfx": h["cfx"], "cfy": h["cfy"], "cfz": h["cfz"],
+                **({"ld": ld} if ld is not None else {}),
+                "log10_l2_residual": h["log10_l2_residual"], "log10_max_residual": max_res,
+                "wake_iteration": h["wake_iteration"], "history_id": h["history_id"],
+                "converged": bool(max_res is not None and max_res <= -2.0),
+            })
     cases.sort(key=lambda c: (c["alpha_deg"], c["beta_deg"], c["mach"], c["reynolds"]))
     spanwise = extract_spanwise_loads(load_ids, ref["sref"], ref["bref"])
     return {

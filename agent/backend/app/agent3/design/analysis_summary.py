@@ -1,4 +1,4 @@
-"""Bound renderer-independent projections of native evidence."""
+"""Bound renderer-independent projections of native evidence (per-modality codecs)."""
 from __future__ import annotations
 import json
 import math
@@ -132,8 +132,7 @@ def _convergence_hint(analysis: str, data: dict[str, Any], reference: dict[str, 
     }
 
 
-def analysis_digest(evidence: dict[str, Any], products: list[dict[str, Any]]) -> dict[str, Any]:
-    """A stable, <4 KiB engineering view; the full receipt stays in the artifact."""
+def _base_digest(evidence: dict[str, Any], products: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]]:
     data = evidence.get("data") or {}
     digest: dict[str, Any] = {
         "analysis": evidence.get("analysis"),
@@ -154,217 +153,265 @@ def analysis_digest(evidence: dict[str, Any], products: list[dict[str, Any]]) ->
         ],
         "artifact_ref": (evidence.get("evidence") or {}).get("artifact_ref"),
     }
-    analysis = evidence.get("analysis")
-    if analysis in {"vspaero_sweep", "vspaero_stability"}:
-        digest["configuration"] = data.get("configuration")
-        sweep = (evidence.get("effective_inputs") or {}).get("sweep") or {}
-        digest["effective_setup"] = {key: sweep[key] for key in (
-            "GeomSet", "ThinGeomSet", "RefFlag", "Sref", "bref", "cref", "Xcg", "Ycg", "Zcg",
-            "AlphaStart", "AlphaEnd", "AlphaNpts", "MachStart", "BetaStart", "ReCref", "Vinf", "Rho",
-        ) if key in sweep}
+    return digest, data
+
+
+def _bound_digest(digest: dict[str, Any]) -> dict[str, Any]:
+    """Preserve the full receipt in its artifact while bounding every modality (<4 KiB)."""
+    for key in ('rows', 'cases', 'components', 'native_fields', 'products', 'warnings'):
+        while len(json.dumps(digest, ensure_ascii=False, default=str).encode()) > 3800 and len(digest.get(key, [])) > 1:
+            digest[key].pop()
+    if isinstance(digest.get("spanwise"), dict) and isinstance(digest["spanwise"].get("sections"), list):
+        while len(json.dumps(digest, ensure_ascii=False, default=str).encode()) > 3800 and len(digest["spanwise"]["sections"]) > 1:
+            digest["spanwise"]["sections"].pop()
+    if isinstance(digest.get("mass_properties"), dict) and isinstance(digest["mass_properties"].get("components"), list):
+        while len(json.dumps(digest, ensure_ascii=False, default=str).encode()) > 3800 and len(digest["mass_properties"]["components"]) > 1:
+            digest["mass_properties"]["components"].pop()
+    if len(json.dumps(digest, ensure_ascii=False, default=str).encode()) > 4000:
+        digest = {key: digest[key] for key in ('analysis', 'snapshot_sha256', 'artifact_ref', 'reference', 'warnings')}
+        digest['details'] = 'Read the artifact JSON path for this large analysis; no solver rerun is needed.'
+    return digest
+
+
+def _attach_vspaero_setup(digest: dict[str, Any], evidence: dict[str, Any], data: dict[str, Any], analysis: str) -> dict[str, Any]:
+    digest["configuration"] = data.get("configuration")
+    sweep = (evidence.get("effective_inputs") or {}).get("sweep") or {}
+    digest["effective_setup"] = {key: sweep[key] for key in (
+        "GeomSet", "ThinGeomSet", "RefFlag", "Sref", "bref", "cref", "Xcg", "Ycg", "Zcg",
+        "AlphaStart", "AlphaEnd", "AlphaNpts", "MachStart", "BetaStart", "ReCref", "Vinf", "Rho",
+    ) if key in sweep}
     reference = digest["reference"]
     hint = _convergence_hint(analysis, data, reference if isinstance(reference, dict) else {})
     if hint:
         digest["convergence_hint"] = hint
-    if analysis == "vspaero_stability":
-        rows = []
-        for item in (data.get("stability") or [])[:12]:
-            fields = item.get("fields") or {}
-            derivs = item.get("derivatives") if isinstance(item.get("derivatives"), dict) else None
-            def value(key):
-                return _compact_scalar(fields.get(key))
-            cs_list = []
-            if derivs and isinstance(derivs.get("control_surfaces"), list):
-                for cs in derivs["control_surfaces"][:6]:
-                    cs_list.append({
-                        k: cs.get(k) for k in ("name", "index", "CL_d", "CD_d", "CMm_d", "CMl_d", "CMn_d")
-                        if cs.get(k) is not None
-                    })
-            else:
-                std = {"Alpha", "Beta", "Mach", "Total", "U", "p", "q", "r"}
-                for k in sorted(fields):
-                    if k.startswith("CL_") and k[3:] not in std:
-                        g = k[3:]
-                        cs_list.append({
-                            "name": g,
-                            "CL_d": value(f"CL_{g}"), "CD_d": value(f"CD_{g}"),
-                            "CMm_d": value(f"CMm_{g}") if value(f"CMm_{g}") is not None else value(f"CMy_{g}"),
-                            "CMl_d": value(f"CMl_{g}"), "CMn_d": value(f"CMn_{g}"),
-                        })
-            ac = fields.get("AerodynamicCenter")
-            x_np = value("X_np")
-            if x_np is None and isinstance(ac, list) and len(ac) >= 1 and isinstance(ac[0], (int, float)) and math.isfinite(ac[0]):
-                x_np = round(float(ac[0]), 7)
-            sm_val = value("SM")
-            if sm_val is None and x_np is not None:
-                xcg_ref = sweep.get("Xcg")
-                cref_ref = sweep.get("cref")
-                if (
-                    isinstance(xcg_ref, (int, float))
-                    and isinstance(cref_ref, (int, float))
-                    and math.isfinite(xcg_ref)
-                    and math.isfinite(cref_ref)
-                    and cref_ref > 1e-6
-                ):
-                    sm_val = round((x_np - float(xcg_ref)) / float(cref_ref), 7)
-            req_alpha = fields.get("requested_alpha_deg")
-            alpha_deg = (
-                round(float(req_alpha), 5)
-                if isinstance(req_alpha, (int, float)) and math.isfinite(req_alpha)
-                else value("FC_AoA_")
-            )
-            row = {
-                "alpha_deg": alpha_deg, "beta_deg": value("FC_Beta_"),
-                "CL": value("CL_Total"), "CD": value("CD_Total"), "CMy": value("CMy_Total"),
-                "CL_alpha": value("CL_Alpha"), "CMy_alpha": value("CMy_Alpha"), "CMm_alpha": value("CMm_Alpha"),
-                "X_np": x_np, "SM": sm_val,
-                "CS_beta": value("CS_Beta"), "Cl_beta": value("CMl_Beta"), "Cn_beta": value("CMn_Beta"),
-                "Cl_p": value("CMl_p"), "Cm_q": value("CMm_q"), "Cn_r": value("CMn_r"),
-                "Cl_r": value("CMl_r"), "Cn_p": value("CMn_p"), "CL_q": value("CL_q"),
-                "Cmq": value("CMm_q"), "Cnr": value("CMn_r"),
-            }
-            if isinstance(ac, list) and len(ac) == 3 and all(isinstance(v, (int, float)) and math.isfinite(v) for v in ac):
-                row["aerodynamic_center"] = [round(float(v), 5) for v in ac]
-            if isinstance(fields.get("mode"), str):
-                row["mode"] = fields["mode"]
-            if cs_list:
-                row["control_surfaces"] = cs_list[:6]
-            rows.append(row)
-        digest["rows"] = rows
-        digest["row_count"] = len(data.get("stability") or [])
-        digest["convergence"] = _convergence(data.get("convergence"))
-        digest["solver"] = {key: data["solver"].get(key) for key in ("exitCode", "version", "args") if isinstance(data.get("solver"), dict) and key in data["solver"]}
-    elif analysis == "vspaero_sweep":
-        cases = []
-        for item in (data.get("cases") or [])[:16]:
-            cases.append({key: item.get(key) for key in (
-                "alpha_deg", "beta_deg", "mach", "reynolds", "cl", "cd", "cdi", "cdi_wake",
-                "cmy", "cmz", "ld", "log10_max_residual", "converged") if key in item})
-        digest["cases"] = cases
-        digest["case_count"] = len(data.get("cases") or [])
-        digest["convergence"] = _convergence(
-            [{"max_log10_residual": row.get("log10_max_residual")}
-             for row in (data.get("cases") or [])]
-        )
-        eligible = [r for r in cases
-                    if not r.get("invalid") and standard_convergence(r.get("log10_max_residual"))
-                    and isinstance(r.get("ld"), (int, float))]
-        digest["max_ld_case"] = max(eligible, key=lambda r: r['ld']) if eligible else None
-        sections = []
-        for item in (data.get("spanwise_loads") or [])[:6]:
-            fields = item.get("fields") or {}
-            cl = [v for v in (fields.get("cl") or []) if isinstance(v, (int, float)) and math.isfinite(v)]
-            cd = [v for v in (fields.get("cd") or []) if isinstance(v, (int, float)) and math.isfinite(v)]
-            cmy = [v for v in (fields.get("cmy") or []) if isinstance(v, (int, float)) and math.isfinite(v)]
-            entry: dict[str, Any] = {
-                "id": item.get("id"),
-                "alpha_deg": item.get("alpha_deg") if item.get("alpha_deg") is not None else _compact_scalar(fields.get("FC_AoA_")),
-                "points": len(fields.get("cl") or []),
-                "cl_min": round(min(cl), 5) if cl else None, "cl_max": round(max(cl), 5) if cl else None,
-                "cd_min": round(min(cd), 5) if cd else None, "cd_max": round(max(cd), 5) if cd else None,
-                "cmy_min": round(min(cmy), 5) if cmy else None, "cmy_max": round(max(cmy), 5) if cmy else None,
-            }
-            if isinstance(item.get("surfaces"), list) and item["surfaces"]:
-                entry["surfaces"] = [
-                    {
-                        k: (round(s[k], 5) if isinstance(s.get(k), float) else s.get(k))
-                        for k in ("vortex_sheet", "points", "y_min", "y_max", "cl_max", "root_bending_moment_coeff")
-                        if k in s
-                    }
-                    for s in item["surfaces"][:4]
-                ]
-            sections.append(entry)
-        digest["spanwise"] = {"section_count": len(data.get("spanwise_loads") or []), "sections": sections}
-        digest["solver"] = {key: data["solver"].get(key) for key in ("exitCode", "version", "args") if isinstance(data.get("solver"), dict) and key in data["solver"]}
-    elif analysis == "comp_mass":
-        digest["totals"] = data.get("totals")
-        mp = data.get("mass_properties")
-        if isinstance(mp, dict):
-            compact_mp = {k: mp[k] for k in ("mass_kg", "cg", "total_volume", "length_unit", "inertia_unit",
-                                             "inertia_kg_length2", "component_masses_kg", "approximation") if k in mp}
-            if isinstance(mp.get("components"), list):
-                compact_mp["components"] = [
-                    {k: c[k] for k in ("name", "geom_id", "mass_kg", "cg", "volume") if k in c}
-                    for c in mp["components"][:12]
-                ]
-            digest["mass_properties"] = compact_mp
+    return sweep
+
+
+def summarize_stability(evidence: dict[str, Any], products: list[dict[str, Any]]) -> dict[str, Any]:
+    digest, data = _base_digest(evidence, products)
+    sweep = _attach_vspaero_setup(digest, evidence, data, "vspaero_stability")
+    rows = []
+    for item in (data.get("stability") or [])[:12]:
+        fields = item.get("fields") or {}
+        derivs = item.get("derivatives") if isinstance(item.get("derivatives"), dict) else None
+
+        def value(key):
+            return _compact_scalar(fields.get(key))
+
+        cs_list = []
+        if derivs and isinstance(derivs.get("control_surfaces"), list):
+            for cs in derivs["control_surfaces"][:6]:
+                cs_list.append({
+                    k: cs.get(k) for k in ("name", "index", "CL_d", "CD_d", "CMm_d", "CMl_d", "CMn_d")
+                    if cs.get(k) is not None
+                })
         else:
-            digest["mass_properties"] = mp
-        digest["wetted_reference_ratio"] = data.get("wetted_reference_ratio")
-        digest["components"] = [
-            {key: item.get(key) for key in ("name", "type", "wet_area", "theoretical_area", "wet_volume", "theoretical_volume", "volume", "mass") if key in item}
-            for item in (data.get("components") or [])[:12]
-        ]
-        digest["component_count"] = len(data.get("components") or [])
-    elif analysis == "parasite_drag":
-        objects = (evidence.get("results") or {}).get("objects") or []
-        pd_obj = next((obj for obj in objects if obj.get("name") == "Parasite_Drag"), None)
-        pd_fields = (
-            {
-                field["name"]: _compact_scalar(field.get("value"))
-                for field in pd_obj.get("fields", [])
-                if _compact_scalar(field.get("value")) is not None
-            }
-            if pd_obj
-            else {}
+            std = {"Alpha", "Beta", "Mach", "Total", "U", "p", "q", "r"}
+            for k in sorted(fields):
+                if k.startswith("CL_") and k[3:] not in std:
+                    g = k[3:]
+                    cs_list.append({
+                        "name": g,
+                        "CL_d": value(f"CL_{g}"), "CD_d": value(f"CD_{g}"),
+                        "CMm_d": value(f"CMm_{g}") if value(f"CMm_{g}") is not None else value(f"CMy_{g}"),
+                        "CMl_d": value(f"CMl_{g}"), "CMn_d": value(f"CMn_{g}"),
+                    })
+        ac = fields.get("AerodynamicCenter")
+        x_np = value("X_np")
+        if x_np is None and isinstance(ac, list) and len(ac) >= 1 and isinstance(ac[0], (int, float)) and math.isfinite(ac[0]):
+            x_np = round(float(ac[0]), 7)
+        sm_val = value("SM")
+        if sm_val is None and x_np is not None:
+            xcg_ref = sweep.get("Xcg")
+            cref_ref = sweep.get("cref")
+            if (
+                isinstance(xcg_ref, (int, float))
+                and isinstance(cref_ref, (int, float))
+                and math.isfinite(xcg_ref)
+                and math.isfinite(cref_ref)
+                and cref_ref > 1e-6
+            ):
+                sm_val = round((x_np - float(xcg_ref)) / float(cref_ref), 7)
+        req_alpha = fields.get("requested_alpha_deg")
+        alpha_deg = (
+            round(float(req_alpha), 5)
+            if isinstance(req_alpha, (int, float)) and math.isfinite(req_alpha)
+            else value("FC_AoA_")
         )
-        eff = evidence.get("effective_inputs") or {}
-        digest["freestream"] = {
-            "sref": pd_fields.get("FC_Sref"),
-            "mach": pd_fields.get("FC_Mach"),
-            "vinf": pd_fields.get("FC_Vinf"),
-            "rho": pd_fields.get("FC_Rho"),
-            "re_per_length": pd_fields.get("Re_L"),
-            "altitude": pd_fields.get("FC_Alt"),
+        row = {
+            "alpha_deg": alpha_deg, "beta_deg": value("FC_Beta_"),
+            "CL": value("CL_Total"), "CD": value("CD_Total"), "CMy": value("CMy_Total"),
+            "CL_alpha": value("CL_Alpha"), "CMy_alpha": value("CMy_Alpha"), "CMm_alpha": value("CMm_Alpha"),
+            "X_np": x_np, "SM": sm_val,
+            "CS_beta": value("CS_Beta"), "Cl_beta": value("CMl_Beta"), "Cn_beta": value("CMn_Beta"),
+            "Cl_p": value("CMl_p"), "Cm_q": value("CMm_q"), "Cn_r": value("CMn_r"),
+            "Cl_r": value("CMl_r"), "Cn_p": value("CMn_p"), "CL_q": value("CL_q"),
+            "Cmq": value("CMm_q"), "Cnr": value("CMn_r"),
         }
-        digest["drag"] = {
-            "total_cd0": pd_fields.get("Total_CD_Total"),
-            "total_f": pd_fields.get("Total_f_Total"),
-            "excres_cd": pd_fields.get("Excres_CD_Total"),
+        if isinstance(ac, list) and len(ac) == 3 and all(isinstance(v, (int, float)) and math.isfinite(v) for v in ac):
+            row["aerodynamic_center"] = [round(float(v), 5) for v in ac]
+        if isinstance(fields.get("mode"), str):
+            row["mode"] = fields["mode"]
+        if cs_list:
+            row["control_surfaces"] = cs_list[:6]
+        rows.append(row)
+    digest["rows"] = rows
+    digest["row_count"] = len(data.get("stability") or [])
+    digest["convergence"] = _convergence(data.get("convergence"))
+    digest["solver"] = {key: data["solver"].get(key) for key in ("exitCode", "version", "args") if isinstance(data.get("solver"), dict) and key in data["solver"]}
+    return _bound_digest(digest)
+
+
+def summarize_sweep(evidence: dict[str, Any], products: list[dict[str, Any]]) -> dict[str, Any]:
+    digest, data = _base_digest(evidence, products)
+    _attach_vspaero_setup(digest, evidence, data, "vspaero_sweep")
+    cases = []
+    for item in (data.get("cases") or [])[:16]:
+        cases.append({key: item.get(key) for key in (
+            "alpha_deg", "beta_deg", "mach", "reynolds", "cl", "cd", "cdi", "cdi_wake",
+            "cmy", "cmz", "ld", "log10_max_residual", "converged") if key in item})
+    digest["cases"] = cases
+    digest["case_count"] = len(data.get("cases") or [])
+    digest["convergence"] = _convergence(
+        [{"max_log10_residual": row.get("log10_max_residual")}
+         for row in (data.get("cases") or [])]
+    )
+    eligible = [r for r in cases
+                if not r.get("invalid") and standard_convergence(r.get("log10_max_residual"))
+                and isinstance(r.get("ld"), (int, float))]
+    digest["max_ld_case"] = max(eligible, key=lambda r: r['ld']) if eligible else None
+    sections = []
+    for item in (data.get("spanwise_loads") or [])[:6]:
+        fields = item.get("fields") or {}
+        cl = [v for v in (fields.get("cl") or []) if isinstance(v, (int, float)) and math.isfinite(v)]
+        cd = [v for v in (fields.get("cd") or []) if isinstance(v, (int, float)) and math.isfinite(v)]
+        cmy = [v for v in (fields.get("cmy") or []) if isinstance(v, (int, float)) and math.isfinite(v)]
+        entry: dict[str, Any] = {
+            "id": item.get("id"),
+            "alpha_deg": item.get("alpha_deg") if item.get("alpha_deg") is not None else _compact_scalar(fields.get("FC_AoA_")),
+            "points": len(fields.get("cl") or []),
+            "cl_min": round(min(cl), 5) if cl else None, "cl_max": round(max(cl), 5) if cl else None,
+            "cd_min": round(min(cd), 5) if cd else None, "cd_max": round(max(cd), 5) if cd else None,
+            "cmy_min": round(min(cmy), 5) if cmy else None, "cmy_max": round(max(cmy), 5) if cmy else None,
         }
-        digest["units"] = {
-            "LengthUnit": _compact_scalar(eff.get("LengthUnit")),
-            "VelocityUnit": _compact_scalar(eff.get("VelocityUnit")),
-            "AltLengthUnit": _compact_scalar(eff.get("AltLengthUnit")),
-            "FreestreamPropChoice": _compact_scalar(eff.get("FreestreamPropChoice")),
-            "Vinf_Label": pd_fields.get("Vinf_Label"),
-            "Alt_Label": pd_fields.get("Alt_Label"),
-        }
-        digest["effective_inputs"] = {
-            key: _compact_scalar(eff.get(key))
-            for key in ("LengthUnit", "VelocityUnit", "AltLengthUnit", "FreestreamPropChoice",
-                        "Altitude", "Vinf", "Sref", "ModeID", "UseModeFlag", "GeomSet")
-            if key in eff
-        }
+        if isinstance(item.get("surfaces"), list) and item["surfaces"]:
+            entry["surfaces"] = [
+                {
+                    k: (round(s[k], 5) if isinstance(s.get(k), float) else s.get(k))
+                    for k in ("vortex_sheet", "points", "y_min", "y_max", "cl_max", "root_bending_moment_coeff")
+                    if k in s
+                }
+                for s in item["surfaces"][:4]
+            ]
+        sections.append(entry)
+    digest["spanwise"] = {"section_count": len(data.get("spanwise_loads") or []), "sections": sections}
+    digest["solver"] = {key: data["solver"].get(key) for key in ("exitCode", "version", "args") if isinstance(data.get("solver"), dict) and key in data["solver"]}
+    return _bound_digest(digest)
+
+
+def summarize_comp_mass(evidence: dict[str, Any], products: list[dict[str, Any]]) -> dict[str, Any]:
+    digest, data = _base_digest(evidence, products)
+    digest["totals"] = data.get("totals")
+    mp = data.get("mass_properties")
+    if isinstance(mp, dict):
+        compact_mp = {k: mp[k] for k in ("mass_kg", "cg", "total_volume", "length_unit", "inertia_unit",
+                                         "inertia_kg_length2", "component_masses_kg", "approximation") if k in mp}
+        if isinstance(mp.get("components"), list):
+            compact_mp["components"] = [
+                {k: c[k] for k in ("name", "geom_id", "mass_kg", "cg", "volume") if k in c}
+                for c in mp["components"][:12]
+            ]
+        digest["mass_properties"] = compact_mp
     else:
-        objects = (evidence.get('results') or {}).get('objects') or []
-        digest['native_fields'] = []
-        for obj in objects[:4]:
-            fields = {field['name']:_compact_scalar(field.get('value')) for field in obj.get('fields',[])
-                      if _compact_scalar(field.get('value')) is not None}
-            digest['native_fields'].append({'name':obj.get('name'),'fields':dict(list(fields.items())[:20])})
-        if analysis == 'wave_drag':
-            wd_obj = next((o for o in digest['native_fields'] if o.get('name') == 'WaveDrag'), None)
-            wd_f = (wd_obj or {}).get('fields') or {}
-            digest['wave_drag'] = {
-                'cd_wave': wd_f.get('CDWave'),
-                'mach': wd_f.get('Mach'),
-                'sref': _compact_scalar((evidence.get('effective_inputs') or {}).get('NativeReferenceArea')),
-                'note': 'OpenVSP WaveDrag is supersonic Eminton-Lord area-rule (Mach > 1.0); for transonic/subsonic Mach < 1.0, disclose this applicability limit and do NOT retry WaveDrag.',
-            }
-        digest['effective_inputs'] = evidence.get('effective_inputs')
-    # Preserve the full receipt in its artifact, while bounding every modality,
-    # including large flight grids and native result trees.
-    for key in ('rows','cases','components','native_fields','products','warnings'):
-        while len(json.dumps(digest,ensure_ascii=False,default=str).encode()) > 3800 and len(digest.get(key,[])) > 1:
-            digest[key].pop()
-    if isinstance(digest.get("spanwise"), dict) and isinstance(digest["spanwise"].get("sections"), list):
-        while len(json.dumps(digest,ensure_ascii=False,default=str).encode()) > 3800 and len(digest["spanwise"]["sections"]) > 1:
-            digest["spanwise"]["sections"].pop()
-    if isinstance(digest.get("mass_properties"), dict) and isinstance(digest["mass_properties"].get("components"), list):
-        while len(json.dumps(digest,ensure_ascii=False,default=str).encode()) > 3800 and len(digest["mass_properties"]["components"]) > 1:
-            digest["mass_properties"]["components"].pop()
-    if len(json.dumps(digest,ensure_ascii=False,default=str).encode()) > 4000:
-        digest = {key:digest[key] for key in ('analysis','snapshot_sha256','artifact_ref','reference','warnings')}
-        digest['details'] = 'Read the artifact JSON path for this large analysis; no solver rerun is needed.'
-    return digest
+        digest["mass_properties"] = mp
+    digest["wetted_reference_ratio"] = data.get("wetted_reference_ratio")
+    digest["components"] = [
+        {key: item.get(key) for key in ("name", "type", "wet_area", "theoretical_area", "wet_volume", "theoretical_volume", "volume", "mass") if key in item}
+        for item in (data.get("components") or [])[:12]
+    ]
+    digest["component_count"] = len(data.get("components") or [])
+    return _bound_digest(digest)
+
+
+def summarize_parasite_drag(evidence: dict[str, Any], products: list[dict[str, Any]]) -> dict[str, Any]:
+    digest, _ = _base_digest(evidence, products)
+    objects = (evidence.get("results") or {}).get("objects") or []
+    pd_obj = next((obj for obj in objects if obj.get("name") == "Parasite_Drag"), None)
+    pd_fields = (
+        {
+            field["name"]: _compact_scalar(field.get("value"))
+            for field in pd_obj.get("fields", [])
+            if _compact_scalar(field.get("value")) is not None
+        }
+        if pd_obj
+        else {}
+    )
+    eff = evidence.get("effective_inputs") or {}
+    digest["freestream"] = {
+        "sref": pd_fields.get("FC_Sref"),
+        "mach": pd_fields.get("FC_Mach"),
+        "vinf": pd_fields.get("FC_Vinf"),
+        "rho": pd_fields.get("FC_Rho"),
+        "re_per_length": pd_fields.get("Re_L"),
+        "altitude": pd_fields.get("FC_Alt"),
+    }
+    digest["drag"] = {
+        "total_cd0": pd_fields.get("Total_CD_Total"),
+        "total_f": pd_fields.get("Total_f_Total"),
+        "excres_cd": pd_fields.get("Excres_CD_Total"),
+    }
+    digest["units"] = {
+        "LengthUnit": _compact_scalar(eff.get("LengthUnit")),
+        "VelocityUnit": _compact_scalar(eff.get("VelocityUnit")),
+        "AltLengthUnit": _compact_scalar(eff.get("AltLengthUnit")),
+        "FreestreamPropChoice": _compact_scalar(eff.get("FreestreamPropChoice")),
+        "Vinf_Label": pd_fields.get("Vinf_Label"),
+        "Alt_Label": pd_fields.get("Alt_Label"),
+    }
+    digest["effective_inputs"] = {
+        key: _compact_scalar(eff.get(key))
+        for key in ("LengthUnit", "VelocityUnit", "AltLengthUnit", "FreestreamPropChoice",
+                    "Altitude", "Vinf", "Sref", "ModeID", "UseModeFlag", "GeomSet")
+        if key in eff
+    }
+    return _bound_digest(digest)
+
+
+def summarize_generic(evidence: dict[str, Any], products: list[dict[str, Any]]) -> dict[str, Any]:
+    digest, _ = _base_digest(evidence, products)
+    objects = (evidence.get('results') or {}).get('objects') or []
+    digest['native_fields'] = []
+    for obj in objects[:4]:
+        fields = {field['name']: _compact_scalar(field.get('value')) for field in obj.get('fields', [])
+                  if _compact_scalar(field.get('value')) is not None}
+        digest['native_fields'].append({'name': obj.get('name'), 'fields': dict(list(fields.items())[:20])})
+    digest['effective_inputs'] = evidence.get('effective_inputs')
+    return _bound_digest(digest)
+
+
+def summarize_wave_drag(evidence: dict[str, Any], products: list[dict[str, Any]]) -> dict[str, Any]:
+    digest = summarize_generic(evidence, products)
+    wd_obj = next((o for o in digest.get('native_fields') or [] if o.get('name') == 'WaveDrag'), None)
+    wd_f = (wd_obj or {}).get('fields') or {}
+    digest['wave_drag'] = {
+        'cd_wave': wd_f.get('CDWave'),
+        'mach': wd_f.get('Mach'),
+        'sref': _compact_scalar((evidence.get('effective_inputs') or {}).get('NativeReferenceArea')),
+        'note': 'OpenVSP WaveDrag is supersonic Eminton-Lord area-rule (Mach > 1.0); for transonic/subsonic Mach < 1.0, disclose this applicability limit and do NOT retry WaveDrag.',
+    }
+    return _bound_digest(digest)
+
+
+_SUMMARIZERS = {
+    "vspaero_stability": summarize_stability,
+    "vspaero_sweep": summarize_sweep,
+    "comp_mass": summarize_comp_mass,
+    "parasite_drag": summarize_parasite_drag,
+    "wave_drag": summarize_wave_drag,
+}
+
+
+def analysis_digest(evidence: dict[str, Any], products: list[dict[str, Any]]) -> dict[str, Any]:
+    """Compatibility dispatcher delegating to the per-modality summarizer."""
+    fn = _SUMMARIZERS.get(str(evidence.get("analysis") or ""), summarize_generic)
+    return fn(evidence, products)

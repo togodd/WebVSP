@@ -193,7 +193,9 @@ bool TrySectionOps( const Job &j )
         else values = vsp::GetXSecCurvatures( j.a, side );
         const string err = TakeParmErrors( true );
         if ( !err.empty() ) return Result( j.id, err, "" );
-        return Result( j.id, "", LiveDoubleArray( values ) );
+        const string json = LiveDoubleArray( values );
+        if ( json.empty() ) return Result( j.id, "Non-finite or oversized xsec values", "" );
+        return Result( j.id, "", json );
     }
         }();
         return true;
@@ -522,7 +524,9 @@ return Result( j.id, "", Quote( vsp::GetSetName( static_cast< int >( j.value ) )
     if ( j.op == "liveGetSetFlag" )
     {
         [&]() {
-return Result( j.id, "", vsp::GetSetFlag( j.a, static_cast< int >( j.value ) ) ? "true" : "false" );
+        if ( !std::isfinite( j.value ) || j.value < 0 || j.value > 2147483647 || std::floor( j.value ) != j.value )
+            return Result( j.id, "Invalid set index", "" );
+        return Result( j.id, "", vsp::GetSetFlag( j.a, static_cast< int >( j.value ) ) ? "true" : "false" );
         }();
         return true;
     }
@@ -530,7 +534,13 @@ return Result( j.id, "", vsp::GetSetFlag( j.a, static_cast< int >( j.value ) ) ?
     {
         [&]() {
 {
-        vsp::SetSetFlag( j.a, static_cast< int >( j.value ), std::stoi( j.b ) != 0 );
+        if ( !std::isfinite( j.value ) || j.value < 0 || j.value > 2147483647 || std::floor( j.value ) != j.value )
+            return Result( j.id, "Invalid set index", "" );
+        char *end = nullptr;
+        const long flag = std::strtol( j.b.c_str(), &end, 10 );
+        if ( j.b.empty() || end != j.b.c_str() + j.b.size() )
+            return Result( j.id, "Invalid set flag value", "" );
+        vsp::SetSetFlag( j.a, static_cast< int >( j.value ), flag != 0 );
         return Result( j.id, "", "null" );
     }
         }();

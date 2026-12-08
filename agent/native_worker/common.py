@@ -96,58 +96,103 @@ def result_object(res_id: str) -> dict[str, Any]:
     fields = []
     for key in vsp.GetAllDataNames(res_id):
         dtype = vsp.GetResultsType(res_id, key)
-        if dtype == vsp.INT_DATA:
-            val: Any = list(vsp.GetIntResults(res_id, key))
-        elif dtype == vsp.DOUBLE_DATA:
-            val = list(vsp.GetDoubleResults(res_id, key))
-        elif dtype == vsp.STRING_DATA:
-            val = list(vsp.GetStringResults(res_id, key))
-        elif dtype == vsp.VEC3D_DATA:
-            val = [[p.x(), p.y(), p.z()] for p in vsp.GetVec3dResults(res_id, key)]
-        elif dtype == vsp.DOUBLE_MATRIX_DATA:
-            val = [list(row) for row in vsp.GetDoubleMatResults(res_id, key)]
-        elif dtype == vsp.INT_MATRIX_DATA:
-            val = [list(row) for row in vsp.GetIntMatResults(res_id, key)]
-        else:
-            continue
-        fields.append({"name": key, "type": int(dtype), "index": 0, "value": val})
+        count = max(1, int(vsp.GetNumData(res_id, key)))
+        for idx in range(count):
+            if dtype == vsp.INT_DATA:
+                val: Any = list(vsp.GetIntResults(res_id, key, idx))
+            elif dtype == vsp.DOUBLE_DATA:
+                val = list(vsp.GetDoubleResults(res_id, key, idx))
+            elif dtype == vsp.STRING_DATA:
+                val = list(vsp.GetStringResults(res_id, key, idx))
+            elif dtype == vsp.VEC3D_DATA:
+                val = [[p.x(), p.y(), p.z()] for p in vsp.GetVec3dResults(res_id, key, idx)]
+            elif dtype == vsp.DOUBLE_MATRIX_DATA:
+                val = [list(row) for row in vsp.GetDoubleMatResults(res_id, key, idx)]
+            elif dtype == vsp.INT_MATRIX_DATA:
+                val = [list(row) for row in vsp.GetIntMatResults(res_id, key, idx)]
+            else:
+                continue
+            fields.append({"name": key, "type": int(dtype), "index": idx, "value": val})
     return {"id": res_id, "name": name, "fields": fields}
 
 
 def collect_result_tree(root_id: str) -> dict[str, Any]:
+    """Walk the full ResultsMgr child graph across every STRING_DATA entry (matches C++ LiveTreeAppend)."""
     seen: set[str] = set()
     objs: list[dict[str, Any]] = []
+    truncated = False
 
     def _walk(rid: str, depth: int = 0) -> None:
-        if not rid or rid in seen or depth > 8:
+        nonlocal truncated
+        if not rid or rid in seen:
+            return
+        if depth > 8 or len(seen) >= 64:
+            truncated = True
             return
         seen.add(rid)
         obj = result_object(rid)
         objs.append(obj)
-        names = set(vsp.GetAllDataNames(rid))
-        for child_key in ("ResultsVec", "components", "surfaces", "patches"):
-            if child_key in names and vsp.GetResultsType(rid, child_key) == vsp.STRING_DATA:
-                for cid in vsp.GetStringResults(rid, child_key):
-                    if cid and vsp.GetResultsName(cid):
-                        _walk(cid, depth + 1)
+        children: list[str] = []
+        for fld in obj["fields"]:
+            if fld["type"] == int(vsp.STRING_DATA) and isinstance(fld["value"], list):
+                for cid in fld["value"]:
+                    if isinstance(cid, str) and cid and cid not in seen and vsp.GetResultsName(cid):
+                        if len(children) >= 64:
+                            truncated = True
+                            break
+                        children.append(cid)
+        for cid in children:
+            _walk(cid, depth + 1)
 
     _walk(root_id)
-    return {"root": root_id, "objects": objs}
+    return {"root": root_id, "truncated": truncated, "objects": objs}
+
+
+def _geom_world_origin(gid: str, parent_map: dict[str, str | None], cache: dict[str, list[float]], depth: int = 0) -> list[float]:
+    if gid in cache:
+        return cache[gid]
+    if depth > 16:
+        return [0.0, 0.0, 0.0]
+    abs_flag_pid = vsp.FindParm(gid, "Abs_Or_Relitive_flag", "XForm")
+    is_abs = bool(abs_flag_pid and int(round(vsp.GetParmVal(abs_flag_pid))) == 0)
+    if is_abs:
+        origin = []
+        for axis in ("X_Location", "Y_Location", "Z_Location"):
+            pid = vsp.FindParm(gid, axis, "XForm") or vsp.FindParm(gid, f"{axis[0]}_Rel_Location", "XForm")
+            origin.append(float(vsp.GetParmVal(pid)) if pid else 0.0)
+    else:
+        rel = []
+        for axis in ("X_Rel_Location", "Y_Rel_Location", "Z_Rel_Location"):
+            pid = vsp.FindParm(gid, axis, "XForm")
+            rel.append(float(vsp.GetParmVal(pid)) if pid else 0.0)
+        parent = parent_map.get(gid)
+        if parent and parent in parent_map:
+            p_orig = _geom_world_origin(parent, parent_map, cache, depth + 1)
+            origin = [p_orig[i] + rel[i] for i in range(3)]
+        else:
+            origin = rel
+    cache[gid] = origin
+    return origin
 
 
 def geom_tree() -> list[dict[str, Any]]:
+    raw_ids = list(vsp.FindGeoms())
+    parent_map: dict[str, str | None] = {}
+    for gid in raw_ids:
+        parent = vsp.GetGeomParent(gid) or None
+        parent_map[gid] = None if parent == "NONE" else parent
+    origin_cache: dict[str, list[float]] = {}
     geoms = []
-    for gid in vsp.FindGeoms():
+    for gid in raw_ids:
         name = vsp.GetGeomName(gid)
         gtype = vsp.GetGeomTypeName(gid)
-        parent = vsp.GetGeomParent(gid) or None
-        if parent == "NONE":
-            parent = None
-        origin = []
-        for axis in ("X_Rel_Location", "Y_Rel_Location", "Z_Rel_Location"):
-            pid = vsp.FindParm(gid, axis, "XForm")
-            origin.append(float(vsp.GetParmVal(pid)) if pid else 0.0)
-        geoms.append({"id": gid, "type": gtype, "name": name, "parent": parent, "origin": origin})
+        geoms.append({
+            "id": gid,
+            "type": gtype,
+            "name": name,
+            "parent": parent_map[gid],
+            "origin": _geom_world_origin(gid, parent_map, origin_cache),
+        })
     return geoms
 
 

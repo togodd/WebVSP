@@ -156,7 +156,8 @@ def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='
             if u[0] != 0 or u[-1] != 1 or any(a >= b for a,b in zip(u,u[1:])) or pts[0] != pts[-1]:
                 raise ValueError('Editable curve must be closed with increasing normalized u')
             vsp.EditXSecConvertTo(section, vsp.LINEAR)
-            vsp.SetEditXSecPnts(section, u, pts, weights)
+            vec_pts = [vsp.vec3d(float(p[0]), float(p[1]), float(p[2])) for p in pts]
+            vsp.SetEditXSecPnts(section, u, vec_pts, weights)
             actual = _kit()._xyz_rows(vsp.GetEditXSecCtrlVec(section, True))
             if len(actual) != len(pts):
                 raise ValueError('Native editable point count differs')
@@ -224,7 +225,7 @@ def planar_slices(geom_ids, count=9, axis=(1,0,0), measure_duct=False):
         for key,values in {'Set':[index],'NumSlices':[count],'AutoBoundFlag':[1],'MeasureDuct':[int(measure_duct)],'UseModeFlag':[0]}.items():
             vsp.SetIntAnalysisInput('PlanarSlice',key,values)
             if list(vsp.GetIntAnalysisInput('PlanarSlice',key)) != values: raise ValueError('Native slice input differs')
-        vsp.SetVec3dAnalysisInput('PlanarSlice','Norm',[list(axis)])
+        vsp.SetVec3dAnalysisInput('PlanarSlice','Norm',[vsp.vec3d(float(axis[0]), float(axis[1]), float(axis[2]))])
         actual_axis = _xyz(vsp.GetVec3dAnalysisInput('PlanarSlice','Norm')[0])
         for a,b in zip(actual_axis,axis): _near(a,b,'slice axis')
         rid = vsp.ExecAnalysis('PlanarSlice')

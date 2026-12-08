@@ -59,7 +59,6 @@ class CompareCandidates(Strict):
 
 class CandidateRef(Strict):
     candidate_ref: Identifier
-    artifact_ref: str | None = Field(default=None, max_length=200)
 
 
 class ApplyCandidate(CandidateRef):

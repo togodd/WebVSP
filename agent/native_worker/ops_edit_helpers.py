@@ -69,9 +69,14 @@ def apply_set_parameter(
 
     gtype = vsp.GetGeomTypeName(gid).upper()
     pname = parm_spec.get("name")
-    if gtype == "WING" and station == {"surface_index": 0, "section_index": 0} and pname in _WING_PANEL_DRIVERS:
-        station = {"surface_index": 0, "section_index": 1}
-        sec_res = "ghost_panel_redirect"
+    if gtype == "WING" and station == {"surface_index": 0, "section_index": 0}:
+        if pname in ("Twist", "Twist_Location"):
+            raise ValueError(
+                f"WING XSec_0 {pname} has no effect in OpenVSP; specify section_index >= 1 (e.g. XSec_1) instead."
+            )
+        if pname in _WING_PANEL_DRIVERS:
+            station = {"surface_index": 0, "section_index": 1}
+            sec_res = "ghost_panel_redirect"
     if not station and pname in _PANEL_INPUTS and spelled in ("", "XSec") and gtype == "WING":
         surfs = get_surfaces(gid)
         if len(surfs) == 1 and len(surfs[0]["xsecs"]) == 2:
@@ -79,6 +84,12 @@ def apply_set_parameter(
             sec_res = "single_wing_panel"
 
     sec_id = section_id_for(gid, station) if station else None
+    if sec_id and pname in ("Width", "Height") and int(vsp.GetXSecShape(sec_id)) == vsp.XS_POINT:
+        # Match Browser WASM parity: auto-promote a POINT cross-section to ELLIPSE before writing Width/Height.
+        surf_id = get_surfaces(gid)[int(station["surface_index"])]["id"]
+        vsp.ChangeXSecShape(surf_id, int(station["section_index"]), vsp.XS_ELLIPSE)
+        vsp.Update()
+        sec_id = section_id_for(gid, station)
     pids = list(vsp.GetXSecParmIDs(sec_id) if sec_id else vsp.GetGeomParmIDs(gid))
     rows = [parm_info(p) for p in pids]
     if "parameter_ref" in parm_spec:
@@ -152,6 +163,34 @@ def apply_add_parm_link(op: dict[str, Any]) -> dict[str, Any]:
     s_info, d_info = parm_info(src), parm_info(dst)
     if not finite(s_info["value"]) or not d_info["active"]:
         raise ValueError("Invalid native link")
+    # Build existing dependency graph across both LinkMgr and AdvLinkMgr to prevent double-drivers & cycles.
+    edges: dict[str, set[str]] = {}
+    driven: set[str] = set()
+    for idx in range(vsp.GetNumParmLinks()):
+        lid0 = vsp.GetParmLinkID(idx)
+        a0, b0 = vsp.GetParmLinkAParm(lid0), vsp.GetParmLinkBParm(lid0)
+        if a0 and b0:
+            edges.setdefault(a0, set()).add(b0)
+            driven.add(b0)
+    for idx in range(len(vsp.GetAdvLinkNames())):
+        ins = list(vsp.GetAdvLinkInputParms(idx))
+        outs = list(vsp.GetAdvLinkOutputParms(idx))
+        for o in outs:
+            driven.add(o)
+            for inp in ins:
+                edges.setdefault(inp, set()).add(o)
+    if dst in driven:
+        raise ValueError(f"Destination parameter {dst} is already driven by an existing ParmLink or AdvLink")
+    # DFS from dst: if src is reachable, adding src -> dst would form a cycle.
+    stack, visited = [dst], set()
+    while stack:
+        cur = stack.pop()
+        if cur == src:
+            raise ValueError("Adding this parameter link would create a dependency cycle across LinkMgr/AdvLinkMgr")
+        if cur in visited:
+            continue
+        visited.add(cur)
+        stack.extend(edges.get(cur, ()))
     lid = vsp.AddParmLink(src, dst)
     if not lid:
         raise ValueError("Native parameter link was refused")
@@ -186,7 +225,10 @@ def apply_set_geom_set(op: dict[str, Any], gid: str) -> dict[str, Any]:
     matches = [i for i, nm in enumerate(names) if req_name is not None and nm == req_name]
     if len(matches) > 1 or any(i < 3 for i in matches):
         raise ValueError("Use a unique native user set name")
-    idx = op.get("set_index") if op.get("set_index") is not None else (matches[0] if matches else None)
+    req_idx = op.get("set_index")
+    if req_idx is not None and matches and matches[0] != int(req_idx):
+        raise ValueError(f"Set name '{req_name}' already belongs to set_index={matches[0]}, not {req_idx}")
+    idx = req_idx if req_idx is not None else (matches[0] if matches else None)
     if idx is None and req_name and enabled:
         idx = next((s for s in range(3, count) if names[s] == f"Set_{s - 3}" and not vsp.GetGeomSetAtIndex(s)), None)
     if idx is None or not isinstance(idx, int) or idx < 3 or idx >= count:
@@ -204,35 +246,4 @@ def apply_set_geom_set(op: dict[str, Any], gid: str) -> dict[str, Any]:
         "kind": "set_geom_set", "geometry_id": gid,
         "details": {"set_index": idx, "enabled": gid in actual, "name": vsp.GetSetName(idx),
                     "previous_enabled": gid in prev_members, "previous_name": prev_name},
-    }
-
-
-def apply_rescale_wing(op: dict[str, Any], gid: str, checks: list[dict[str, Any]]) -> dict[str, Any]:
-    rows = [parm_info(p) for p in vsp.GetGeomParmIDs(gid)]
-    def _one(nm: str) -> dict[str, Any]:
-        m = [r for r in rows if r["name"] == nm]
-        if len(m) != 1 or not finite(m[0]["value"]):
-            raise ValueError(f"Missing unique native wing dimension {nm}")
-        return m[0]
-    span_p, area_p, chord_p = _one("TotalProjectedSpan"), _one("TotalArea"), _one("TotalChord")
-    req_span = float(op["projected_span"])
-    req_area = float(op["area"]) if op.get("area") is not None else float(area_p["value"])
-    if not near(float(span_p["value"]), req_span, 1e-9):
-        vsp.SetParmValUpdate(span_p["id"], req_span)
-        vsp.Update()
-    a_after, c_after = float(vsp.GetParmVal(area_p["id"])), float(vsp.GetParmVal(chord_p["id"]))
-    vsp.SetParmValUpdate(chord_p["id"], c_after * req_area / a_after)
-    vsp.Update()
-    s_act, a_act, c_act = float(vsp.GetParmVal(span_p["id"])), float(vsp.GetParmVal(area_p["id"])), float(vsp.GetParmVal(chord_p["id"]))
-    if not near(s_act, req_span, 1e-5) or not near(a_act, req_area, 1e-5) or c_act <= 0:
-        raise ValueError("Native wing span/area preservation failed")
-    checks.extend([
-        {"id": span_p["id"], "name": "TotalProjectedSpan", "value": s_act},
-        {"id": area_p["id"], "name": "TotalArea", "value": a_act},
-        {"id": chord_p["id"], "name": "TotalChord", "value": c_act},
-    ])
-    return {
-        "kind": "rescale_wing", "geometry_id": gid,
-        "details": {"previous_projected_span": span_p["value"], "previous_area": area_p["value"],
-                    "previous_total_chord": chord_p["value"], "projected_span": s_act, "area": a_act, "total_chord": c_act},
     }

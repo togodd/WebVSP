@@ -33,7 +33,7 @@ from app.models.reasoning import (
     configured_reasoning_effort,
 )
 from app.agent3.model_factory import _to_langchain_model
-from app.agent3.tool_adapter import _tool_from_spec
+from app.agent3.tool_adapter import BreakerState, _tool_from_spec
 
 
 def build_agent(self, thread: Any, project_id: str, token: Any = None) -> tuple[Any, Any]:
@@ -77,9 +77,11 @@ def build_agent(self, thread: Any, project_id: str, token: Any = None) -> tuple[
             self.store.append_audit(thread.id, run_id, "permission_denied", {"tool": tool})
         return decision
 
+    breaker = BreakerState()
     tools = [_tool_from_spec(spec, self.registry, thread.id, self._mutation_lock, active,
                              self._workspace_save_guard,
-                             lambda descriptor: engineering_image_block(self.state, project_id, descriptor), vision_enabled=vision, permission=permission) for spec in specs]
+                             lambda descriptor: engineering_image_block(self.state, project_id, descriptor),
+                             vision_enabled=vision, permission=permission, breaker=breaker) for spec in specs]
     # Events and receipts keep the readable registry spelling.
     self._display_names = {exposed_name(spec.name): spec.name for spec in specs}
     granted = self.store.granted_tools(project_id, thread.id)
@@ -116,7 +118,12 @@ def build_agent(self, thread: Any, project_id: str, token: Any = None) -> tuple[
     model = _to_langchain_model(self.state, token, run_id, reasoning_effort=effective_effort)
     from app.agent3.model_tools import ProviderSchemaMiddleware
 
-    context = AgentContextMiddleware(self, thread, payload.get("ui_context"))
+    fallback_pinned = (
+        self.store.latest_thread_pinned_parms(thread.id)
+        if hasattr(self.store, "latest_thread_pinned_parms")
+        else None
+    )
+    context = AgentContextMiddleware(self, thread, payload.get("ui_context"), fallback_pinned_parms=fallback_pinned)
     middleware: list[Any] = [MalformedToolCallsMiddleware(), ProviderSchemaMiddleware(),
                              self._workspace_save_guard, context]
     if gated:
@@ -133,17 +140,20 @@ def build_agent(self, thread: Any, project_id: str, token: Any = None) -> tuple[
     ))
     def retryable(error: BaseException) -> bool:
         text = str(error)
-        # Stale/revision/write outcomes are deterministic and must never be retried.
-        return not any(code in text for code in ("STALE_BASE", "UNKNOWN_EFFECT",
+        # Stale/revision/write/render-artifact outcomes are deterministic and must never be retried.
+        return not any(code in text for code in ("STALE_BASE", "UNKNOWN_EFFECT", "NON_READ_NO_RETRY",
                                                  "APPROVAL", "Cancelled", "cancelled"))
 
     # The connection's retry policy decides the scope. Writes never retry, whatever
     # the setting: a repeated write can duplicate a workspace or solver effect.
     policy = getattr(self.state, "a3retry", "default")
-    read_tools = [exposed_name(spec.name) for spec in specs
-                  if spec.effect in ("read", "model") and spec.name not in ACTIONS]
-    default_retry = [name for name in DEFAULT_RETRY_TOOLS
-                     if name in read_tools]
+    # Only retry strictly read-only tools (never write/execute/ledger mutation facades).
+    pure_read_facades = {"vsp_inspect", "vsp_compare"}
+    read_tools = [
+        exposed_name(spec.name) for spec in specs
+        if spec.name in pure_read_facades or (spec.effect == "read" and spec.name not in ACTIONS and spec.name != "ask_user")
+    ]
+    default_retry = [name for name in DEFAULT_RETRY_TOOLS if name in read_tools]
     retry_tools = {"default": default_retry, "always": read_tools}.get(policy)
     if policy != "never" and retry_tools:
         middleware.append(ToolRetryMiddleware(max_retries=2, tools=retry_tools,

@@ -93,8 +93,7 @@ def _set(geom_id, name, group, value):
         raise ValueError('A finite numeric parameter value is required')
     val = float(value)
     if _batch_active() and hasattr(vsp, "_batch_execute"):
-        vsp.SetParmVal(geom_id, name, group, val)
-        return val
+        return _set_many(geom_id, [(name, group, val)], update=True, verify=True)[(group, name)]
     parm = _api("FindParm")(geom_id, name, group)
     if not parm:
         raise ValueError("native parameter not found: %s/%s" % (group, name))
@@ -122,17 +121,18 @@ def _set_many(geom_id, items, *, update=True, verify=True):
         for (name, group, _), pid in zip(validated, pids):
             if not pid:
                 raise ValueError("native parameter not found: %s/%s" % (group, name))
+        set_op = 'live_parm_set_update' if update else 'live_parm_set_by_id'
         calls = [
-            {'op': 'live_parm_set_update' if update else 'live_parm_set_by_id', 'parm_id': pid, 'value': val}
+            {'op': set_op, 'parm_id': pid, 'value': val}
             for pid, (_, _, val) in zip(pids, validated)
         ]
+        read_offset = len(calls)
         if verify:
             calls.extend({'op': 'live_parm_value_by_id', 'parm_id': pid} for pid in pids)
         res = vsp._batch_execute(calls)
-        offset = len(validated)
         out = {}
         for i, (name, group, val) in enumerate(validated):
-            actual = res[offset + i] if verify else res[i]
+            actual = res[read_offset + i] if verify else res[i]
             if verify and (not isinstance(actual, (int, float)) or abs(actual - val) > 1e-6 * max(1.0, abs(val))):
                 raise ValueError("native readback mismatch for %s/%s: requested %s, got %s" % (group, name, val, actual))
             out[(group, name)] = actual
@@ -199,14 +199,16 @@ def _write_parms_many(pairs, *, update=True, verify=True):
         return []
     if _batch_active() and hasattr(vsp, "_batch_execute"):
         calls = [
-            {'op': 'live_parm_set_update' if update else 'live_parm_set_by_id', 'parm_id': p, 'value': v}
+            {'op': 'live_parm_set_by_id', 'parm_id': p, 'value': v}
             for p, v in validated
         ]
+        if update:
+            calls.append({'op': 'live_update'})
+        read_offset = len(calls)
         if verify:
             calls.extend({'op': 'live_parm_value_by_id', 'parm_id': p} for p, _ in validated)
         res = vsp._batch_execute(calls)
-        offset = len(validated)
-        actuals = res[offset:] if verify else res[:len(validated)]
+        actuals = res[read_offset:] if verify else res[:len(validated)]
         if verify:
             for (_, val), actual in zip(validated, actuals):
                 if not math.isclose(actual, val, rel_tol=1e-6, abs_tol=1e-8):

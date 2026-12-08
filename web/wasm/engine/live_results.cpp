@@ -6,20 +6,24 @@
 
 namespace webvsp
 {
-string IntArrayJson( const vector< int > &values )
-{
-    string out = "[";
-    if ( values.size() > 64 ) return string();
-    for ( size_t i = 0; i < values.size(); ++i ) out += ( i ? "," : "" ) + std::to_string( values[i] );
-    return out + "]";
-}
-
 // Result-tree reads are bounded independently of the transport so one dense
 // analysis cannot grow the WASM heap by hundreds of MB before a reply is sent.
 constexpr size_t LIVE_TREE_MAX_BYTES = 256 * 1024;
 constexpr size_t LIVE_TREE_MAX_NODES = 64;
 constexpr size_t LIVE_TREE_MAX_VALUES = 4096;
 constexpr int LIVE_TREE_MAX_DEPTH = 8;
+
+string IntArrayJson( const vector< int > &values )
+{
+    string out = "[";
+    if ( values.size() > LIVE_TREE_MAX_VALUES ) return string();
+    for ( size_t i = 0; i < values.size(); ++i )
+    {
+        out += ( i ? "," : "" ) + std::to_string( values[i] );
+        if ( out.size() > LIVE_TREE_MAX_BYTES ) return string();
+    }
+    return out + "]";
+}
 
 
 
@@ -92,76 +96,81 @@ string LiveTreeNumber( double value )
     return std::isfinite( value ) ? Num( value ) : "null";
 }
 
-string LiveTreeValue( const NameValData *data )
+string LiveTreeValue( const NameValData *data, bool &truncated )
 {
+    truncated = false;
     if ( !data ) return "null";
+    auto hit_limit = [&]() -> string {
+        truncated = true;
+        return "null";
+    };
     switch ( data->GetType() )
     {
     case vsp::INT_DATA:
     {
-        if ( data->GetIntData().size() > LIVE_TREE_MAX_VALUES ) return "null";
+        if ( data->GetIntData().size() > LIVE_TREE_MAX_VALUES ) return hit_limit();
         const string out = IntArrayJson( data->GetIntData() );
-        return out.empty() ? "null" : out;
+        return out.empty() ? hit_limit() : out;
     }
     case vsp::DOUBLE_DATA:
     {
         const auto &values = data->GetDoubleData();
-        if ( values.size() > LIVE_TREE_MAX_VALUES ) return "null";
+        if ( values.size() > LIVE_TREE_MAX_VALUES ) return hit_limit();
         string out = "[";
         for ( size_t i = 0; i < values.size(); ++i )
         {
             out += ( i ? "," : "" ) + LiveTreeNumber( values[i] );
-            if ( out.size() > LIVE_TREE_MAX_BYTES ) return "null";
+            if ( out.size() > LIVE_TREE_MAX_BYTES ) return hit_limit();
         }
         return out + "]";
     }
     case vsp::STRING_DATA:
     {
         const auto &values = data->GetStringData();
-        if ( values.size() > LIVE_TREE_MAX_VALUES ) return "null";
+        if ( values.size() > LIVE_TREE_MAX_VALUES ) return hit_limit();
         string out = StrArray( values );
-        return out.size() > LIVE_TREE_MAX_BYTES ? "null" : out;
+        return out.size() > LIVE_TREE_MAX_BYTES ? hit_limit() : out;
     }
     case vsp::VEC3D_DATA:
     {
         const auto &values = data->GetVec3dData();
-        if ( values.size() > LIVE_TREE_MAX_VALUES ) return "null";
+        if ( values.size() > LIVE_TREE_MAX_VALUES ) return hit_limit();
         string out = "[";
         for ( size_t i = 0; i < values.size(); ++i )
         {
             out += ( i ? "," : "" ) + string( "[" ) + LiveTreeNumber( values[i].x() ) + "," +
                    LiveTreeNumber( values[i].y() ) + "," + LiveTreeNumber( values[i].z() ) + "]";
-            if ( out.size() > LIVE_TREE_MAX_BYTES ) return "null";
+            if ( out.size() > LIVE_TREE_MAX_BYTES ) return hit_limit();
         }
         return out + "]";
     }
     case vsp::INT_MATRIX_DATA:
     {
         const auto &rows = data->GetIntMatData();
-        if ( rows.size() > LIVE_TREE_MAX_VALUES ) return "null";
+        if ( rows.size() > LIVE_TREE_MAX_VALUES ) return hit_limit();
         string out = "[";
         for ( size_t r = 0; r < rows.size(); ++r )
         {
             const string row = IntArrayJson( rows[r] );
-            if ( row.empty() ) return "null";
+            if ( row.empty() ) return hit_limit();
             out += ( r ? "," : "" ) + row;
-            if ( out.size() > LIVE_TREE_MAX_BYTES ) return "null";
+            if ( out.size() > LIVE_TREE_MAX_BYTES ) return hit_limit();
         }
         return out + "]";
     }
     case vsp::DOUBLE_MATRIX_DATA:
     {
         const auto &rows = data->GetDoubleMatData();
-        if ( rows.size() > LIVE_TREE_MAX_VALUES ) return "null";
+        if ( rows.size() > LIVE_TREE_MAX_VALUES ) return hit_limit();
         string out = "[";
         for ( size_t r = 0; r < rows.size(); ++r )
         {
-            if ( rows[r].size() > LIVE_TREE_MAX_VALUES ) return "null";
+            if ( rows[r].size() > LIVE_TREE_MAX_VALUES ) return hit_limit();
             out += ( r ? "," : "" ) + string( "[" );
             for ( size_t c = 0; c < rows[r].size(); ++c )
             {
                 out += ( c ? "," : "" ) + LiveTreeNumber( rows[r][c] );
-                if ( out.size() > LIVE_TREE_MAX_BYTES ) return "null";
+                if ( out.size() > LIVE_TREE_MAX_BYTES ) return hit_limit();
             }
             out += "]";
         }
@@ -207,6 +216,13 @@ vector< uint8_t > LiveBinaryObject( Results *result )
             const auto &v = d->GetStringData();
             if ( !count( v.size() ) || !put32( v.size() ) ) return {};
             for ( const auto &s : v ) if ( !text( s ) ) return {};
+            break;
+        }
+        case vsp::INT_MATRIX_DATA:
+        {
+            const auto &v = d->GetIntMatData();
+            if ( !count( v.size() ) || !put32( v.size() ) ) return {};
+            for ( const auto &row : v ) if ( !numeric( row ) ) return {};
             break;
         }
         case vsp::DOUBLE_MATRIX_DATA:
@@ -284,10 +300,14 @@ vector< uint8_t > LiveBinaryField( const NameValData *data, size_t row, size_t o
     return out;
 }
 
-void LiveTreeAppend( const string &id, std::set< string > &seen, string &out, int depth )
+void LiveTreeAppend( const string &id, std::set< string > &seen, string &out, int depth, bool *truncated )
 {
-    if ( id.empty() || seen.count( id ) || depth > LIVE_TREE_MAX_DEPTH ||
-         seen.size() >= LIVE_TREE_MAX_NODES || out.size() >= LIVE_TREE_MAX_BYTES ) return;
+    if ( id.empty() || seen.count( id ) ) return;
+    if ( depth > LIVE_TREE_MAX_DEPTH || seen.size() >= LIVE_TREE_MAX_NODES || out.size() >= LIVE_TREE_MAX_BYTES )
+    {
+        if ( truncated ) *truncated = true;
+        return;
+    }
     Results *result = ResultsMgrSingleton::getInstance().FindResultsPtr( id );
     if ( !result ) return;
     seen.insert( id );
@@ -300,22 +320,45 @@ void LiveTreeAppend( const string &id, std::set< string > &seen, string &out, in
         const int count = result->GetNumData( name );
         for ( int index = 0; index < count; ++index )
         {
-            if ( out.size() >= LIVE_TREE_MAX_BYTES ) break;
+            if ( out.size() >= LIVE_TREE_MAX_BYTES )
+            {
+                if ( truncated ) *truncated = true;
+                break;
+            }
             NameValData *data = result->FindPtr( name, index );
             if ( !data ) continue;
             if ( !first ) out += ",";
             first = false;
+            bool field_truncated = false;
+            const string val_json = LiveTreeValue( data, field_truncated );
+            if ( field_truncated && truncated ) *truncated = true;
             out += "{\"name\":" + Quote( name ) + ",\"type\":" + std::to_string( data->GetType() ) +
-                   ",\"index\":" + std::to_string( index ) + ",\"value\":" + LiveTreeValue( data ) + "}";
-            if ( data->GetType() == vsp::STRING_DATA && children.size() < LIVE_TREE_MAX_NODES )
-                for ( const string &child : data->GetStringData() ) if ( ResultsMgrSingleton::getInstance().FindResultsPtr( child ) ) { children.push_back( child ); if ( children.size() >= LIVE_TREE_MAX_NODES ) break; }
+                   ",\"index\":" + std::to_string( index ) + ",\"value\":" + val_json +
+                   ( field_truncated ? ",\"truncated\":true}" : "}" );
+            if ( data->GetType() == vsp::STRING_DATA )
+            {
+                for ( const string &child : data->GetStringData() )
+                {
+                    if ( !ResultsMgrSingleton::getInstance().FindResultsPtr( child ) ) continue;
+                    if ( children.size() >= LIVE_TREE_MAX_NODES )
+                    {
+                        if ( truncated ) *truncated = true;
+                        break;
+                    }
+                    children.push_back( child );
+                }
+            }
         }
     }
     out += "]}";
     for ( const string &child : children )
     {
-        if ( out.size() >= LIVE_TREE_MAX_BYTES || seen.size() >= LIVE_TREE_MAX_NODES ) break;
-        LiveTreeAppend( child, seen, out, depth + 1 );
+        if ( out.size() >= LIVE_TREE_MAX_BYTES || seen.size() >= LIVE_TREE_MAX_NODES )
+        {
+            if ( truncated ) *truncated = true;
+            break;
+        }
+        LiveTreeAppend( child, seen, out, depth + 1, truncated );
     }
 }
 

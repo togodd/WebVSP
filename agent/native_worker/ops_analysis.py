@@ -296,6 +296,12 @@ def run_comp_mass(snapshot_sha: str, options: dict[str, Any], workdir: Path) -> 
     mass_props = None
     mass_mode = mass_opts.get("mass_mode")
     stored_unit = mass_opts.get("stored_mass_unit")
+    warnings_out: list[str] = [RAW_NATIVE_WARNING]
+    if mass_mode == "stored":
+        if densities:
+            raise ValueError("Do not supply densities_kg_m3 together with mass_mode='stored'")
+        if length_unit == "native" or stored_unit not in ("kg", "lbm", "slug"):
+            raise ValueError("mass_mode='stored' requires explicit length_unit (m/ft) and stored_mass_unit (kg/lbm/slug)")
     if densities or mass_mode == "stored":
         if densities:
             source = [g for g in geoms if g["type"].lower() != "blank"]
@@ -307,10 +313,21 @@ def run_comp_mass(snapshot_sha: str, options: dict[str, Any], workdir: Path) -> 
             if length_unit == "native" or len(resolved_dens) != len(source):
                 raise ValueError("Mass requires explicit m/ft units and a density for every nonblank source geometry")
             scale = 0.3048 if length_unit == "ft" else 1.0
+            prior_pm = []
             for g in geoms:
                 pid = vsp.FindParm(g["id"], "PointMass", "Mass_Props")
                 if pid:
+                    old_pm = float(vsp.GetParmVal(pid))
+                    if old_pm > 0.0:
+                        prior_pm.append(f"{g['name']}={old_pm:.4g}")
                     vsp.SetParmVal(pid, 0.0)
+            if prior_pm:
+                warnings_out.append(
+                    "WARNING: This model ALREADY stores PointMass > 0 ("
+                    + ", ".join(prior_pm[:6])
+                    + "), which was zeroed by explicit densities_kg_m3 (effective_solid mode). "
+                    "Use mass_mode='stored' to preserve stored PointMass."
+                )
             for g in source:
                 d = resolved_dens[g["id"]]
                 if not finite(d) or d <= 0 or d > 1e7:
@@ -326,7 +343,13 @@ def run_comp_mass(snapshot_sha: str, options: dict[str, Any], workdir: Path) -> 
         if mode_id:
             vsp.SetStringAnalysisInput("MassProp", "ModeID", [mode_id])
         mp_res = vsp.ExecAnalysis("MassProp")
-        m_scale = 0.45359237 if (mass_mode == "stored" and stored_unit == "lbm") else 1.0
+        mass_unit_scales = {"kg": 1.0, "lbm": 0.45359237, "slug": 14.5939029372}
+        if mass_mode == "stored":
+            if stored_unit not in mass_unit_scales:
+                raise ValueError(f"Unsupported stored_mass_unit: {stored_unit!r}")
+            m_scale = mass_unit_scales[stored_unit]
+        else:
+            m_scale = 1.0
         total_mass = float(vsp.GetDoubleResults(mp_res, "Total_Mass")[0]) * m_scale
         cg_vec = vsp.GetVec3dResults(mp_res, "Total_CG")[0]
         cg = [float(cg_vec.x()), float(cg_vec.y()), float(cg_vec.z())]
@@ -387,6 +410,7 @@ def run_comp_mass(snapshot_sha: str, options: dict[str, Any], workdir: Path) -> 
         "warnings": [
             "Native tessellation/CSG approximation; intersections, open surfaces and slice resolution can affect results. Theoretical surface area is not projected wing planform area.",
             "Density and units are user assumptions. Geometry volume alone is not physical aircraft mass.",
+            *[w for w in warnings_out if w != RAW_NATIVE_WARNING],
         ],
     }
     return {
@@ -397,7 +421,7 @@ def run_comp_mass(snapshot_sha: str, options: dict[str, Any], workdir: Path) -> 
         "effective_inputs": {**mass_opts, "mode_id": mode_id or None},
         "results": None,
         "products": [],
-        "warnings": [RAW_NATIVE_WARNING],
+        "warnings": warnings_out,
         "data": data,
     }
 
@@ -460,15 +484,60 @@ def run_generic_analysis(snapshot_sha: str, options: dict[str, Any], workdir: Pa
                 raise ValueError("FEA structure binding failed")
         vsp.SetAnalysisInputDefaults(native_name)
         mode_id = options.get("mode_id")
+        raw_inputs = dict(options.get("inputs") or {})
+        raw_settings = dict(options.get("settings") or {})
         if mode_id:
+            if "ModeID" in raw_inputs or "UseModeFlag" in raw_inputs:
+                raise ValueError("Provide native Mode through mode_id or typed inputs, not both")
             resolve_mode(mode_id)
             vsp.SetIntAnalysisInput(native_name, "UseModeFlag", [1])
             vsp.SetStringAnalysisInput(native_name, "ModeID", [mode_id])
 
-        raw_inputs = dict(options.get("inputs") or {})
-        raw_settings = dict(options.get("settings") or {})
-        if kind == "parasite_drag" and "Vinf" in raw_settings and "Mach" in raw_settings:
-            raw_settings.pop("Mach", None)
+        if raw_settings and kind != "parasite_drag":
+            raise ValueError(f"options.settings is only supported for parasite_drag (use options.inputs for {kind})")
+        expected_parasite_flow: dict[str, float] = {}
+        if kind == "parasite_drag" and (raw_settings or raw_inputs):
+            # Merge options.inputs scalars into validation view so neither inputs nor settings bypasses mode/Mach checks.
+            merged_pd: dict[str, Any] = {}
+            for k, spec in raw_inputs.items():
+                if isinstance(spec, dict) and isinstance(spec.get("values"), list) and len(spec["values"]) == 1:
+                    merged_pd[k] = spec["values"][0]
+            merged_pd.update(raw_settings)
+            if "Vinf" in merged_pd and "Mach" in merged_pd:
+                raise ValueError("Provide either Vinf or Mach in parasite_drag settings/inputs, not both")
+            mode_val = merged_pd.get("FreestreamPropChoice")
+            if mode_val is None:
+                # OpenVSP APIDefines.h: MANUAL_P_R = 2 (Pressure + Density), MANUAL_P_T = 3, MANUAL_R_T = 4 (Density + Temp), RE_L = 5
+                if "Re_L" in merged_pd:
+                    mode_val = 5
+                elif "Pressure" in merged_pd and "Density" in merged_pd:
+                    mode_val = 2
+                elif "Pressure" in merged_pd and "Temperature" in merged_pd:
+                    mode_val = 3
+                elif "Density" in merged_pd and "Temperature" in merged_pd:
+                    mode_val = 4
+                else:
+                    mode_val = 0
+                raw_settings["FreestreamPropChoice"] = int(mode_val)
+            else:
+                mode_val = int(mode_val)
+            if "Mach" in raw_settings and mode_val != 5:
+                mach_v = float(raw_settings.pop("Mach"))
+                raw_settings["Vinf"] = mach_v
+                raw_settings["VelocityUnit"] = 6  # vsp::V_UNIT_MACH
+                expected_parasite_flow["FC_Mach"] = mach_v
+            elif "Mach" in raw_inputs and mode_val != 5:
+                mach_spec = raw_inputs.pop("Mach")
+                mach_v = float(mach_spec["values"][0])
+                raw_inputs["Vinf"] = {"type": "double", "values": [mach_v]}
+                raw_inputs["VelocityUnit"] = {"type": "int", "values": [6]}
+                expected_parasite_flow["FC_Mach"] = mach_v
+            elif "Vinf" in merged_pd:
+                expected_parasite_flow["FC_Vinf"] = float(merged_pd["Vinf"])
+            if "Sref" in merged_pd:
+                expected_parasite_flow["FC_Sref"] = float(merged_pd["Sref"])
+            if "Density" in merged_pd:
+                expected_parasite_flow["FC_Rho"] = float(merged_pd["Density"])
         if kind == "blade_element":
             prop_spec = raw_inputs.get("PropID")
             if not isinstance(prop_spec, dict) or prop_spec.get("type") != "string" or len(prop_spec.get("values") or []) != 1:
@@ -511,6 +580,19 @@ def run_generic_analysis(snapshot_sha: str, options: dict[str, Any], workdir: Pa
         results = collect_result_tree(res_id)
         if not results["objects"] or all(not obj["fields"] for obj in results["objects"]):
             raise ValueError("Native analysis returned no inspectable fields")
+        if kind == "parasite_drag" and expected_parasite_flow:
+            pd_fields = {}
+            for obj in results["objects"]:
+                if obj["name"] == "Parasite_Drag":
+                    for fld in obj["fields"]:
+                        if fld["index"] == 0 and isinstance(fld["value"], list) and fld["value"]:
+                            pd_fields[fld["name"]] = fld["value"][0]
+            for fk, exp_v in expected_parasite_flow.items():
+                obs_v = pd_fields.get(fk)
+                if not (isinstance(obs_v, (int, float)) and abs(float(obs_v) - exp_v) <= max(2e-2 * max(abs(exp_v), 1.0), 1e-4)):
+                    raise ValueError(
+                        f"ParasiteDrag flow readback mismatch for {fk}: requested {exp_v}, OpenVSP used {obs_v!r}"
+                    )
         if kind == "geometry_check":
             for obj in results["objects"]:
                 for fld in obj["fields"]:
