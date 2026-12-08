@@ -1,4 +1,5 @@
 /** MIL-F-8785C 4-DOF Dynamic Modes Level Badges, Modal Table, and Elevator Trim Summary. */
+import { useT } from '../../../i18n'
 import type { LedgerDynamicMode, LedgerDynamics } from '../../transport/ledgerClient'
 
 function fmt(value: number | null | undefined, digits = 3): string {
@@ -13,15 +14,14 @@ function LevelBadge({ level }: { level?: number }) {
 
 export function DynamicsModesView({
   dynamics,
-  l,
 }: {
   dynamics: LedgerDynamics
-  l: (cn: string, en: string) => string
 }) {
+  const t = useT()
   if (dynamics.status === 'unverified' || !dynamics.longitudinal || !dynamics.lateral_directional) {
     return (
       <div className="wb-led-dyn" data-testid="wb-dynamics-view" data-status="unverified">
-        <p className="wb-led-reason">{dynamics.reason ?? l('缺少原生惯量或动导数，动态模态未验证。', 'Missing native inertia or damping derivatives.')}</p>
+        <p className="wb-led-reason">{dynamics.reason ?? t('chart.dynamics.missingReason')}</p>
         {dynamics.missing_fields && dynamics.missing_fields.length > 0 && (
           <ul className="wb-led-gaps">
             {dynamics.missing_fields.map(f => <li key={f}><code>{f}</code></li>)}
@@ -33,27 +33,27 @@ export function DynamicsModesView({
 
   const rows: Array<{ key: string; label: string; mode: LedgerDynamicMode; metric: string }> = [
     {
-      key: 'sp', label: l('短周期', 'Short Period'),
+      key: 'sp', label: t('chart.dynamics.mode.shortPeriod'),
       mode: dynamics.longitudinal.short_period,
       metric: `ωn=${fmt(dynamics.longitudinal.short_period.omega_n_rad_s)} rad/s · ζ=${fmt(dynamics.longitudinal.short_period.zeta)}`,
     },
     {
-      key: 'ph', label: l('长周期', 'Phugoid'),
+      key: 'ph', label: t('chart.dynamics.mode.phugoid'),
       mode: dynamics.longitudinal.phugoid,
       metric: `ωn=${fmt(dynamics.longitudinal.phugoid.omega_n_rad_s)} rad/s · ζ=${fmt(dynamics.longitudinal.phugoid.zeta)}`,
     },
     {
-      key: 'dr', label: l('荷兰滚', 'Dutch Roll'),
+      key: 'dr', label: t('chart.dynamics.mode.dutchRoll'),
       mode: dynamics.lateral_directional.dutch_roll,
       metric: `ωn=${fmt(dynamics.lateral_directional.dutch_roll.omega_n_rad_s)} rad/s · ζ=${fmt(dynamics.lateral_directional.dutch_roll.zeta)}`,
     },
     {
-      key: 'roll', label: l('滚转收敛', 'Roll Mode'),
+      key: 'roll', label: t('chart.dynamics.mode.roll'),
       mode: dynamics.lateral_directional.roll,
       metric: `τr=${fmt(dynamics.lateral_directional.roll.tau_r_s)} s`,
     },
     {
-      key: 'spiral', label: l('螺旋模态', 'Spiral Mode'),
+      key: 'spiral', label: t('chart.dynamics.mode.spiral'),
       mode: dynamics.lateral_directional.spiral,
       metric: dynamics.lateral_directional.spiral.stable
         ? `T1/2=${fmt(dynamics.lateral_directional.spiral.t_half_s)} s`
@@ -78,7 +78,7 @@ export function DynamicsModesView({
     <div className="wb-led-dyn" data-testid="wb-dynamics-view" data-status={dynamics.status}>
       <div className="wb-led-chart" data-testid="wb-svg-dynamics">
         <div className="wb-led-chart-title">
-          <span>{l('4-DOF 模态极点分布 (MIL-F-8785C)', '4-DOF Modal s-Plane (MIL-F-8785C)')}</span>
+          <span>{t('chart.dynamics.sPlaneTitle')}</span>
           <LevelBadge level={dynamics.overall_mil_level} />
         </div>
         <svg viewBox={`0 0 ${w} ${h}`} className="wb-led-svg" role="img" aria-label="Dynamic modes s-plane">
@@ -100,8 +100,8 @@ export function DynamicsModesView({
       <table className="wb-led-table">
         <thead>
           <tr>
-            <th>{l('模态', 'Mode')}</th>
-            <th>{l('频率 / 阻尼 / 时间常数', 'Metrics')}</th>
+            <th>{t('chart.dynamics.colMode')}</th>
+            <th>{t('chart.dynamics.colMetrics')}</th>
             <th>MIL</th>
           </tr>
         </thead>
@@ -118,10 +118,10 @@ export function DynamicsModesView({
       {dynamics.trim && (
         <div className="wb-led-trim" data-testid="wb-dynamics-trim">
           <small className="wb-led-sub">
-            <b>{l('舵面配平', 'Control Trim')}</b> ({dynamics.trim.control_surface ?? '—'}):{' '}
+            <b>{t('chart.dynamics.controlTrim')}</b> ({dynamics.trim.control_surface ?? '—'}):{' '}
             {dynamics.trim.status === 'unverified'
               ? dynamics.trim.reason
-              : `${l('峰值偏角', 'Peak |δ|')}=${fmt(dynamics.trim.peak_abs_deflection_deg, 3)}° / ±${fmt(dynamics.trim.max_deflection_deg, 2)}°`}
+              : `${t('chart.dynamics.peakDeflection')}=${fmt(dynamics.trim.peak_abs_deflection_deg, 3)}° / ±${fmt(dynamics.trim.max_deflection_deg, 2)}°`}
           </small>
         </div>
       )}

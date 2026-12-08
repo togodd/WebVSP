@@ -19,7 +19,7 @@ import { focusGeomEditor } from '../../api/wasmEngine'
 import { Button } from '../../design-system/primitives'
 import { useLedgerStore } from '../../domain/ledger/ledgerStore'
 import { convertFromSi, displayUnit, M2_PER_FT2, parseToSi, useUnitStore } from '../../domain/units/unitSystem'
-import { useLocale } from '../../i18n'
+import { useT } from '../../i18n'
 import {
   openProjectAdbArtifact,
   previewProjectCandidate,
@@ -32,7 +32,7 @@ import { FidelityDisclosure } from './FidelityDisclosure'
 import { ProvenanceBadge } from './ProvenanceBadge'
 
 export function EnvelopesModesPane() {
-  const zh = useLocale((s) => s.locale === 'zh')
+  const t = useT()
   const ledger = useLedgerStore((s) => s.ledger)
   const loading = useLedgerStore((s) => s.loading)
   const saving = useLedgerStore((s) => s.saving)
@@ -43,7 +43,6 @@ export function EnvelopesModesPane() {
   const runDynamics = useLedgerStore((s) => s.runDynamics)
   const projectId = useAgent((s) => s.projectId)
   const unitSystem = useUnitStore((s) => s.system)
-  const l = (cn: string, en: string) => (zh ? cn : en)
   const massU = displayUnit('kg', unitSystem)
 
   const [toolForm, setToolForm] = useState<DeckToolForm>('none')
@@ -108,10 +107,7 @@ export function EnvelopesModesPane() {
           const parsed = parseToSi(raw, 'kg', unitSystem)
           if (!parsed || !Number.isFinite(parsed.siValue) || parsed.siValue < 0 || parsed.siValue > 1e6) {
             setActionError(
-              l(
-                `部件 ${k} 覆盖值「${raw}」无效（须为非负质量，单位 ${massU}）`,
-                `Invalid override mass "${raw}" for ${k} (must be non-negative mass in ${massU})`,
-              ),
+              t('deck.envelopes.err.invalidOverride', { component: k, raw, unit: massU }),
             )
             return
           }
@@ -186,38 +182,33 @@ export function EnvelopesModesPane() {
       <ClosureChecklistBar />
 
       <div className="envelopes-toolbar">
-        <span>
-          {l(
-            '约束包线、2D 翼型、Class II 重量/V-n、展向载荷、动态模态与 Pareto 权衡',
-            'Constraint Envelope, 2D Airfoil, Class II Weights/V-n, Spanwise Lift, Dynamics & Pareto Tradeoff',
-          )}
-        </span>
+        <span>{t('deck.envelopes.toolbar')}</span>
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           {projectId && (
             <>
               <Button size="xs" variant={toolForm === 'screen' ? 'primary' : 'ghost'} data-testid="env-open-screen" onClick={() => setToolForm(toolForm === 'screen' ? 'none' : 'screen')}>
-                {l('约束筛查', 'Screen')}
+                {t('deck.envelopes.btn.screen')}
               </Button>
               <Button size="xs" variant={toolForm === 'airfoil' ? 'primary' : 'ghost'} data-testid="env-open-airfoil" onClick={() => setToolForm(toolForm === 'airfoil' ? 'none' : 'airfoil')}>
-                {l('翼型 2D', 'Airfoil 2D')}
+                {t('deck.envelopes.btn.airfoil')}
               </Button>
               <Button size="xs" variant={toolForm === 'loads' ? 'primary' : 'ghost'} data-testid="env-open-loads" onClick={() => setToolForm(toolForm === 'loads' ? 'none' : 'loads')}>
-                {l('重量/V-n', 'Weights/V-n')}
+                {t('deck.envelopes.btn.loads')}
               </Button>
               <Button size="xs" variant="ghost" disabled={saving} data-testid="env-run-dynamics" onClick={() => void runDynamics(projectId)}>
-                {l('动态模态', 'Dynamics')}
+                {t('deck.envelopes.btn.dynamics')}
               </Button>
               <Button size="xs" variant={toolForm === 'tradeoff' ? 'primary' : 'ghost'} data-testid="env-open-tradeoff" onClick={() => setToolForm(toolForm === 'tradeoff' ? 'none' : 'tradeoff')}>
-                {l('Pareto权衡', 'Tradeoff')}
+                {t('deck.envelopes.btn.tradeoff')}
               </Button>
               <Button size="xs" variant={toolForm === 'sweep' ? 'primary' : 'ghost'} data-testid="env-open-sweep" onClick={() => setToolForm(toolForm === 'sweep' ? 'none' : 'sweep')}>
-                {l('参数扫描', 'Sweep')}
+                {t('deck.envelopes.btn.sweep')}
               </Button>
               <Button variant="ghost" size="xs" disabled={loading} data-testid="wb-ledger-refresh" onClick={() => void refresh(projectId)}>
-                {loading ? l('刷新中…', 'Refreshing…') : l('刷新账本', 'Refresh')}
+                {loading ? t('deck.common.refreshing') : t('deck.envelopes.btn.refresh')}
               </Button>
               <Button variant="ghost" size="xs" disabled={exportingReview} data-testid="wb-review-package-export" onClick={() => void handleExportReviewPackage()}>
-                {exportingReview ? l('正在导出…', 'Exporting…') : l('导出工程评审包 (.zip)', 'Export Review Package (.zip)')}
+                {exportingReview ? t('deck.envelopes.btn.exporting') : t('deck.envelopes.btn.exportReview')}
               </Button>
             </>
           )}
@@ -230,23 +221,18 @@ export function EnvelopesModesPane() {
         </div>
       )}
 
-      <DeckToolDrawers toolForm={toolForm} projectId={projectId} l={l} onClose={() => setToolForm('none')} />
+      <DeckToolDrawers toolForm={toolForm} projectId={projectId} onClose={() => setToolForm('none')} />
 
       {!hasAny ? (
-        <div className="deck-empty">
-          {l(
-            '尚未生成包线、翼型、权衡或动态模态数据。可使用上方快捷按钮直接运行（无需 AI），或由 AI 协同自动推进。',
-            'No flight envelope, airfoil, tradeoff, or dynamic mode data yet. Use the toolbar actions above directly (no AI required) or run via AI Copilot.',
-          )}
-        </div>
+        <div className="deck-empty">{t('deck.envelopes.empty')}</div>
       ) : (
         <div className="envelopes-grid">
           {ledger?.constraint_envelope && (
             <div className="deck-card" ref={constraintRef}>
               <div className="deck-card-head">
-                <span>{l('推重比-翼载约束图 (T/W – W/S)', 'Constraint Diagram (T/W – W/S)')}</span>
+                <span>{t('deck.envelopes.card.constraint')}</span>
                 <div className="deck-export-btns">
-                  <ProvenanceBadge tag="explicit_assumption" zh={zh} />
+                  <ProvenanceBadge tag="explicit_assumption" />
                   <Button size="xs" variant="ghost" onClick={() => downloadChartContainerSvg(constraintRef.current, 'constraint-envelope.svg')}>SVG</Button>
                   <Button size="xs" variant="ghost" onClick={() => downloadCsv(['WingLoading_Pa', 'Required_TW', 'Feasible'], (ledger.constraint_envelope?.wing_loading_pa ?? []).map((ws, i) => [ws, ledger.constraint_envelope?.required_thrust_weight?.[i] ?? '', ledger.constraint_envelope?.feasible?.[i] ?? '']), 'constraint-envelope.csv')}>CSV</Button>
                 </div>
@@ -254,7 +240,6 @@ export function EnvelopesModesPane() {
               <ConstraintEnvelopeSvg
                 envelope={ledger.constraint_envelope}
                 buildup={ledger.buildup ?? null}
-                l={l}
                 onDesignPointCommit={
                   projectId
                     ? (pt) => {
@@ -270,16 +255,16 @@ export function EnvelopesModesPane() {
                     : undefined
                 }
               />
-              <FidelityDisclosure fidelity={ledger.constraint_envelope.fidelity} zh={zh} compact />
+              <FidelityDisclosure fidelity={ledger.constraint_envelope.fidelity} compact />
             </div>
           )}
 
           {parameterSweep && (
             <div className="deck-card" ref={carpetRef} data-testid="carpet-sweep-card">
               <div className="deck-card-head">
-                <span>{l('2D 参数扫描地毯图 (Carpet Plot)', '2D Parameter Sweep Carpet Plot')}</span>
+                <span>{t('deck.envelopes.card.carpet')}</span>
                 <div className="deck-export-btns">
-                  <ProvenanceBadge tag="explicit_assumption" zh={zh} />
+                  <ProvenanceBadge tag="explicit_assumption" />
                   {parameterSweep.grid.some((row) => row.some((c) => typeof c.mtow_kg === 'number' && Number.isFinite(c.mtow_kg))) && (
                     <Button size="xs" variant="ghost" data-testid="export-carpet-svg" onClick={() => downloadChartContainerSvg(carpetRef.current, 'carpet-sweep.svg')}>SVG</Button>
                   )}
@@ -301,17 +286,17 @@ export function EnvelopesModesPane() {
                   </Button>
                 </div>
               </div>
-              <CarpetPlotSvg sweep={parameterSweep} l={l} />
-              <FidelityDisclosure fidelity={parameterSweep.fidelity} zh={zh} compact />
+              <CarpetPlotSvg sweep={parameterSweep} />
+              <FidelityDisclosure fidelity={parameterSweep.fidelity} compact />
             </div>
           )}
 
           {latestAirfoil && (
             <div className="deck-card" ref={airfoilRef} data-testid="wb-svg-airfoil">
               <div className="deck-card-head">
-                <span>{l(`2D 翼型 NeuralFoil → CST (${latestAirfoil.airfoil})`, `2D Airfoil NeuralFoil → CST (${latestAirfoil.airfoil})`)}</span>
+                <span>{t('deck.envelopes.card.airfoil', { airfoil: latestAirfoil.airfoil })}</span>
                 <div className="deck-export-btns">
-                  <ProvenanceBadge tag="explicit_assumption" zh={zh} />
+                  <ProvenanceBadge tag="explicit_assumption" />
                   {latestAirfoil.polar && latestAirfoil.polar.length > 0 && (
                     <>
                       <Button size="xs" variant="ghost" onClick={() => downloadChartContainerSvg(airfoilRef.current, `airfoil-${latestAirfoil.airfoil}.svg`)}>SVG</Button>
@@ -320,32 +305,32 @@ export function EnvelopesModesPane() {
                   )}
                 </div>
               </div>
-              <AirfoilSummaryView study={latestAirfoil} l={l} />
-              <FidelityDisclosure fidelity={latestAirfoil.fidelity} zh={zh} compact />
+              <AirfoilSummaryView study={latestAirfoil} />
+              <FidelityDisclosure fidelity={latestAirfoil.fidelity} compact />
             </div>
           )}
 
           {ledger?.buildup?.spanwise_profile && ledger.buildup.spanwise_profile.length >= 3 && (
             <div className="deck-card" ref={spanwiseRef}>
               <div className="deck-card-head">
-                <span>{l('展向升力分布', 'Spanwise Lift')}</span>
+                <span>{t('deck.envelopes.card.spanwise')}</span>
                 <div className="deck-export-btns">
-                  <ProvenanceBadge tag="native_evidence" zh={zh} />
+                  <ProvenanceBadge tag="native_evidence" />
                   <Button size="xs" variant="ghost" onClick={() => downloadChartContainerSvg(spanwiseRef.current, 'spanwise-lift.svg')}>SVG</Button>
                   <Button size="xs" variant="ghost" onClick={() => downloadCsv(['y', 'eta', 'cl', 'cl_c_cref'], ledger.buildup!.spanwise_profile!.map((p) => [p.y, p.eta, p.cl, p.cl_c_cref]), 'spanwise-lift.csv')}>CSV</Button>
                 </div>
               </div>
-              <SpanwiseLoadSvg buildup={ledger.buildup} l={l} />
-              <FidelityDisclosure fidelity={ledger.buildup.fidelity} zh={zh} compact />
+              <SpanwiseLoadSvg buildup={ledger.buildup} />
+              <FidelityDisclosure fidelity={ledger.buildup.fidelity} compact />
             </div>
           )}
 
           {vnEnvelope && (
             <div className="deck-card" ref={vnRef}>
               <div className="deck-card-head">
-                <span>{l('V-n 飞行包线', 'V-n Envelope')}</span>
+                <span>{t('deck.envelopes.card.vn')}</span>
                 <div className="deck-export-btns">
-                  <ProvenanceBadge tag="verified_prior" zh={zh} />
+                  <ProvenanceBadge tag="verified_prior" />
                   <Button size="xs" variant="ghost" onClick={() => downloadChartContainerSvg(vnRef.current, 'vn-envelope.svg')}>SVG</Button>
                   <Button
                     size="xs"
@@ -367,17 +352,17 @@ export function EnvelopesModesPane() {
                   </Button>
                 </div>
               </div>
-              <VnEnvelopeSvg vn={vnEnvelope} l={l} />
-              <FidelityDisclosure fidelity={vnEnvelope.fidelity} zh={zh} compact />
+              <VnEnvelopeSvg vn={vnEnvelope} />
+              <FidelityDisclosure fidelity={vnEnvelope.fidelity} compact />
             </div>
           )}
 
           {class2 && (
             <div className="deck-card" data-testid="class2-weights-card">
               <div className="deck-card-head">
-                <span>{l(`Class II 部件重量分解 (${class2.aircraft_class.toUpperCase()})`, `Class II Weights (${class2.aircraft_class.toUpperCase()})`)}</span>
+                <span>{t('deck.envelopes.card.class2', { aircraftClass: class2.aircraft_class.toUpperCase() })}</span>
                 <div className="deck-export-btns">
-                  <ProvenanceBadge tag={(class2.overridden_components?.length ?? 0) > 0 ? 'user_input' : 'verified_prior'} zh={zh} />
+                  <ProvenanceBadge tag={(class2.overridden_components?.length ?? 0) > 0 ? 'user_input' : 'verified_prior'} />
                   <Button size="xs" variant="ghost" onClick={() => downloadCsv(['Component', 'Mass_kg', 'Overridden'], Object.entries(class2.breakdown_kg).map(([k, v]) => [k, v, Boolean(class2.overridden_components?.includes(k))]), 'class2-weights.csv')}>CSV</Button>
                 </div>
               </div>
@@ -395,7 +380,7 @@ export function EnvelopesModesPane() {
                         <tr key={k}>
                           <td>
                             {k}
-                            {isOverridden && <span style={{ marginLeft: 4 }}><ProvenanceBadge tag="user_input" zh={zh} /></span>}
+                            {isOverridden && <span style={{ marginLeft: 4 }}><ProvenanceBadge tag="user_input" /></span>}
                           </td>
                           <td className="num">
                             {canOverride ? (
@@ -414,7 +399,7 @@ export function EnvelopesModesPane() {
                                   <button
                                     type="button"
                                     className="deck-icon-del"
-                                    title={l('清除该部件覆盖', 'Clear component override')}
+                                    title={t('deck.envelopes.clearOverride')}
                                     onClick={() => void handleApplyClass2Overrides(false, k)}
                                   >
                                     ×
@@ -439,7 +424,7 @@ export function EnvelopesModesPane() {
                       data-testid="class2-apply-overrides"
                       onClick={() => void handleApplyClass2Overrides(false)}
                     >
-                      {l('应用单项覆盖', 'Apply Overrides')}
+                      {t('deck.envelopes.applyOverrides')}
                     </Button>
                     {(class2.overridden_components?.length ?? 0) > 0 && (
                       <Button
@@ -449,24 +434,23 @@ export function EnvelopesModesPane() {
                         data-testid="class2-reset-overrides"
                         onClick={() => void handleApplyClass2Overrides(true)}
                       >
-                        {l('重置为经验公式', 'Reset to Formula')}
+                        {t('deck.envelopes.resetOverrides')}
                       </Button>
                     )}
                   </div>
                 )}
               </div>
-              <FidelityDisclosure fidelity={class2.fidelity} zh={zh} compact />
+              <FidelityDisclosure fidelity={class2.fidelity} compact />
             </div>
           )}
 
           {(ledger?.weight_balance || cgPotato) && (
             <div className="deck-card" ref={cgRef}>
               <div className="deck-card-head">
-                <span>{l('重心包线 (CG Potato)', 'CG Envelope')}</span>
+                <span>{t('deck.envelopes.card.cg')}</span>
                 <div className="deck-export-btns">
                   <ProvenanceBadge
                     tag={ledger?.weight_balance?.status && ledger.weight_balance.status !== 'stale' ? 'native_evidence' : 'explicit_assumption'}
-                    zh={zh}
                   />
                   {((cgPotato?.points?.length ?? 0) > 0 || (ledger?.weight_balance?.cases?.length ?? 0) > 0) && (
                     <>
@@ -488,7 +472,7 @@ export function EnvelopesModesPane() {
                   )}
                 </div>
               </div>
-              <CgPotatoSvg wb={ledger?.weight_balance} potato={cgPotato} l={l} />
+              <CgPotatoSvg wb={ledger?.weight_balance} potato={cgPotato} />
               <FidelityDisclosure
                 fidelity={
                   ledger?.buildup?.fidelity ?? {
@@ -501,7 +485,6 @@ export function EnvelopesModesPane() {
                     limitations: ['Requires current baseline MassProp & VSPAERO_Stab neutral point for verified static margin'],
                   }
                 }
-                zh={zh}
                 compact
               />
             </div>
@@ -519,9 +502,9 @@ export function EnvelopesModesPane() {
             return (
               <div className="deck-card" ref={dynamicsRef}>
                 <div className="deck-card-head">
-                  <span>{l('4-DOF 动态模态与配平', 'Dynamic Modes & Trim')}</span>
+                  <span>{t('deck.envelopes.card.dynamics')}</span>
                   <div className="deck-export-btns">
-                    <ProvenanceBadge tag={ledger.dynamics.status === 'pass' ? 'native_evidence' : 'explicit_assumption'} zh={zh} />
+                    <ProvenanceBadge tag={ledger.dynamics.status === 'pass' ? 'native_evidence' : 'explicit_assumption'} />
                     {dynModes.length > 0 && (
                       <>
                         <Button size="xs" variant="ghost" data-testid="export-dynamics-svg" onClick={() => downloadChartContainerSvg(dynamicsRef.current, 'dynamics-modes.svg')}>SVG</Button>
@@ -543,8 +526,8 @@ export function EnvelopesModesPane() {
                     )}
                   </div>
                 </div>
-                <DynamicsModesView dynamics={ledger.dynamics} l={l} />
-                <FidelityDisclosure fidelity={ledger.dynamics.fidelity} zh={zh} compact />
+                <DynamicsModesView dynamics={ledger.dynamics} />
+                <FidelityDisclosure fidelity={ledger.dynamics.fidelity} compact />
               </div>
             )
           })()}
@@ -552,9 +535,9 @@ export function EnvelopesModesPane() {
           {tradeoff && (
             <div className="deck-card" ref={tradeoffRef}>
               <div className="deck-card-head">
-                <span>{l('多学科 Pareto 权衡与敏感性', 'MDO Pareto Tradeoff & Sensitivity')}</span>
+                <span>{t('deck.envelopes.card.tradeoff')}</span>
                 <div className="deck-export-btns">
-                  <ProvenanceBadge tag="explicit_assumption" zh={zh} />
+                  <ProvenanceBadge tag="explicit_assumption" />
                   {(tradeoff.pareto_front?.length ?? 0) > 0 && (
                     <Button size="xs" variant="ghost" onClick={() => downloadChartContainerSvg(tradeoffRef.current, 'pareto-tradeoff.svg')}>SVG</Button>
                   )}
@@ -601,9 +584,8 @@ export function EnvelopesModesPane() {
                       }
                     : undefined
                 }
-                l={l}
               />
-              <FidelityDisclosure fidelity={tradeoff.fidelity} zh={zh} compact />
+              <FidelityDisclosure fidelity={tradeoff.fidelity} compact />
             </div>
           )}
         </div>

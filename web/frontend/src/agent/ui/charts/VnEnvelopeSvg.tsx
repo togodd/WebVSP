@@ -1,5 +1,6 @@
 /** Pure-SVG FAR-23/25 V-n Maneuver & Pratt Gust Flight Envelope Diagram. */
 import { convertFromSi, displayUnit, useUnitStore } from '../../../domain/units/unitSystem'
+import { useT } from '../../../i18n'
 import type { LedgerVnEnvelope } from '../../transport/ledgerClient'
 
 function fmt(value: number | null | undefined, digits = 3): string {
@@ -8,11 +9,10 @@ function fmt(value: number | null | undefined, digits = 3): string {
 
 export function VnEnvelopeSvg({
   vn,
-  l,
 }: {
   vn: LedgerVnEnvelope
-  l: (cn: string, en: string) => string
 }) {
+  const t = useT()
   const unitSystem = useUnitStore((s) => s.system)
   const spdU = displayUnit('m/s', unitSystem)
   const momU = displayUnit('N·m', unitSystem)
@@ -52,7 +52,7 @@ export function VnEnvelopeSvg({
   return (
     <div className="wb-led-chart" data-testid="wb-svg-vn">
       <div className="wb-led-chart-title">
-        <span>{l('FAR V-n 机动与突风包线', 'FAR V-n Maneuver & Gust Envelope')}</span>
+        <span>{t('chart.vn.title')}</span>
         <small>n=[{fmt(vn.load_factors.n_design_neg, 2)}, +{fmt(vn.load_factors.n_design_pos, 2)}g]</small>
       </div>
       <svg viewBox={`0 0 ${w} ${h}`} className="wb-led-svg" role="img" aria-label="V-n maneuver and gust flight envelope">
@@ -82,7 +82,7 @@ export function VnEnvelopeSvg({
       </svg>
       {vn.wing_root_bending?.moment_limit_nm != null && (
         <small className="wb-led-sub">
-          {l('翼根弯矩 (VSPAERO_Load)', 'Wing Root Bending (VSPAERO_Load)')}: 1g={fmt(dMom(vn.wing_root_bending.moment_1g_nm), 4)} {momU} ·
+          {t('chart.vn.wingRootBending')}: 1g={fmt(dMom(vn.wing_root_bending.moment_1g_nm), 4)} {momU} ·
           Limit={fmt(dMom(vn.wing_root_bending.moment_limit_nm), 4)} {momU} · Ult={fmt(dMom(vn.wing_root_bending.moment_ultimate_nm), 4)} {momU}
         </small>
       )}

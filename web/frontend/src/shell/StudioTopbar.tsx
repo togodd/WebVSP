@@ -5,7 +5,7 @@ import { useWorkspacePersistence } from '../api/workspacePersistence'
 import { Button, Popover, Segmented, StatusPill } from '../design-system/primitives'
 import type { StudioSnapshot } from '../domain/projection/selectStudioState'
 import { useUnitStore } from '../domain/units/unitSystem'
-import { useLocale, useT } from '../i18n'
+import { useT } from '../i18n'
 import { MirrorMenuBar } from '../mirror/Window'
 import { useStore } from '../store'
 import { useLayoutStore } from './layoutStore'
@@ -21,7 +21,6 @@ export function StudioTopbar({
   overflowMenu: ReactNode
   historyControls?: ReactNode
 }) {
-  const zh = useLocale((s) => s.locale === 'zh')
   const t = useT()
   const tree = useStore((s) => s.tree)
   const connected = useStore((s) => s.connected)
@@ -71,7 +70,7 @@ export function StudioTopbar({
           variant={mobileDrawer === 'left' ? 'accent' : 'ghost'}
           size="xs"
           onClick={() => setMobileDrawer(mobileDrawer === 'left' ? 'none' : 'left')}
-          aria-label={zh ? '打开结构大纲' : 'Toggle outliner'}
+          aria-label={t('studio.topbar.toggleOutliner')}
         >
           ☰
         </Button>
@@ -97,7 +96,7 @@ export function StudioTopbar({
           align="left"
           trigger={
             <Button variant="ghost" size="xs" data-testid="compact-vsp-menu">
-              {zh ? 'OpenVSP 菜单 ▾' : 'OpenVSP ▾'}
+              {t('studio.topbar.compactMenu')}
             </Button>
           }
         >
@@ -110,7 +109,7 @@ export function StudioTopbar({
       <div className="studio-doc model-context" title={`${fileName} · rev ${tree?.rev ?? 0}`}>
         <span className="studio-doc-name">{fileName}</span>
         {tree?.dirty && (
-          <span className="studio-doc-dirty" title={zh ? '有未保存更改' : 'Unsaved changes'} />
+          <span className="studio-doc-dirty" title={t('studio.topbar.unsavedChanges')} />
         )}
         {tree && <span className="studio-doc-rev">r{tree.rev}</span>}
       </div>
@@ -198,7 +197,7 @@ export function StudioTopbar({
       {storeError && (
         <span
           className="studio-topbar-error"
-          title={`${storeError} (${zh ? '点击关闭' : 'click to dismiss'})`}
+          title={`${storeError} (${t('studio.topbar.clickToDismiss')})`}
           onClick={clearError}
         >
           {storeError}
@@ -209,14 +208,9 @@ export function StudioTopbar({
         <StatusPill
           tone="danger"
           testId="topbar-storage-quota-alert"
-          title={
-            autosaveError ||
-            (zh
-              ? '浏览器 IndexedDB 存储空间已满，自动保存失败！请立即导出项目包 (.zip) 备份。'
-              : 'Browser IndexedDB storage quota exceeded; autosave failed! Export a project bundle (.zip) backup now.')
-          }
+          title={autosaveError || t('studio.topbar.storageQuotaTitle')}
         >
-          {zh ? '存储空间已满' : 'Storage Quota Full'}
+          {t('studio.topbar.storageQuotaFull')}
         </StatusPill>
       )}
 
@@ -226,19 +220,13 @@ export function StudioTopbar({
           testId="topbar-workspace-persist-alert"
           title={
             persistState === 'readonly'
-              ? zh
-                ? '检测到多标签页工作区冲突，当前标签页已切换为只读'
-                : 'Workspace conflict detected in another tab; this tab is read-only'
-              : persistError || (zh ? '工作区持久化检查点保存失败' : 'Workspace checkpoint failed')
+              ? t('studio.topbar.readonlyTitle')
+              : persistError || t('studio.topbar.checkpointErrorTitle')
           }
         >
           {persistState === 'readonly'
-            ? zh
-              ? '工作区只读冲突'
-              : 'Workspace Read-Only'
-            : zh
-              ? '工作区保存异常'
-              : 'Checkpoint Error'}
+            ? t('studio.topbar.readonlyBadge')
+            : t('studio.topbar.checkpointErrorBadge')}
         </StatusPill>
       )}
 
@@ -247,14 +235,14 @@ export function StudioTopbar({
         value={mode}
         onChange={setMode}
         options={modeOptions}
-        ariaLabel={zh ? '工作台模式' : 'Workspace mode'}
+        ariaLabel={t('studio.topbar.modeAria')}
       />
 
       <button
         type="button"
         className="studio-cmd-trigger"
         onClick={() => setCommandPaletteOpen(true)}
-        title={zh ? '打开命令面板 (⌘K / Ctrl+K)' : 'Command palette (⌘K / Ctrl+K)'}
+        title={t('studio.topbar.cmdPaletteTitle')}
       >
         <span>{t('studio.searchCmd')}</span>
         <kbd>⌘K</kbd>
@@ -275,11 +263,7 @@ export function StudioTopbar({
         variant="ghost"
         size="xs"
         data-testid="topbar-unit-toggle"
-        title={
-          zh
-            ? '切换项目显示单位制（国际单位制 SI / 英制 Imperial；底层账本恒为 SI 持久化）'
-            : 'Toggle project display unit system (SI / Imperial; canonical SI persisted underneath)'
-        }
+        title={t('studio.topbar.unitToggleTitle')}
         onClick={() => void setProjectUnitSystem(unitSystem === 'si' ? 'imperial' : 'si')}
       >
         {unitSystem === 'si' ? 'SI' : 'IMP'}
@@ -290,7 +274,7 @@ export function StudioTopbar({
         pulse={snapshot.phase === 'running'}
         testId="topbar-constraint-pill"
         onClick={() => setDeckOpen(!deckOpen, 'constraints')}
-        title={zh ? '点击展开/收起底部约束与极曲线面板' : 'Toggle engineering constraints deck'}
+        title={t('studio.topbar.toggleConstraintsDeck')}
       >
         {snapshot.topbarConstraintPill.text}
       </StatusPill>
@@ -300,7 +284,7 @@ export function StudioTopbar({
           variant={mobileDrawer === 'right' ? 'accent' : 'ghost'}
           size="xs"
           onClick={() => setMobileDrawer(mobileDrawer === 'right' ? 'none' : 'right')}
-          aria-label={zh ? '打开 AI 与参数面板' : 'Toggle AI & parameters'}
+          aria-label={t('studio.topbar.toggleAiParams')}
         >
           AI
         </Button>

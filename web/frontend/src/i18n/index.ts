@@ -1,16 +1,43 @@
-import { useEffect } from 'react'
+import { useCallback, useEffect } from 'react'
 import { create } from 'zustand'
 import { labelText, parseSymbol } from '../mirror/fltk'
-import { EN } from './strings_en'
+import { ANALYSIS_ZH } from './analysisZh'
+import { CODEMIRROR_ZH } from './codeMirrorZh'
+import { MODEL_ZH } from './modelZh'
+import { EN, type I18nKey } from './strings_en'
 import { ZH } from './strings_zh'
 import { VSP_ZH } from './vspDict'
-import { MODEL_ZH } from './modelZh'
-import { ANALYSIS_ZH } from './analysisZh'
+
+export type { I18nKey }
 
 // Keep established shared terminology when screen dictionaries contain the same key.
 const MIRROR_ZH: Record<string, string> = { ...MODEL_ZH, ...ANALYSIS_ZH, ...VSP_ZH }
 
 export type Locale = 'en' | 'zh'
+export type I18nParams = Record<string, string | number>
+export type TranslateFn = (key: I18nKey, params?: I18nParams) => string
+
+export const LOCALE_LABELS: Record<Locale, string> = {
+  zh: '中文',
+  en: 'English',
+}
+
+export function getLocaleTag(locale: Locale = useLocale.getState().locale): string {
+  return locale === 'zh' ? 'zh-CN' : 'en-US'
+}
+
+export function getCodeMirrorPhrases(locale: Locale = useLocale.getState().locale): Record<string, string> {
+  return locale === 'zh' ? CODEMIRROR_ZH : {}
+}
+
+/** Pick localized text from backend-supplied bilingual payloads (e.g. PermissionPolicy.domains). */
+export function pickLocale(
+  value: { zh?: string; en?: string } | undefined | null,
+  locale: Locale = useLocale.getState().locale,
+): string {
+  if (!value) return ''
+  return (locale === 'zh' ? value.zh || value.en : value.en || value.zh) ?? ''
+}
 
 const KEY = 'webvsp-locale'
 
@@ -58,21 +85,77 @@ export function useLocaleLang() {
   }, [locale])
 }
 
-const STRINGS: Record<Locale, Record<string, string>> = { en: EN, zh: ZH }
+const STRINGS: Record<Locale, Record<I18nKey, string>> = { en: EN, zh: ZH }
 
-/** WebVSP's own chrome: t('view.fit'). Missing keys fall back to English, then the key. */
-export function t(key: string, params?: Record<string, string | number>): string {
-  const locale = useLocale.getState().locale
+/** Pure translation function for projections, services, and non-React helpers. */
+export function translate(
+  key: I18nKey,
+  params?: I18nParams,
+  locale: Locale = useLocale.getState().locale,
+): string {
   const table = STRINGS[locale] ?? EN
-  let s = table[key] ?? EN[key] ?? key
-  if (params) for (const [k, v] of Object.entries(params)) s = s.replaceAll(`{${k}}`, String(v))
+  let s: string = table[key] ?? EN[key] ?? key
+  if (params) {
+    for (const [k, v] of Object.entries(params)) {
+      s = s.replaceAll(`{${k}}`, String(v))
+    }
+  }
   return s
 }
 
-/** Hook version: re-renders the component when the language changes. */
-export function useT(): (key: string, params?: Record<string, string | number>) => string {
-  useLocale((s) => s.locale)
-  return t
+/** WebVSP's own chrome: t('view.fit'). Uses the current store locale. */
+export function t(key: I18nKey, params?: I18nParams): string {
+  return translate(key, params, useLocale.getState().locale)
+}
+
+/** Reactive hook: re-renders and updates its function identity whenever the locale changes. */
+export function useT(): TranslateFn {
+  const locale = useLocale((s) => s.locale)
+  return useCallback((key: I18nKey, params?: I18nParams) => translate(key, params, locale), [locale])
+}
+
+/** Searchable bilingual concatenation of EN + ZH strings for CommandPalette / ShortcutsModal filtering. */
+export function tSearch(key: I18nKey): string {
+  return `${EN[key]} ${ZH[key]}`
+}
+
+/** Deferred localized message stored in Zustand stores so switching locale re-renders cleanly. */
+export type DeferredMessage = string | { key: I18nKey; params?: I18nParams }
+
+export function deferredMessage(key: I18nKey, params?: I18nParams): DeferredMessage {
+  return { key, params }
+}
+
+const KNOWN_WORKSPACE_ERRORS_ZH: Record<string, string> = {
+  'Expected a VSP3 file path inside /work': '请选择工作区内的 VSP3 文件路径',
+  'Model was opened, but no model snapshot is available': '模型已打开，但无法获取模型快照',
+  'Model open failed and the model view could not be refreshed; the previous model may have been replaced':
+    '打开模型失败且无法刷新视图；原模型可能已被替换',
+  'Model was opened, but the model view could not be refreshed': '模型已打开，但无法刷新模型视图',
+  'Model file not found in the engine file system': '引擎文件系统中找不到模型文件',
+  'File not found in the engine file system': '引擎文件系统中找不到文件',
+  'Invalid file name': '无效的文件名',
+  'Open cancelled': '已取消打开',
+  'Save cancelled': '已取消保存',
+}
+
+/** Translate known workspace API errors at render time; preserve unknown engine/browser diagnostics. */
+export function workspaceError(error: string, locale: Locale = useLocale.getState().locale): string {
+  if (locale !== 'zh') return error
+  if (KNOWN_WORKSPACE_ERRORS_ZH[error]) return KNOWN_WORKSPACE_ERRORS_ZH[error]
+  return error.replace(/^File not found: /, '找不到文件：')
+}
+
+export function renderDeferredMessage(
+  message: DeferredMessage,
+  locale: Locale = useLocale.getState().locale,
+): string {
+  if (typeof message === 'string') return workspaceError(message, locale)
+  const params = message.params ? { ...message.params } : undefined
+  if (params && typeof params.error === 'string') {
+    params.error = workspaceError(params.error, locale)
+  }
+  return translate(message.key, params, locale)
 }
 
 /**
@@ -175,8 +258,8 @@ const GEOM_TYPE_EN: Record<string, string> = {
 }
 
 /** Localized display label for OpenVSP native geometry type names (case-insensitive). */
-export function geomTypeLabel(type: string, zh?: boolean): string {
-  const isZh = zh ?? useLocale.getState().locale === 'zh'
+export function geomTypeLabel(type: string, locale?: Locale | boolean): string {
+  const isZh = typeof locale === 'boolean' ? locale : (locale ?? useLocale.getState().locale) === 'zh'
   const key = type.trim().toUpperCase().replace(/[\s_-]+/g, '')
   const map = isZh ? GEOM_TYPE_ZH : GEOM_TYPE_EN
   return map[key] ?? type

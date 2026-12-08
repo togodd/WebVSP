@@ -8,7 +8,7 @@
 import { useState } from 'react'
 import { useAgent } from '../../agent/store'
 import { useAgentStore } from '../../domain/agent/agentStore'
-import { useLocale, useT } from '../../i18n'
+import { useT } from '../../i18n'
 import { useLayoutStore } from '../../shell/layoutStore'
 
 function fmtTok(n: number): string {
@@ -18,7 +18,6 @@ function fmtTok(n: number): string {
 }
 
 export function CopilotTokenStrip() {
-  const zh = useLocale((s) => s.locale === 'zh')
   const t = useT()
   const connected = useAgent((s) => s.connected)
   const telemetry = useAgentStore((s) => s.telemetry)
@@ -54,7 +53,7 @@ export function CopilotTokenStrip() {
       >
         <span className="token-strip-model">{telemetry.model || 'LLM'}</span>
         <span className="token-strip-count" data-testid="copilot-token-total">
-          {totalTokens > 0 ? `${fmtTok(totalTokens)} tok` : zh ? '0 tok' : '0 tok'}
+          {totalTokens > 0 ? `${fmtTok(totalTokens)} tok` : '0 tok'}
         </span>
         <span className="token-ctx-wrap" title={`${t('studio.tokens.context')}: ${usedCtx.toLocaleString()} / ${budget.toLocaleString()}`}>
           <span className="token-ctx-track">
@@ -74,19 +73,19 @@ export function CopilotTokenStrip() {
         <div className="token-breakdown" data-testid="copilot-token-breakdown">
           <div className="token-breakdown-grid">
             <div>
-              <span>{zh ? '输入' : 'Input'}</span>
+              <span>{t('copilot.tokens.input')}</span>
               <strong>{telemetry.promptTokens.toLocaleString()}</strong>
             </div>
             <div>
-              <span>{zh ? '输出' : 'Output'}</span>
+              <span>{t('copilot.tokens.output')}</span>
               <strong>{telemetry.completionTokens.toLocaleString()}</strong>
             </div>
             <div>
-              <span>{zh ? '缓存命中' : 'Cached'}</span>
+              <span>{t('copilot.tokens.cached')}</span>
               <strong>{telemetry.cachedTokens.toLocaleString()} ({cacheRate}%)</strong>
             </div>
             <div>
-              <span>{zh ? '推理' : 'Reasoning'}</span>
+              <span>{t('copilot.tokens.reasoning')}</span>
               <strong>{telemetry.reasoningTokens.toLocaleString()}</strong>
             </div>
             <div>
@@ -94,7 +93,7 @@ export function CopilotTokenStrip() {
               <strong>{fmtTok(usedCtx)} / {fmtTok(budget)}</strong>
             </div>
             <div>
-              <span>{zh ? '调用次数' : 'LLM Steps'}</span>
+              <span>{t('copilot.tokens.steps')}</span>
               <strong>{telemetry.stepCount}</strong>
             </div>
           </div>

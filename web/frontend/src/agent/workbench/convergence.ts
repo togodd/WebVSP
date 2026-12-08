@@ -1,16 +1,21 @@
 /** One shared convergence policy for receipts, plots and delivery cards. */
+import { translate, useLocale, type Locale } from '../../i18n'
+
 export const CONCEPT_MAX_LOG10_RESIDUAL = -0.05
 export const TIGHT_MAX_LOG10_RESIDUAL = -3
 export const STANDARD_MAX_LOG10_RESIDUAL = -2
 
 export type ConvergenceGrade = 'tight' | 'standard' | 'coarse' | 'diverged' | 'unknown'
 
-export function convergenceLabel(grade: ConvergenceGrade | undefined, zh: boolean): string {
-  if (grade === 'tight') return zh ? '严格收敛' : 'Tight'
-  if (grade === 'standard') return zh ? '标准收敛' : 'Standard'
-  if (grade === 'coarse') return zh ? '探索性（未达标准收敛）' : 'Exploratory (not standard)'
-  if (grade === 'diverged') return zh ? '未收敛' : 'Not converged'
-  return zh ? '未记录残差' : 'Residual not recorded'
+export function convergenceLabel(
+  grade: ConvergenceGrade | undefined,
+  locale: Locale = useLocale.getState().locale,
+): string {
+  if (grade === 'tight') return translate('conv.tight', undefined, locale)
+  if (grade === 'standard') return translate('conv.standard', undefined, locale)
+  if (grade === 'coarse') return translate('conv.coarse', undefined, locale)
+  if (grade === 'diverged') return translate('conv.diverged', undefined, locale)
+  return translate('conv.unknown', undefined, locale)
 }
 
 export function convergenceGrade(value: unknown): ConvergenceGrade {

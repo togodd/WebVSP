@@ -16,20 +16,21 @@ import {
   useUnitStore,
   type UnitSystem,
 } from '../../domain/units/unitSystem'
+import { useT, type I18nKey } from '../../i18n'
 import { useStore } from '../../store'
 
 export type ConstraintsDrawerKind = 'none' | 'spec' | 'mission' | 'load_cases' | 'csv'
 
-const SPEC_METRICS: Array<{ qty: string; unit: string; zh: string; en: string }> = [
-  { qty: 'mass', unit: 'kg', zh: '质量 (mass)', en: 'Mass' },
-  { qty: 'span', unit: 'm', zh: '翼展 (span)', en: 'Span' },
-  { qty: 'area', unit: 'm²', zh: '翼面积 (area)', en: 'Area' },
-  { qty: 'xcg', unit: 'm', zh: '纵向重心 (xcg)', en: 'X CG' },
-  { qty: 'drag', unit: '1', zh: '总阻系数 (drag)', en: 'Drag CD' },
-  { qty: 'static_margin', unit: '1', zh: '静裕度 (static_margin)', en: 'Static Margin' },
-  { qty: 'mission_energy', unit: 'Wh', zh: '任务电能 (mission_energy)', en: 'Mission Energy' },
-  { qty: 'mission_fuel', unit: 'kg', zh: '任务耗油 (mission_fuel)', en: 'Mission Fuel' },
-  { qty: 'range', unit: 'km', zh: '任务航程 (range)', en: 'Mission Range' },
+const SPEC_METRICS: Array<{ qty: string; unit: string; labelKey: I18nKey }> = [
+  { qty: 'mass', unit: 'kg', labelKey: 'deck.spec.metric.mass' },
+  { qty: 'span', unit: 'm', labelKey: 'deck.spec.metric.span' },
+  { qty: 'area', unit: 'm²', labelKey: 'deck.spec.metric.area' },
+  { qty: 'xcg', unit: 'm', labelKey: 'deck.spec.metric.xcg' },
+  { qty: 'drag', unit: '1', labelKey: 'deck.spec.metric.drag' },
+  { qty: 'static_margin', unit: '1', labelKey: 'deck.spec.metric.staticMargin' },
+  { qty: 'mission_energy', unit: 'Wh', labelKey: 'deck.spec.metric.missionEnergy' },
+  { qty: 'mission_fuel', unit: 'kg', labelKey: 'deck.spec.metric.missionFuel' },
+  { qty: 'range', unit: 'km', labelKey: 'deck.spec.metric.range' },
 ]
 
 interface LoadCaseItem {
@@ -93,16 +94,15 @@ export function ConstraintsDrawers({
   projectId,
   specs,
   editingSpec,
-  zh,
   onClose,
 }: {
   drawer: ConstraintsDrawerKind
   projectId: string | null
   specs: LedgerSpec[]
   editingSpec?: LedgerSpec | null
-  zh: boolean
   onClose: () => void
 }) {
+  const t = useT()
   const ledger = useLedgerStore((s) => s.ledger)
   const saving = useLedgerStore((s) => s.saving)
   const updateLedger = useLedgerStore((s) => s.updateLedger)
@@ -276,28 +276,30 @@ export function ConstraintsDrawers({
       if (parsed && Number.isFinite(parsed.siValue)) return { ok: true, value: parsed.siValue }
       return {
         ok: false,
-        err: zh
-          ? `${label}「${raw}」单位或数值无效（期望 ${displayUnit(metric.unit, unitSystem)}）`
-          : `Invalid ${label} "${raw}" (expected ${displayUnit(metric.unit, unitSystem)})`,
+        err: t('deck.constraints.err.invalidBound', {
+          label,
+          raw,
+          unit: displayUnit(metric.unit, unitSystem),
+        }),
       }
     }
 
-    const loRes = parseBound(specLower, zh ? '下限' : 'Lower bound')
+    const loRes = parseBound(specLower, t('deck.constraints.lowerBound'))
     if (!loRes.ok) {
       setFormError(loRes.err)
       return
     }
-    const hiRes = parseBound(specUpper, zh ? '上限' : 'Upper bound')
+    const hiRes = parseBound(specUpper, t('deck.constraints.upperBound'))
     if (!hiRes.ok) {
       setFormError(hiRes.err)
       return
     }
     if (loRes.value === null && hiRes.value === null) {
-      setFormError(zh ? '请至少填写下限或上限之一' : 'Provide at least a lower or upper bound')
+      setFormError(t('deck.constraints.err.boundRequired'))
       return
     }
     if (loRes.value !== null && hiRes.value !== null && loRes.value > hiRes.value) {
-      setFormError(zh ? '下限不能大于上限' : 'Lower bound cannot exceed upper bound')
+      setFormError(t('deck.constraints.err.lowerGtUpper'))
       return
     }
 
@@ -343,12 +345,12 @@ export function ConstraintsDrawers({
 
     const reserveVal = parseFiniteOrNull(mReserve)
     if (reserveVal === null || reserveVal < 0 || reserveVal > 0.5) {
-      setFormError(zh ? '余量比例必须在 0 ~ 0.5 之间' : 'Reserve fraction must be between 0 and 0.5')
+      setFormError(t('deck.constraints.err.reserveRange'))
       return
     }
     const clVal = parseFiniteOrNull(mClMax)
     if (clVal === null || clVal <= 0.3 || clVal > 6) {
-      setFormError(zh ? 'CLmax 必须在 (0.3, 6] 之间' : 'CLmax must be in (0.3, 6]')
+      setFormError(t('deck.constraints.err.clMaxRange'))
       return
     }
 
@@ -372,7 +374,7 @@ export function ConstraintsDrawers({
     if (mProp !== 'unpowered') {
       const effVal = parseFiniteOrNull(mPropEff)
       if (effVal === null || effVal <= 0.1 || effVal > 1.0) {
-        setFormError(zh ? '推进效率必须在 (0.1, 1.0] 之间' : 'Propulsive efficiency must be in (0.1, 1.0]')
+        setFormError(t('deck.constraints.err.propEffRange'))
         return
       }
       missionPayload.propulsive_efficiency = effVal
@@ -381,7 +383,7 @@ export function ConstraintsDrawers({
     if (mProp === 'fuel' || mProp === 'hybrid') {
       const parsedFuel = parseToSi(mFuelKg, 'kg', unitSystem)
       if (!parsedFuel || parsedFuel.siValue <= 0) {
-        setFormError(zh ? '请输入有效的可用燃油质量' : 'Enter a valid available fuel mass')
+        setFormError(t('deck.constraints.err.invalidFuel'))
         return
       }
       missionPayload.engine_type = mEngine
@@ -390,7 +392,7 @@ export function ConstraintsDrawers({
         if (mTsfc.trim()) {
           const tsfcVal = parseFiniteOrNull(mTsfc)
           if (tsfcVal === null || tsfcVal <= 0.01 || tsfcVal > 2.0) {
-            setFormError(zh ? 'TSFC 必须在 (0.01, 2.0] kg/N/hr' : 'TSFC must be in (0.01, 2.0] kg/N/hr')
+            setFormError(t('deck.constraints.err.tsfcRange'))
             return
           }
           missionPayload.tsfc_kg_n_hr = tsfcVal
@@ -398,7 +400,7 @@ export function ConstraintsDrawers({
       } else if (mBsfc.trim()) {
         const bsfcVal = parseFiniteOrNull(mBsfc)
         if (bsfcVal === null || bsfcVal <= 0.05 || bsfcVal > 2.0) {
-          setFormError(zh ? 'BSFC 必须在 (0.05, 2.0] kg/kW/hr' : 'BSFC must be in (0.05, 2.0] kg/kW/hr')
+          setFormError(t('deck.constraints.err.bsfcRange'))
           return
         }
         missionPayload.bsfc_kg_kw_hr = bsfcVal
@@ -409,11 +411,11 @@ export function ConstraintsDrawers({
       const energyVal = parseFiniteOrNull(mEnergyWh)
       const ratioVal = parseFiniteOrNull(mHybridRatio)
       if (energyVal === null || energyVal <= 0) {
-        setFormError(zh ? '请输入有效的可用电能 (Wh)' : 'Enter valid available energy (Wh)')
+        setFormError(t('deck.constraints.err.invalidEnergy'))
         return
       }
       if (ratioVal === null || ratioVal < 0 || ratioVal > 0.95) {
-        setFormError(zh ? '混动电功率比必须在 [0, 0.95]' : 'Hybrid power ratio must be in [0, 0.95]')
+        setFormError(t('deck.constraints.err.hybridRatioRange'))
         return
       }
       missionPayload.energy_available_wh = energyVal
@@ -421,7 +423,7 @@ export function ConstraintsDrawers({
     } else if (mProp === 'electric' || mProp === 'evtol') {
       const energyVal = parseFiniteOrNull(mEnergyWh)
       if (energyVal === null || energyVal <= 0) {
-        setFormError(zh ? '请输入有效的可用电能 (Wh)' : 'Enter valid available energy (Wh)')
+        setFormError(t('deck.constraints.err.invalidEnergy'))
         return
       }
       missionPayload.energy_available_wh = energyVal
@@ -430,14 +432,15 @@ export function ConstraintsDrawers({
         const fmVal = parseFiniteOrNull(mFigureOfMerit)
         if (!parsedDl || parsedDl.siValue <= 50 || parsedDl.siValue > 5000) {
           setFormError(
-            zh
-              ? `悬停盘载超出有效范围 (50 ~ 5000 Pa / ${formatSiForInput(50, 'Pa', 'imperial', 3)} ~ ${formatSiForInput(5000, 'Pa', 'imperial', 3)} psf)`
-              : 'Hover disk loading must be in (50, 5000] Pa (1.04–104 psf)',
+            t('deck.constraints.err.hoverDlRange', {
+              minPsf: formatSiForInput(50, 'Pa', 'imperial', 3),
+              maxPsf: formatSiForInput(5000, 'Pa', 'imperial', 3),
+            }),
           )
           return
         }
         if (fmVal === null || fmVal <= 0.2 || fmVal > 1.0) {
-          setFormError(zh ? '悬停品质因数 FM 必须在 (0.2, 1.0]' : 'Figure of Merit must be in (0.2, 1.0]')
+          setFormError(t('deck.constraints.err.fmRange'))
           return
         }
         missionPayload.hover_disk_loading_pa = parsedDl.siValue
@@ -462,11 +465,7 @@ export function ConstraintsDrawers({
       if (massTrim) {
         const parsedM = parseToSi(massTrim, 'kg', unitSystem)
         if (!parsedM || parsedM.siValue < 0) {
-          setFormError(
-            zh
-              ? `工况「${name}」质量「${massTrim}」无效`
-              : `Invalid mass "${massTrim}" in load case "${name}"`,
-          )
+          setFormError(t('deck.constraints.err.invalidLoadMass', { name, raw: massTrim }))
           return
         }
         primaryMass = parsedM.siValue
@@ -475,11 +474,7 @@ export function ConstraintsDrawers({
       if (xTrim) {
         const parsedX = parseToSi(xTrim, 'm', unitSystem)
         if (!parsedX) {
-          setFormError(
-            zh
-              ? `工况「${name}」X 站位「${xTrim}」无效`
-              : `Invalid X station "${xTrim}" in load case "${name}"`,
-          )
+          setFormError(t('deck.constraints.err.invalidLoadX', { name, raw: xTrim }))
           return
         }
         primaryX = parsedX.siValue
@@ -534,26 +529,25 @@ export function ConstraintsDrawers({
               onChange={(e) => setSpecId(e.target.value)}
             />
           </label>
-          <label className="deck-field"><span>{zh ? '名称' : 'Name'}</span><input className="deck-input" data-testid="spec-name-input" value={specName} onChange={(e) => setSpecName(e.target.value)} /></label>
+          <label className="deck-field"><span>{t('deck.common.name')}</span><input className="deck-input" data-testid="spec-name-input" value={specName} onChange={(e) => setSpecName(e.target.value)} /></label>
           <label className="deck-field">
-            <span>{zh ? '物理量' : 'Quantity'}</span>
+            <span>{t('deck.spec.quantity')}</span>
             <select className="deck-input" data-testid="spec-qty-select" value={specQty} onChange={(e) => setSpecQty(e.target.value)}>
               {SPEC_METRICS.map((m) => {
-                const u = displayUnit(m.unit, unitSystem)
-                const labelEn = m.unit === '1' ? m.en : `${m.en} (${u})`
-                return <option key={m.qty} value={m.qty}>{zh ? m.zh : labelEn}</option>
+                const label = m.unit === '1' ? t(m.labelKey) : t(m.labelKey, { unit: displayUnit(m.unit, unitSystem) })
+                return <option key={m.qty} value={m.qty}>{label}</option>
               })}
             </select>
           </label>
-          <label className="deck-field"><span>{zh ? `下限 (≥ ${activeUnit})` : `Lower (≥ ${activeUnit})`}</span><input className="deck-input" data-testid="spec-lower-input" type="text" inputMode="decimal" placeholder={`e.g. 10 ${activeUnit}`} value={specLower} onChange={(e) => setSpecLower(e.target.value)} /></label>
-          <label className="deck-field"><span>{zh ? `上限 (≤ ${activeUnit})` : `Upper (≤ ${activeUnit})`}</span><input className="deck-input" data-testid="spec-upper-input" type="text" inputMode="decimal" placeholder={`e.g. 1200 ${activeUnit}`} value={specUpper} onChange={(e) => setSpecUpper(e.target.value)} /></label>
+          <label className="deck-field"><span>{t('deck.spec.lowerLabel', { unit: activeUnit })}</span><input className="deck-input" data-testid="spec-lower-input" type="text" inputMode="decimal" placeholder={`e.g. 10 ${activeUnit}`} value={specLower} onChange={(e) => setSpecLower(e.target.value)} /></label>
+          <label className="deck-field"><span>{t('deck.spec.upperLabel', { unit: activeUnit })}</span><input className="deck-input" data-testid="spec-upper-input" type="text" inputMode="decimal" placeholder={`e.g. 1200 ${activeUnit}`} value={specUpper} onChange={(e) => setSpecUpper(e.target.value)} /></label>
           <label className="deck-field">
-            <span>{zh ? '来源标注' : 'Provenance'}</span>
+            <span>{t('deck.spec.provenance')}</span>
             <select className="deck-input" data-testid="spec-source-select" value={specSource} onChange={(e) => setSpecSource(e.target.value as ProvenanceTag)}>
-              <option value="user_input">{zh ? '用户输入' : 'User Input'}</option>
-              <option value="verified_prior">{zh ? '文献先验' : 'Verified Prior'}</option>
-              <option value="explicit_assumption">{zh ? '显式假设' : 'Explicit Assumption'}</option>
-              <option value="native_evidence">{zh ? '原生实测' : 'Native Evidence'}</option>
+              <option value="user_input">{t('provenance.userFull')}</option>
+              <option value="verified_prior">{t('provenance.priorFull')}</option>
+              <option value="explicit_assumption">{t('provenance.assumptionFull')}</option>
+              <option value="native_evidence">{t('provenance.nativeFull')}</option>
             </select>
           </label>
           {(specQty === 'span' || specQty === 'area') && (
@@ -566,14 +560,14 @@ export function ConstraintsDrawers({
           )}
           <label className="deck-checkbox" style={{ alignSelf: 'end', paddingBottom: 4 }}>
             <input type="checkbox" checked={specHard} onChange={(e) => setSpecHard(e.target.checked)} />
-            <span>{zh ? '硬约束' : 'Hard Gate'}</span>
+            <span>{t('deck.spec.hardGate')}</span>
           </label>
         </div>
         <div className="deck-drawer-actions">
           <Button size="xs" variant="primary" disabled={saving} data-testid="spec-save-btn" onClick={() => void handleAddSpec()}>
-            {saving ? (zh ? '保存中…' : 'Saving…') : editingSpec ? (zh ? '更新指标' : 'Update Spec') : (zh ? '保存指标' : 'Save Spec')}
+            {saving ? t('deck.common.saving') : editingSpec ? t('deck.spec.updateBtn') : t('deck.spec.saveBtn')}
           </Button>
-          <Button size="xs" variant="ghost" onClick={onClose}>{zh ? '取消' : 'Cancel'}</Button>
+          <Button size="xs" variant="ghost" onClick={onClose}>{t('deck.common.cancel')}</Button>
         </div>
       </div>
     )
@@ -588,9 +582,9 @@ export function ConstraintsDrawers({
           </div>
         )}
         <div className="deck-form-grid">
-          <label className="deck-field"><span>{zh ? '任务名称' : 'Mission Name'}</span><input className="deck-input" data-testid="mission-name-input" value={mName} onChange={(e) => setMName(e.target.value)} /></label>
+          <label className="deck-field"><span>{t('deck.mission.name')}</span><input className="deck-input" data-testid="mission-name-input" value={mName} onChange={(e) => setMName(e.target.value)} /></label>
           <label className="deck-field">
-            <span>{zh ? '动力体制' : 'Propulsion'}</span>
+            <span>{t('deck.mission.propulsion')}</span>
             <select className="deck-input" data-testid="mission-propulsion-select" value={mProp} onChange={(e) => setMProp(e.target.value as 'electric' | 'fuel' | 'evtol' | 'hybrid' | 'unpowered')}>
               <option value="electric">Electric</option>
               <option value="fuel">Fuel</option>
@@ -601,46 +595,46 @@ export function ConstraintsDrawers({
           </label>
           {mProp !== 'unpowered' && (
             <label className="deck-field">
-              <span>{zh ? '推进效率 η_p' : 'Propulsive Eff η_p'}</span>
+              <span>{t('deck.mission.propEff')}</span>
               <input className="deck-input" data-testid="mission-prop-eff-input" type="number" step="0.02" value={mPropEff} onChange={(e) => setMPropEff(e.target.value)} />
             </label>
           )}
           {(mProp === 'fuel' || mProp === 'hybrid') && (
             <>
               <label className="deck-field">
-                <span>{zh ? '发动机' : 'Engine'}</span>
+                <span>{t('deck.common.engine')}</span>
                 <select className="deck-input" value={mEngine} onChange={(e) => setMEngine(e.target.value as 'piston' | 'turboprop' | 'jet')}>
                   <option value="piston">Piston</option>
                   <option value="turboprop">Turboprop</option>
                   <option value="jet">Jet</option>
                 </select>
               </label>
-              <label className="deck-field"><span>{zh ? `可用燃油 (${displayUnit('kg', unitSystem)})` : `Fuel (${displayUnit('kg', unitSystem)})`}</span><input className="deck-input" type="text" inputMode="decimal" value={mFuelKg} onChange={(e) => setMFuelKg(e.target.value)} /></label>
+              <label className="deck-field"><span>{t('deck.mission.fuelAvailable', { unit: displayUnit('kg', unitSystem) })}</span><input className="deck-input" type="text" inputMode="decimal" value={mFuelKg} onChange={(e) => setMFuelKg(e.target.value)} /></label>
               {mEngine === 'jet' ? (
                 <label className="deck-field"><span>TSFC (kg/N/hr)</span><input className="deck-input" type="number" step="0.01" placeholder="0.08" value={mTsfc} onChange={(e) => setMTsfc(e.target.value)} /></label>
               ) : (
                 <label className="deck-field"><span>BSFC (kg/kW/hr)</span><input className="deck-input" type="number" step="0.02" value={mBsfc} onChange={(e) => setMBsfc(e.target.value)} /></label>
               )}
               {mProp === 'hybrid' && (
-                <label className="deck-field"><span>{zh ? '混动电功率比' : 'Hybrid Ratio'}</span><input className="deck-input" type="number" step="0.05" value={mHybridRatio} onChange={(e) => setMHybridRatio(e.target.value)} /></label>
+                <label className="deck-field"><span>{t('deck.mission.hybridRatio')}</span><input className="deck-input" type="number" step="0.05" value={mHybridRatio} onChange={(e) => setMHybridRatio(e.target.value)} /></label>
               )}
             </>
           )}
           {(mProp === 'electric' || mProp === 'evtol' || mProp === 'hybrid') && (
-            <label className="deck-field"><span>{zh ? '可用电能 (Wh)' : 'Energy (Wh)'}</span><input className="deck-input" type="number" value={mEnergyWh} onChange={(e) => setMEnergyWh(e.target.value)} /></label>
+            <label className="deck-field"><span>{t('deck.mission.energyAvailable')}</span><input className="deck-input" type="number" value={mEnergyWh} onChange={(e) => setMEnergyWh(e.target.value)} /></label>
           )}
           {mProp === 'evtol' && (
             <>
-              <label className="deck-field"><span>{zh ? `悬停盘载 (${displayUnit('Pa', unitSystem)})` : `Disk Load (${displayUnit('Pa', unitSystem)})`}</span><input className="deck-input" type="text" inputMode="decimal" value={mHoverDl} onChange={(e) => setMHoverDl(e.target.value)} /></label>
-              <label className="deck-field"><span>{zh ? '悬停品质因数 FM' : 'Figure of Merit'}</span><input className="deck-input" type="number" step="0.02" value={mFigureOfMerit} onChange={(e) => setMFigureOfMerit(e.target.value)} /></label>
+              <label className="deck-field"><span>{t('deck.mission.diskLoad', { unit: displayUnit('Pa', unitSystem) })}</span><input className="deck-input" type="text" inputMode="decimal" value={mHoverDl} onChange={(e) => setMHoverDl(e.target.value)} /></label>
+              <label className="deck-field"><span>{t('deck.mission.figureOfMerit')}</span><input className="deck-input" type="number" step="0.02" value={mFigureOfMerit} onChange={(e) => setMFigureOfMerit(e.target.value)} /></label>
             </>
           )}
-          <label className="deck-field"><span>{zh ? '余量比例' : 'Reserve Frac'}</span><input className="deck-input" type="number" step="0.05" value={mReserve} onChange={(e) => setMReserve(e.target.value)} /></label>
+          <label className="deck-field"><span>{t('deck.mission.reserveFrac')}</span><input className="deck-input" type="number" step="0.05" value={mReserve} onChange={(e) => setMReserve(e.target.value)} /></label>
           <label className="deck-field"><span>CLmax</span><input className="deck-input" type="number" step="0.05" value={mClMax} onChange={(e) => setMClMax(e.target.value)} /></label>
         </div>
         <div className="deck-segments-list">
           <div className="deck-card-sub" style={{ fontSize: 10 }}>
-            {zh ? '航段参数（SI）：名称 · 阶段 · 高度 (m) · 速度 (m/s) · 爬升率 (m/s) · 时长 (s)' : 'Segments (SI): Name · Kind · Alt (m) · Speed (m/s) · ROC (m/s) · Duration (s)'}
+            {t('deck.mission.segmentsHint')}
           </div>
           {mSegments.map((seg, idx) => (
             <div key={idx} className="deck-segment-row">
@@ -670,14 +664,14 @@ export function ConstraintsDrawers({
               ])
             }
           >
-            {zh ? '+ 添加航段' : '+ Add Segment'}
+            {t('deck.mission.addSegment')}
           </Button>
         </div>
         <div className="deck-drawer-actions">
           <Button size="xs" variant="primary" disabled={saving} data-testid="mission-save-btn" onClick={() => void handleSaveMission()}>
-            {saving ? (zh ? '保存中…' : 'Saving…') : (zh ? '保存任务剖面' : 'Save Mission')}
+            {saving ? t('deck.common.saving') : t('deck.mission.saveBtn')}
           </Button>
-          <Button size="xs" variant="ghost" onClick={onClose}>{zh ? '取消' : 'Cancel'}</Button>
+          <Button size="xs" variant="ghost" onClick={onClose}>{t('deck.common.cancel')}</Button>
         </div>
       </div>
     )
@@ -694,9 +688,7 @@ export function ConstraintsDrawers({
           </div>
         )}
         <div className="deck-card-sub" style={{ marginBottom: 6 }}>
-          {zh
-            ? `编辑装载工况（质量 ${massU} · X 站位 ${lenU}，支持带单位输入如 "200 lb" / "-0.5 m"；多站位工况保留附加项）：`
-            : `Edit loading cases (Mass ${massU} · X ${lenU}, accepts unit strings like "200 lb" / "-0.5 m"; preserves additional items):`}
+          {t('deck.loadCases.hint', { massUnit: massU, lenUnit: lenU })}
         </div>
         <div className="deck-segments-list">
           {loadCaseDrafts.map((lc, ci) => (
@@ -752,14 +744,14 @@ export function ConstraintsDrawers({
               ])
             }
           >
-            {zh ? '+ 添加装载工况' : '+ Add Load Case'}
+            {t('deck.loadCases.addBtn')}
           </Button>
         </div>
         <div className="deck-drawer-actions">
           <Button size="xs" variant="primary" disabled={saving} data-testid="load-cases-save-btn" onClick={() => void handleSaveLoadCases()}>
-            {saving ? (zh ? '保存中…' : 'Saving…') : (zh ? '保存装载工况' : 'Save Load Cases')}
+            {saving ? t('deck.common.saving') : t('deck.loadCases.saveBtn')}
           </Button>
-          <Button size="xs" variant="ghost" onClick={onClose}>{zh ? '取消' : 'Cancel'}</Button>
+          <Button size="xs" variant="ghost" onClick={onClose}>{t('deck.common.cancel')}</Button>
         </div>
       </div>
     )
@@ -769,17 +761,17 @@ export function ConstraintsDrawers({
     return (
       <div className="deck-drawer" data-testid="csv-import-drawer">
         <div className="deck-form-grid">
-          <label className="deck-field"><span>{zh ? '曲线名' : 'Curve Name'}</span><input className="deck-input" value={csvName} onChange={(e) => setCsvName(e.target.value)} /></label>
-          <label className="deck-field"><span>{zh ? '来源说明' : 'Source'}</span><input className="deck-input" value={csvSource} onChange={(e) => setCsvSource(e.target.value)} /></label>
+          <label className="deck-field"><span>{t('deck.csv.curveName')}</span><input className="deck-input" value={csvName} onChange={(e) => setCsvName(e.target.value)} /></label>
+          <label className="deck-field"><span>{t('deck.csv.source')}</span><input className="deck-input" value={csvSource} onChange={(e) => setCsvSource(e.target.value)} /></label>
           <label className="deck-field"><span>X Column</span><input className="deck-input" value={csvXCol} onChange={(e) => setCsvXCol(e.target.value)} /></label>
           <label className="deck-field"><span>Y Column</span><input className="deck-input" value={csvYCol} onChange={(e) => setCsvYCol(e.target.value)} /></label>
         </div>
         <textarea className="deck-textarea" rows={4} value={csvText} onChange={(e) => setCsvText(e.target.value)} />
         <div className="deck-drawer-actions">
           <Button size="xs" variant="primary" disabled={saving} data-testid="csv-import-submit" onClick={() => void handleImportCsv()}>
-            {zh ? '导入 CSV' : 'Import CSV'}
+            {t('deck.csv.importBtn')}
           </Button>
-          <Button size="xs" variant="ghost" onClick={onClose}>{zh ? '取消' : 'Cancel'}</Button>
+          <Button size="xs" variant="ghost" onClick={onClose}>{t('deck.common.cancel')}</Button>
         </div>
       </div>
     )

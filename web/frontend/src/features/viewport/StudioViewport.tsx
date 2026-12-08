@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useCandidateView } from '../../agent/candidateView'
 import { api } from '../../api/client'
 import type { StudioSnapshot } from '../../domain/projection/selectStudioState'
-import { useLocale } from '../../i18n'
+import { useT, type I18nKey } from '../../i18n'
 import { useMirror } from '../../mirror/store'
 import { useLayoutStore, type ViewportBg } from '../../shell/layoutStore'
 import { useStore, type Layout, type ViewName } from '../../store'
@@ -46,14 +46,14 @@ const LAYOUT_VIEWS: Record<Layout, ViewName[]> = {
   four: ['top', 'leftiso', 'front', 'left'],
 }
 
-const BG_MAP: Record<ViewportBg, { hex: string; light: boolean; titleZh: string; titleEn: string }> = {
-  dark: { hex: '#0b0e13', light: false, titleZh: '深空暗房画布', titleEn: 'Darkroom canvas' },
-  studio: { hex: '#2a323d', light: false, titleZh: '中灰影棚画布', titleEn: 'Studio gray canvas' },
-  paper: { hex: '#f5f7fa', light: true, titleZh: '浅色白纸画布（适合评审截图）', titleEn: 'Paper light canvas' },
+const BG_MAP: Record<ViewportBg, { hex: string; light: boolean; titleKey: I18nKey }> = {
+  dark: { hex: '#0b0e13', light: false, titleKey: 'vp.bgDark' },
+  studio: { hex: '#2a323d', light: false, titleKey: 'vp.bgStudio' },
+  paper: { hex: '#f5f7fa', light: true, titleKey: 'vp.bgPaper' },
 }
 
 export function StudioViewport({ snapshot }: { snapshot: StudioSnapshot }) {
-  const zh = useLocale((s) => s.locale === 'zh')
+  const t = useT()
   const layout = useStore((s) => s.layout)
   const setLayout = useStore((s) => s.setLayout)
   const storeOrtho = useStore((s) => s.ortho)
@@ -201,7 +201,7 @@ export function StudioViewport({ snapshot }: { snapshot: StudioSnapshot }) {
         }
       }
       if (meshes.length > 0) {
-        const revLabel = `${tree.fileName || (zh ? '当前快照' : 'Snapshot')} r${tree.rev}`
+        const revLabel = `${tree.fileName || t('vp.snapshot')} r${tree.rev}`
         useCandidateView.getState().addCompareOverlay({
           label: revLabel,
           digest: `live_r${tree.rev}_${Date.now()}`,
@@ -211,29 +211,19 @@ export function StudioViewport({ snapshot }: { snapshot: StudioSnapshot }) {
     } finally {
       setPinningOverlay(false)
     }
-  }, [pinningOverlay, zh])
+  }, [pinningOverlay, t])
 
   const pickBanner =
     pickMode === 'measure_vertex'
-      ? zh
-        ? '测量拾取模式：请在 3D 模型表面点击目标点'
-        : 'Measure Pick: click a surface point on the 3D model'
+      ? t('vp.pickMeasureVertex')
       : pickMode === 'measure_location'
-        ? zh
-          ? '测量标注定位：请点击 3D 视口任意位置放置标尺/探针标签'
-          : 'Measure Label: click anywhere in the 3D viewport to place label offset'
+        ? t('vp.pickMeasureLocation')
         : pickMode === 'cor'
-          ? zh
-            ? '设置旋转中心 (COR)：请点击 3D 模型表面一点'
-            : 'Set Rotation Center (COR): click a point on the 3D model'
+          ? t('vp.pickCor')
           : pickMode === 'view_normal'
-            ? zh
-              ? '法向视角 (View Normal To)：请点击模型表面一点'
-              : 'View Normal To: click a surface point on the 3D model'
+            ? t('vp.pickViewNormal')
             : pickMode === 'routing'
-              ? zh
-                ? '布线路径拾取 (Routing)：请点击 3D 模型表面点'
-                : 'Routing Pick: click a surface point on the 3D model'
+              ? t('vp.pickRouting')
               : null
 
   return (
@@ -308,7 +298,7 @@ export function StudioViewport({ snapshot }: { snapshot: StudioSnapshot }) {
                 frameloop={renderable ? 'demand' : 'never'}
                 dpr={software ? 1 : [1, 2]}
                 resize={{ scroll: false, debounce: 0 }}
-                gl={{ antialias: !software, preserveDrawingBuffer: false, powerPreference: 'high-performance' }}
+                gl={{ alpha: true, antialias: !software, preserveDrawingBuffer: false, powerPreference: 'high-performance' }}
                 camera={{ position: [12, -12, 8], fov: 35, near: 0.05, far: 5000 }}
                 onPointerDown={(e) => {
                   down.current = [e.clientX, e.clientY]
@@ -359,80 +349,102 @@ export function StudioViewport({ snapshot }: { snapshot: StudioSnapshot }) {
         <button
           type="button"
           className="vp-hud-btn"
-          title={zh ? '居中适配模型 (F)' : 'Fit model (F)'}
+          title={t('vp.fitTitle')}
           onClick={() => requestView('fit')}
         >
-          {zh ? '适配' : 'Fit'}
+          {t('vp.fit')}
         </button>
         <button
           type="button"
           className={`vp-hud-btn${current.ortho ? ' is-active' : ''}`}
-          title={zh ? '切换正交/透视 (5)' : 'Toggle Ortho / Persp'}
+          title={t('vp.toggleOrthoTitle')}
           onClick={toggleOrtho}
         >
-          {current.ortho ? (zh ? '正交' : 'Ortho') : zh ? '透视' : 'Persp'}
+          {current.ortho ? t('vp.ortho') : t('vp.persp')}
         </button>
         <button
           type="button"
           className={`vp-hud-btn${displayMode === 'wire' ? ' is-active' : ''}`}
-          title={zh ? '切换实体/线框' : 'Toggle shaded / wire'}
+          title={t('vp.toggleDisplayTitle')}
           onClick={() =>
             setDisplayMode(displayMode === 'both' ? 'shaded' : displayMode === 'shaded' ? 'wire' : 'both')
           }
         >
-          {displayMode === 'wire' ? (zh ? '线框' : 'Wire') : displayMode === 'shaded' ? (zh ? '实体' : 'Solid') : zh ? '实体+线' : 'Both'}
+          {displayMode === 'wire' ? t('vp.displayWire') : displayMode === 'shaded' ? t('vp.displaySolid') : t('vp.displayBoth')}
         </button>
         <button
           type="button"
           className={`vp-hud-btn${grid ? ' is-active' : ''}`}
-          title={zh ? '开关网格' : 'Toggle grid'}
+          title={t('vp.toggleGridTitle')}
           onClick={toggleGrid}
         >
-          {zh ? '网格' : 'Grid'}
+          {t('vp.grid')}
         </button>
-        <button
-          type="button"
-          className={`vp-hud-btn${layout !== 'one' ? ' is-active' : ''}`}
-          title={zh ? '切换单视口/四视口' : 'Toggle single / quad viewport'}
-          onClick={() => setLayout(layout === 'one' ? 'four' : 'one')}
+        <div
+          className="vp-layout-group"
+          data-testid="vp-layout-switcher"
+          role="group"
+          aria-label={t('vp.layoutAria')}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}
         >
-          {layout === 'one' ? '1×1' : '2×2'}
-        </button>
+          {(
+            [
+              ['one', '1×1', t('vp.layoutOne')],
+              ['twoH', '1×2', t('vp.layoutTwoH')],
+              ['twoV', '2×1', t('vp.layoutTwoV')],
+              ['four', '2×2', t('vp.layoutFour')],
+            ] as const
+          ).map(([id, label, tip]) => (
+            <button
+              key={id}
+              type="button"
+              data-testid={`vp-layout-${id}`}
+              className={`vp-hud-btn${layout === id ? ' is-active' : ''}`}
+              title={tip}
+              onClick={() => setLayout(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         <button
           type="button"
           data-testid="vp-box-select-btn"
           className={`vp-hud-btn${boxSelectMode ? ' is-active' : ''}`}
-          title={zh ? '3D 框选多部件 (B，按住 Shift 追加)' : '3D Box Select (B, hold Shift to append)'}
+          title={t('vp.boxSelectTitle')}
           onClick={() => setBoxSelectMode((v) => !v)}
         >
-          {zh ? '框选' : 'Box'}
+          {t('vp.boxSelect')}
         </button>
         <button
           type="button"
           data-testid="vp-pin-overlay-btn"
           className={`vp-hud-btn${compareOverlays.length > 0 ? ' is-active' : ''}`}
           disabled={pinningOverlay}
-          title={zh ? '定格当前几何作为半透明对比叠加层（支持多方案叠加）' : 'Pin current geometry as translucent overlay for multi-geometry comparison'}
+          title={t('vp.pinOverlayTitle')}
           onClick={() => void pinCurrentAsCompareOverlay()}
         >
-          {zh ? '叠加' : 'Overlay'}
+          {t('vp.pinOverlay')}
         </button>
 
         <span className="vp-hud-sep" aria-hidden="true" />
 
-        <div className="vp-bg-swatches" role="group" aria-label={zh ? '画布背景' : 'Canvas background'}>
-          {(['dark', 'studio', 'paper'] as const).map((k) => (
-            <button
-              key={k}
-              type="button"
-              className={`vp-bg-swatch${viewportBg === k ? ' is-active' : ''}`}
-              style={{ background: BG_MAP[k].hex }}
-              title={zh ? BG_MAP[k].titleZh : BG_MAP[k].titleEn}
-              aria-label={zh ? BG_MAP[k].titleZh : BG_MAP[k].titleEn}
-              data-testid={`vp-bg-${k}`}
-              onClick={() => setViewportBg(k)}
-            />
-          ))}
+        <div className="vp-bg-swatches" role="group" aria-label={t('vp.canvasBgAria')}>
+          {(['dark', 'studio', 'paper'] as const).map((k) => {
+            const bgTitle = t(BG_MAP[k].titleKey)
+            return (
+              <button
+                key={k}
+                type="button"
+                className={`vp-bg-swatch${viewportBg === k ? ' is-active' : ''}`}
+                style={{ background: BG_MAP[k].hex }}
+                title={bgTitle}
+                aria-label={bgTitle}
+                data-testid={`vp-bg-${k}`}
+                onClick={() => setViewportBg(k)}
+              />
+            )
+          })}
         </div>
       </div>
 
@@ -477,7 +489,7 @@ export function StudioViewport({ snapshot }: { snapshot: StudioSnapshot }) {
             pointerEvents: 'none',
           }}
         >
-          {zh ? `剖切面激活 (${activeClipCount})` : `Clipping Active (${activeClipCount})`}
+          {t('vp.clippingActive', { count: activeClipCount })}
         </div>
       )}
 
@@ -502,7 +514,7 @@ export function StudioViewport({ snapshot }: { snapshot: StudioSnapshot }) {
           }}
         >
           <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>
-            {zh ? '叠加对比' : 'Overlays'} ({compareOverlays.length})
+            {t('vp.overlaysLabel')} ({compareOverlays.length})
           </span>
           {compareOverlays.map((ov) => (
             <span
@@ -529,7 +541,7 @@ export function StudioViewport({ snapshot }: { snapshot: StudioSnapshot }) {
               </button>
               <button
                 type="button"
-                aria-label="Remove overlay"
+                aria-label={t('vp.removeOverlay')}
                 onClick={() => removeCompareOverlay(ov.id)}
                 style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: 0, fontSize: 10 }}
               >
@@ -542,7 +554,7 @@ export function StudioViewport({ snapshot }: { snapshot: StudioSnapshot }) {
             onClick={clearCompareOverlays}
             style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: 10 }}
           >
-            {zh ? '清空' : 'Clear'}
+            {t('vp.clearOverlays')}
           </button>
         </div>
       )}

@@ -11,7 +11,7 @@ import { Button } from '../../design-system/primitives'
 import { useLedgerStore } from '../../domain/ledger/ledgerStore'
 import { useRelayStore } from '../../domain/relay/relayStore'
 import { convertFromSi, displayUnit, useUnitStore } from '../../domain/units/unitSystem'
-import { useLocale } from '../../i18n'
+import { useLocale, useT } from '../../i18n'
 import { artifactRawUrl } from '../../kernel/transport/candidateArtifacts'
 import { evaluateHashAlignedGate } from '../../kernel/transport/contractAdapter'
 import { parseHistory, parsePolar, type HistoryCase, type Polar } from '../../viewer/adb'
@@ -33,7 +33,8 @@ function isGeometryQuantity(quantity: string): boolean {
 }
 
 export function ConstraintsPolarPane() {
-  const zh = useLocale((s) => s.locale === 'zh')
+  const t = useT()
+  const locale = useLocale((s) => s.locale)
   const projectId = useAgent((s) => s.projectId)
   const ledger = useLedgerStore((s) => s.ledger)
   const error = useLedgerStore((s) => s.error)
@@ -95,7 +96,7 @@ export function ConstraintsPolarPane() {
   )
 
   const activeCandSha = candSnapshot && !candOpened ? candDigest : null
-  const gate = evaluateHashAlignedGate(ledger, activeCandSha, zh)
+  const gate = evaluateHashAlignedGate(ledger, activeCandSha, locale)
   const specs = Object.values(ledger?.specs ?? {})
 
   const handleDeleteSpec = async (removeId: string) => {
@@ -155,16 +156,16 @@ export function ConstraintsPolarPane() {
               }
             }}
           >
-            {zh ? '+ 添加约束指标' : '+ Add Spec'}
+            {t('deck.constraints.addSpec')}
           </Button>
           <Button size="xs" variant={drawer === 'mission' ? 'primary' : 'ghost'} data-testid="deck-open-mission-editor" onClick={() => setDrawer(drawer === 'mission' ? 'none' : 'mission')}>
-            {zh ? '编辑任务剖面' : 'Mission Profile'}
+            {t('deck.constraints.missionProfile')}
           </Button>
           <Button size="xs" variant={drawer === 'load_cases' ? 'primary' : 'ghost'} data-testid="deck-open-load-cases" onClick={() => setDrawer(drawer === 'load_cases' ? 'none' : 'load_cases')}>
-            {zh ? '装载工况' : 'Load Cases'}
+            {t('deck.constraints.loadCases')}
           </Button>
           <Button size="xs" variant={drawer === 'csv' ? 'primary' : 'ghost'} data-testid="deck-open-csv-import" onClick={() => setDrawer(drawer === 'csv' ? 'none' : 'csv')}>
-            {zh ? '导入外部 CSV 曲线' : 'Import External CSV'}
+            {t('deck.constraints.importCsv')}
           </Button>
           {specs.length > 0 && (
             <Button
@@ -195,12 +196,12 @@ export function ConstraintsPolarPane() {
                 )
               }
             >
-              {zh ? '导出指标 CSV' : 'Export Specs CSV'}
+              {t('deck.constraints.exportSpecsCsv')}
             </Button>
           )}
           {ledger?.mission_closure && (
             <span className="deck-card-sub" style={{ marginLeft: 'auto' }} data-testid="mission-closure-pill">
-              {zh ? '任务闭合' : 'Mission'}: <strong>{ledger.mission_closure.status}</strong>
+              {t('deck.constraints.missionLabel')}: <strong>{ledger.mission_closure.status}</strong>
               {typeof ledger.mission_closure.range_km === 'number'
                 ? (() => {
                     const r = convertFromSi(ledger.mission_closure.range_km, 'km', unitSystem)
@@ -219,7 +220,6 @@ export function ConstraintsPolarPane() {
         projectId={projectId}
         specs={specs}
         editingSpec={editingSpec}
-        zh={zh}
         onClose={() => {
           setEditingSpec(null)
           setDrawer('none')
@@ -229,33 +229,29 @@ export function ConstraintsPolarPane() {
       <div className="deck-pane-grid">
         <div className="deck-card">
           <div className="deck-card-head">
-            <span>{zh ? '设计约束门禁' : 'Design Specification Gate'}</span>
+            <span>{t('deck.constraints.specGateTitle')}</span>
             <span className="deck-card-sub">
               {gate.alignment === 'pending_verification'
-                ? zh ? '当前候选快照与账本哈希未对齐 · 门禁待复核' : 'Candidate hash mismatch · Pending verification'
+                ? t('deck.constraints.hashMismatch')
                 : hasManualDrift
-                  ? zh ? '模型已手改 · 未重跑气动前气动基线标为 —' : 'Manual edits detected · Aero baseline unverified (—)'
+                  ? t('deck.constraints.manualDrift')
                   : ledger?.baseline?.snapshot_sha256
                     ? `sha:${ledger.baseline.snapshot_sha256.slice(0, 8)}`
-                    : zh ? '未绑定冻结基线' : 'No frozen baseline'}
+                    : t('deck.constraints.noBaseline')}
             </span>
           </div>
 
           {specs.length === 0 ? (
-            <div className="deck-empty">
-              {zh
-                ? '暂未设定工程约束指标。点击上方“+ 添加约束指标”直接录入，或在右侧 AI 协同面板输入设计目标。'
-                : 'No engineering specs defined yet. Click "+ Add Spec" above or describe targets in the AI Copilot.'}
-            </div>
+            <div className="deck-empty">{t('deck.constraints.emptySpecs')}</div>
           ) : (
             <table className="spec-table">
               <thead>
                 <tr>
-                  <th>{zh ? '指标' : 'Spec'}</th>
-                  <th>{zh ? '目标范围' : 'Target'}</th>
-                  <th>{zh ? '基线' : 'Baseline'}</th>
-                  <th>{zh ? '来源' : 'Source'}</th>
-                  <th>{zh ? '门禁状态' : 'Gate'}</th>
+                  <th>{t('deck.constraints.colSpec')}</th>
+                  <th>{t('deck.constraints.colTarget')}</th>
+                  <th>{t('deck.constraints.colBaseline')}</th>
+                  <th>{t('deck.constraints.colSource')}</th>
+                  <th>{t('deck.constraints.colGate')}</th>
                   {projectId && <th />}
                 </tr>
               </thead>
@@ -285,19 +281,19 @@ export function ConstraintsPolarPane() {
 
                   const badge =
                     gate.alignment === 'pending_verification' || aeroDrifted
-                      ? { cls: 'is-pending', text: zh ? '待复核' : 'Pending' }
+                      ? { cls: 'is-pending', text: t('deck.constraints.badge.pending') }
                       : ev?.status === 'pass'
-                        ? { cls: 'is-pass', text: zh ? '通过' : 'Pass' }
+                        ? { cls: 'is-pass', text: t('deck.constraints.badge.pass') }
                         : ev?.status === 'fail'
-                          ? { cls: 'is-fail', text: zh ? '超限' : 'Fail' }
-                          : { cls: 'is-neutral', text: zh ? '未测' : 'Unverified' }
+                          ? { cls: 'is-fail', text: t('deck.constraints.badge.fail') }
+                          : { cls: 'is-neutral', text: t('deck.constraints.badge.unverified') }
 
                   return (
                     <tr key={spec.id} data-testid={`spec-row-${spec.id}`}>
                       <td>{spec.name}</td>
                       <td className="num">{targetText}</td>
                       <td className="num">{shownBaseline}</td>
-                      <td><ProvenanceBadge tag={spec.source_tag ?? 'user_input'} zh={zh} /></td>
+                      <td><ProvenanceBadge tag={spec.source_tag ?? 'user_input'} /></td>
                       <td><span className={`spec-badge ${badge.cls}`}>{badge.text}</span></td>
                       {projectId && (
                         <td style={{ whiteSpace: 'nowrap' }}>
@@ -305,7 +301,7 @@ export function ConstraintsPolarPane() {
                             type="button"
                             className="deck-icon-del"
                             data-testid={`spec-edit-btn-${spec.id}`}
-                            title={zh ? '编辑指标' : 'Edit spec'}
+                            title={t('deck.constraints.editSpecTitle')}
                             aria-label={`Edit ${spec.name}`}
                             onClick={() => {
                               setEditingSpec(spec)
@@ -314,7 +310,7 @@ export function ConstraintsPolarPane() {
                           >
                             ✎
                           </button>
-                          <button type="button" className="deck-icon-del" title={zh ? '删除指标' : 'Remove spec'} aria-label={`Remove ${spec.name}`} onClick={() => void handleDeleteSpec(spec.id)}>
+                          <button type="button" className="deck-icon-del" title={t('deck.constraints.removeSpecTitle')} aria-label={`Remove ${spec.name}`} onClick={() => void handleDeleteSpec(spec.id)}>
                             ×
                           </button>
                         </td>
@@ -330,10 +326,10 @@ export function ConstraintsPolarPane() {
         <div className="deck-right-col">
           <div className="deck-card" ref={polarCardRef}>
             <div className="deck-card-head">
-              <span>{zh ? '升阻极曲线 (CL – CD)' : 'Drag Polar (CL – CD)'}</span>
+              <span>{t('deck.constraints.dragPolarTitle')}</span>
               <div className="deck-export-btns">
-                {(polarPts.length >= 2 || buildupPoint) && <ProvenanceBadge tag="native_evidence" zh={zh} />}
-                {unconverged && <span className="spec-badge is-fail">{zh ? '求解未收敛' : 'Unconverged'}</span>}
+                {(polarPts.length >= 2 || buildupPoint) && <ProvenanceBadge tag="native_evidence" />}
+                {unconverged && <span className="spec-badge is-fail">{t('deck.constraints.unconverged')}</span>}
                 {polarPts.length >= 2 && (
                   <>
                     <Button size="xs" variant="ghost" onClick={() => downloadChartContainerSvg(polarCardRef.current, 'drag-polar.svg')}>SVG</Button>
@@ -347,7 +343,7 @@ export function ConstraintsPolarPane() {
               <PolarSvg points={polarPts} />
             ) : buildupPoint ? (
               <div className="deck-empty" style={{ textAlign: 'left', fontFamily: 'var(--font-mono)' }}>
-                <div>{zh ? '账本已验证气动单点基线：' : 'Verified ledger aero baseline:'}</div>
+                <div>{t('deck.constraints.verifiedBaseline')}</div>
                 <div style={{ marginTop: 6, color: 'var(--text-primary)' }}>
                   CL = {buildupPoint.cl.toFixed(3)} · CD = {buildupPoint.cd.toFixed(4)}
                   {buildupPoint.ld != null ? ` · L/D = ${buildupPoint.ld.toFixed(2)}` : ''}
@@ -355,17 +351,15 @@ export function ConstraintsPolarPane() {
                 </div>
               </div>
             ) : (
-              <div className="deck-empty">
-                {zh ? '运行 VSPAERO 扫攻角或在左侧打开 .adb 气动结果文件后，此处显示实测极曲线。' : 'Run a VSPAERO sweep or open an .adb result to display the measured drag polar.'}
-              </div>
+              <div className="deck-empty">{t('deck.constraints.polarEmpty')}</div>
             )}
-            <FidelityDisclosure fidelity={ledger?.buildup?.fidelity} zh={zh} compact />
+            <FidelityDisclosure fidelity={ledger?.buildup?.fidelity} compact />
           </div>
 
           {historyCases.length > 0 && (
             <div className="deck-card" ref={historyCardRef} data-testid="vspaero-convergence-card">
               <div className="deck-card-head">
-                <span>{zh ? 'VSPAERO 收敛残差历史 (.history)' : 'VSPAERO Convergence History (.history)'}</span>
+                <span>{t('deck.constraints.convergenceTitle')}</span>
                 <div className="deck-export-btns">
                   <Button size="xs" variant="ghost" onClick={() => downloadChartContainerSvg(historyCardRef.current, 'vspaero-convergence.svg')}>SVG</Button>
                   <Button
@@ -390,15 +384,15 @@ export function ConstraintsPolarPane() {
           {(ledger?.external_curves?.length ?? 0) > 0 && (
             <div className="deck-card" data-testid="external-curves-card">
               <div className="deck-card-head">
-                <span>{zh ? '已导入外部曲线' : 'Imported External Curves'}</span>
+                <span>{t('deck.constraints.externalCurvesTitle')}</span>
               </div>
               <table className="spec-table">
                 <thead>
                   <tr>
-                    <th>{zh ? '名称' : 'Name'}</th>
+                    <th>{t('deck.common.name')}</th>
                     <th>X / Y</th>
-                    <th>{zh ? '点数' : 'Rows'}</th>
-                    <th>{zh ? '来源' : 'Source'}</th>
+                    <th>{t('deck.constraints.colRows')}</th>
+                    <th>{t('deck.constraints.colSource')}</th>
                   </tr>
                 </thead>
                 <tbody>

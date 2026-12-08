@@ -1,6 +1,7 @@
 /** Pure CSS/SVG Design Tree Lineage View with branch comparison and one-click rollback. */
 import { useMemo, useState } from 'react'
 import { convertFromSi, displayUnit, useUnitStore } from '../../../domain/units/unitSystem'
+import { useT } from '../../../i18n'
 import type { LedgerDesignTreeNode } from '../../transport/ledgerClient'
 
 function fmtNum(v: unknown, digits = 4): string {
@@ -61,15 +62,14 @@ export function DesignTreeView({
   onRollback,
   onPreviewCandidate,
   onCompareCandidates,
-  l,
 }: {
   nodes: LedgerDesignTreeNode[]
   activeRef?: string | null
   onRollback?: (candidateRef: string) => Promise<void>
   onPreviewCandidate?: (candidateRef: string) => Promise<void>
   onCompareCandidates?: (refA: string, refB: string, labelA?: string, labelB?: string) => Promise<void>
-  l: (cn: string, en: string) => string
 }) {
+  const t = useT()
   const unitSystem = useUnitStore((s) => s.system)
   const [selected, setSelected] = useState<string[]>([])
   const [busyRef, setBusyRef] = useState<string | null>(null)
@@ -94,7 +94,7 @@ export function DesignTreeView({
   return (
     <div className="wb-led-tree" data-testid="wb-design-tree">
       <div className="wb-led-tree-hint">
-        {l('点击任意两个节点直达对比；可一键回滚/切换分支基线。', 'Click any two nodes to compare; rollback or switch active baseline in one click.')}
+        {t('chart.tree.hint')}
       </div>
       <div className="wb-led-tree-body" style={{ position: 'relative' }}>
         <svg
@@ -144,7 +144,7 @@ export function DesignTreeView({
                   <div className="wb-led-tree-title">
                     <b>{node.label || node.candidate_ref.slice(0, 10)}</b>
                     <code>#{node.snapshot_sha256.slice(0, 7)}</code>
-                    {isActive && <span className="wb-led-pill is-pass">{l('当前基线', 'Active')}</span>}
+                    {isActive && <span className="wb-led-pill is-pass">{t('chart.tree.activeBaseline')}</span>}
                     {isPicked && (
                       <span className="wb-led-pill is-unverified">
                         {selected[0] === node.candidate_ref ? 'A' : 'B'}
@@ -165,7 +165,7 @@ export function DesignTreeView({
                       type="button"
                       className="wb-ghost"
                       onClick={() => void onPreviewCandidate(node.candidate_ref)}
-                      title={l('在 3D 视口预览', 'Preview in 3D viewport')}
+                      title={t('chart.tree.preview3dTitle')}
                     >
                       3D
                     </button>
@@ -185,7 +185,7 @@ export function DesignTreeView({
                         }
                       }}
                     >
-                      {busyRef === node.candidate_ref ? '…' : l('切换回滚', 'Rollback')}
+                      {busyRef === node.candidate_ref ? '…' : t('chart.tree.rollback')}
                     </button>
                   )}
                 </div>
@@ -199,7 +199,7 @@ export function DesignTreeView({
         <div className="wb-led-tree-diff" data-testid="wb-design-tree-diff">
           <div className="wb-led-card-head">
             <span>
-              {l('节点对比', 'Node Diff')}: <code>{nodeA.label || nodeA.candidate_ref.slice(0, 8)}</code> → <code>{nodeB.label || nodeB.candidate_ref.slice(0, 8)}</code>
+              {t('chart.tree.nodeDiff')}: <code>{nodeA.label || nodeA.candidate_ref.slice(0, 8)}</code> → <code>{nodeB.label || nodeB.candidate_ref.slice(0, 8)}</code>
             </span>
             <div style={{ display: 'inline-flex', gap: 6 }}>
               {onCompareCandidates && (
@@ -218,18 +218,18 @@ export function DesignTreeView({
                     ).finally(() => setBusyRef(null))
                   }}
                 >
-                  {busyRef === 'compare_ab' ? l('加载中…', 'Loading…') : l('3D 叠加对比', '3D Overlay A vs B')}
+                  {busyRef === 'compare_ab' ? t('chart.tree.loading') : t('chart.tree.overlay3d')}
                 </button>
               )}
               <button type="button" className="wb-ghost" onClick={() => setSelected([])}>
-                {l('清除', 'Clear')}
+                {t('chart.tree.clear')}
               </button>
             </div>
           </div>
           <table className="wb-led-table">
             <thead>
               <tr>
-                <th>{l('指标', 'Metric')}</th>
+                <th>{t('chart.tree.metric')}</th>
                 <th>A</th>
                 <th>B</th>
                 <th>Δ</th>

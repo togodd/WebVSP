@@ -211,19 +211,54 @@ export interface MViewLight {
   spec: number
 }
 
-/** Synchronized OpenVSP main-view state: ClippingMgr planes, LightMgr, COR, and active pick mode. */
+export interface MBg3dPlane {
+  id: string
+  file: string
+  texId: string
+  corners: [
+    [number, number, number],
+    [number, number, number],
+    [number, number, number],
+    [number, number, number],
+  ]
+  normal: [number, number, number]
+  rear: boolean
+  visAlign: boolean
+  visTol: number
+  rot: number
+  flipLR: boolean
+  flipUD: boolean
+  autoTrans: boolean
+}
+
+/** Synchronized OpenVSP main-view state: ClippingMgr planes, LightMgr, COR, ManageView, Background3D, and pick mode. */
 export interface MViewState {
   t: 'view_state'
   clip: [number, number][]
   lights: MViewLight[]
   cor: [number, number, number]
   axisLen: number
+  pan?: [number, number]
+  zoom?: number
+  rot?: [number, number, number]
+  textSize?: number
+  bg3d?: MBg3dPlane[]
   pickMode: NativePickMode
   pickAnchor?: [number, number, number]
   viewNormal?: [number, number, number]
   viewNormalSeq: number
 }
 
-export type MirrorMsg = MDiff | MDialog | MOverlay | MViewState
+export interface MScreenshotReq {
+  t: 'screenshot'
+  seq: number
+  path: string
+  w: number
+  h: number
+  transparent: boolean
+  autocrop: boolean
+}
+
+export type MirrorMsg = MDiff | MDialog | MOverlay | MViewState | MScreenshotReq
 
 export type MirrorEvent = Record<string, string | number>

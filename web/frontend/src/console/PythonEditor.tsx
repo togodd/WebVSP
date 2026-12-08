@@ -8,6 +8,7 @@ import { search, searchKeymap, openSearchPanel, closeSearchPanel, searchPanelOpe
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, type Completion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete'
 import { tags } from '@lezer/highlight'
 import { VK_API, VSP_API, VSP_ENUMS } from './apiCatalog.generated'
+import { getCodeMirrorPhrases, translate } from '../i18n'
 import { useStore } from '../store'
 
 export interface PythonEditorHandle { focus: () => void; search: () => void; goToLine: (line: number) => void }
@@ -143,14 +144,6 @@ const colors = HighlightStyle.define([
   { tag: [tags.typeName, tags.className], color: '#ffcb6b' },
   { tag: tags.operator, color: '#89ddff' },
 ])
-const phrases: Record<string, string> = {
-  'Find': '查找', 'Replace': '替换', 'next': '下一处', 'previous': '上一处', 'all': '全部',
-  'match case': '区分大小写', 'by word': '全词匹配', 'regexp': '正则表达式',
-  'replace': '替换', 'replace all': '全部替换', 'close': '关闭', 'No matches': '没有匹配项',
-  'Fold line': '折叠行', 'Unfold line': '展开行', 'to': '至',
-  'Go to line': '跳转到行', 'go': '跳转', 'current match': '当前匹配项', 'on line': '所在行',
-  'replaced match on line $': '已替换第 $ 行匹配项', 'replaced $ matches': '已替换 $ 个匹配项',
-}
 
 export function PythonEditor({ code, locale, onChange, onRun, onCursor, ref }: Props) {
   const host = useRef<HTMLDivElement>(null)
@@ -176,8 +169,8 @@ export function PythonEditor({ code, locale, onChange, onRun, onCursor, ref }: P
       autocompletion({ override: [pythonApiCompletions], activateOnTyping: true, maxRenderedOptions: 40 }),
       pythonApiHover,
       search({ top: true }), syntaxHighlighting(colors),
-      language.current.of(EditorState.phrases.of(locale === 'zh' ? phrases : {})),
-      EditorView.contentAttributes.of({ 'aria-label': locale === 'zh' ? 'Python 代码编辑器' : 'Python code editor', 'data-testid': 'console-input', spellcheck: 'false' }),
+      language.current.of(EditorState.phrases.of(getCodeMirrorPhrases(locale === 'zh' ? 'zh' : 'en'))),
+      EditorView.contentAttributes.of({ 'aria-label': translate('editor.pythonAria', undefined, locale === 'zh' ? 'zh' : 'en'), 'data-testid': 'console-input', spellcheck: 'false' }),
       keymap.of([
         { key: 'Mod-Enter', run: () => { callbacks.current.onRun(); return true } },
         ...completionKeymap, ...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, ...searchKeymap, ...foldKeymap, indentWithTab,
@@ -229,8 +222,8 @@ export function PythonEditor({ code, locale, onChange, onRun, onCursor, ref }: P
     const searchOpen = searchPanelOpen(v.state)
     const searchFocus = !!v.dom.querySelector('.cm-search')?.contains(document.activeElement)
     if (searchOpen) closeSearchPanel(v)
-    v.dispatch({ effects: language.current.reconfigure(EditorState.phrases.of(locale === 'zh' ? phrases : {})) })
-    v.contentDOM.setAttribute('aria-label', locale === 'zh' ? 'Python 代码编辑器' : 'Python code editor')
+    v.dispatch({ effects: language.current.reconfigure(EditorState.phrases.of(getCodeMirrorPhrases(locale === 'zh' ? 'zh' : 'en'))) })
+    v.contentDOM.setAttribute('aria-label', translate('editor.pythonAria', undefined, locale === 'zh' ? 'zh' : 'en'))
     if (searchOpen) {
       openSearchPanel(v)
       if (!searchFocus) v.dom.querySelector<HTMLInputElement>('.cm-search input')?.blur()

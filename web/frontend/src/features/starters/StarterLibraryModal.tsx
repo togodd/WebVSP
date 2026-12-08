@@ -8,7 +8,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
 import { Button } from '../../design-system/primitives'
-import { useLocale } from '../../i18n'
+import { useT } from '../../i18n'
 import { useLayoutStore } from '../../shell/layoutStore'
 import { useStore } from '../../store'
 import {
@@ -25,7 +25,7 @@ import {
 type LibraryTab = 'parts' | 'configs' | 'personal'
 
 export function StarterLibraryModal() {
-  const zh = useLocale((s) => s.locale === 'zh')
+  const t = useT()
   const open = useLayoutStore((s) => s.starterLibraryOpen)
   const setOpen = useLayoutStore((s) => s.setStarterLibraryOpen)
   const run = useStore((s) => s.run)
@@ -69,7 +69,7 @@ export function StarterLibraryModal() {
         await api.addGeom(type)
         await loadTree()
       })
-      setStatus(zh ? `已插入自定义部件 ${type}` : `Inserted custom component ${type}`)
+      setStatus(t('starter.insertedPart', { type }))
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -107,7 +107,7 @@ export function StarterLibraryModal() {
 
   const handleSaveTemplate = async () => {
     if (!geomCount) {
-      setError(zh ? '当前模型为空，请先添加几何部件' : 'Current model is empty')
+      setError(t('starter.errEmptyModel'))
       return
     }
     setBusy(true)
@@ -117,7 +117,7 @@ export function StarterLibraryModal() {
       const saved = await saveCurrentAsPersonalTemplate(saveName || `template_${Date.now()}`)
       setSaveName('')
       await refreshTemplates()
-      setStatus(zh ? `已保存个人模板 ${saved.name}` : `Saved personal template ${saved.name}`)
+      setStatus(t('starter.savedTemplate', { name: saved.name }))
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -136,13 +136,13 @@ export function StarterLibraryModal() {
         className="studio-modal"
         role="dialog"
         aria-modal="true"
-        aria-label={zh ? '构型起点库与自定义部件' : 'Starter Library & Custom Components'}
+        aria-label={t('starter.modalAria')}
         data-testid="starter-library-modal"
         style={{ width: 'min(720px, 94vw)' }}
         onPointerDown={(e) => e.stopPropagation()}
       >
         <div className="studio-modal-head">
-          <h2>{zh ? '起点库与自定义部件（可选）' : 'Starter Library & Custom Components (Optional)'}</h2>
+          <h2>{t('starter.modalTitle')}</h2>
           <Button variant="ghost" size="xs" iconOnly disabled={busy} onClick={() => setOpen(false)}>
             ✕
           </Button>
@@ -156,7 +156,7 @@ export function StarterLibraryModal() {
               data-testid="starter-tab-parts"
               onClick={() => setTab('parts')}
             >
-              {zh ? `原生 .vsppart 部件 (${CUSTOM_VSPPART_CATALOG.length})` : `Custom .vsppart (${CUSTOM_VSPPART_CATALOG.length})`}
+              {t('starter.tabParts', { count: CUSTOM_VSPPART_CATALOG.length })}
             </Button>
             <Button
               variant={tab === 'configs' ? 'accent' : 'ghost'}
@@ -164,7 +164,7 @@ export function StarterLibraryModal() {
               data-testid="starter-tab-configs"
               onClick={() => setTab('configs')}
             >
-              {zh ? `参考飞行器构型 (${STARTER_CONFIGS.length})` : `Reference Aircraft (${STARTER_CONFIGS.length})`}
+              {t('starter.tabConfigs', { count: STARTER_CONFIGS.length })}
             </Button>
             <Button
               variant={tab === 'personal' ? 'accent' : 'ghost'}
@@ -172,7 +172,7 @@ export function StarterLibraryModal() {
               data-testid="starter-tab-personal"
               onClick={() => setTab('personal')}
             >
-              {zh ? `我的模板 (${templates.length})` : `Personal Templates (${templates.length})`}
+              {t('starter.tabPersonal', { count: templates.length })}
             </Button>
           </div>
 
@@ -193,13 +193,11 @@ export function StarterLibraryModal() {
               }}
             >
               <span>
-                {zh
-                  ? `当前模型有未保存更改，加载「${pendingConfig.nameZh}」将替换当前场景。确认继续？`
-                  : `Current model has unsaved changes. Loading "${pendingConfig.nameEn}" will replace it. Continue?`}
+                {t('starter.dirtyConfirm', { name: t(pendingConfig.nameKey) })}
               </span>
               <span style={{ display: 'inline-flex', gap: 6, flexShrink: 0 }}>
                 <Button variant="ghost" size="xs" disabled={busy} onClick={() => setPendingConfig(null)}>
-                  {zh ? '取消' : 'Cancel'}
+                  {t('starter.cancel')}
                 </Button>
                 <Button
                   variant="accent"
@@ -208,7 +206,7 @@ export function StarterLibraryModal() {
                   data-testid="starter-dirty-confirm-btn"
                   onClick={() => void executeLoadConfig(pendingConfig)}
                 >
-                  {zh ? '替换并加载' : 'Replace & Load'}
+                  {t('starter.replaceAndLoad')}
                 </Button>
               </span>
             </div>
@@ -241,13 +239,13 @@ export function StarterLibraryModal() {
                 >
                   <div>
                     <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>
-                      {zh ? item.categoryZh : item.categoryEn} · <code>{item.type}.vsppart</code>
+                      {t(item.categoryKey)} · <code>{item.type}.vsppart</code>
                     </div>
                     <div style={{ fontWeight: 600, fontSize: 12, marginTop: 2 }}>
-                      {zh ? item.nameZh : item.nameEn}
+                      {t(item.nameKey)}
                     </div>
                     <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 4, lineHeight: 1.4 }}>
-                      {zh ? item.descZh : item.descEn}
+                      {t(item.descKey)}
                     </div>
                   </div>
                   <Button
@@ -257,7 +255,7 @@ export function StarterLibraryModal() {
                     data-testid={`starter-insert-part-${item.type}`}
                     onClick={() => void handleInsertPart(item.type)}
                   >
-                    + {zh ? '插入当前模型' : 'Insert into Model'}
+                    + {t('starter.insertIntoModel')}
                   </Button>
                 </div>
               ))}
@@ -285,13 +283,13 @@ export function StarterLibraryModal() {
                 >
                   <div>
                     <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>
-                      {zh ? cfg.categoryZh : cfg.categoryEn}
+                      {t(cfg.categoryKey)}
                     </div>
                     <div style={{ fontWeight: 600, fontSize: 12.5 }}>
-                      {zh ? cfg.nameZh : cfg.nameEn}
+                      {t(cfg.nameKey)}
                     </div>
                     <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
-                      {zh ? cfg.descZh : cfg.descEn}
+                      {t(cfg.descKey)}
                     </div>
                   </div>
                   <Button
@@ -301,7 +299,7 @@ export function StarterLibraryModal() {
                     data-testid={`starter-load-config-${cfg.id}`}
                     onClick={() => void handleLoadConfig(cfg)}
                   >
-                    {zh ? '新建此构型' : 'Create Config'}
+                    {t('starter.createConfig')}
                   </Button>
                 </div>
               ))}
@@ -315,7 +313,7 @@ export function StarterLibraryModal() {
                   type="text"
                   value={saveName}
                   data-testid="starter-personal-name-input"
-                  placeholder={zh ? '输入模板名称（保存当前画布为 .vsp3 模板）…' : 'Template name (saves current model as .vsp3)…'}
+                  placeholder={t('starter.templateNamePlaceholder')}
                   onChange={(e) => setSaveName(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') void handleSaveTemplate()
@@ -329,15 +327,13 @@ export function StarterLibraryModal() {
                   data-testid="starter-personal-save-btn"
                   onClick={() => void handleSaveTemplate()}
                 >
-                  {zh ? '存为个人模板' : 'Save Current Model'}
+                  {t('starter.saveCurrentModel')}
                 </Button>
               </div>
 
               {templates.length === 0 ? (
                 <div style={{ color: 'var(--text-muted)', fontSize: 12, padding: '16px 0', textAlign: 'center' }}>
-                  {zh
-                    ? '暂无个人模板。在上方输入名称即可将当前 OpenVSP 模型保存至 /work/_templates/ 反复复用。'
-                    : 'No personal templates yet. Save the current OpenVSP model above into /work/_templates/.'}
+                  {t('starter.noPersonalTemplates')}
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 280, overflowY: 'auto' }}>
@@ -375,7 +371,7 @@ export function StarterLibraryModal() {
                               .finally(() => setBusy(false))
                           }}
                         >
-                          {zh ? '打开' : 'Open'}
+                          {t('starter.open')}
                         </Button>
                         <Button
                           variant="ghost"

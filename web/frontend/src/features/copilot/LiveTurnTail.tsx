@@ -7,18 +7,18 @@ import { useState } from 'react'
 import { solverProgressText } from '../../agent/workbench/solverProgress'
 import { useAgentStore } from '../../domain/agent/agentStore'
 import { describeTool } from '../../domain/projection/projectConversationTurns'
-import { useLocale } from '../../i18n'
+import { useLocale, useT } from '../../i18n'
 import { MarkdownView } from './MarkdownView'
 import { ElapsedTimer } from './TurnProcessTimeline'
 
 export function LiveTurnTail({ hasActiveTurnSteps }: { hasActiveTurnSteps: boolean }) {
-  const zh = useLocale((s) => s.locale === 'zh')
+  const locale = useLocale((s) => s.locale)
+  const t = useT()
   const streaming = useAgentStore((s) => s.streaming)
   const runActive = useAgentStore((s) => s.runActive)
   const stopping = useAgentStore((s) => s.stopping)
   const activeToolsById = useAgentStore((s) => s.activeToolsById)
   const [thinkOpen, setThinkOpen] = useState(true)
-  const l = (cn: string, en: string) => (zh ? cn : en)
 
   const activeTools = Object.values(activeToolsById)
   const hasReasoning = Boolean(streaming?.reasoning?.trim())
@@ -40,13 +40,7 @@ export function LiveTurnTail({ hasActiveTurnSteps }: { hasActiveTurnSteps: boole
             <span className="proc-header-left">
               <span className="proc-spinner" aria-hidden="true" />
               <span className="proc-header-label">
-                {stopping
-                  ? zh
-                    ? '正在安全中止…'
-                    : 'Stopping safely…'
-                  : zh
-                    ? '正在深度思考…'
-                    : 'Thinking…'}
+                {stopping ? t('turn.live.stoppingSafely') : t('turn.live.thinking')}
               </span>
             </span>
             <ElapsedTimer startedAt={streaming.reasoningStartedAt ?? streaming.startedAt} />
@@ -64,13 +58,7 @@ export function LiveTurnTail({ hasActiveTurnSteps }: { hasActiveTurnSteps: boole
         <div className="live-status-row">
           <span className="proc-spinner" aria-hidden="true" />
           <span>
-            {stopping
-              ? zh
-                ? '正在安全中止当前执行…'
-                : 'Stopping execution…'
-              : zh
-                ? '正在思考并规划下一步工程操作…'
-                : 'Thinking & planning next step…'}
+            {stopping ? t('turn.live.stoppingExec') : t('turn.live.planning')}
           </span>
         </div>
       )}
@@ -80,8 +68,8 @@ export function LiveTurnTail({ hasActiveTurnSteps }: { hasActiveTurnSteps: boole
         <div className="proc-disclosure status-running is-open">
           <div className="proc-rail">
             {activeTools.map((tool) => {
-              const meta = describeTool(tool.tool, zh)
-              const solverLine = tool.solver ? solverProgressText(tool.solver, l) : tool.detail
+              const meta = describeTool(tool.tool, locale)
+              const solverLine = tool.solver ? solverProgressText(tool.solver, locale) : tool.detail
               return (
                 <div key={tool.callId} className="proc-step is-tool status-running">
                   <div className="proc-step-head">

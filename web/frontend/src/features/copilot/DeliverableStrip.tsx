@@ -8,7 +8,7 @@ import { useMemo, useState } from 'react'
 import { useAgent } from '../../agent/store'
 import type { A3Event } from '../../agent/workbench/api3'
 import { useConsole } from '../../console/consoleStore'
-import { useLocale } from '../../i18n'
+import { useT } from '../../i18n'
 import {
   artifactRawUrl,
   openProjectAdbArtifact,
@@ -32,7 +32,7 @@ function asRecord(v: unknown): Record<string, unknown> {
 }
 
 export function DeliverableStrip({ events }: { events: A3Event[] }) {
-  const zh = useLocale((s) => s.locale === 'zh')
+  const t = useT()
   const projectId = useAgent((s) => s.projectId)
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
@@ -83,7 +83,7 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
       const p = asRecord(ev.payload)
       if (ev.type === 'artifact') {
         const ref = String(p.artifact_id ?? p.id ?? p.ref ?? '')
-        const name = String(p.name ?? p.label ?? p.type ?? (zh ? '产物' : 'artifact'))
+        const name = String(p.name ?? p.label ?? p.type ?? t('copilot.deliverable.fallbackArtifact'))
         const kindStr = String(p.type ?? p.kind ?? '')
         if (!ref) continue
         if (kindStr === 'design_candidate_vsp3') {
@@ -101,9 +101,7 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
           const label =
             typeof data.label === 'string' && data.label
               ? data.label
-              : zh
-                ? `候选 ${candRef.slice(0, 8)}`
-                : `Candidate ${candRef.slice(0, 8)}`
+              : t('copilot.deliverable.candidateFallback', { ref: candRef.slice(0, 8) })
           push({ key: `cand:${candRef}`, kind: 'candidate', label, ref: candRef })
         }
         const adbRef = typeof data.adb_artifact_ref === 'string' ? data.adb_artifact_ref : ''
@@ -201,7 +199,7 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
       adbIndices.forEach((idx, i) => { out[idx] = adbItems[i] })
     }
     return out
-  }, [events, zh])
+  }, [events, t])
 
   if (!items.length || !projectId) return null
 
@@ -250,12 +248,12 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
           item.kind === 'candidate' ? '◇' : item.kind === 'adb' ? '◈' : item.kind === 'script' ? '◧' : '↓'
         const hint =
           item.kind === 'candidate'
-            ? zh ? '在 3D 视口预览候选' : 'Preview candidate in 3D'
+            ? t('copilot.deliverable.hintCandidate')
             : item.kind === 'adb'
-              ? zh ? '叠加气动压力场 (ΔCp)' : 'Load ΔCp field overlay'
+              ? t('copilot.deliverable.hintAdb')
               : item.kind === 'script'
-                ? zh ? '送入 Python 控制台' : 'Open in Python console'
-                : zh ? '下载交付产物' : 'Download deliverable'
+                ? t('copilot.deliverable.hintScript')
+                : t('copilot.deliverable.hintFile')
         return (
           <button
             key={item.key}

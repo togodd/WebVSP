@@ -153,6 +153,7 @@ jobs:
           cache-dependency-path: web/frontend/package-lock.json
       - run: npm ci
       - run: node scripts/build/check-native-modules.mjs
+      - run: npm run check:i18n
       - run: npm run typecheck
       - run: npm run check:cycles
       - run: npm run lint

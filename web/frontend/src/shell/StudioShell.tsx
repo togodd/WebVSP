@@ -1,10 +1,11 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Button, DragResizer } from '../design-system/primitives'
 import type { StudioSnapshot } from '../domain/projection/selectStudioState'
-import { useLocale } from '../i18n'
+import { useT } from '../i18n'
 import type { MWindow } from '../mirror/types'
 import { CommandPalette } from './CommandPalette'
 import {
+  MAX_RIGHT_PARAMS_W,
   MIN_RIGHT_PARAMS_W,
   MIN_SPLIT_VIEWPORT_W,
   useLayoutStore,
@@ -16,6 +17,7 @@ import './studio.css'
 export interface StudioShellProps {
   snapshot: StudioSnapshot
   floatingWindows: MWindow[]
+  dockedWindowCount?: number
   mainWindow?: MWindow
   overflowMenu: ReactNode
   historyControls?: ReactNode
@@ -30,6 +32,7 @@ export interface StudioShellProps {
 export function StudioShell({
   snapshot,
   floatingWindows,
+  dockedWindowCount = 0,
   mainWindow,
   overflowMenu,
   historyControls,
@@ -40,7 +43,7 @@ export function StudioShell({
   inspector,
   settingsModal,
 }: StudioShellProps) {
-  const zh = useLocale((s) => s.locale === 'zh')
+  const t = useT()
   const leftOpen = useLayoutStore((s) => s.leftOpen)
   const rightOpen = useLayoutStore((s) => s.rightOpen)
   const leftWidth = useLayoutStore((s) => s.leftWidth)
@@ -48,6 +51,7 @@ export function StudioShell({
   const rightParamsWidth = useLayoutStore((s) => s.rightParamsWidth)
   const rightTab = useLayoutStore((s) => s.rightTab)
   const splitRight = useLayoutStore((s) => s.splitRight)
+  const dockSplitMode = useLayoutStore((s) => s.dockSplitMode)
   const mobileDrawer = useLayoutStore((s) => s.mobileDrawer)
 
   const setLeftWidth = useLayoutStore((s) => s.setLeftWidth)
@@ -77,13 +81,20 @@ export function StudioShell({
 
   const canSplit = viewportW >= MIN_SPLIT_VIEWPORT_W
   const effectiveSplit = splitRight && canSplit
+  const effectiveDockHorizontal = dockSplitMode === 'horizontal' && dockedWindowCount >= 2
+  const maxRightAvail = Math.max(MIN_RIGHT_PARAMS_W, viewportW - (leftOpen ? leftWidth : 0) - 260)
 
-  // Enforce real FLTK minimum native width (>= 448px) when viewing native OpenVSP parameters
-  const computedRightWidth = effectiveSplit
-    ? Math.max(312 + MIN_RIGHT_PARAMS_W, Math.min(820, Math.floor(viewportW * 0.56)))
-    : rightTab === 'params'
-      ? Math.max(MIN_RIGHT_PARAMS_W, rightParamsWidth)
+  // Enforce real FLTK minimum native width (>= 448px) when viewing native OpenVSP parameters;
+  // widen gracefully when dual-pane horizontal FLTK split has >= 2 docked windows without starving the viewport.
+  const rawRightWidth =
+    rightTab === 'params'
+      ? effectiveDockHorizontal
+        ? Math.max(MIN_RIGHT_PARAMS_W, rightParamsWidth)
+        : Math.min(MAX_RIGHT_PARAMS_W, Math.max(MIN_RIGHT_PARAMS_W, rightParamsWidth))
       : rightAiWidth
+  const computedRightWidth = effectiveSplit
+    ? Math.min(maxRightAvail, Math.max(312 + MIN_RIGHT_PARAMS_W, Math.min(820, Math.floor(viewportW * 0.56))))
+    : Math.min(maxRightAvail, rawRightWidth)
 
   const showAiUnreadDot = snapshot.hasUnresolvedInterrupt && !effectiveSplit && rightTab !== 'ai'
 
@@ -108,7 +119,7 @@ export function StudioShell({
             <DragResizer
               orientation="vertical"
               className="studio-left-resizer"
-              ariaLabel={zh ? '调整左侧大纲宽度' : 'Resize left outliner'}
+              ariaLabel={t('studio.shell.resizeLeft')}
               onDelta={(dx) => setLeftWidth(useLayoutStore.getState().leftWidth + dx)}
             />
           </>
@@ -125,18 +136,28 @@ export function StudioShell({
               <DragResizer
                 orientation="vertical"
                 className="studio-right-resizer"
-                ariaLabel={zh ? '调整右侧面板宽度' : 'Resize right wing'}
+                ariaLabel={t('studio.shell.resizeRight')}
                 onDelta={(dx) => {
                   const s = useLayoutStore.getState()
-                  const base = s.rightTab === 'params' ? s.rightParamsWidth : s.rightAiWidth
-                  setRightWidth(base - dx)
+                  const maxAvail = Math.max(MIN_RIGHT_PARAMS_W, viewportW - (s.leftOpen ? s.leftWidth : 0) - 260)
+                  const effHoriz = s.dockSplitMode === 'horizontal' && dockedWindowCount >= 2
+                  const liveW =
+                    s.rightTab === 'params'
+                      ? Math.min(
+                          maxAvail,
+                          effHoriz
+                            ? Math.max(MIN_RIGHT_PARAMS_W, s.rightParamsWidth)
+                            : Math.min(MAX_RIGHT_PARAMS_W, Math.max(MIN_RIGHT_PARAMS_W, s.rightParamsWidth)),
+                        )
+                      : Math.min(maxAvail, s.rightAiWidth)
+                  setRightWidth(Math.min(maxAvail, liveW - dx))
                 }}
               />
             )}
             <aside
               className={`studio-right${mobileDrawer === 'right' ? ' is-mobile-open' : ''}`}
               style={{ width: computedRightWidth }}
-              aria-label={zh ? 'AI 与原生参数面板' : 'AI & Native Inspector'}
+              aria-label={t('studio.shell.rightWingAria')}
               data-testid="studio-right-wing"
             >
               <div className="studio-right-head">
@@ -153,7 +174,7 @@ export function StudioShell({
                     {showAiUnreadDot && (
                       <span
                         className="studio-right-unread"
-                        title={zh ? '有待处理的审批或追问' : 'Pending approval or question'}
+                        title={t('studio.shell.unreadInterrupt')}
                       />
                     )}
                   </button>
@@ -165,7 +186,7 @@ export function StudioShell({
                     data-testid="right-tab-params"
                     onClick={() => setRightTab('params')}
                   >
-                    <span>{zh ? '参数' : 'Params'}</span>
+                    <span>{t('studio.shell.paramsTab')}</span>
                   </button>
                 </div>
 
@@ -174,10 +195,10 @@ export function StudioShell({
                     variant={effectiveSplit ? 'accent' : 'ghost'}
                     size="xs"
                     data-testid="right-tab-split"
-                    title={zh ? '宽屏下并排显示 AI 与原生参数' : 'Split AI and Native Params side-by-side'}
+                    title={t('studio.shell.splitTitle')}
                     onClick={() => toggleSplitRight(viewportW)}
                   >
-                    {zh ? '并排' : 'Split'}
+                    {t('studio.shell.split')}
                   </Button>
                 )}
               </div>

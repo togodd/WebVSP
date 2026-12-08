@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { api } from '../api/client'
-import { geomTypeLabel, useLocale } from '../i18n'
+import { geomTypeLabel, tSearch, useLocale, useT } from '../i18n'
 import { NO_GEOMS, useStore } from '../store'
 import { useLayoutStore } from './layoutStore'
 import { getCommands, subscribeRegistry } from './registry'
@@ -18,7 +18,8 @@ export function CommandPalette() {
   const open = useLayoutStore((s) => s.commandPaletteOpen)
   const setOpen = useLayoutStore((s) => s.setCommandPaletteOpen)
   const focusParams = useLayoutStore((s) => s.focusParams)
-  const zh = useLocale((s) => s.locale === 'zh')
+  const locale = useLocale((s) => s.locale)
+  const t = useT()
   const geoms = useStore((s) => s.tree?.geoms ?? NO_GEOMS)
   const run = useStore((s) => s.run)
   const select = useStore((s) => s.select)
@@ -48,19 +49,19 @@ export function CommandPalette() {
   const items = useMemo<PaletteItem[]>(() => {
     const cmds: PaletteItem[] = registered.map((c) => ({
       id: c.id,
-      group: zh ? c.groupZh : c.groupEn,
-      title: zh ? c.titleZh : c.titleEn,
+      group: t(c.groupKey),
+      title: t(c.titleKey),
       shortcut: c.shortcut,
-      search: `${c.titleZh} ${c.titleEn} ${c.groupZh} ${c.groupEn} ${c.keywords ?? ''}`.toLowerCase(),
+      search: `${tSearch(c.titleKey)} ${tSearch(c.groupKey)} ${c.keywords ?? ''}`.toLowerCase(),
       run: c.run,
     }))
     const geomItems: PaletteItem[] = geoms.map((g) => {
-      const typeText = geomTypeLabel(g.type, zh)
+      const typeText = geomTypeLabel(g.type, locale)
       return {
         id: `geom:${g.id}`,
-        group: zh ? '部件' : 'Part',
+        group: t('cmd.partGroup'),
         title: `${g.name} (${typeText})`,
-        search: `${g.name} ${g.type} ${typeText}`.toLowerCase(),
+        search: `${g.name} ${g.type} ${geomTypeLabel(g.type, 'en')} ${geomTypeLabel(g.type, 'zh')}`.toLowerCase(),
         run: () => {
           select(g.id)
           void run(() => api.pick(g.id, false))
@@ -72,7 +73,7 @@ export function CommandPalette() {
     const needle = query.trim().toLowerCase()
     if (!needle) return all.slice(0, 20)
     return all.filter((it) => it.search.includes(needle)).slice(0, 24)
-  }, [registered, geoms, zh, query, select, run, focusParams])
+  }, [registered, geoms, locale, t, query, select, run, focusParams])
 
   if (!open) return null
 
@@ -88,7 +89,7 @@ export function CommandPalette() {
         className="cmd-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label={zh ? '命令面板' : 'Command palette'}
+        aria-label={t('cmd.dialogAria')}
         onPointerDown={(e) => e.stopPropagation()}
       >
         <input
@@ -114,11 +115,11 @@ export function CommandPalette() {
               execute(items[cursor])
             }
           }}
-          placeholder={zh ? '搜索命令、视图、部件或分析工具…' : 'Search commands, views, components…'}
+          placeholder={t('cmd.placeholder')}
         />
         <div className="cmd-list">
           {items.length === 0 ? (
-            <div className="outliner-empty">{zh ? '无匹配命令' : 'No matching commands'}</div>
+            <div className="outliner-empty">{t('cmd.empty')}</div>
           ) : (
             items.map((item, i) => (
               <button

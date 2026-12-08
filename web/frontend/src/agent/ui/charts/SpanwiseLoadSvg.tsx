@@ -1,4 +1,5 @@
 /** Pure-SVG Spanwise Lift Distribution (Step 4 VSPAERO_Load) vs Analytical Elliptic Reference. */
+import { useT } from '../../../i18n'
 import type { LedgerBuildup } from '../../transport/ledgerClient'
 
 function fmt(value: number | null | undefined, digits = 3): string {
@@ -7,11 +8,10 @@ function fmt(value: number | null | undefined, digits = 3): string {
 
 export function SpanwiseLoadSvg({
   buildup,
-  l,
 }: {
   buildup: LedgerBuildup
-  l: (cn: string, en: string) => string
 }) {
+  const t = useT()
   const profile = buildup.spanwise_profile ?? []
   if (profile.length < 3) return null
 
@@ -46,7 +46,7 @@ export function SpanwiseLoadSvg({
   return (
     <div className="wb-led-chart" data-testid="wb-svg-spanwise">
       <div className="wb-led-chart-title">
-        <span>{l('展向升力分布 vs 椭圆参考线 (VSPAERO_Load)', 'Spanwise Lift vs Elliptic (VSPAERO_Load)')}</span>
+        <span>{t('chart.spanwise.title')}</span>
         <small>{rbm != null ? `CMr=${fmt(rbm, 3)}` : 'cl·c/cref'}</small>
       </div>
       <svg viewBox={`0 0 ${w} ${h}`} className="wb-led-svg" role="img" aria-label="Spanwise lift distribution vs elliptic reference">
@@ -58,8 +58,8 @@ export function SpanwiseLoadSvg({
         {sorted.map((pt, i) => (
           <circle key={i} cx={sx(pt.eta)} cy={sy(pt.cl_c_cref)} r="1.9" fill="#38bdf8" />
         ))}
-        <text x={pad.l + pw - 2} y={pad.t + 10} textAnchor="end" fontSize="8" fill="#38bdf8">{l('实测 cl·c/cref', 'Native cl·c/cref')}</text>
-        <text x={pad.l + pw - 2} y={pad.t + 20} textAnchor="end" fontSize="8" fill="#94a3b8">{l('虚线: 椭圆载荷', 'Dashed: Elliptic')}</text>
+        <text x={pad.l + pw - 2} y={pad.t + 10} textAnchor="end" fontSize="8" fill="#38bdf8">{t('chart.spanwise.nativeLegend')}</text>
+        <text x={pad.l + pw - 2} y={pad.t + 20} textAnchor="end" fontSize="8" fill="#94a3b8">{t('chart.spanwise.ellipticLegend')}</text>
         <text x={pad.l} y={h - 5} fontSize="8" fill="currentColor" fillOpacity="0.7">-1.0</text>
         <text x={pad.l + pw / 2} y={h - 5} textAnchor="middle" fontSize="8" fill="currentColor" fillOpacity="0.8">η = 2y/b</text>
         <text x={pad.l + pw} y={h - 5} textAnchor="end" fontSize="8" fill="currentColor" fillOpacity="0.7">+1.0</text>

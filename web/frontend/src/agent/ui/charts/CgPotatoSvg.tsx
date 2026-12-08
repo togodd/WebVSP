@@ -1,5 +1,6 @@
 /** Pure-SVG Payload-Fuel CG Potato Envelope vs Xnp Neutral Point & Static Margin. */
 import { convertFromSi, displayUnit, useUnitStore } from '../../../domain/units/unitSystem'
+import { useT } from '../../../i18n'
 import type { LedgerCgPotato, LedgerWeightBalance } from '../../transport/ledgerClient'
 
 function fmt(value: number | null | undefined, digits = 3): string {
@@ -9,12 +10,11 @@ function fmt(value: number | null | undefined, digits = 3): string {
 export function CgPotatoSvg({
   wb,
   potato,
-  l,
 }: {
   wb?: LedgerWeightBalance | null
   potato?: LedgerCgPotato | null
-  l: (cn: string, en: string) => string
 }) {
+  const t = useT()
   const unitSystem = useUnitStore((s) => s.system)
   const lenU = displayUnit('m', unitSystem)
   const massU = displayUnit('kg', unitSystem)
@@ -52,7 +52,7 @@ export function CgPotatoSvg({
     return (
       <div className="wb-led-chart" data-testid="wb-svg-cg-sm">
         <div className="wb-led-chart-title">
-          <span>{l('CG 包线 vs 中性点 Xnp 静裕度条', 'CG Envelope vs Xnp Static Margin')}</span>
+          <span>{t('chart.cg.staticMarginTitle')}</span>
           <small style={{ color: smColor }}>SM = {sm != null ? `${(sm * 100).toFixed(1)}% MAC` : '—'}</small>
         </div>
         <svg viewBox={`0 0 ${w} ${h}`} className="wb-led-svg" role="img" aria-label="CG envelope and neutral point">
@@ -82,7 +82,7 @@ export function CgPotatoSvg({
   return (
     <div className="wb-led-chart" data-testid="wb-svg-cg-sm">
       <div className="wb-led-chart-title">
-        <span>{l('CG 游移包线 (Potato) vs Xnp', 'CG Travel Envelope (Potato) vs Xnp')}</span>
+        <span>{t('chart.cg.potatoTitle')}</span>
         <small style={{ color: smColor }}>
           ΔCG={fmt(dLen(aft - fwd), 3)}{lenU} · SM={sm != null ? `${(sm * 100).toFixed(1)}%` : '—'}
         </small>
@@ -114,6 +114,6 @@ export function CgPotatoSvg({
   )
 }
 
-export function CgStaticMarginSvg({ wb, l }: { wb: LedgerWeightBalance; l: (cn: string, en: string) => string }) {
-  return <CgPotatoSvg wb={wb} l={l} />
+export function CgStaticMarginSvg({ wb }: { wb: LedgerWeightBalance }) {
+  return <CgPotatoSvg wb={wb} />
 }

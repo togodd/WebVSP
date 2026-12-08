@@ -6,13 +6,13 @@
 import { useSyncExternalStore } from 'react'
 import { Button, DragResizer } from '../../design-system/primitives'
 import type { StudioSnapshot } from '../../domain/projection/selectStudioState'
-import { useLocale } from '../../i18n'
+import { useT } from '../../i18n'
 import { DEFAULT_DECK_H, useLayoutStore } from '../../shell/layoutStore'
 import { getDeckPanels, subscribeRegistry } from '../../shell/registry'
 import './deck.css'
 
 export function BottomEngineeringDeck({ snapshot }: { snapshot: StudioSnapshot }) {
-  const zh = useLocale((s) => s.locale === 'zh')
+  const t = useT()
   const deckOpen = useLayoutStore((s) => s.deckOpen)
   const deckHeight = useLayoutStore((s) => s.deckHeight)
   const activeDeckTab = useLayoutStore((s) => s.activeDeckTab)
@@ -29,12 +29,12 @@ export function BottomEngineeringDeck({ snapshot }: { snapshot: StudioSnapshot }
       className="eng-deck"
       data-testid="bottom-engineering-deck"
       data-open={deckOpen ? '1' : '0'}
-      aria-label={zh ? '底部工程面板' : 'Engineering deck'}
+      aria-label={t('deck.ariaLabel')}
     >
       {deckOpen && (
         <DragResizer
           orientation="horizontal"
-          ariaLabel={zh ? '调整底部工程面板高度' : 'Resize engineering deck'}
+          ariaLabel={t('deck.resizeAria')}
           onDelta={(dy) => setDeckHeight(useLayoutStore.getState().deckHeight - dy)}
           onReset={() => setDeckHeight(DEFAULT_DECK_H)}
         />
@@ -57,7 +57,7 @@ export function BottomEngineeringDeck({ snapshot }: { snapshot: StudioSnapshot }
                   else setActiveDeckTab(p.id)
                 }}
               >
-                {zh ? p.titleZh : p.titleEn}
+                {t(p.titleKey)}
               </button>
             )
           })}
@@ -69,7 +69,7 @@ export function BottomEngineeringDeck({ snapshot }: { snapshot: StudioSnapshot }
             variant="ghost"
             size="xs"
             iconOnly
-            title={deckOpen ? (zh ? '收起底部面板' : 'Collapse deck') : zh ? '展开底部面板' : 'Expand deck'}
+            title={deckOpen ? t('deck.collapse') : t('deck.expand')}
             onClick={() => setDeckOpen(!deckOpen)}
             data-testid="deck-toggle-btn"
           >

@@ -5,7 +5,7 @@
  */
 import { useState } from 'react'
 import { Button, Popover } from '../../design-system/primitives'
-import { useLocale } from '../../i18n'
+import { useT } from '../../i18n'
 import {
   exportNativeResultCsv,
   listNativeResults,
@@ -21,7 +21,7 @@ export function NativeResultsCsvButton({
   title?: string
   compact?: boolean
 }) {
-  const zh = useLocale((s) => s.locale === 'zh')
+  const t = useT()
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(false)
   const [entries, setEntries] = useState<NativeResultEntry[]>([])
@@ -50,9 +50,10 @@ export function NativeResultsCsvButton({
     try {
       const res = await exportNativeResultCsv(entry, saveToWork)
       setStatus(
-        zh
-          ? `已导出 ${res.filename} (${res.bytes.toLocaleString()} B)`
-          : `Exported ${res.filename} (${res.bytes.toLocaleString()} B)`,
+        t('inspector.csvExported', {
+          filename: res.filename,
+          bytes: res.bytes.toLocaleString(),
+        }),
       )
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -74,11 +75,7 @@ export function NativeResultsCsvButton({
           variant="ghost"
           size="xs"
           data-testid="native-results-csv-btn"
-          title={
-            zh
-              ? '通过原生 OpenVSP WriteResultsCSVFile 导出结果 CSV'
-              : 'Export native OpenVSP ResultsMgr data as CSV'
-          }
+          title={t('inspector.csvBtnTitle')}
           style={compact ? { padding: '0 6px', height: 20, fontSize: 10 } : undefined}
         >
           CSV ↓
@@ -98,7 +95,7 @@ export function NativeResultsCsvButton({
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
           <strong style={{ fontSize: 11.5 }}>
-            {zh ? '原生结果 CSV 导出' : 'Native Results CSV'}
+            {t('inspector.csvTitle')}
           </strong>
           <Button variant="ghost" size="xs" disabled={loading} onClick={() => void refresh()}>
             ↻
@@ -111,7 +108,7 @@ export function NativeResultsCsvButton({
             checked={saveToWork}
             onChange={(e) => setSaveToWork(e.target.checked)}
           />
-          <span>{zh ? '同时保存到 /work 工作区' : 'Also save into /work workspace'}</span>
+          <span>{t('inspector.csvSaveToWork')}</span>
         </label>
 
         {error && (
@@ -127,13 +124,11 @@ export function NativeResultsCsvButton({
 
         {loading && entries.length === 0 ? (
           <div style={{ color: 'var(--text-muted)', fontSize: 11 }}>
-            {zh ? '正在读取 ResultsMgr…' : 'Reading ResultsMgr…'}
+            {t('inspector.csvReading')}
           </div>
         ) : entries.length === 0 ? (
           <div style={{ color: 'var(--text-muted)', fontSize: 11, lineHeight: 1.5 }}>
-            {zh
-              ? '当前尚无原生 ResultsMgr 结果。请先在 OpenVSP 分析界面（CompGeom / VSPAERO / ParasiteDrag 等）执行一次计算。'
-              : 'No native ResultsMgr results yet. Run an OpenVSP analysis (CompGeom, VSPAERO, ParasiteDrag, etc.) first.'}
+            {t('inspector.csvEmpty')}
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 220, overflowY: 'auto' }}>

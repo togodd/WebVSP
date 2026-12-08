@@ -4,6 +4,12 @@
  */
 import { request } from '../../agent/httpClient'
 import type { LedgerBlocker, ProjectLedger } from '../../agent/transport/ledgerClient'
+import { translate, useLocale, type Locale } from '../../i18n'
+
+function resolveLocale(locale?: Locale | boolean): Locale {
+  if (typeof locale === 'boolean') return locale ? 'zh' : 'en'
+  return locale ?? useLocale.getState().locale
+}
 
 /** Contract A: Cross-turn human-pinned parameter lock. */
 export interface PinnedParm {
@@ -67,16 +73,19 @@ export function serializePinnedParmsForWire(pinned: readonly PinnedParm[]): Wire
     }))
 }
 
-export function formatPinnedPromptPrefix(pinned: readonly PinnedParm[], zh: boolean): string {
+export function formatPinnedPromptPrefix(
+  pinned: readonly PinnedParm[],
+  locale?: Locale | boolean,
+): string {
   if (!pinned.length) return ''
+  const resolved = resolveLocale(locale)
   const entries = pinned.map((p) => {
     const num = Number(p.value.toPrecision(5))
     const qual = p.group ? `${p.group}.` : ''
     return `${p.geom_name}.${qual}${p.parm}=${num}${p.unit ?? ''}`
   })
-  return zh
-    ? `[用户锁定参数，禁止修改：${entries.join('；')}]\n`
-    : `[Pinned parameters — do not modify: ${entries.join('; ')}]\n`
+  const sep = translate('pin.promptSep', undefined, resolved)
+  return `${translate('pin.promptPrefix', { entries: entries.join(sep) }, resolved)}\n`
 }
 
 /**
@@ -305,8 +314,9 @@ export interface NormalizedGate {
 export function evaluateHashAlignedGate(
   ledger: ProjectLedger | null,
   candidateSha: string | null,
-  zh: boolean,
+  locale?: Locale | boolean,
 ): NormalizedGate {
+  const resolved = resolveLocale(locale)
   const specs = Object.values(ledger?.specs ?? {})
   if (!ledger || specs.length === 0) {
     return {
@@ -327,7 +337,7 @@ export function evaluateHashAlignedGate(
       passedSpecs: 0,
       hardFailures: [],
       staleOrUnverifiedCount: specs.length,
-      primaryReason: zh ? '门禁待复核' : 'Gate pending verification',
+      primaryReason: translate('card.gate.pendingVerification', undefined, resolved),
     }
   }
 
@@ -340,7 +350,7 @@ export function evaluateHashAlignedGate(
       hardFailures.push({
         specId: blocker.spec_id,
         name: blocker.name ?? ledger.specs[blocker.spec_id]?.name ?? blocker.spec_id,
-        line: formatBlockerLine(blocker, ledger, zh),
+        line: formatBlockerLine(blocker, ledger, resolved),
       })
     } else {
       staleOrUnverifiedCount++
@@ -350,7 +360,9 @@ export function evaluateHashAlignedGate(
   const passedSpecs = specs.filter((spec) => ledger.evidence[spec.id]?.status === 'pass').length
   const primaryReason =
     hardFailures[0]?.line ??
-    (staleOrUnverifiedCount > 0 ? (zh ? `${staleOrUnverifiedCount} 项待复核` : `${staleOrUnverifiedCount} unverified`) : '')
+    (staleOrUnverifiedCount > 0
+      ? translate('card.gate.unverifiedCount', { count: staleOrUnverifiedCount }, resolved)
+      : '')
 
   return {
     alignment: 'aligned',
@@ -362,24 +374,24 @@ export function evaluateHashAlignedGate(
   }
 }
 
-function formatBlockerLine(blocker: LedgerBlocker, ledger: ProjectLedger, zh: boolean): string {
+function formatBlockerLine(blocker: LedgerBlocker, ledger: ProjectLedger, locale: Locale): string {
   const spec = ledger.specs[blocker.spec_id]
   const name = blocker.name ?? spec?.name ?? blocker.spec_id
   const unit = blocker.unit ?? spec?.unit ?? ''
   if (typeof blocker.margin === 'number' && Number.isFinite(blocker.margin) && blocker.margin < 0) {
     const over = Math.abs(blocker.margin)
     const fmtOver = Number(over.toPrecision(3))
-    return zh ? `${name}超限 +${fmtOver}${unit}` : `${name} +${fmtOver}${unit} over`
+    return translate('card.gate.overLimit', { name, over: fmtOver, unit }, locale)
   }
   const ev = ledger.evidence[blocker.spec_id]
   if (ev?.margins) {
     const neg = Object.values(ev.margins).find((m) => typeof m === 'number' && m < 0)
     if (typeof neg === 'number') {
       const fmtOver = Number(Math.abs(neg).toPrecision(3))
-      return zh ? `${name}超限 +${fmtOver}${unit}` : `${name} +${fmtOver}${unit} over`
+      return translate('card.gate.overLimit', { name, over: fmtOver, unit }, locale)
     }
   }
-  return blocker.reason || (zh ? `${name} 超限` : `${name} violated`)
+  return blocker.reason || translate('card.gate.violated', { name }, locale)
 }
 
 export type RuntimeErrorKind =

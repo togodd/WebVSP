@@ -4,33 +4,33 @@
  * Surface modes, Line toggles, and Set operations execute authentic OpenVSP commands.
  */
 import { useMemo, useState } from 'react'
-import { displayLabel, useLocale } from '../../i18n'
+import { displayLabel, useT, type I18nKey } from '../../i18n'
 import { labelText } from '../../mirror/fltk'
 import { childKey, sendMirror, useMirror } from '../../mirror/store'
 import type { MWidget, MenuItem } from '../../mirror/types'
 
-const SURFACE_BTNS = [
-  { raw: 'Wire', zh: '线框', en: 'Wire' },
-  { raw: 'Hidden', zh: '消隐', en: 'Hidden' },
-  { raw: 'Shade', zh: '着色', en: 'Shade' },
-  { raw: 'Texture', zh: '纹理', en: 'Tex' },
-  { raw: 'None', zh: '无', en: 'None' },
-] as const
+const SURFACE_BTNS: ReadonlyArray<{ raw: string; labelKey: I18nKey }> = [
+  { raw: 'Wire', labelKey: 'outliner.surfaceWire' },
+  { raw: 'Hidden', labelKey: 'outliner.surfaceHidden' },
+  { raw: 'Shade', labelKey: 'outliner.surfaceShade' },
+  { raw: 'Texture', labelKey: 'outliner.surfaceTex' },
+  { raw: 'None', labelKey: 'outliner.surfaceNone' },
+]
 
-const LINE_BTNS = [
-  { raw: 'Sub', zh: '子面线', en: 'Sub' },
-  { raw: 'Feature', zh: '特征线', en: 'Feature' },
-] as const
+const LINE_BTNS: ReadonlyArray<{ raw: string; labelKey: I18nKey }> = [
+  { raw: 'Sub', labelKey: 'outliner.lineSub' },
+  { raw: 'Feature', labelKey: 'outliner.lineFeature' },
+]
 
-const SET_BTNS = [
-  { raw: 'Show', zh: '显示', en: 'Show' },
-  { raw: 'NoShow', zh: '隐藏', en: 'Hide' },
-  { raw: 'Show Only', zh: '仅显', en: 'Only' },
-  { raw: 'Select', zh: '选中', en: 'Select' },
-] as const
+const SET_BTNS: ReadonlyArray<{ raw: string; labelKey: I18nKey }> = [
+  { raw: 'Show', labelKey: 'outliner.setShow' },
+  { raw: 'NoShow', labelKey: 'outliner.setHide' },
+  { raw: 'Show Only', labelKey: 'outliner.setOnly' },
+  { raw: 'Select', labelKey: 'outliner.setSelect' },
+]
 
 export function SetsSurfaceBar() {
-  const zh = useLocale((s) => s.locale === 'zh')
+  const t = useT()
   const [open, setOpen] = useState(false)
 
   const windows = useMirror((s) => s.windows)
@@ -88,7 +88,7 @@ export function SetsSurfaceBar() {
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
-        <span>{zh ? '集合 / 显示' : 'Sets / Display'}</span>
+        <span>{t('outliner.setsDisplay')}</span>
         <span className="sets-bar-chevron" aria-hidden="true">
           {open ? '▾' : '▸'}
         </span>
@@ -97,7 +97,7 @@ export function SetsSurfaceBar() {
       {open && (
         <div className="sets-bar-body">
           <div className="sets-bar-group">
-            <div className="sets-bar-label">{zh ? '表面渲染' : 'Surface'}</div>
+            <div className="sets-bar-label">{t('outliner.surface')}</div>
             <div className="sets-btn-row">
               {SURFACE_BTNS.map((b) => {
                 const w = findBtn('Surface', b.raw)
@@ -109,7 +109,7 @@ export function SetsSurfaceBar() {
                     disabled={!w?.act}
                     onClick={() => w && sendMirror({ op: 'click', id: w.id })}
                   >
-                    {zh ? b.zh : b.en}
+                    {t(b.labelKey)}
                   </button>
                 )
               })}
@@ -117,7 +117,7 @@ export function SetsSurfaceBar() {
           </div>
 
           <div className="sets-bar-group">
-            <div className="sets-bar-label">{zh ? '线型显示' : 'Lines'}</div>
+            <div className="sets-bar-label">{t('outliner.lines')}</div>
             <div className="sets-btn-row">
               {LINE_BTNS.map((b) => {
                 const w = findBtn('Lines', b.raw)
@@ -129,7 +129,7 @@ export function SetsSurfaceBar() {
                     disabled={!w?.act}
                     onClick={() => w && sendMirror({ op: 'click', id: w.id })}
                   >
-                    {zh ? b.zh : b.en}
+                    {t(b.labelKey)}
                   </button>
                 )
               })}
@@ -138,7 +138,7 @@ export function SetsSurfaceBar() {
 
           {setChoice && (
             <div className="sets-bar-group">
-              <div className="sets-bar-label">{zh ? '集合管理' : 'Sets'}</div>
+              <div className="sets-bar-label">{t('outliner.sets')}</div>
               <select
                 className="sets-select"
                 value={currentSetIdx}
@@ -165,7 +165,7 @@ export function SetsSurfaceBar() {
                       disabled={!w?.act}
                       onClick={() => w && sendMirror({ op: 'click', id: w.id })}
                     >
-                      {zh ? b.zh : b.en}
+                      {t(b.labelKey)}
                     </button>
                   )
                 })}

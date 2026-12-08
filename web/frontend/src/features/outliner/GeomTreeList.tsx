@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../api/client'
 import type { GeomNode } from '../../api/types'
 import { useRelayStore } from '../../domain/relay/relayStore'
-import { geomTypeLabel, useLocale } from '../../i18n'
+import { geomTypeLabel, useLocale, useT } from '../../i18n'
 import { GeomContextMenu, type GeomMenuAnchor } from '../../mirror/GeomContextMenu'
 import { clickGeomAction, dispatchGeomAction, geomTarget } from '../../mirror/geomBrowserActions'
 import { sendMirror, useMirror } from '../../mirror/store'
@@ -126,7 +126,8 @@ function InlineRenameInput({ editWidget }: { editWidget: MWidget }) {
 }
 
 export function GeomTreeList({ filter }: { filter: string }) {
-  const zh = useLocale((s) => s.locale === 'zh')
+  const locale = useLocale((s) => s.locale)
+  const t = useT()
   const tree = useStore((s) => s.tree)
   const selectedId = useStore((s) => s.selectedId)
   const select = useStore((s) => s.select)
@@ -168,9 +169,9 @@ export function GeomTreeList({ filter }: { filter: string }) {
       (r) =>
         r.geom.name.toLowerCase().includes(needle) ||
         r.geom.type.toLowerCase().includes(needle) ||
-        geomTypeLabel(r.geom.type, zh).toLowerCase().includes(needle),
+        geomTypeLabel(r.geom.type, locale).toLowerCase().includes(needle),
     )
-  }, [tree?.geoms, filter, zh])
+  }, [tree?.geoms, filter, locale])
 
   // Determine which row owns the active headless tree_edit rename input
   const renamingGeomId = useMemo(() => {
@@ -215,9 +216,7 @@ export function GeomTreeList({ filter }: { filter: string }) {
       const ids = fresh.active.length ? fresh.active : [geom.id]
       const title =
         ids.length > 1
-          ? zh
-            ? `已选 ${ids.length} 个部件`
-            : `${ids.length} components`
+          ? t('outliner.selectedComponents', { count: ids.length })
           : (fresh.geoms.find((g) => g.id === ids[0])?.name ?? geom.name)
       setMenuAnchor({
         x,
@@ -234,7 +233,7 @@ export function GeomTreeList({ filter }: { filter: string }) {
     setMenuAnchor({
       x,
       y,
-      title: zh ? '模型结构' : 'Model Structure',
+      title: t('outliner.modelStructure'),
       origin,
     })
   }
@@ -242,7 +241,7 @@ export function GeomTreeList({ filter }: { filter: string }) {
   if (!tree) {
     return (
       <div className="outliner-empty">
-        {zh ? '正在连接 OpenVSP 引擎…' : 'Connecting to OpenVSP engine…'}
+        {t('outliner.connecting')}
       </div>
     )
   }
@@ -258,13 +257,7 @@ export function GeomTreeList({ filter }: { filter: string }) {
           openBackgroundMenu(e.clientX, e.clientY)
         }}
       >
-        {filter.trim()
-          ? zh
-            ? '未找到匹配部件'
-            : 'No matching components'
-          : zh
-            ? '空白模型 · 点击右上角 + 添加部件，或在右侧向 AI 描述构型'
-            : 'Empty model · Click + to add a component or describe one to AI'}
+        {filter.trim() ? t('outliner.noMatches') : t('outliner.emptyModel')}
         {menuAnchor && <GeomContextMenu anchor={menuAnchor} close={closeMenu} />}
       </div>
     )
@@ -277,7 +270,7 @@ export function GeomTreeList({ filter }: { filter: string }) {
         className="geom-tree"
         role="tree"
         tabIndex={0}
-        aria-label={zh ? '模型结构树' : 'Model structure'}
+        aria-label={t('outliner.treeAria')}
         onContextMenu={(e) => {
           if ((e.target as HTMLElement).closest('.geom-row')) return
           e.preventDefault()
@@ -307,7 +300,7 @@ export function GeomTreeList({ filter }: { filter: string }) {
           const hasManual = manualGeomIds.has(geom.id)
           const hasPin = pinnedGeomIds.has(geom.id)
           const isRenaming = Boolean(renameWidget && renamingGeomId === geom.id)
-          const typeLabel = geomTypeLabel(geom.type, zh)
+          const typeLabel = geomTypeLabel(geom.type, locale)
           return (
             <div
               key={geom.id}
@@ -346,13 +339,13 @@ export function GeomTreeList({ filter }: { filter: string }) {
                   {hasManual && (
                     <span
                       className="geom-dot is-manual"
-                      title={zh ? '有手动参数改动' : 'Manual edit pending'}
+                      title={t('outliner.manualEditPending')}
                     />
                   )}
                   {hasPin && (
                     <span
                       className="geom-dot is-pinned"
-                      title={zh ? '含已锁定参数' : 'Has pinned parameter'}
+                      title={t('outliner.hasPinnedParam')}
                     />
                   )}
                 </span>
@@ -361,8 +354,8 @@ export function GeomTreeList({ filter }: { filter: string }) {
                 <button
                   type="button"
                   className="geom-eye"
-                  aria-label={geom.shown ? (zh ? '隐藏部件' : 'Hide') : zh ? '显示部件' : 'Show'}
-                  title={geom.shown ? (zh ? '隐藏' : 'Hide') : zh ? '显示' : 'Show'}
+                  aria-label={geom.shown ? t('outliner.hideComponentAria') : t('outliner.showComponentAria')}
+                  title={geom.shown ? t('outliner.hide') : t('outliner.show')}
                   onClick={(e) => toggleVisibility(e, geom)}
                 >
                   {geom.shown ? '◉' : '○'}

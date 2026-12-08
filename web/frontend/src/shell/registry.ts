@@ -4,24 +4,22 @@
  * so StudioShell stays decoupled from individual feature modules.
  */
 import type { ComponentType } from 'react'
+import type { I18nKey } from '../i18n'
 
 export type StudioMode = 'design' | 'codesign' | 'aero'
 export type DeckPanelId = 'constraints' | 'envelopes' | 'performance' | 'tree' | 'python'
 
 export interface DeckPanelDef {
   id: DeckPanelId
-  titleZh: string
-  titleEn: string
+  titleKey: I18nKey
   order: number
   component: ComponentType
 }
 
 export interface CommandDef {
   id: string
-  groupZh: string
-  groupEn: string
-  titleZh: string
-  titleEn: string
+  groupKey: I18nKey
+  titleKey: I18nKey
   shortcut?: string
   keywords?: string
   run: () => void

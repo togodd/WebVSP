@@ -22,7 +22,7 @@ import {
   type ReasoningEffort,
 } from '../../agent/workbench/reasoning'
 import type { StreamingDraft } from '../../agent/workbench/streaming'
-import { useLocale } from '../../i18n'
+import { t, useLocale } from '../../i18n'
 import { cancelPendingCandidatePreview } from '../../kernel/transport/candidateArtifacts'
 import {
   classifyRuntimeErrorCode,
@@ -299,8 +299,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
         } else if (threads.length > 0) {
           await get().selectThread(threads[0].id)
         } else {
-          const isZh = useLocale.getState().locale === 'zh'
-          const created = await get().createThread(projectId, isZh ? '设计会话' : 'Design session')
+          const created = await get().createThread(projectId, t('copilot.defaultThreadTitle'))
           if (gen !== loadThreadsGen || useAgent.getState().projectId !== projectId) return
           if (created) await get().selectThread(created.id)
         }
@@ -402,8 +401,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
     createThread: async (projectId, title) => {
       if (!projectId) return null
       try {
-        const isZh = useLocale.getState().locale === 'zh'
-        const created = await agent3.createThread(projectId, title ?? (isZh ? '新设计会话' : 'New design session'))
+        const created = await agent3.createThread(projectId, title ?? t('copilot.newThreadTitle'))
         set((s) => ({ threads: [created, ...s.threads.filter((t) => t.id !== created.id)] }))
         return created
       } catch (err) {
@@ -463,9 +461,9 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
         }
         if (!threadId) return false
 
-        const zh = useLocale.getState().locale === 'zh'
+        const locale = useLocale.getState().locale
         const pinnedList = Object.values(useRelayStore.getState().pinned)
-        const finalText = `${formatPinnedPromptPrefix(pinnedList, zh)}${trimmed}`
+        const finalText = `${formatPinnedPromptPrefix(pinnedList, locale)}${trimmed}`
         const attachmentIds = get().attachments.map((a) => a.attachment_id)
         const clientMessageId =
           typeof crypto !== 'undefined' && 'randomUUID' in crypto

@@ -4,7 +4,7 @@ import { useAgent } from '../../agent/store'
 import { ledgerClient } from '../../agent/transport/ledgerClient'
 import { Button, Popover } from '../../design-system/primitives'
 import { useAgentStore } from '../../domain/agent/agentStore'
-import { useLocale } from '../../i18n'
+import { useLocale, useT } from '../../i18n'
 import { useLayoutStore } from '../../shell/layoutStore'
 import { useTaskStore } from '../../shell/taskStore'
 import './menu.css'
@@ -29,8 +29,9 @@ export function WorkspaceMenu({
   const [threadRenameDraft, setThreadRenameDraft] = useState('')
   const [confirmDeleteThreadId, setConfirmDeleteThreadId] = useState<string | null>(null)
 
-  const zh = useLocale((s) => s.locale === 'zh')
+  const locale = useLocale((s) => s.locale)
   const setLocale = useLocale((s) => s.setLocale)
+  const t = useT()
 
   const threads = useAgentStore((s) => s.threads)
   const activeThreadId = useAgentStore((s) => s.activeThreadId)
@@ -86,7 +87,7 @@ export function WorkspaceMenu({
   }, [threads, threadQuery])
 
   const switchLang = () => {
-    setLocale(zh ? 'en' : 'zh')
+    setLocale(locale === 'zh' ? 'en' : 'zh')
     closeMenu()
   }
 
@@ -98,7 +99,7 @@ export function WorkspaceMenu({
   }
 
   const handleCreateProject = async () => {
-    const name = newProjectName.trim() || (zh ? '新飞机设计' : 'New Aircraft Design')
+    const name = newProjectName.trim() || t('menu.defaultProjectName')
     await createProject(name)
     setNewProjectName('')
     setCreatingProject(false)
@@ -117,8 +118,8 @@ export function WorkspaceMenu({
           variant="ghost"
           size="sm"
           iconOnly
-          aria-label={zh ? '工作区菜单' : 'Workspace menu'}
-          title={zh ? '项目、会话、导出与设置' : 'Projects, threads, export & settings'}
+          aria-label={t('menu.aria')}
+          title={t('menu.tooltip')}
           data-testid="workspace-overflow-btn"
         >
           ···
@@ -144,7 +145,7 @@ export function WorkspaceMenu({
               style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
             >
               <span>
-                {zh ? '设计项目' : 'Projects'} ({visibleProjects.length})
+                {t('menu.projects')} ({visibleProjects.length})
               </span>
               <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
                 <label style={{ fontSize: 10, fontWeight: 400, display: 'inline-flex', gap: 3, cursor: 'pointer' }}>
@@ -153,13 +154,13 @@ export function WorkspaceMenu({
                     checked={showArchivedProjects}
                     onChange={(e) => setShowArchivedProjects(e.target.checked)}
                   />
-                  <span>{zh ? '含归档' : 'Archived'}</span>
+                  <span>{t('menu.archived')}</span>
                 </label>
                 <button
                   type="button"
                   className="file-act-btn"
                   data-testid="ws-project-new-btn"
-                  title={zh ? '新建项目' : 'New project'}
+                  title={t('menu.newProject')}
                   onClick={() => setCreatingProject((v) => !v)}
                 >
                   +
@@ -174,7 +175,7 @@ export function WorkspaceMenu({
                   value={newProjectName}
                   data-testid="ws-project-new-input"
                   autoFocus
-                  placeholder={zh ? '输入新项目名称…' : 'New project name…'}
+                  placeholder={t('menu.newProjectPlaceholder')}
                   onChange={(e) => setNewProjectName(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') void handleCreateProject()
@@ -188,7 +189,7 @@ export function WorkspaceMenu({
                   data-testid="ws-project-new-submit"
                   onClick={() => void handleCreateProject()}
                 >
-                  {zh ? '创建' : 'Create'}
+                  {t('menu.create')}
                 </Button>
               </div>
             )}
@@ -254,17 +255,17 @@ export function WorkspaceMenu({
                           }}
                         >
                           {p.name}
-                          {isArchived ? (zh ? ' [已归档]' : ' [archived]') : ''}
+                          {isArchived ? t('menu.archivedTag') : ''}
                         </button>
                         {(() => {
-                          const exportingThis = activeTasks.some((t) => t.kind === 'bundle' && t.projectId === p.id)
+                          const exportingThis = activeTasks.some((task) => task.kind === 'bundle' && task.projectId === p.id)
                           const lockDestructive = (isCurrent && runActive) || exportingThis
                           return (
                             <span style={{ display: 'inline-flex', gap: 2, flexShrink: 0 }}>
                               <button
                                 type="button"
                                 className="file-act-btn"
-                                title={zh ? '重命名项目' : 'Rename project'}
+                                title={t('menu.renameProject')}
                                 onClick={() => {
                                   setRenamingProjectId(p.id)
                                   setProjectRenameDraft(p.name)
@@ -280,8 +281,10 @@ export function WorkspaceMenu({
                                 disabled={lockDestructive}
                                 title={
                                   lockDestructive
-                                    ? zh ? '运行或导出期间不可归档' : 'Busy: cannot archive while running or exporting'
-                                    : isArchived ? (zh ? '取消归档' : 'Unarchive') : zh ? '归档项目' : 'Archive project'
+                                    ? t('menu.busyArchive')
+                                    : isArchived
+                                      ? t('menu.unarchive')
+                                      : t('menu.archiveProject')
                                 }
                                 onClick={() => {
                                   if (isArchived) {
@@ -300,8 +303,8 @@ export function WorkspaceMenu({
                                 disabled={lockDestructive}
                                 title={
                                   lockDestructive
-                                    ? zh ? '运行或导出期间不可删除' : 'Busy: cannot delete while running or exporting'
-                                    : zh ? '永久删除项目' : 'Delete permanently'
+                                    ? t('menu.busyDelete')
+                                    : t('menu.deleteProject')
                                 }
                                 onClick={() => {
                                   setConfirmArchiveProjectId(null)
@@ -329,9 +332,7 @@ export function WorkspaceMenu({
                         }}
                       >
                         <span>
-                          {zh
-                            ? `归档「${p.name}」？归档后可随时恢复，也可先导出项目包留存。`
-                            : `Archive "${p.name}"? You can restore it later, or export a bundle first.`}
+                          {t('menu.archiveConfirmMsg', { name: p.name })}
                         </span>
                         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 4, flexWrap: 'wrap' }}>
                           {onExportBundle && (
@@ -344,11 +345,11 @@ export function WorkspaceMenu({
                                 onExportBundle({ projectId: p.id, projectName: p.name, requireBackend: true })
                               }}
                             >
-                              {zh ? '先导出项目包' : 'Export first'}
+                              {t('menu.exportFirst')}
                             </Button>
                           )}
                           <Button variant="ghost" size="xs" onClick={() => setConfirmArchiveProjectId(null)}>
-                            {zh ? '取消' : 'Cancel'}
+                            {t('delete.cancel')}
                           </Button>
                           <Button
                             variant="accent"
@@ -360,7 +361,7 @@ export function WorkspaceMenu({
                               })
                             }}
                           >
-                            {zh ? '确认归档' : 'Archive'}
+                            {t('menu.confirmArchive')}
                           </Button>
                         </div>
                       </div>
@@ -379,9 +380,7 @@ export function WorkspaceMenu({
                         }}
                       >
                         <span>
-                          {zh
-                            ? `永久删除「${p.name}」会清空其账本、会话与知识库。建议先导出项目包备份！`
-                            : `Permanently deleting "${p.name}" removes its ledger, threads & knowledge. Export a project bundle first!`}
+                          {t('menu.deleteConfirmMsg', { name: p.name })}
                         </span>
                         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 4, flexWrap: 'wrap' }}>
                           {onExportBundle && (
@@ -394,11 +393,11 @@ export function WorkspaceMenu({
                                 onExportBundle({ projectId: p.id, projectName: p.name, requireBackend: true })
                               }}
                             >
-                              {zh ? '先导出项目包' : 'Export first'}
+                              {t('menu.exportFirst')}
                             </Button>
                           )}
                           <Button variant="ghost" size="xs" onClick={() => setConfirmDeleteProjectId(null)}>
-                            {zh ? '取消' : 'Cancel'}
+                            {t('delete.cancel')}
                           </Button>
                           <Button
                             variant="accent"
@@ -410,7 +409,7 @@ export function WorkspaceMenu({
                               })
                             }}
                           >
-                            {zh ? '确认删除' : 'Delete'}
+                            {t('menu.confirmDelete')}
                           </Button>
                         </div>
                       </div>
@@ -424,7 +423,7 @@ export function WorkspaceMenu({
 
             {/* Full Thread Management (no 8-item cap, searchable, rename/export/delete) */}
             <div className="ws-menu-section">
-              {zh ? '设计会话' : 'Threads'} ({threads.length})
+              {t('menu.threads')} ({threads.length})
             </div>
 
             <button
@@ -438,7 +437,7 @@ export function WorkspaceMenu({
                 })
               }}
             >
-              <span>+ {zh ? '新建设计会话' : 'New design thread'}</span>
+              <span>+ {t('menu.newThread')}</span>
             </button>
 
             {threads.length > 4 && (
@@ -447,7 +446,7 @@ export function WorkspaceMenu({
                   type="search"
                   value={threadQuery}
                   data-testid="ws-thread-search"
-                  placeholder={zh ? '搜索全部会话…' : 'Search all threads…'}
+                  placeholder={t('menu.searchThreads')}
                   onChange={(e) => setThreadQuery(e.target.value)}
                   style={{ width: '100%', fontSize: 11, padding: '3px 6px', borderRadius: 4 }}
                 />
@@ -512,13 +511,13 @@ export function WorkspaceMenu({
                           padding: 0,
                         }}
                       >
-                        {th.title || (zh ? '未命名会话' : 'Untitled')}
+                        {th.title || t('menu.untitledThread')}
                       </button>
                       <span style={{ display: 'inline-flex', gap: 2, flexShrink: 0 }}>
                         <button
                           type="button"
                           className="file-act-btn"
-                          title={zh ? '重命名' : 'Rename'}
+                          title={t('menu.rename')}
                           onClick={() => {
                             setRenamingThreadId(th.id)
                             setThreadRenameDraft(th.title || '')
@@ -530,7 +529,7 @@ export function WorkspaceMenu({
                         <button
                           type="button"
                           className="file-act-btn"
-                          title={zh ? '导出 Markdown' : 'Export Markdown'}
+                          title={t('menu.exportMarkdown')}
                           onClick={() =>
                             window.open(
                               `${agentBase()}/api/agent3/threads/${encodeURIComponent(th.id)}/export.md`,
@@ -545,7 +544,7 @@ export function WorkspaceMenu({
                           type="button"
                           className="file-act-btn is-danger"
                           disabled={runActive && th.id === activeThreadId}
-                          title={zh ? '删除会话' : 'Delete thread'}
+                          title={t('menu.deleteThread')}
                           onClick={() =>
                             setConfirmDeleteThreadId((cur) => (cur === th.id ? null : th.id))
                           }
@@ -568,10 +567,10 @@ export function WorkspaceMenu({
                         alignItems: 'center',
                       }}
                     >
-                      <span>{zh ? '确认删除该会话？' : 'Delete thread?'}</span>
+                      <span>{t('menu.deleteThreadConfirm')}</span>
                       <span style={{ display: 'inline-flex', gap: 4 }}>
                         <Button variant="ghost" size="xs" onClick={() => setConfirmDeleteThreadId(null)}>
-                          {zh ? '取消' : 'Cancel'}
+                          {t('delete.cancel')}
                         </Button>
                         <Button
                           variant="accent"
@@ -581,7 +580,7 @@ export function WorkspaceMenu({
                             void deleteThread(th.id)
                           }}
                         >
-                          {zh ? '删除' : 'Delete'}
+                          {t('delete.confirm')}
                         </Button>
                       </span>
                     </div>
@@ -590,7 +589,7 @@ export function WorkspaceMenu({
               ))}
               {filteredThreads.length === 0 && (
                 <div style={{ padding: '4px 8px', fontSize: 11, color: 'var(--text-muted)' }}>
-                  {zh ? '无匹配会话' : 'No matching threads'}
+                  {t('menu.noMatchingThreads')}
                 </div>
               )}
             </div>
@@ -604,14 +603,14 @@ export function WorkspaceMenu({
               void connectAgent()
             }}
           >
-            <span>{zh ? '连接 AI 后端服务' : 'Connect Agent backend'}</span>
-            <span className="ws-menu-item-meta">{zh ? '离线' : 'offline'}</span>
+            <span>{t('menu.connectBackend')}</span>
+            <span className="ws-menu-item-meta">{t('menu.offline')}</span>
           </button>
         )}
 
         <hr className="ws-menu-divider" />
 
-        <div className="ws-menu-section">{zh ? '工程、交付与备份' : 'Engineering & Backup'}</div>
+        <div className="ws-menu-section">{t('menu.engineeringBackup')}</div>
         <button
           type="button"
           className="ws-menu-item"
@@ -621,7 +620,7 @@ export function WorkspaceMenu({
             setCadExportOpen(true)
           }}
         >
-          <span>{zh ? '导出 CAD (STEP / IGES / STL)…' : 'Export CAD (STEP / IGES / STL)…'}</span>
+          <span>{t('menu.exportCad')}</span>
         </button>
         {onExportBundle && (
           <button
@@ -635,12 +634,8 @@ export function WorkspaceMenu({
           >
             <span>
               {agentConnected && projectId
-                ? zh
-                  ? '导出完整项目包 (.zip)'
-                  : 'Export Project Bundle (.zip)'
-                : zh
-                  ? '备份浏览器 /work 工作区 (.zip)'
-                  : 'Backup Browser /work (.zip)'}
+                ? t('menu.exportBundle')
+                : t('menu.backupWork')}
             </span>
           </button>
         )}
@@ -654,7 +649,7 @@ export function WorkspaceMenu({
               onImportBundle()
             }}
           >
-            <span>{zh ? '导入项目包 (.zip)…' : 'Import Project Bundle (.zip)…'}</span>
+            <span>{t('menu.importBundle')}</span>
           </button>
         )}
         <button
@@ -663,7 +658,7 @@ export function WorkspaceMenu({
           disabled={!agentConnected || !projectId}
           onClick={exportReviewPackage}
         >
-          <span>{zh ? '导出工程评审包 (.zip)' : 'Export Review Package (.zip)'}</span>
+          <span>{t('menu.exportReview')}</span>
         </button>
         <button
           type="button"
@@ -673,15 +668,15 @@ export function WorkspaceMenu({
             setDeckOpen(true, 'python')
           }}
         >
-          <span>{zh ? '打开 Python 控制台' : 'Open Python Console'}</span>
+          <span>{t('menu.openPython')}</span>
           <span className="ws-menu-item-meta">Ctrl+`</span>
         </button>
 
         <hr className="ws-menu-divider" />
 
-        <button type="button" className="ws-menu-item" onClick={switchLang}>
-          <span>{zh ? '语言 / Language' : 'Language / 语言'}</span>
-          <span className="ws-menu-item-meta">{zh ? '中文' : 'EN'}</span>
+        <button type="button" className="ws-menu-item" data-testid="workspace-menu-lang" onClick={switchLang}>
+          <span>{t('menu.language')}</span>
+          <span className="ws-menu-item-meta">{t('menu.langBadge')}</span>
         </button>
         <button
           type="button"
@@ -692,7 +687,7 @@ export function WorkspaceMenu({
             setShortcutsOpen(true)
           }}
         >
-          <span>{zh ? '键盘快捷键与方案…' : 'Keyboard Shortcuts & Keymap…'}</span>
+          <span>{t('menu.shortcuts')}</span>
           <span className="ws-menu-item-meta">?</span>
         </button>
         <button
@@ -704,7 +699,7 @@ export function WorkspaceMenu({
             setSettingsOpen(true)
           }}
         >
-          <span>{zh ? '偏好、模型、权限与知识库设置…' : 'Preferences, Provider, Permissions & Knowledge…'}</span>
+          <span>{t('menu.settings')}</span>
         </button>
       </div>
     </Popover>

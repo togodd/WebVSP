@@ -8,6 +8,7 @@ import type { CandidateSnapshot } from '../../agent/candidateView'
 import type { CandidateUndo } from '../../agent/candidateApply'
 import type { ProjectLedger } from '../../agent/transport/ledgerClient'
 import type { A3Question, A3Task } from '../../agent/workbench/api3'
+import { translate, type Locale } from '../../i18n'
 import {
   evaluateHashAlignedGate,
   type NormalizedGate,
@@ -62,7 +63,7 @@ export interface ActionPillSpec {
 }
 
 export interface StudioProjectionInput {
-  zh: boolean
+  locale: Locale
   engineConnected: boolean
   agentConnected: boolean
   tree: ModelTree | null
@@ -110,7 +111,7 @@ function countManualEdits(diff: ManualEditDiff | null): number {
 
 export function selectStudioState(input: StudioProjectionInput): StudioSnapshot {
   const {
-    zh,
+    locale,
     engineConnected,
     agentConnected,
     tree,
@@ -150,7 +151,7 @@ export function selectStudioState(input: StudioProjectionInput): StudioSnapshot 
   const gate = evaluateHashAlignedGate(
     ledger,
     hasCandidate && !candidateOpened ? candidateDigest : null,
-    zh,
+    locale,
   )
 
   const hasUnresolvedInterrupt = pendingApprovals.length > 0 || pendingQuestions.length > 0
@@ -195,14 +196,14 @@ export function selectStudioState(input: StudioProjectionInput): StudioSnapshot 
   }
 
   // Topbar SSOT constraint badge
-  const topbarConstraintPill = buildTopbarPill(phase, gate, agentConnected, zh)
+  const topbarConstraintPill = buildTopbarPill(phase, gate, agentConnected, locale)
 
   // Floating 3D Action Pill spec
   const actionPill = buildActionPill({
     phase,
-    zh,
+    locale,
     gate,
-    candidateLabel: candidateLabel ?? (zh ? '候选方案' : 'Candidate'),
+    candidateLabel: candidateLabel ?? translate('studio.action.defaultCandidate', undefined, locale),
     activeTool,
     stopping,
     pendingApprovals,
@@ -230,47 +231,47 @@ function buildTopbarPill(
   phase: StudioPhase,
   gate: NormalizedGate,
   agentConnected: boolean,
-  zh: boolean,
+  locale: Locale,
 ): StudioSnapshot['topbarConstraintPill'] {
   if (phase === 'offline') {
-    return { tone: 'danger', text: zh ? '引擎离线' : 'Engine Offline' }
+    return { tone: 'danger', text: translate('studio.pill.engineOffline', undefined, locale) }
   }
   if (!agentConnected) {
-    return { tone: 'neutral', text: zh ? '单机 CAD' : 'Local CAD' }
+    return { tone: 'neutral', text: translate('studio.pill.localCad', undefined, locale) }
   }
   if (phase === 'approval') {
-    return { tone: 'warning', text: zh ? '待审批' : 'Approval' }
+    return { tone: 'warning', text: translate('studio.pill.approval', undefined, locale) }
   }
   if (phase === 'question') {
-    return { tone: 'accent', text: zh ? '待确认' : 'Question' }
+    return { tone: 'accent', text: translate('studio.pill.question', undefined, locale) }
   }
   if (phase === 'running') {
-    return { tone: 'accent', text: zh ? '求解中' : 'Running' }
+    return { tone: 'accent', text: translate('studio.pill.running', undefined, locale) }
   }
   if (phase === 'unconverged') {
-    return { tone: 'danger', text: zh ? '未收敛' : 'Unconverged' }
+    return { tone: 'danger', text: translate('studio.pill.unconverged', undefined, locale) }
   }
   if (gate.alignment === 'pending_verification') {
-    return { tone: 'warning', text: zh ? '门禁待复核' : 'Gate Pending' }
+    return { tone: 'warning', text: translate('studio.pill.gatePending', undefined, locale) }
   }
   if (gate.hardFailures.length > 0) {
     return {
       tone: 'danger',
-      text: gate.primaryReason || (zh ? `${gate.hardFailures.length} 项超限` : `${gate.hardFailures.length} failed`),
+      text: gate.primaryReason || translate('studio.pill.failedCount', { count: gate.hardFailures.length }, locale),
     }
   }
   if (gate.totalSpecs > 0) {
     return {
       tone: gate.staleOrUnverifiedCount > 0 ? 'warning' : 'success',
-      text: `${gate.passedSpecs}/${gate.totalSpecs} ${zh ? '约束' : 'Specs'}`,
+      text: translate('studio.pill.specsProgress', { passed: gate.passedSpecs, total: gate.totalSpecs }, locale),
     }
   }
-  return { tone: 'neutral', text: zh ? '约束未设' : 'No Specs' }
+  return { tone: 'neutral', text: translate('studio.pill.noSpecs', undefined, locale) }
 }
 
 function buildActionPill(args: {
   phase: StudioPhase
-  zh: boolean
+  locale: Locale
   gate: NormalizedGate
   candidateLabel: string
   activeTool: ActiveToolStep | null
@@ -282,86 +283,86 @@ function buildActionPill(args: {
   manualEditCount: number
   undo: CandidateUndo | null
 }): ActionPillSpec {
-  const { phase, zh, gate, candidateLabel, activeTool, stopping, pendingApprovals, pendingQuestions, lastError, candidateSnapshot, manualEditCount, undo } = args
+  const { phase, locale, gate, candidateLabel, activeTool, stopping, pendingApprovals, pendingQuestions, lastError, candidateSnapshot, manualEditCount, undo } = args
 
   switch (phase) {
     case 'offline':
       return {
         visible: true,
         tone: 'danger',
-        label: zh ? '引擎或主机已断开' : 'Engine / Host disconnected',
+        label: translate('studio.action.offlineLabel', undefined, locale),
         primaryAction: 'reconnect',
-        primaryLabel: zh ? '重新连接' : 'Reconnect',
+        primaryLabel: translate('studio.action.reconnect', undefined, locale),
       }
     case 'error_unknown':
       return {
         visible: true,
         tone: 'danger',
-        label: zh ? '写入结果待确认（禁止盲目重试）' : 'Write outcome uncertain (verify first)',
+        label: translate('studio.action.outcomeUnknownLabel', undefined, locale),
         primaryAction: 'inspect_live',
-        primaryLabel: zh ? '检查实时模型' : 'Inspect Live Model',
+        primaryLabel: translate('studio.action.inspectLive', undefined, locale),
         secondaryAction: 'focus_ai',
-        secondaryLabel: zh ? '查看回执' : 'View Receipt',
+        secondaryLabel: translate('studio.action.viewReceipt', undefined, locale),
       }
     case 'error_recoverable':
       return {
         visible: true,
         tone: 'warning',
-        label: lastError?.message ? lastError.message.slice(0, 48) : (zh ? '执行中断' : 'Execution interrupted'),
+        label: lastError?.message ? lastError.message.slice(0, 48) : translate('studio.action.interrupted', undefined, locale),
         primaryAction: 'focus_ai',
-        primaryLabel: zh ? '前往处理' : 'Inspect',
+        primaryLabel: translate('studio.action.inspect', undefined, locale),
       }
     case 'approval':
       return {
         visible: true,
         tone: 'warning',
-        label: zh
-          ? `等待审批：${pendingApprovals[0]?.tool ?? '敏感操作'}`
-          : `Approval needed: ${pendingApprovals[0]?.tool ?? 'action'}`,
+        label: translate(
+          'studio.action.approvalLabel',
+          { tool: pendingApprovals[0]?.tool ?? translate('studio.action.sensitiveAction', undefined, locale) },
+          locale,
+        ),
         primaryAction: 'focus_approval',
-        primaryLabel: zh ? '前往审批' : 'Review',
+        primaryLabel: translate('studio.action.review', undefined, locale),
       }
     case 'question':
       return {
         visible: true,
         tone: 'accent',
-        label: pendingQuestions[0]?.question.slice(0, 44) || (zh ? 'AI 需要确认设计参数' : 'Clarification needed'),
+        label: pendingQuestions[0]?.question.slice(0, 44) || translate('studio.action.clarification', undefined, locale),
         primaryAction: 'focus_question',
-        primaryLabel: zh ? '回复确认' : 'Answer',
+        primaryLabel: translate('studio.action.answer', undefined, locale),
       }
     case 'paused':
       return {
         visible: true,
         tone: 'warning',
-        label: zh ? '任务已暂停（等待继续或调整预算）' : 'Task paused',
+        label: translate('studio.action.pausedLabel', undefined, locale),
         primaryAction: 'resume',
-        primaryLabel: zh ? '继续执行' : 'Resume',
+        primaryLabel: translate('studio.action.resume', undefined, locale),
         secondaryAction: 'focus_ai',
-        secondaryLabel: zh ? '查看进度' : 'Details',
+        secondaryLabel: translate('studio.action.details', undefined, locale),
       }
     case 'running': {
       const toolLabel = activeTool?.tool
         ? activeTool.solver?.caseIndex
           ? `${activeTool.tool} · ${activeTool.solver.caseIndex}/${activeTool.solver.caseCount ?? '?'}`
           : activeTool.tool
-        : zh
-          ? 'AI 推演与求解中'
-          : 'Agent running'
+        : translate('studio.action.agentRunning', undefined, locale)
       return {
         visible: true,
         tone: 'accent',
-        label: stopping ? (zh ? '正在安全停止…' : 'Stopping…') : toolLabel,
+        label: stopping ? translate('studio.action.stopping', undefined, locale) : toolLabel,
         primaryAction: 'stop',
-        primaryLabel: zh ? '停止' : 'Stop',
+        primaryLabel: translate('studio.action.stop', undefined, locale),
       }
     }
     case 'applied':
       return {
         visible: Boolean(undo),
         tone: 'success',
-        label: zh ? '候选已应用到实时模型' : 'Candidate applied to live model',
+        label: translate('studio.action.appliedLabel', undefined, locale),
         primaryAction: 'undo',
-        primaryLabel: zh ? '撤销应用' : 'Undo Apply',
+        primaryLabel: translate('studio.action.undoApply', undefined, locale),
       }
     case 'unconverged': {
       const res = candidateSnapshot?.convergence?.max_log10_residual
@@ -369,74 +370,68 @@ function buildActionPill(args: {
       return {
         visible: true,
         tone: 'danger',
-        label: zh ? `${candidateLabel} · 求解未收敛${suffix}` : `${candidateLabel} · Unconverged${suffix}`,
+        label: translate('studio.action.unconvergedLabel', { label: candidateLabel, suffix }, locale),
         showCompareToggle: true,
         primaryAction: 'save_copy',
-        primaryLabel: zh ? '另存副本' : 'Save Copy',
+        primaryLabel: translate('studio.action.saveCopy', undefined, locale),
         secondaryAction: 'open_constraints',
-        secondaryLabel: zh ? '查看残差' : 'Residuals',
+        secondaryLabel: translate('studio.action.residuals', undefined, locale),
       }
     }
     case 'stale':
       return {
         visible: true,
         tone: 'warning',
-        label: zh
-          ? `${candidateLabel} · 基线已手改 (${manualEditCount})，需重算`
-          : `${candidateLabel} · Baseline edited (${manualEditCount}), stale`,
+        label: translate('studio.action.staleLabel', { label: candidateLabel, count: manualEditCount }, locale),
         showCompareToggle: true,
         primaryAction: 'recompute',
-        primaryLabel: zh ? '基于手改重算' : 'Recompute',
+        primaryLabel: translate('studio.action.recompute', undefined, locale),
         secondaryAction: 'save_copy',
-        secondaryLabel: zh ? '另存副本' : 'Save Copy',
+        secondaryLabel: translate('studio.action.saveCopy', undefined, locale),
       }
     case 'pending_gate':
       return {
         visible: true,
         tone: 'warning',
-        label: zh ? `${candidateLabel} · 门禁待复核` : `${candidateLabel} · Gate pending`,
+        label: translate('studio.action.gatePendingLabel', { label: candidateLabel }, locale),
         showCompareToggle: true,
         primaryAction: 'save_and_open',
-        primaryLabel: zh ? '另存并打开副本' : 'Save & Open Copy',
+        primaryLabel: translate('studio.action.saveAndOpen', undefined, locale),
         secondaryAction: 'open_constraints',
-        secondaryLabel: zh ? '查看约束' : 'Constraints',
+        secondaryLabel: translate('studio.action.constraints', undefined, locale),
       }
     case 'blocked':
       return {
         visible: true,
         tone: 'danger',
-        label: `${candidateLabel} · ${gate.primaryReason || (zh ? '存在超限项' : 'Constraint failed')}`,
+        label: `${candidateLabel} · ${gate.primaryReason || translate('studio.action.constraintFailed', undefined, locale)}`,
         showCompareToggle: true,
         primaryAction: 'open_constraints',
-        primaryLabel: zh ? '查看超限' : 'Inspect',
+        primaryLabel: translate('studio.action.inspectBlocked', undefined, locale),
         secondaryAction: 'save_copy',
-        secondaryLabel: zh ? '仍另存副本' : 'Save Copy',
+        secondaryLabel: translate('studio.action.saveCopyAnyway', undefined, locale),
       }
     case 'advlink_copy':
       return {
         visible: true,
         tone: 'accent',
-        label: zh
-          ? `${candidateLabel} · 含原生 AdvLink 联动`
-          : `${candidateLabel} · Native AdvLink model`,
+        label: translate('studio.action.advlinkLabel', { label: candidateLabel }, locale),
         showCompareToggle: true,
         primaryAction: 'save_and_open',
-        primaryLabel: zh ? '另存并打开副本' : 'Save & Open Copy',
+        primaryLabel: translate('studio.action.saveAndOpen', undefined, locale),
         secondaryAction: 'clear_candidate',
-        secondaryLabel: zh ? '收起预览' : 'Dismiss',
+        secondaryLabel: translate('studio.action.dismissPreview', undefined, locale),
       }
     case 'full_model_copy':
       return {
         visible: true,
         tone: 'accent',
-        label: zh
-          ? `${candidateLabel} · 独立整机候选`
-          : `${candidateLabel} · Full-model candidate`,
+        label: translate('studio.action.fullModelLabel', { label: candidateLabel }, locale),
         showCompareToggle: true,
         primaryAction: 'save_and_open',
-        primaryLabel: zh ? '另存并打开副本' : 'Save & Open Copy',
+        primaryLabel: translate('studio.action.saveAndOpen', undefined, locale),
         secondaryAction: 'save_copy',
-        secondaryLabel: zh ? '仅另存副本' : 'Save Copy Only',
+        secondaryLabel: translate('studio.action.saveCopyOnly', undefined, locale),
       }
     case 'ready':
       return {
@@ -445,9 +440,9 @@ function buildActionPill(args: {
         label: candidateLabel,
         showCompareToggle: true,
         primaryAction: 'apply',
-        primaryLabel: zh ? '应用到模型' : 'Apply to Model',
+        primaryLabel: translate('studio.action.applyToModel', undefined, locale),
         secondaryAction: 'save_copy',
-        secondaryLabel: zh ? '另存副本' : 'Save Copy',
+        secondaryLabel: translate('studio.action.saveCopy', undefined, locale),
       }
     case 'zero':
     default:

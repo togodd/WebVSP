@@ -1,5 +1,14 @@
 import { create } from 'zustand'
-import type { GlDrawObj, MDialog, MirrorEvent, MirrorMsg, MViewState, MWidget, MWindow } from './types'
+import type {
+  GlDrawObj,
+  MDialog,
+  MirrorEvent,
+  MirrorMsg,
+  MScreenshotReq,
+  MViewState,
+  MWidget,
+  MWindow,
+} from './types'
 
 interface MirrorState {
   enabled: boolean
@@ -10,14 +19,17 @@ interface MirrorState {
   dialogs: MDialog[]
   /** The main 3D view's extra lines and points (CG, measures, ...) */
   overlay: GlDrawObj[]
-  /** Synchronized ClippingMgr / LightMgr / COR / active native pick mode */
+  /** Synchronized ClippingMgr / LightMgr / COR / ManageView / Background3D / active native pick mode */
   viewState: MViewState | null
+  /** Pending WebGL screenshot requests emitted by ScreenshotScreen / vsp.ScreenGrab */
+  screenshotQueue: MScreenshotReq[]
   send: (e: MirrorEvent) => void
 
   setSender: (fn: (e: MirrorEvent) => void) => void
   snapshot: (s: { enabled: boolean; windows: MWindow[]; widgets: MWidget[]; dialogs: MDialog[] }) => void
   apply: (msgs: MirrorMsg[]) => void
   dialogDone: (seq: number) => void
+  screenshotDone: (seq: number) => void
   finishClose: (id: number) => void
 }
 
@@ -43,6 +55,7 @@ export const useMirror = create<MirrorState>((set, get) => ({
   dialogs: [],
   overlay: [],
   viewState: null,
+  screenshotQueue: [],
   send: () => {},
 
   setSender: (send) => set({ send }),
@@ -54,11 +67,15 @@ export const useMirror = create<MirrorState>((set, get) => ({
   },
 
   apply: (msgs) => {
-    let { windows, widgets, children, dialogs } = get()
+    let { windows, widgets, children, dialogs, screenshotQueue } = get()
     let structural = false
     for (const m of msgs) {
       if (m.t === 'dialog') {
         dialogs = [...dialogs, m]
+        continue
+      }
+      if (m.t === 'screenshot') {
+        screenshotQueue = [...screenshotQueue, m]
         continue
       }
       if (m.t === 'overlay') {
@@ -99,10 +116,12 @@ export const useMirror = create<MirrorState>((set, get) => ({
       }
     }
     if (structural) children = buildChildren(widgets)
-    set({ windows, widgets, children, dialogs })
+    set({ windows, widgets, children, dialogs, screenshotQueue })
   },
 
   dialogDone: (seq) => set({ dialogs: get().dialogs.filter((d) => d.seq !== seq) }),
+
+  screenshotDone: (seq) => set({ screenshotQueue: get().screenshotQueue.filter((q) => q.seq !== seq) }),
 
   finishClose: (id) => {
     const { windows, widgets } = get()

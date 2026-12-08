@@ -12,6 +12,7 @@ export type RightTab = 'ai' | 'params'
 export type ViewportBg = 'dark' | 'studio' | 'paper'
 export type MobileDrawer = 'none' | 'left' | 'right'
 export type KeymapScheme = 'studio' | 'openvsp' | 'blender'
+export type DockSplitMode = 'off' | 'vertical' | 'horizontal'
 
 export const MIN_LEFT_W = 196
 export const MAX_LEFT_W = 340
@@ -23,6 +24,7 @@ export const DEFAULT_RIGHT_AI_W = 320
 
 export const MIN_RIGHT_PARAMS_W = 448
 export const MAX_RIGHT_PARAMS_W = 640
+export const MAX_RIGHT_PARAMS_HORIZONTAL_W = 1080
 export const DEFAULT_RIGHT_PARAMS_W = 464
 
 export const MIN_SPLIT_VIEWPORT_W = 1360
@@ -80,7 +82,9 @@ interface LayoutState extends PersistedLayout {
   mobileDrawer: MobileDrawer
   dockOverrides: Record<number, 'docked' | 'floating'>
   activeDockedWinId: number | null
-  dockSplit: boolean
+  secondaryDockedWinId: number | null
+  dockSplitMode: DockSplitMode
+  dockSplitRatio: number
 
   setMode: (mode: StudioMode) => void
   setLeftWidth: (w: number) => void
@@ -103,8 +107,11 @@ interface LayoutState extends PersistedLayout {
   setStarterLibraryOpen: (open: boolean) => void
   setMobileDrawer: (drawer: MobileDrawer) => void
   setWindowDock: (winId: number, mode: 'docked' | 'floating') => void
-  setActiveDockedWin: (winId: number | null) => void
-  toggleDockSplit: () => void
+  setActiveDockedWin: (winId: number | null, prevPrimaryId?: number | null) => void
+  setSecondaryDockedWin: (winId: number | null) => void
+  setDockSplitMode: (mode: DockSplitMode) => void
+  setDockSplitRatio: (ratio: number) => void
+  swapDockedPanes: (primaryId?: number, secondaryId?: number) => void
   focusAi: () => void
   focusParams: () => void
 }
@@ -154,7 +161,9 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     mobileDrawer: 'none',
     dockOverrides: {},
     activeDockedWinId: null,
-    dockSplit: false,
+    secondaryDockedWinId: null,
+    dockSplitMode: 'off',
+    dockSplitRatio: 0.5,
 
     setMode: (mode) => {
       if (mode === 'design') {
@@ -175,7 +184,8 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     setRightWidth: (w) => {
       const s = get()
       if (s.rightTab === 'params') {
-        set({ rightParamsWidth: clamp(w, MIN_RIGHT_PARAMS_W, MAX_RIGHT_PARAMS_W) })
+        const maxW = s.dockSplitMode === 'horizontal' ? MAX_RIGHT_PARAMS_HORIZONTAL_W : MAX_RIGHT_PARAMS_W
+        set({ rightParamsWidth: clamp(w, MIN_RIGHT_PARAMS_W, maxW) })
       } else {
         set({ rightAiWidth: clamp(w, MIN_RIGHT_AI_W, MAX_RIGHT_AI_W) })
       }
@@ -241,6 +251,9 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         splitRight: false,
         deckOpen: false,
         dockOverrides: {},
+        dockSplitMode: 'off',
+        secondaryDockedWinId: null,
+        dockSplitRatio: 0.5,
       })
       persist()
     },
@@ -255,9 +268,38 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       set((s) => ({
         dockOverrides: { ...s.dockOverrides, [winId]: mode },
         activeDockedWinId: mode === 'docked' ? winId : s.activeDockedWinId === winId ? null : s.activeDockedWinId,
+        secondaryDockedWinId: mode === 'floating' && s.secondaryDockedWinId === winId ? null : s.secondaryDockedWinId,
       })),
-    setActiveDockedWin: (activeDockedWinId) => set({ activeDockedWinId }),
-    toggleDockSplit: () => set((s) => ({ dockSplit: !s.dockSplit })),
+    setActiveDockedWin: (activeDockedWinId, prevPrimaryId) =>
+      set((s) => ({
+        activeDockedWinId,
+        secondaryDockedWinId:
+          activeDockedWinId !== null && s.secondaryDockedWinId === activeDockedWinId
+            ? (s.activeDockedWinId ?? prevPrimaryId ?? null)
+            : s.secondaryDockedWinId,
+      })),
+    setSecondaryDockedWin: (secondaryDockedWinId) =>
+      set((s) => ({
+        secondaryDockedWinId:
+          secondaryDockedWinId === s.activeDockedWinId ? s.secondaryDockedWinId : secondaryDockedWinId,
+      })),
+    setDockSplitMode: (dockSplitMode) => {
+      set((s) => ({
+        dockSplitMode,
+        rightParamsWidth:
+          dockSplitMode === 'horizontal'
+            ? clamp(Math.max(s.rightParamsWidth, 780), MIN_RIGHT_PARAMS_W, MAX_RIGHT_PARAMS_HORIZONTAL_W)
+            : clamp(s.rightParamsWidth, MIN_RIGHT_PARAMS_W, MAX_RIGHT_PARAMS_W),
+      }))
+      persist()
+    },
+    setDockSplitRatio: (ratio) =>
+      set({ dockSplitRatio: Math.max(0.25, Math.min(0.75, Number.isFinite(ratio) ? ratio : 0.5)) }),
+    swapDockedPanes: (primaryId, secondaryId) =>
+      set((s) => ({
+        activeDockedWinId: secondaryId ?? s.secondaryDockedWinId,
+        secondaryDockedWinId: primaryId ?? s.activeDockedWinId,
+      })),
 
     focusAi: () => {
       const narrow = typeof window !== 'undefined' && window.innerWidth < 960

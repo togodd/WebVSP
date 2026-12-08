@@ -5,7 +5,7 @@
 // while the user is working, but a refresh must not erase a status message or
 // interrupt a download/delete operation.
 import { create } from 'zustand'
-import { workspaceMessage as wm, type WorkspaceMessage } from './i18n'
+import { deferredMessage, type DeferredMessage } from '../i18n'
 import { markWorkspaceModelDeleted, useModelAssociation } from './modelAssociation'
 import { engineMakeDir, engineRenamePath } from '../api/wasmEngine'
 import {
@@ -28,7 +28,7 @@ interface WorkspaceState {
   /** Sort direction; descending reverses the selected primary key. */
   descending: boolean
   busy: boolean
-  message: WorkspaceMessage
+  message: DeferredMessage
   loaded: boolean
   recentPaths: readonly string[]
   locatedPath: string | null
@@ -151,10 +151,10 @@ export const useWorkspaceFiles = create<WorkspaceState>((set, get) => ({
     try {
       const files = await listSerial(get().root)
       if (token !== seq || owner !== operation) return
-      set({ files, loaded: true, busy: false, message: preserveMessage ? priorMessage : (files.length ? '' : wm('empty')) })
+      set({ files, loaded: true, busy: false, message: preserveMessage ? priorMessage : (files.length ? '' : deferredMessage('workspace.empty')) })
     } catch (error) {
       if (token !== seq || owner !== operation) return
-      set({ busy: false, message: wm('operationFailed', { error: error instanceof Error ? error.message : String(error) }) })
+      set({ busy: false, message: deferredMessage('workspace.operationFailed', { error: error instanceof Error ? error.message : String(error) }) })
     }
   },
 
@@ -203,12 +203,12 @@ export const useWorkspaceFiles = create<WorkspaceState>((set, get) => ({
   download: async (file) => {
     const owner = ++operation
     ++seq
-    set({ busy: true, message: wm('downloading', { name: file.name }) })
+    set({ busy: true, message: deferredMessage('workspace.downloading', { name: file.name }) })
     try {
       await downloadWorkspaceFile(file)
-      if (owner === operation) set({ busy: false, message: wm('downloaded', { name: file.name }) })
+      if (owner === operation) set({ busy: false, message: deferredMessage('workspace.downloaded', { name: file.name }) })
     } catch (error) {
-      if (owner === operation) set({ busy: false, message: wm('operationFailed', { error: error instanceof Error ? error.message : String(error) }) })
+      if (owner === operation) set({ busy: false, message: deferredMessage('workspace.operationFailed', { error: error instanceof Error ? error.message : String(error) }) })
     }
   },
 
@@ -224,9 +224,9 @@ export const useWorkspaceFiles = create<WorkspaceState>((set, get) => ({
       }
       ++seq // Also invalidate listings started while deletion was pending.
       const files = await listSerial(get().root)
-      if (owner === operation) set({ files, loaded: true, busy: false, message: wm('deleted', { name: file.name }) })
+      if (owner === operation) set({ files, loaded: true, busy: false, message: deferredMessage('workspace.deleted', { name: file.name }) })
     } catch (error) {
-      if (owner === operation) set({ busy: false, message: wm('operationFailed', { error: error instanceof Error ? error.message : String(error) }) })
+      if (owner === operation) set({ busy: false, message: deferredMessage('workspace.operationFailed', { error: error instanceof Error ? error.message : String(error) }) })
     }
   },
 
@@ -243,7 +243,7 @@ export const useWorkspaceFiles = create<WorkspaceState>((set, get) => ({
       if (owner === operation) set({ files, loaded: true, busy: false, message: '' })
       return true
     } catch (error) {
-      if (owner === operation) set({ busy: false, message: wm('operationFailed', { error: error instanceof Error ? error.message : String(error) }) })
+      if (owner === operation) set({ busy: false, message: deferredMessage('workspace.operationFailed', { error: error instanceof Error ? error.message : String(error) }) })
       return false
     }
   },
@@ -261,7 +261,7 @@ export const useWorkspaceFiles = create<WorkspaceState>((set, get) => ({
       if (owner === operation) set({ files, loaded: true, busy: false, message: '' })
       return true
     } catch (error) {
-      if (owner === operation) set({ busy: false, message: wm('operationFailed', { error: error instanceof Error ? error.message : String(error) }) })
+      if (owner === operation) set({ busy: false, message: deferredMessage('workspace.operationFailed', { error: error instanceof Error ? error.message : String(error) }) })
       return false
     }
   },

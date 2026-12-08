@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { engineListFiles, filterExts, resolveWorkspaceDialogPath, saveWorkspaceModel, uploadWorkspaceFiles, workspaceEngineFs } from '../api/wasmEngine'
-import { displayLabel, displayMessage, t, useLocale } from '../i18n'
+import { displayLabel, displayMessage, useT } from '../i18n'
 import { sendMirror, useMirror } from './store'
 import type { MDialog } from './types'
 
@@ -9,6 +9,7 @@ import type { MDialog } from './types'
  * with the browser's file pickers by the engine (wasmEngine.ts).
  */
 export function DialogHost() {
+  const t = useT()
   const dialog = useMirror((s) => s.dialogs[0])
   if (!dialog) return null
   if (dialog.kind === 'file') return <WorkspaceFileDialog key={dialog.seq} dialog={dialog} />
@@ -34,8 +35,7 @@ export function DialogHost() {
 }
 
 function WorkspaceFileDialog({ dialog }: { dialog: MDialog }) {
-  const zh = useLocale(s => s.locale) === 'zh'
-  const l = (en: string, cn: string) => zh ? cn : en
+  const t = useT()
   const writing = !!dialog.mode
   const extensions = filterExts(dialog.filter)
   const matches = (path: string) => !extensions.length || extensions.some(ext => path.toLowerCase().endsWith('.' + ext.toLowerCase()))
@@ -71,9 +71,9 @@ function WorkspaceFileDialog({ dialog }: { dialog: MDialog }) {
     <form className="modal prompt" role="dialog" aria-modal="true" aria-label={displayLabel(dialog.title)} onSubmit={e => { e.preventDefault(); void submit() }}>
       <div className="modal-head">{displayLabel(dialog.title)} · /work</div>
       <div className="prompt-msg">
-        {writing ? <input autoFocus aria-label={l('Workspace filename', '工作区文件名')} value={path} disabled={busy} onChange={e => { setPath(e.target.value); setOverwrite(false) }} /> : <>
-          <select autoFocus aria-label={l('Workspace file', '工作区文件')} value={path} disabled={busy} onChange={e => setPath(e.target.value)}>
-            <option value="">{l('Select a workspace file', '选择工作区文件')}</option>
+        {writing ? <input autoFocus aria-label={t('dialog.workspaceFilename')} value={path} disabled={busy} onChange={e => { setPath(e.target.value); setOverwrite(false) }} /> : <>
+          <select autoFocus aria-label={t('dialog.workspaceFile')} value={path} disabled={busy} onChange={e => setPath(e.target.value)}>
+            <option value="">{t('dialog.selectWorkspaceFile')}</option>
             {files.filter(matches).map(file => <option key={file} value={file}>{file.slice(6)}</option>)}
           </select>
           <input ref={input} type="file" hidden multiple onChange={async e => {
@@ -87,19 +87,19 @@ function WorkspaceFileDialog({ dialog }: { dialog: MDialog }) {
               setFiles(old => [...new Set([...old, ...paths])].sort())
               const eligible = paths.filter(matches)
               setPath(eligible.length === 1 ? eligible[0] : '')
-              if (!eligible.length) setError(l('No uploaded file matches this dialog.', '上传的文件不符合此对话框的格式。'))
+              if (!eligible.length) setError(t('dialog.noMatchingUpload'))
             } catch (err) { setError(err instanceof Error ? err.message : String(err)) }
             finally { setBusy(false) }
           }} />
         </>}
-        {overwrite && <p role="status">{l('Replace the existing workspace file?', '覆盖工作区中的现有文件？')}</p>}
+        {overwrite && <p role="status">{t('dialog.replaceConfirm')}</p>}
         {error && <p role="alert">{error}</p>}
       </div>
       <div className="modal-foot">
-        {!writing && <button type="button" disabled={busy} onClick={() => input.current?.click()}>{l('Upload files…', '上传文件…')}</button>}
+        {!writing && <button type="button" disabled={busy} onClick={() => input.current?.click()}>{t('dialog.uploadFiles')}</button>}
         <span style={{ flex: 1 }} />
-        <button type="button" disabled={busy} onClick={() => answer(dialog, {})}>{l('Cancel', '取消')}</button>
-        <button type="submit" disabled={!path || busy}>{writing ? overwrite ? l('Replace', '覆盖') : l('Save', '保存') : l('Open', '打开')}</button>
+        <button type="button" disabled={busy} onClick={() => answer(dialog, {})}>{t('dialog.cancel')}</button>
+        <button type="submit" disabled={!path || busy}>{writing ? overwrite ? t('dialog.replace') : t('dialog.save') : t('dialog.open')}</button>
       </div>
     </form>
   </div>

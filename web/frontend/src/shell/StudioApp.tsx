@@ -37,7 +37,7 @@ import { StudioViewport } from '../features/viewport/StudioViewport'
 import { SettingsModal } from '../features/workspace-menu/SettingsModal'
 import { ShortcutsModal } from '../features/workspace-menu/ShortcutsModal'
 import { WorkspaceMenu } from '../features/workspace-menu/WorkspaceMenu'
-import { useLocale, useLocaleLang } from '../i18n'
+import { t, useLocale, useLocaleLang } from '../i18n'
 import { useBlenderKeys } from '../mirror/blenderKeys'
 import { useMirror } from '../mirror/store'
 import type { MDialog, MirrorMsg, MWidget, MWindow } from '../mirror/types'
@@ -50,36 +50,31 @@ import { nextTaskId, useTaskStore } from './taskStore'
 // Register Bottom Engineering Deck panels declaratively once
 registerDeckPanel({
   id: 'constraints',
-  titleZh: '约束与极曲线',
-  titleEn: 'Constraints & Polar',
+  titleKey: 'studio.deckTab.constraints',
   order: 1,
   component: ConstraintsPolarPane,
 })
 registerDeckPanel({
   id: 'envelopes',
-  titleZh: '包线与模态',
-  titleEn: 'Envelopes & Modes',
+  titleKey: 'studio.deckTab.envelopes',
   order: 2,
   component: EnvelopesModesPane,
 })
 registerDeckPanel({
   id: 'performance',
-  titleZh: '性能包线',
-  titleEn: 'Performance',
+  titleKey: 'studio.deckTab.performance',
   order: 3,
   component: PerformancePane,
 })
 registerDeckPanel({
   id: 'tree',
-  titleZh: '设计谱系',
-  titleEn: 'Design Tree',
+  titleKey: 'studio.deckTab.tree',
   order: 4,
   component: DesignTreePane,
 })
 registerDeckPanel({
   id: 'python',
-  titleZh: 'Python',
-  titleEn: 'Python',
+  titleKey: 'studio.deckTab.python',
   order: 5,
   component: PythonDeckPane,
 })
@@ -108,7 +103,7 @@ export function StudioApp() {
   const projectId = useAgent((s) => s.projectId)
   const connectAgent = useAgent((s) => s.connect)
 
-  const zh = useLocale((s) => s.locale === 'zh')
+  const locale = useLocale((s) => s.locale)
   const runActive = useAgentStore((s) => s.runActive)
   const stopping = useAgentStore((s) => s.stopping)
   const task = useAgentStore((s) => s.task)
@@ -163,31 +158,25 @@ export function StudioApp() {
     useTaskStore.getState().startTask({
       id: taskId,
       kind: 'bundle',
-      label: zh ? '打包项目包' : 'Export Bundle',
+      label: t('studio.bundle.exportLabel'),
       projectId: target?.projectId ?? useAgent.getState().projectId ?? undefined,
       cancel: () => controller.abort(),
     })
-    showBundleNotice(zh ? '正在打包项目包 (.zip)…' : 'Packing project bundle (.zip)…')
+    showBundleNotice(t('studio.bundle.exporting'))
     void exportProjectBundle(controller.signal, target)
       .then((res) => {
         showBundleNotice(
           res.mode === 'full'
-            ? zh
-              ? `已导出完整项目包 ${res.filename ?? ''}（含 ${res.workspaceFiles} 个 /work 文件）`
-              : `Exported project bundle ${res.filename ?? ''} (${res.workspaceFiles} /work files)`
+            ? t('studio.bundle.exportedFull', { filename: res.filename ?? '', count: res.workspaceFiles })
             : res.mode === 'backend_only'
-              ? zh
-                ? `已导出项目后端数据包 ${res.filename ?? ''}（不含当前浏览器 /work）`
-                : `Exported backend project bundle ${res.filename ?? ''} (excludes active browser /work)`
-              : zh
-                ? `已离线导出 /work 工作区包 ${res.filename ?? ''}（${res.workspaceFiles} 个文件）`
-                : `Exported offline /work bundle ${res.filename ?? ''} (${res.workspaceFiles} files)`,
+              ? t('studio.bundle.exportedBackend', { filename: res.filename ?? '' })
+              : t('studio.bundle.exportedOffline', { filename: res.filename ?? '', count: res.workspaceFiles }),
           5000,
         )
       })
       .catch((err) => {
         if (err instanceof DOMException && err.name === 'AbortError') {
-          showBundleNotice(zh ? '项目包导出已取消。' : 'Bundle export cancelled.', 4000)
+          showBundleNotice(t('studio.bundle.exportCancelled'), 4000)
         } else {
           showBundleNotice(err instanceof Error ? err.message : String(err))
         }
@@ -195,7 +184,7 @@ export function StudioApp() {
       .finally(() => {
         useTaskStore.getState().finishTask(taskId)
       })
-  }, [zh, showBundleNotice])
+  }, [showBundleNotice])
 
   const handleImportBundleTrigger = useCallback(() => {
     bundleInputRef.current?.click()
@@ -209,22 +198,24 @@ export function StudioApp() {
       useTaskStore.getState().startTask({
         id: taskId,
         kind: 'bundle',
-        label: zh ? '导入项目包' : 'Import Bundle',
+        label: t('studio.bundle.importLabel'),
         cancel: () => controller.abort(),
       })
-      showBundleNotice(zh ? '正在导入项目包 (.zip)…' : 'Importing project bundle (.zip)…')
+      showBundleNotice(t('studio.bundle.importing'))
       void importProjectBundle(file, controller.signal)
         .then((res) => {
           showBundleNotice(
-            zh
-              ? `项目包导入完成${res.projectName ? `：${res.projectName}` : ''}（恢复 ${res.workspaceFiles} 个文件${res.restoredLiveModel ? ' + 实时模型' : ''}）`
-              : `Imported project bundle${res.projectName ? `: ${res.projectName}` : ''} (${res.workspaceFiles} files${res.restoredLiveModel ? ' + live model' : ''})`,
+            t('studio.bundle.imported', {
+              nameSuffix: res.projectName ? t('studio.bundle.nameSuffix', { name: res.projectName }) : '',
+              count: res.workspaceFiles,
+              liveSuffix: res.restoredLiveModel ? t('studio.bundle.liveModelSuffix') : '',
+            }),
             5000,
           )
         })
         .catch((err) => {
           if (err instanceof DOMException && err.name === 'AbortError') {
-            showBundleNotice(zh ? '项目包导入已取消。' : 'Bundle import cancelled.', 4000)
+            showBundleNotice(t('studio.bundle.importCancelled'), 4000)
           } else {
             showBundleNotice(err instanceof Error ? err.message : String(err))
           }
@@ -233,7 +224,7 @@ export function StudioApp() {
           useTaskStore.getState().finishTask(taskId)
         })
     },
-    [zh, showBundleNotice],
+    [showBundleNotice],
   )
 
   // 0. Guard browser tab close / reload when unsaved changes, active run, or storage errors exist
@@ -357,99 +348,75 @@ export function StudioApp() {
     const unregister = registerCommands([
       {
         id: 'mode.design',
-        groupZh: '模式',
-        groupEn: 'Mode',
-        titleZh: '切换到「设计」模式（专注参数建模）',
-        titleEn: 'Switch to Design mode',
+        groupKey: 'cmd.group.mode',
+        titleKey: 'cmd.title.modeDesign',
         run: () => useLayoutStore.getState().setMode('design'),
       },
       {
         id: 'mode.codesign',
-        groupZh: '模式',
-        groupEn: 'Mode',
-        titleZh: '切换到「协同」模式（AI + 3D 画布）',
-        titleEn: 'Switch to Co-Design mode',
+        groupKey: 'cmd.group.mode',
+        titleKey: 'cmd.title.modeCodesign',
         run: () => useLayoutStore.getState().setMode('codesign'),
       },
       {
         id: 'mode.aero',
-        groupZh: '模式',
-        groupEn: 'Mode',
-        titleZh: '切换到「气动」模式（展开约束与极曲线）',
-        titleEn: 'Switch to Aero mode',
+        groupKey: 'cmd.group.mode',
+        titleKey: 'cmd.title.modeAero',
         run: () => useLayoutStore.getState().setMode('aero'),
       },
       {
         id: 'view.fit',
-        groupZh: '视图',
-        groupEn: 'View',
-        titleZh: '适配模型到视口中心',
-        titleEn: 'Fit model to viewport',
+        groupKey: 'cmd.group.view',
+        titleKey: 'cmd.title.viewFit',
         shortcut: 'F',
         run: () => useStore.getState().requestView('fit'),
       },
       {
         id: 'view.bg.dark',
-        groupZh: '视图',
-        groupEn: 'View',
-        titleZh: '画布背景：深空暗房',
-        titleEn: 'Canvas backdrop: Darkroom',
+        groupKey: 'cmd.group.view',
+        titleKey: 'cmd.title.bgDark',
         run: () => useLayoutStore.getState().setViewportBg('dark'),
       },
       {
         id: 'view.bg.studio',
-        groupZh: '视图',
-        groupEn: 'View',
-        titleZh: '画布背景：中灰影棚',
-        titleEn: 'Canvas backdrop: Studio gray',
+        groupKey: 'cmd.group.view',
+        titleKey: 'cmd.title.bgStudio',
         run: () => useLayoutStore.getState().setViewportBg('studio'),
       },
       {
         id: 'view.bg.paper',
-        groupZh: '视图',
-        groupEn: 'View',
-        titleZh: '画布背景：浅色白纸',
-        titleEn: 'Canvas backdrop: Paper white',
+        groupKey: 'cmd.group.view',
+        titleKey: 'cmd.title.bgPaper',
         run: () => useLayoutStore.getState().setViewportBg('paper'),
       },
       {
         id: 'deck.constraints',
-        groupZh: '工程',
-        groupEn: 'Deck',
-        titleZh: '展开/切换：约束与极曲线',
-        titleEn: 'Open Constraints & Polar deck',
+        groupKey: 'cmd.group.deck',
+        titleKey: 'cmd.title.deckConstraints',
         run: () => useLayoutStore.getState().setDeckOpen(true, 'constraints'),
       },
       {
         id: 'deck.envelopes',
-        groupZh: '工程',
-        groupEn: 'Deck',
-        titleZh: '展开/切换：包线与动态模态',
-        titleEn: 'Open Envelopes & Modes deck',
+        groupKey: 'cmd.group.deck',
+        titleKey: 'cmd.title.deckEnvelopes',
         run: () => useLayoutStore.getState().setDeckOpen(true, 'envelopes'),
       },
       {
         id: 'deck.performance',
-        groupZh: '工程',
-        groupEn: 'Deck',
-        titleZh: '展开/切换：跨构型概念性能包线',
-        titleEn: 'Open Conceptual Performance deck',
+        groupKey: 'cmd.group.deck',
+        titleKey: 'cmd.title.deckPerformance',
         run: () => useLayoutStore.getState().setDeckOpen(true, 'performance'),
       },
       {
         id: 'deck.tree',
-        groupZh: '工程',
-        groupEn: 'Deck',
-        titleZh: '展开/切换：设计谱系与基线回退',
-        titleEn: 'Open Design Tree deck',
+        groupKey: 'cmd.group.deck',
+        titleKey: 'cmd.title.deckTree',
         run: () => useLayoutStore.getState().setDeckOpen(true, 'tree'),
       },
       {
         id: 'deck.python',
-        groupZh: '工程',
-        groupEn: 'Deck',
-        titleZh: '开关 Python API 控制台',
-        titleEn: 'Toggle Python Console',
+        groupKey: 'cmd.group.deck',
+        titleKey: 'cmd.title.deckPython',
         shortcut: 'Ctrl+`',
         run: () => {
           const s = useLayoutStore.getState()
@@ -458,49 +425,42 @@ export function StudioApp() {
       },
       {
         id: 'history.undo',
-        groupZh: '编辑',
-        groupEn: 'Edit',
-        titleZh: '撤销上一步参数或结构修改',
-        titleEn: 'Undo last parameter or structural edit',
+        groupKey: 'cmd.group.edit',
+        titleKey: 'cmd.title.undo',
         shortcut: 'Ctrl+Z',
         run: () => void useHistoryStore.getState().performUndo(),
       },
       {
         id: 'history.redo',
-        groupZh: '编辑',
-        groupEn: 'Edit',
-        titleZh: '重做上一步参数或结构修改',
-        titleEn: 'Redo last parameter or structural edit',
+        groupKey: 'cmd.group.edit',
+        titleKey: 'cmd.title.redo',
         shortcut: 'Ctrl+Shift+Z',
         run: () => void useHistoryStore.getState().performRedo(),
       },
       {
         id: 'history.checkpoint',
-        groupZh: '编辑',
-        groupEn: 'Edit',
-        titleZh: '保存当前模型为历史检查点',
-        titleEn: 'Save current model as history checkpoint',
-        run: () => void useHistoryStore.getState().captureCheckpoint('manual', 'Manual Checkpoint'),
+        groupKey: 'cmd.group.edit',
+        titleKey: 'cmd.title.checkpoint',
+        run: () => void useHistoryStore.getState().captureCheckpoint('manual', t('history.manualCheckpointPlain')),
       },
       {
         id: 'results.exportCsv',
-        groupZh: '分析与导出',
-        groupEn: 'Analysis & Export',
-        titleZh: '导出最新原生 ResultsMgr 结果为 CSV (WriteResultsCSVFile)',
-        titleEn: 'Export latest native ResultsMgr dataset as CSV',
+        groupKey: 'cmd.group.analysisExport',
+        titleKey: 'cmd.title.exportCsv',
         run: () => {
           void (async () => {
             try {
               const list = await listNativeResults()
               if (!list.length) {
-                showBundleNotice(zh ? '当前无原生 ResultsMgr 结果可导出' : 'No native ResultsMgr results to export yet', 4000)
+                showBundleNotice(t('studio.results.noneToExport'), 4000)
                 return
               }
               const res = await exportNativeResultCsv(list[0], false)
               showBundleNotice(
-                zh
-                  ? `已导出原生结果 ${res.filename} (${res.bytes.toLocaleString()} B)`
-                  : `Exported native CSV ${res.filename} (${res.bytes.toLocaleString()} B)`,
+                t('studio.results.exportedCsv', {
+                  filename: res.filename,
+                  bytes: res.bytes.toLocaleString(),
+                }),
                 5000,
               )
             } catch (err) {
@@ -511,51 +471,39 @@ export function StudioApp() {
       },
       {
         id: 'starter.library',
-        groupZh: '建模',
-        groupEn: 'Modeling',
-        titleZh: '打开构型起点库与原生 .vsppart 部件库',
-        titleEn: 'Open Starter Library & .vsppart Components',
+        groupKey: 'cmd.group.modeling',
+        titleKey: 'cmd.title.starterLibrary',
         run: () => useLayoutStore.getState().setStarterLibraryOpen(true),
       },
       {
         id: 'export.cad',
-        groupZh: '工程',
-        groupEn: 'Export',
-        titleZh: '导出 CAD / 工程文件 (STEP / IGES / STL / DegenGeom)',
-        titleEn: 'Export CAD (STEP / IGES / STL / DegenGeom)',
+        groupKey: 'cmd.group.export',
+        titleKey: 'cmd.title.exportCad',
         run: () => useLayoutStore.getState().setCadExportOpen(true),
       },
       {
         id: 'bundle.export',
-        groupZh: '项目',
-        groupEn: 'Project',
-        titleZh: '导出完整项目包 / 工作区备份 (.zip)',
-        titleEn: 'Export Project Bundle / Workspace Backup (.zip)',
+        groupKey: 'cmd.group.project',
+        titleKey: 'cmd.title.exportBundle',
         run: () => handleExportBundle(),
       },
       {
         id: 'bundle.import',
-        groupZh: '项目',
-        groupEn: 'Project',
-        titleZh: '导入项目包 (.zip)',
-        titleEn: 'Import Project Bundle (.zip)',
+        groupKey: 'cmd.group.project',
+        titleKey: 'cmd.title.importBundle',
         run: () => handleImportBundleTrigger(),
       },
       {
         id: 'shortcuts.open',
-        groupZh: '设置',
-        groupEn: 'Settings',
-        titleZh: '快捷键速查与方案切换 (Studio / OpenVSP / Blender)',
-        titleEn: 'Keyboard Shortcuts & Keymap Scheme (Studio / OpenVSP / Blender)',
+        groupKey: 'cmd.group.settings',
+        titleKey: 'cmd.title.shortcuts',
         shortcut: '?',
         run: () => useLayoutStore.getState().setShortcutsOpen(true),
       },
       {
         id: 'settings.open',
-        groupZh: '设置',
-        groupEn: 'Settings',
-        titleZh: '打开工作台偏好、模型与权限设置',
-        titleEn: 'Open Studio Preferences & Agent Settings',
+        groupKey: 'cmd.group.settings',
+        titleKey: 'cmd.title.settings',
         run: () => useLayoutStore.getState().setSettingsOpen(true),
       },
     ])
@@ -632,7 +580,7 @@ export function StudioApp() {
   const snapshot = useMemo(
     () =>
       selectStudioState({
-        zh,
+        locale,
         engineConnected: connected,
         agentConnected,
         tree,
@@ -654,7 +602,7 @@ export function StudioApp() {
         lastError,
       }),
     [
-      zh,
+      locale,
       connected,
       agentConnected,
       tree,
@@ -716,6 +664,7 @@ export function StudioApp() {
       <StudioShell
         snapshot={snapshot}
         floatingWindows={floatingWins}
+        dockedWindowCount={dockedWins.length}
         mainWindow={mainWin}
         overflowMenu={
           <WorkspaceMenu

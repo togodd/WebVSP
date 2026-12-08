@@ -11,7 +11,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { agentGeometryInspectV1 } from '../../api/wasmEngine'
 import { Popover } from '../../design-system/primitives'
 import { pinKey, useRelayStore } from '../../domain/relay/relayStore'
-import { geomTypeLabel, useLocale } from '../../i18n'
+import { geomTypeLabel, useLocale, useT } from '../../i18n'
 import { useStore } from '../../store'
 
 interface NativeParmItem {
@@ -144,7 +144,8 @@ async function fetchGeomParmsBatched(
 }
 
 export function PinParamPicker() {
-  const zh = useLocale((s) => s.locale === 'zh')
+  const locale = useLocale((s) => s.locale)
+  const t = useT()
   const tree = useStore((s) => s.tree)
   const valuesRev = useStore((s) => s.valuesRev)
   const selectedId = useStore((s) => s.selectedId)
@@ -182,8 +183,8 @@ export function PinParamPicker() {
       setDebouncedQuery('')
       return
     }
-    const t = window.setTimeout(() => setDebouncedQuery(trimmed), 180)
-    return () => window.clearTimeout(t)
+    const timer = window.setTimeout(() => setDebouncedQuery(trimmed), 180)
+    return () => window.clearTimeout(timer)
   }, [query, baseKey])
 
   const effectiveQuery = truncated ? debouncedQuery : ''
@@ -240,14 +241,10 @@ export function PinParamPicker() {
           disabled={!targetGeom}
           title={
             targetGeom
-              ? zh
-                ? `锁定 ${targetGeom.name} 参数（禁止 AI 修改）`
-                : `Pin ${targetGeom.name} parameter (prevent AI edits)`
-              : zh
-                ? '请先在左侧选择部件'
-                : 'Select a component first'
+              ? t('pin.pickerTitleGeom', { name: targetGeom.name })
+              : t('pin.selectComponentFirst')
           }
-          aria-label={zh ? '锁定参数' : 'Pin parameter'}
+          aria-label={t('pin.pinParamAria')}
           data-testid="pin-param-picker-btn"
         >
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -262,10 +259,8 @@ export function PinParamPicker() {
         <div className="pin-picker-head">
           <span>
             {targetGeom
-              ? `${targetGeom.name} (${geomTypeLabel(targetGeom.type, zh)})`
-              : zh
-                ? '锁定参数'
-                : 'Pin Parameter'}
+              ? `${targetGeom.name} (${geomTypeLabel(targetGeom.type, locale)})`
+              : t('pin.pinParamHeading')}
           </span>
           {!loading && items.length > 0 && (
             <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
@@ -279,13 +274,13 @@ export function PinParamPicker() {
           autoFocus
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder={zh ? '搜索任意参数或分组 (如 XSec_2.Sweep)…' : 'Filter any parm or group (e.g. XSec_2.Sweep)…'}
+          placeholder={t('pin.searchPlaceholder')}
         />
         <div className="pin-picker-list">
           {loading ? (
-            <div className="outliner-empty">{zh ? '发现全部原生参数…' : 'Discovering all native parameters…'}</div>
+            <div className="outliner-empty">{t('pin.discovering')}</div>
           ) : filtered.length === 0 ? (
-            <div className="outliner-empty">{zh ? '无匹配参数' : 'No matching parameters'}</div>
+            <div className="outliner-empty">{t('pin.noMatches')}</div>
           ) : (
             filtered.slice(0, 120).map((item) => {
               const key = pinKey(targetGeomId!, item.name, item.group)

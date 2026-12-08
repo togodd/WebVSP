@@ -7,120 +7,106 @@
  * Tool vocabulary is aligned 1:1 with agent/backend/app/agent3/model_tools.py.
  */
 import type { A3Event, A3QuestionAnswer, A3QuestionOption } from '../../agent/workbench/api3'
+import { translate, type I18nKey, type Locale } from '../../i18n'
 import type {
   PartialStopText,
   ReasoningSnapshot,
   ToolProgressEntry,
 } from '../agent/agentStore'
 
-export interface ToolSemantics {
-  zh: string
-  en: string
-  categoryZh: string
-  categoryEn: string
-}
-
-const TOOL_VOCAB: Record<string, ToolSemantics> = {
+const TOOL_KEYS: Record<string, { titleKey: I18nKey; categoryKey: I18nKey }> = {
   // Direct tools
-  vsp_python: { zh: '编写并执行建模脚本', en: 'Write & run modeling script', categoryZh: '建模脚本', categoryEn: 'Script' },
-  vsp_analyze: { zh: '执行原生工程求解', en: 'Run native analysis', categoryZh: '原生求解', categoryEn: 'Analysis' },
-  vsp_edit: { zh: '修改几何参数', en: 'Modify geometry parameters', categoryZh: '参数修改', categoryEn: 'Edit' },
-  vsp_study: { zh: '执行参数化研究脚本', en: 'Run parametric study', categoryZh: '参数研究', categoryEn: 'Study' },
+  vsp_python: { titleKey: 'turn.tool.vsp_python', categoryKey: 'turn.cat.script' },
+  vsp_analyze: { titleKey: 'turn.tool.vsp_analyze', categoryKey: 'turn.cat.analysis' },
+  vsp_edit: { titleKey: 'turn.tool.vsp_edit', categoryKey: 'turn.cat.edit' },
+  vsp_study: { titleKey: 'turn.tool.vsp_study', categoryKey: 'turn.cat.study' },
 
   // vsp_inspect actions
-  vsp_inspect: { zh: '检查模型与几何', en: 'Inspect model & geometry', categoryZh: '模型检查', categoryEn: 'Inspect' },
-  model_inspect: { zh: '读取实时模型结构', en: 'Inspect live model tree', categoryZh: '模型检查', categoryEn: 'Inspect' },
-  geometry_inspect: { zh: '检查几何与参数详情', en: 'Inspect geometry & parms', categoryZh: '模型检查', categoryEn: 'Inspect' },
-  design_candidate_inspect: { zh: '检查候选方案详情', en: 'Inspect design candidate', categoryZh: '候选检查', categoryEn: 'Candidate' },
-  design_candidate_list: { zh: '列出已保存候选方案', en: 'List saved candidates', categoryZh: '候选检查', categoryEn: 'Candidate' },
-  vsp_render: { zh: '渲染多视图图像', en: 'Render geometry views', categoryZh: '视图渲染', categoryEn: 'Render' },
-  'asset.list': { zh: '列出项目参考资产', en: 'List project assets', categoryZh: '资产检查', categoryEn: 'Assets' },
-  artifact_get: { zh: '读取分析产物内容', en: 'Read artifact details', categoryZh: '产物读取', categoryEn: 'Artifact' },
-  tool_contract: { zh: '查询工具契约', en: 'Read tool contract', categoryZh: '工具契约', categoryEn: 'Contract' },
-  python_api: { zh: '查询 OpenVSP Python API', en: 'Query OpenVSP Python API', categoryZh: 'API 检索', categoryEn: 'API' },
+  vsp_inspect: { titleKey: 'turn.tool.vsp_inspect', categoryKey: 'turn.cat.inspect' },
+  model_inspect: { titleKey: 'turn.tool.model_inspect', categoryKey: 'turn.cat.inspect' },
+  geometry_inspect: { titleKey: 'turn.tool.geometry_inspect', categoryKey: 'turn.cat.inspect' },
+  design_candidate_inspect: { titleKey: 'turn.tool.design_candidate_inspect', categoryKey: 'turn.cat.candidate' },
+  design_candidate_list: { titleKey: 'turn.tool.design_candidate_list', categoryKey: 'turn.cat.candidate' },
+  vsp_render: { titleKey: 'turn.tool.vsp_render', categoryKey: 'turn.cat.render' },
+  'asset.list': { titleKey: 'turn.tool.asset_list', categoryKey: 'turn.cat.assets' },
+  artifact_get: { titleKey: 'turn.tool.artifact_get', categoryKey: 'turn.cat.artifact' },
+  tool_contract: { titleKey: 'turn.tool.tool_contract', categoryKey: 'turn.cat.contract' },
+  python_api: { titleKey: 'turn.tool.python_api', categoryKey: 'turn.cat.api' },
 
   // vsp_compare actions
-  vsp_compare: { zh: '对比设计候选方案', en: 'Compare design candidates', categoryZh: '候选对比', categoryEn: 'Compare' },
-  design_candidate_compare: { zh: '对比设计候选方案', en: 'Compare design candidates', categoryZh: '候选对比', categoryEn: 'Compare' },
+  vsp_compare: { titleKey: 'turn.tool.vsp_compare', categoryKey: 'turn.cat.compare' },
+  design_candidate_compare: { titleKey: 'turn.tool.design_candidate_compare', categoryKey: 'turn.cat.compare' },
 
   // workspace actions
-  workspace: { zh: '工作区与基线操作', en: 'Workspace operation', categoryZh: '工作区', categoryEn: 'Workspace' },
-  design_snapshot: { zh: '冻结当前模型基线', en: 'Freeze live model snapshot', categoryZh: '基线冻结', categoryEn: 'Snapshot' },
-  design_new_base: { zh: '创建空白构型基线', en: 'Create blank design base', categoryZh: '基线创建', categoryEn: 'New base' },
-  workspace_list: { zh: '列出工作区文件', en: 'List workspace files', categoryZh: '工作区', categoryEn: 'Workspace' },
-  workspace_read: { zh: '读取工作区文件', en: 'Read workspace file', categoryZh: '工作区', categoryEn: 'Workspace' },
-  workspace_mkdir: { zh: '创建工作区目录', en: 'Create workspace folder', categoryZh: '工作区', categoryEn: 'Workspace' },
-  workspace_save_candidate: { zh: '保存候选方案到工作区', en: 'Save candidate to workspace', categoryZh: '保存候选', categoryEn: 'Save' },
-  workspace_write_text: { zh: '写入工作区文件', en: 'Write workspace file', categoryZh: '写入文件', categoryEn: 'Write' },
-  workspace_plan_change: { zh: '规划工作区清理', en: 'Plan workspace cleanup', categoryZh: '工作区', categoryEn: 'Workspace' },
-  workspace_apply_change: { zh: '执行工作区清理', en: 'Apply workspace cleanup', categoryZh: '工作区', categoryEn: 'Workspace' },
-  workspace_restore: { zh: '恢复工作区文件', en: 'Restore workspace file', categoryZh: '工作区', categoryEn: 'Workspace' },
-  operation_get_receipt: { zh: '核查写入回执状态', en: 'Check operation receipt', categoryZh: '回执核查', categoryEn: 'Receipt' },
-  design_candidate_apply: { zh: '应用候选至实时模型', en: 'Apply candidate to live model', categoryZh: '应用候选', categoryEn: 'Apply' },
-  model_open: { zh: '打开模型文件', en: 'Open model file', categoryZh: '打开模型', categoryEn: 'Open' },
+  workspace: { titleKey: 'turn.tool.workspace', categoryKey: 'turn.cat.workspace' },
+  design_snapshot: { titleKey: 'turn.tool.design_snapshot', categoryKey: 'turn.cat.snapshot' },
+  design_new_base: { titleKey: 'turn.tool.design_new_base', categoryKey: 'turn.cat.newBase' },
+  workspace_list: { titleKey: 'turn.tool.workspace_list', categoryKey: 'turn.cat.workspace' },
+  workspace_read: { titleKey: 'turn.tool.workspace_read', categoryKey: 'turn.cat.workspace' },
+  workspace_mkdir: { titleKey: 'turn.tool.workspace_mkdir', categoryKey: 'turn.cat.workspace' },
+  workspace_save_candidate: { titleKey: 'turn.tool.workspace_save_candidate', categoryKey: 'turn.cat.save' },
+  workspace_write_text: { titleKey: 'turn.tool.workspace_write_text', categoryKey: 'turn.cat.write' },
+  workspace_plan_change: { titleKey: 'turn.tool.workspace_plan_change', categoryKey: 'turn.cat.workspace' },
+  workspace_apply_change: { titleKey: 'turn.tool.workspace_apply_change', categoryKey: 'turn.cat.workspace' },
+  workspace_restore: { titleKey: 'turn.tool.workspace_restore', categoryKey: 'turn.cat.workspace' },
+  operation_get_receipt: { titleKey: 'turn.tool.operation_get_receipt', categoryKey: 'turn.cat.receipt' },
+  design_candidate_apply: { titleKey: 'turn.tool.design_candidate_apply', categoryKey: 'turn.cat.apply' },
+  model_open: { titleKey: 'turn.tool.model_open', categoryKey: 'turn.cat.open' },
 
   // knowledge actions
-  knowledge: { zh: '检索工程知识库', en: 'Search engineering knowledge', categoryZh: '知识检索', categoryEn: 'Knowledge' },
-  'vision.run': { zh: '分析工程视图图像', en: 'Analyze visual render', categoryZh: '视觉检查', categoryEn: 'Vision' },
-  'skill.load': { zh: '加载专业工程技能', en: 'Load engineering skill', categoryZh: '技能加载', categoryEn: 'Skill' },
-  'kb.search': { zh: '检索项目规范与知识库', en: 'Search knowledge base', categoryZh: '知识检索', categoryEn: 'KB Search' },
-  'memory.propose': { zh: '提议记录项目长期记忆', en: 'Propose project memory', categoryZh: '记忆沉淀', categoryEn: 'Memory' },
+  knowledge: { titleKey: 'turn.tool.knowledge', categoryKey: 'turn.cat.knowledge' },
+  'vision.run': { titleKey: 'turn.tool.vision_run', categoryKey: 'turn.cat.vision' },
+  'skill.load': { titleKey: 'turn.tool.skill_load', categoryKey: 'turn.cat.skill' },
+  'kb.search': { titleKey: 'turn.tool.kb_search', categoryKey: 'turn.cat.kbSearch' },
+  'memory.propose': { titleKey: 'turn.tool.memory_propose', categoryKey: 'turn.cat.memory' },
 
   // design_ledger actions
-  design_ledger: { zh: '更新工程设计账本', en: 'Update engineering ledger', categoryZh: '账本闭环', categoryEn: 'Ledger' },
-  ledger_get: { zh: '读取工程设计账本', en: 'Read design ledger', categoryZh: '账本读取', categoryEn: 'Ledger' },
-  ledger_update: { zh: '更新指标与约束定义', en: 'Update ledger spec & gates', categoryZh: '账本更新', categoryEn: 'Ledger' },
-  ledger_buildup: { zh: '计算气动阻力分解', en: 'Compute drag buildup', categoryZh: '阻力分解', categoryEn: 'Drag' },
-  ledger_screen: { zh: '执行设计空间约束筛选', en: 'Run constraint screening', categoryZh: '约束筛选', categoryEn: 'Screen' },
-  ledger_tradeoff: { zh: '执行多候选帕累托权衡', en: 'Run Pareto tradeoff study', categoryZh: '权衡优化', categoryEn: 'Tradeoff' },
-  ledger_airfoil: { zh: '拟合翼型气动特性', en: 'Fit airfoil polars', categoryZh: '翼型分析', categoryEn: 'Airfoil' },
-  ledger_loads_weight: { zh: '计算载荷包线与重量配平', en: 'Compute loads & weight', categoryZh: '载荷重量', categoryEn: 'Loads' },
-  ledger_dynamics: { zh: '分析飞行动力学模态', en: 'Analyze flight dynamics', categoryZh: '动态模态', categoryEn: 'Dynamics' },
-  ledger_bind: { zh: '绑定候选与账本验证数据', en: 'Bind candidate to ledger', categoryZh: '账本绑定', categoryEn: 'Ledger' },
-  ledger_import_csv: { zh: '导入外部气动极曲线 CSV', en: 'Import polar CSV', categoryZh: '数据导入', categoryEn: 'Import' },
-  ledger_report: { zh: '生成工程评审报告', en: 'Generate engineering report', categoryZh: '评审报告', categoryEn: 'Report' },
+  design_ledger: { titleKey: 'turn.tool.design_ledger', categoryKey: 'turn.cat.ledgerClose' },
+  ledger_get: { titleKey: 'turn.tool.ledger_get', categoryKey: 'turn.cat.ledgerRead' },
+  ledger_update: { titleKey: 'turn.tool.ledger_update', categoryKey: 'turn.cat.ledgerUpdate' },
+  ledger_buildup: { titleKey: 'turn.tool.ledger_buildup', categoryKey: 'turn.cat.drag' },
+  ledger_screen: { titleKey: 'turn.tool.ledger_screen', categoryKey: 'turn.cat.screen' },
+  ledger_tradeoff: { titleKey: 'turn.tool.ledger_tradeoff', categoryKey: 'turn.cat.tradeoff' },
+  ledger_airfoil: { titleKey: 'turn.tool.ledger_airfoil', categoryKey: 'turn.cat.airfoil' },
+  ledger_loads_weight: { titleKey: 'turn.tool.ledger_loads_weight', categoryKey: 'turn.cat.loads' },
+  ledger_dynamics: { titleKey: 'turn.tool.ledger_dynamics', categoryKey: 'turn.cat.dynamics' },
+  ledger_bind: { titleKey: 'turn.tool.ledger_bind', categoryKey: 'turn.cat.ledgerBind' },
+  ledger_import_csv: { titleKey: 'turn.tool.ledger_import_csv', categoryKey: 'turn.cat.import' },
+  ledger_report: { titleKey: 'turn.tool.ledger_report', categoryKey: 'turn.cat.report' },
 }
 
-const ANALYSIS_MODALITIES_ZH: Record<string, string> = {
-  vspaero: 'VSPAERO 气动',
-  vspaero_sweep: 'VSPAERO 迎角扫掠',
-  vspaero_stability: '动静稳定性导数',
-  compgeom: '湿面积/体积',
-  massprop: '质量特性',
-  parasite_drag: '寄生阻力',
-  wave_drag: '跨声速波阻',
-  planform: '机翼平面参数',
-  propeller: '螺旋桨气动',
-  airfoil: '翼型分析',
+const ANALYSIS_KEYS: Record<string, I18nKey> = {
+  vspaero: 'turn.analysis.vspaero',
+  vspaero_sweep: 'turn.analysis.vspaero_sweep',
+  vspaero_stability: 'turn.analysis.vspaero_stability',
+  compgeom: 'turn.analysis.compgeom',
+  massprop: 'turn.analysis.massprop',
+  parasite_drag: 'turn.analysis.parasite_drag',
+  wave_drag: 'turn.analysis.wave_drag',
+  planform: 'turn.analysis.planform',
+  propeller: 'turn.analysis.propeller',
+  airfoil: 'turn.analysis.airfoil',
 }
 
-const ANALYSIS_MODALITIES_EN: Record<string, string> = {
-  vspaero: 'VSPAERO',
-  vspaero_sweep: 'VSPAERO Sweep',
-  vspaero_stability: 'Stability',
-  compgeom: 'CompGeom',
-  massprop: 'MassProp',
-  parasite_drag: 'Parasite Drag',
-  wave_drag: 'Wave Drag',
-  planform: 'Planform',
-  propeller: 'Propeller',
-  airfoil: 'Airfoil',
-}
-
-export function describeTool(tool: string, zh: boolean): { title: string; category: string } {
-  const hit = TOOL_VOCAB[tool]
+export function describeTool(tool: string, locale: Locale = 'en'): { title: string; category: string } {
+  const hit = TOOL_KEYS[tool]
   if (hit) {
-    return { title: zh ? hit.zh : hit.en, category: zh ? hit.categoryZh : hit.categoryEn }
+    return {
+      title: translate(hit.titleKey, undefined, locale),
+      category: translate(hit.categoryKey, undefined, locale),
+    }
   }
   return { title: tool, category: tool }
 }
 
-export function describeAnalyses(analyses: unknown, zh: boolean): string[] {
+export function describeAnalyses(analyses: unknown, locale: Locale = 'en'): string[] {
   if (!Array.isArray(analyses)) return []
-  const dict = zh ? ANALYSIS_MODALITIES_ZH : ANALYSIS_MODALITIES_EN
   return analyses
     .filter((a): a is string => typeof a === 'string' && a.trim().length > 0)
-    .map((a) => dict[a.toLowerCase()] ?? a)
+    .map((a) => {
+      const key = ANALYSIS_KEYS[a.toLowerCase()]
+      return key ? translate(key, undefined, locale) : a
+    })
 }
 
 export type ProcessStep =
@@ -217,7 +203,7 @@ export function projectConversationTurns(input: {
   toolProgressByCallId: Record<string, ToolProgressEntry>
   optimisticAnswers: Record<string, A3QuestionAnswer>
   runActive: boolean
-  zh: boolean
+  locale: Locale
 }): ConversationTurn[] {
   const {
     events,
@@ -226,7 +212,7 @@ export function projectConversationTurns(input: {
     toolProgressByCallId,
     optimisticAnswers,
     runActive,
-    zh,
+    locale,
   } = input
 
   // Slice events into raw turns delimited by user_message
@@ -323,9 +309,9 @@ export function projectConversationTurns(input: {
         if (!tool || tool === 'ask_user') continue
         const callId = typeof p.call_id === 'string' && p.call_id ? p.call_id : `seq:${ev.seq}`
         const args = asRecord(p.args ?? p.input)
-        const { title, category } = describeTool(tool, zh)
+        const { title, category } = describeTool(tool, locale)
         const code = typeof args.code === 'string' && args.code.trim() ? args.code : undefined
-        const analyses = tool === 'vsp_analyze' ? describeAnalyses(args.analyses, zh) : []
+        const analyses = tool === 'vsp_analyze' ? describeAnalyses(args.analyses, locale) : []
         const step: Extract<ProcessStep, { kind: 'tool' }> = {
           kind: 'tool',
           id: `tool:${callId}:${ev.seq}`,
@@ -364,7 +350,7 @@ export function projectConversationTurns(input: {
           step.summary = summary
           step.error = error
         } else {
-          const { title, category } = describeTool(tool || 'tool', zh)
+          const { title, category } = describeTool(tool || 'tool', locale)
           processSteps.push({
             kind: 'tool',
             id: `tool-res:${ev.seq}`,

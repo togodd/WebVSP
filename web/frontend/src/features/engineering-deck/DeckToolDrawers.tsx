@@ -11,6 +11,7 @@ import {
   useUnitStore,
   type UnitSystem,
 } from '../../domain/units/unitSystem'
+import { useT } from '../../i18n'
 
 export type DeckToolForm = 'none' | 'screen' | 'airfoil' | 'loads' | 'tradeoff' | 'sweep'
 
@@ -34,14 +35,13 @@ function fmtSweepBound(param: string, siVal: number, sys: UnitSystem): string {
 export function DeckToolDrawers({
   toolForm,
   projectId,
-  l,
   onClose,
 }: {
   toolForm: DeckToolForm
   projectId: string | null
-  l: (cn: string, en: string) => string
   onClose: () => void
 }) {
+  const t = useT()
   const ledger = useLedgerStore((s) => s.ledger)
   const saving = useLedgerStore((s) => s.saving)
   const runScreen = useLedgerStore((s) => s.runScreen)
@@ -63,17 +63,17 @@ export function DeckToolDrawers({
   const parseStrictUnit = (raw: string, siUnit: string, fieldLabel: string): number | null => {
     const parsed = parseToSi(raw, siUnit, unitSystem)
     if (!parsed || !Number.isFinite(parsed.siValue)) {
-      setFormError(l(`${fieldLabel}「${raw}」数值或单位无效`, `Invalid value or unit for ${fieldLabel}: "${raw}"`))
+      setFormError(t('deck.tools.err.invalidUnitVal', { field: fieldLabel, raw }))
       return null
     }
     return parsed.siValue
   }
 
   const parseStrictNum = (raw: string, fieldLabel: string): number | null => {
-    const t = raw.trim()
-    const n = t ? Number(t) : NaN
+    const trimmed = raw.trim()
+    const n = trimmed ? Number(trimmed) : NaN
     if (!Number.isFinite(n)) {
-      setFormError(l(`${fieldLabel}「${raw}」必须是有效数字`, `${fieldLabel} must be a valid number`))
+      setFormError(t('deck.tools.err.invalidNumber', { field: fieldLabel, raw }))
       return null
     }
     return n
@@ -212,11 +212,11 @@ export function DeckToolDrawers({
       return
     }
     if (wsLo <= 0 || wsHi <= wsLo) {
-      setFormError(l('W/S max 必须大于 W/S min 且大于 0', 'W/S max must be greater than W/S min (> 0)'))
+      setFormError(t('deck.tools.err.wsRange'))
       return
     }
     if (cd0Val <= 0) {
-      setFormError(l('CD0 必须大于 0', 'CD0 must be > 0'))
+      setFormError(t('deck.tools.err.cd0Positive'))
       return
     }
     const wsGrid = Array.from({ length: 8 }, (_, i) => Math.round(wsLo + ((wsHi - wsLo) * i) / 7))
@@ -239,7 +239,7 @@ export function DeckToolDrawers({
     if (!projectId) return
     setFormError(null)
     if (swXParam === swYParam) {
-      setFormError(l('X 轴与 Y 轴不能选择同一参数', 'X and Y sweep axes must be different'))
+      setFormError(t('deck.tools.err.sameSweepAxes'))
       return
     }
     const parseAxis = (param: string, raw: string, label: string): number | null => {
@@ -262,7 +262,7 @@ export function DeckToolDrawers({
       return
     }
     if (xHi <= xLo || yHi <= yLo) {
-      setFormError(l('扫描上限必须大于下限', 'Sweep max must exceed min for both axes'))
+      setFormError(t('deck.tools.err.sweepBounds'))
       return
     }
     const steps = Math.max(3, Math.min(11, Math.round(stepsRaw)))
@@ -382,9 +382,9 @@ export function DeckToolDrawers({
         </div>
         <div className="deck-drawer-actions">
           <Button size="xs" variant="primary" disabled={saving} data-testid="screen-run-btn" onClick={() => void handleRunScreen()}>
-            {saving ? l('计算中…', 'Running…') : l('运行约束筛查', 'Run Screening')}
+            {saving ? t('deck.tools.running') : t('deck.tools.runScreening')}
           </Button>
-          <Button size="xs" variant="ghost" onClick={onClose}>{l('取消', 'Cancel')}</Button>
+          <Button size="xs" variant="ghost" onClick={onClose}>{t('deck.common.cancel')}</Button>
         </div>
       </div>
     )
@@ -395,16 +395,16 @@ export function DeckToolDrawers({
       <div className="deck-drawer" data-testid="airfoil-form-drawer">
         {errBanner}
         <div className="deck-form-grid">
-          <label className="deck-field"><span>{l('翼型名 (NACA/UIUC)', 'Airfoil Name')}</span><input className="deck-input" data-testid="airfoil-name-input" value={afName} onChange={(e) => setAfName(e.target.value)} /></label>
+          <label className="deck-field"><span>{t('deck.tools.airfoilName')}</span><input className="deck-input" data-testid="airfoil-name-input" value={afName} onChange={(e) => setAfName(e.target.value)} /></label>
           <label className="deck-field"><span>Reynolds</span><input className="deck-input" type="number" value={afRe} onChange={(e) => setAfRe(e.target.value)} /></label>
           <label className="deck-field"><span>Mach</span><input className="deck-input" type="number" step="0.02" value={afMach} onChange={(e) => setAfMach(e.target.value)} /></label>
-          <label className="deck-field"><span>{l('1/4弦后掠 (°)', 'Sweep c/4 (°)')}</span><input className="deck-input" type="number" value={afSweep} onChange={(e) => setAfSweep(e.target.value)} /></label>
+          <label className="deck-field"><span>{t('deck.tools.sweepC4')}</span><input className="deck-input" type="number" value={afSweep} onChange={(e) => setAfSweep(e.target.value)} /></label>
         </div>
         <div className="deck-drawer-actions">
           <Button size="xs" variant="primary" disabled={saving} data-testid="airfoil-run-btn" onClick={() => void handleRunAirfoil()}>
-            {saving ? l('评估中…', 'Evaluating…') : l('运行 NeuralFoil 2D + CST 拟合', 'Run NeuralFoil 2D + CST')}
+            {saving ? t('deck.tools.evaluating') : t('deck.tools.runAirfoil')}
           </Button>
-          <Button size="xs" variant="ghost" onClick={onClose}>{l('取消', 'Cancel')}</Button>
+          <Button size="xs" variant="ghost" onClick={onClose}>{t('deck.common.cancel')}</Button>
         </div>
       </div>
     )
@@ -416,7 +416,7 @@ export function DeckToolDrawers({
         {errBanner}
         <div className="deck-form-grid">
           <label className="deck-field">
-            <span>{l('构型', 'Class')}</span>
+            <span>{t('deck.common.class')}</span>
             <select
               className="deck-input"
               value={lwClass}
@@ -433,7 +433,7 @@ export function DeckToolDrawers({
             </select>
           </label>
           <label className="deck-field">
-            <span>{l('适航类别', 'Category')}</span>
+            <span>{t('deck.tools.category')}</span>
             <select className="deck-input" value={lwCat} onChange={(e) => setLwCat(e.target.value as 'normal' | 'utility' | 'aerobatic' | 'transport' | 'uav')}>
               <option value="normal">Normal</option><option value="utility">Utility</option><option value="aerobatic">Aerobatic</option><option value="transport">Transport</option><option value="uav">UAV</option>
             </select>
@@ -447,9 +447,9 @@ export function DeckToolDrawers({
         </div>
         <div className="deck-drawer-actions">
           <Button size="xs" variant="primary" disabled={saving} data-testid="loads-run-btn" onClick={() => void handleRunLoads()}>
-            {saving ? l('计算中…', 'Computing…') : l('运行 Class II 重量与 V-n 包线', 'Compute Class II Weights & V-n')}
+            {saving ? t('deck.tools.computing') : t('deck.tools.runLoads')}
           </Button>
-          <Button size="xs" variant="ghost" onClick={onClose}>{l('取消', 'Cancel')}</Button>
+          <Button size="xs" variant="ghost" onClick={onClose}>{t('deck.common.cancel')}</Button>
         </div>
       </div>
     )
@@ -461,7 +461,7 @@ export function DeckToolDrawers({
         {errBanner}
         <div className="deck-form-grid">
           <label className="deck-field">
-            <span>{l('动力', 'Propulsion')}</span>
+            <span>{t('deck.common.propulsion')}</span>
             <select
               className="deck-input"
               value={trProp}
@@ -476,7 +476,7 @@ export function DeckToolDrawers({
           </label>
           {(trProp === 'fuel' || trProp === 'hybrid') && (
             <label className="deck-field">
-              <span>{l('发动机', 'Engine')}</span>
+              <span>{t('deck.common.engine')}</span>
               <select className="deck-input" value={trEngine} onChange={(e) => setTrEngine(e.target.value as 'piston' | 'turboprop' | 'jet')}>
                 <option value="piston">Piston</option>
                 <option value="turboprop">Turboprop</option>
@@ -485,19 +485,19 @@ export function DeckToolDrawers({
             </label>
           )}
           {(trProp === 'electric' || trProp === 'evtol' || trProp === 'hybrid') && (
-            <label className="deck-field"><span>{l('电池比能 (Wh/kg)', 'Battery (Wh/kg)')}</span><input className="deck-input" type="number" value={trBattWhKg} onChange={(e) => setTrBattWhKg(e.target.value)} /></label>
+            <label className="deck-field"><span>{t('deck.tools.batteryWhKg')}</span><input className="deck-input" type="number" value={trBattWhKg} onChange={(e) => setTrBattWhKg(e.target.value)} /></label>
           )}
           <label className="deck-field"><span>h ({lenU})</span><input className="deck-input" type="text" inputMode="decimal" value={trAlt} onChange={(e) => setTrAlt(e.target.value)} /></label>
           <label className="deck-field"><span>V ({spdU})</span><input className="deck-input" type="text" inputMode="decimal" value={trSpeed} onChange={(e) => setTrSpeed(e.target.value)} /></label>
-          <label className="deck-field"><span>{l('续航 (s)', 'Duration (s)')}</span><input className="deck-input" type="number" value={trDur} onChange={(e) => setTrDur(e.target.value)} /></label>
-          <label className="deck-field"><span>{l(`商载 (${massU})`, `Payload (${massU})`)}</span><input className="deck-input" type="text" inputMode="decimal" value={trPayload} onChange={(e) => setTrPayload(e.target.value)} /></label>
+          <label className="deck-field"><span>{t('deck.tools.durationS')}</span><input className="deck-input" type="number" value={trDur} onChange={(e) => setTrDur(e.target.value)} /></label>
+          <label className="deck-field"><span>{t('deck.tools.payload', { unit: massU })}</span><input className="deck-input" type="text" inputMode="decimal" value={trPayload} onChange={(e) => setTrPayload(e.target.value)} /></label>
           <label className="deck-field"><span>CD0</span><input className="deck-input" type="number" step="0.002" value={trCd0} onChange={(e) => setTrCd0(e.target.value)} /></label>
         </div>
         <div className="deck-drawer-actions">
           <Button size="xs" variant="primary" disabled={saving} data-testid="tradeoff-run-btn" onClick={() => void handleRunTradeoff()}>
-            {saving ? l('优化中…', 'Solving…') : l('运行 Pareto 权衡与敏感性', 'Run Pareto Tradeoff & Sensitivity')}
+            {saving ? t('deck.tools.solving') : t('deck.tools.runTradeoff')}
           </Button>
-          <Button size="xs" variant="ghost" onClick={onClose}>{l('取消', 'Cancel')}</Button>
+          <Button size="xs" variant="ghost" onClick={onClose}>{t('deck.common.cancel')}</Button>
         </div>
       </div>
     )
@@ -505,21 +505,21 @@ export function DeckToolDrawers({
 
   if (toolForm === 'sweep') {
     const paramOpts = [
-      ['aspect_ratio', l('展弦比 AR', 'Aspect Ratio (AR)')],
-      ['wing_loading_pa', l(`翼载 W/S (${presU})`, `Wing Loading W/S (${presU})`)],
+      ['aspect_ratio', t('deck.tools.sweep.aspectRatio')],
+      ['wing_loading_pa', t('deck.tools.sweep.wingLoading', { unit: presU })],
       ['cd0', 'CD0'],
       ['oswald_e', 'Oswald e'],
-      ['speed_m_s', l(`巡航速度 (${spdU})`, `Cruise Speed (${spdU})`)],
-      ['altitude_m', l(`巡航高度 (${lenU})`, `Altitude (${lenU})`)],
-      ['battery_specific_energy_wh_kg', l('电池比能 (Wh/kg)', 'Battery (Wh/kg)')],
-      ['empty_weight_fraction', l('空重比 We/W0', 'Empty Wt Frac (We/W0)')],
+      ['speed_m_s', t('deck.tools.sweep.cruiseSpeed', { unit: spdU })],
+      ['altitude_m', t('deck.tools.sweep.altitude', { unit: lenU })],
+      ['battery_specific_energy_wh_kg', t('deck.tools.batteryWhKg')],
+      ['empty_weight_fraction', t('deck.tools.sweep.emptyWtFrac')],
     ]
     return (
       <div className="deck-drawer" data-testid="sweep-form-drawer">
         {errBanner}
         <div className="deck-form-grid">
           <label className="deck-field">
-            <span>{l('动力', 'Propulsion')}</span>
+            <span>{t('deck.common.propulsion')}</span>
             <select className="deck-input" value={swProp} onChange={(e) => setSwProp(e.target.value as 'electric' | 'fuel' | 'evtol' | 'hybrid' | 'unpowered')}>
               <option value="electric">Electric</option>
               <option value="fuel">Fuel</option>
@@ -529,7 +529,7 @@ export function DeckToolDrawers({
             </select>
           </label>
           <label className="deck-field">
-            <span>{l('扫描变量 X', 'Sweep Axis X')}</span>
+            <span>{t('deck.tools.sweep.axisX')}</span>
             <select className="deck-input" data-testid="sweep-x-select" value={swXParam} onChange={(e) => handleSelectSweepX(e.target.value)}>
               {paramOpts.map(([k, lbl]) => <option key={k} value={k} disabled={k === swYParam}>{lbl}</option>)}
             </select>
@@ -537,24 +537,24 @@ export function DeckToolDrawers({
           <label className="deck-field"><span>X min</span><input className="deck-input" type="text" inputMode="decimal" value={swXMin} onChange={(e) => setSwXMin(e.target.value)} /></label>
           <label className="deck-field"><span>X max</span><input className="deck-input" type="text" inputMode="decimal" value={swXMax} onChange={(e) => setSwXMax(e.target.value)} /></label>
           <label className="deck-field">
-            <span>{l('扫描变量 Y', 'Sweep Axis Y')}</span>
+            <span>{t('deck.tools.sweep.axisY')}</span>
             <select className="deck-input" data-testid="sweep-y-select" value={swYParam} onChange={(e) => handleSelectSweepY(e.target.value)}>
               {paramOpts.map(([k, lbl]) => <option key={k} value={k} disabled={k === swXParam}>{lbl}</option>)}
             </select>
           </label>
           <label className="deck-field"><span>Y min</span><input className="deck-input" type="text" inputMode="decimal" value={swYMin} onChange={(e) => setSwYMin(e.target.value)} /></label>
           <label className="deck-field"><span>Y max</span><input className="deck-input" type="text" inputMode="decimal" value={swYMax} onChange={(e) => setSwYMax(e.target.value)} /></label>
-          <label className="deck-field"><span>{l('网格步数 (3–11)', 'Grid Steps')}</span><input className="deck-input" type="number" min={3} max={11} value={swSteps} onChange={(e) => setSwSteps(e.target.value)} /></label>
+          <label className="deck-field"><span>{t('deck.tools.sweep.gridSteps')}</span><input className="deck-input" type="number" min={3} max={11} value={swSteps} onChange={(e) => setSwSteps(e.target.value)} /></label>
           <label className="deck-field"><span>h ({lenU})</span><input className="deck-input" type="text" inputMode="decimal" value={swAlt} onChange={(e) => setSwAlt(e.target.value)} /></label>
           <label className="deck-field"><span>V ({spdU})</span><input className="deck-input" type="text" inputMode="decimal" value={swSpeed} onChange={(e) => setSwSpeed(e.target.value)} /></label>
-          <label className="deck-field"><span>{l(`商载 (${massU})`, `Payload (${massU})`)}</span><input className="deck-input" type="text" inputMode="decimal" value={swPayload} onChange={(e) => setSwPayload(e.target.value)} /></label>
+          <label className="deck-field"><span>{t('deck.tools.payload', { unit: massU })}</span><input className="deck-input" type="text" inputMode="decimal" value={swPayload} onChange={(e) => setSwPayload(e.target.value)} /></label>
           <label className="deck-field"><span>CD0</span><input className="deck-input" type="number" step="0.002" value={swCd0} onChange={(e) => setSwCd0(e.target.value)} /></label>
         </div>
         <div className="deck-drawer-actions">
           <Button size="xs" variant="primary" disabled={saving} data-testid="sweep-run-btn" onClick={() => void handleRunSweep()}>
-            {saving ? l('扫描中…', 'Sweeping…') : l('运行参数扫描与地毯图', 'Run Parameter Sweep & Carpet Plot')}
+            {saving ? t('deck.tools.sweep.sweeping') : t('deck.tools.sweep.runSweep')}
           </Button>
-          <Button size="xs" variant="ghost" onClick={onClose}>{l('取消', 'Cancel')}</Button>
+          <Button size="xs" variant="ghost" onClick={onClose}>{t('deck.common.cancel')}</Button>
         </div>
       </div>
     )
@@ -563,7 +563,8 @@ export function DeckToolDrawers({
   return null
 }
 
-export function AirfoilSummaryView({ study, l }: { study: LedgerAirfoilStudy; l: (cn: string, en: string) => string }) {
+export function AirfoilSummaryView({ study }: { study: LedgerAirfoilStudy }) {
+  const t = useT()
   const pts = study.polar ?? []
   const w = 300
   const h = 110
@@ -593,7 +594,7 @@ export function AirfoilSummaryView({ study, l }: { study: LedgerAirfoilStudy; l:
           <line x1={pad.l} y1={pad.t + ph} x2={pad.l + pw} y2={pad.t + ph} stroke="currentColor" strokeOpacity="0.35" />
           <path d={d} fill="none" stroke="#38bdf8" strokeWidth="1.8" />
           <text x={pad.l} y={h - 5} fontSize="8" fill="currentColor" fillOpacity="0.7">{xMin.toFixed(0)}°</text>
-          <text x={pad.l + pw / 2} y={h - 5} textAnchor="middle" fontSize="8" fill="currentColor" fillOpacity="0.7">{l('迎角 α (°) → CL', 'Alpha (°) → CL')}</text>
+          <text x={pad.l + pw / 2} y={h - 5} textAnchor="middle" fontSize="8" fill="currentColor" fillOpacity="0.7">{t('chart.airfoil.alphaToCl')}</text>
           <text x={pad.l + pw} y={h - 5} textAnchor="end" fontSize="8" fill="currentColor" fillOpacity="0.7">{xMax.toFixed(0)}°</text>
           <text x={4} y={pad.t + 8} fontSize="8" fill="currentColor" fillOpacity="0.7">{yMax.toFixed(1)}</text>
           <text x={4} y={pad.t + ph} fontSize="8" fill="currentColor" fillOpacity="0.7">{yMin.toFixed(1)}</text>

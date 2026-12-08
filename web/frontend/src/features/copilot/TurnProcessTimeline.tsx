@@ -9,6 +9,7 @@ import { memo, useEffect, useState } from 'react'
 import { solverProgressText } from '../../agent/workbench/solverProgress'
 import { useConsole } from '../../console/consoleStore'
 import type { ConversationTurn, ProcessStep } from '../../domain/projection/projectConversationTurns'
+import { useT, type Locale } from '../../i18n'
 import { useLayoutStore } from '../../shell/layoutStore'
 
 export function formatDurationCompact(ms: number | null | undefined): string {
@@ -33,19 +34,19 @@ export function ElapsedTimer({ startedAt }: { startedAt: number }) {
 
 function ToolStepRow({
   step,
-  zh,
+  locale,
   defaultExpanded,
 }: {
   step: Extract<ProcessStep, { kind: 'tool' }>
-  zh: boolean
+  locale: Locale
   defaultExpanded: boolean
 }) {
   const [open, setOpen] = useState(defaultExpanded)
   const [copied, setCopied] = useState(false)
-  const l = (cn: string, en: string) => (zh ? cn : en)
+  const t = useT()
 
   const hasDetail = Boolean(step.code || step.summary || step.error || Object.keys(step.args).length > 0)
-  const solverLine = step.progress?.solver ? solverProgressText(step.progress.solver, l) : ''
+  const solverLine = step.progress?.solver ? solverProgressText(step.progress.solver, locale) : ''
   const solverPct =
     step.progress?.solver?.caseIndex && step.progress?.solver?.caseCount
       ? Math.min(100, Math.round((step.progress.solver.caseIndex / step.progress.solver.caseCount) * 100))
@@ -120,7 +121,7 @@ function ToolStepRow({
                       })
                     }}
                   >
-                    {copied ? (zh ? '已复制' : 'Copied') : zh ? '复制' : 'Copy'}
+                    {copied ? t('turn.timeline.copied') : t('turn.timeline.copy')}
                   </button>
                   <button
                     type="button"
@@ -129,7 +130,7 @@ function ToolStepRow({
                       useLayoutStore.getState().setDeckOpen(true, 'python')
                     }}
                   >
-                    {zh ? '送入控制台' : 'Open in Console'}
+                    {t('turn.timeline.openConsole')}
                   </button>
                 </div>
               </div>
@@ -153,14 +154,13 @@ function ToolStepRow({
 
 function ThinkingStepRow({
   step,
-  zh,
   defaultExpanded,
 }: {
   step: Extract<ProcessStep, { kind: 'thinking' }>
-  zh: boolean
   defaultExpanded: boolean
 }) {
   const [open, setOpen] = useState(defaultExpanded)
+  const t = useT()
   const preview = step.text.replace(/\s+/g, ' ').slice(0, 80)
 
   return (
@@ -168,7 +168,7 @@ function ThinkingStepRow({
       <button type="button" className="proc-step-head" onClick={() => setOpen((v) => !v)}>
         <span className="proc-dot is-think" aria-hidden="true">◎</span>
         <span className="proc-step-title">
-          {zh ? '深度思考' : 'Thinking'}
+          {t('turn.timeline.thinking')}
           {!open && <span className="proc-think-preview"> · {preview}</span>}
         </span>
         <span className="proc-step-right">
@@ -185,14 +185,15 @@ function ThinkingStepRow({
 
 export const TurnProcessTimeline = memo(function TurnProcessTimeline({
   turn,
-  zh,
+  locale,
   onToggleCollapse,
 }: {
   turn: ConversationTurn
-  zh: boolean
+  locale: Locale
   onToggleCollapse?: () => void
 }) {
   const [manualOpen, setManualOpen] = useState<boolean | null>(null)
+  const t = useT()
 
   if (turn.processSteps.length === 0) return null
 
@@ -207,32 +208,29 @@ export const TurnProcessTimeline = memo(function TurnProcessTimeline({
   if (isRunning) {
     const latestTool = [...turn.processSteps].reverse().find((s) => s.kind === 'tool')
     headerText = latestTool
-      ? zh
-        ? `正在执行 · ${latestTool.title}`
-        : `Working · ${latestTool.title}`
-      : zh
-        ? '正在思考与规划…'
-        : 'Thinking & planning…'
+      ? t('turn.timeline.workingTool', { title: latestTool.title })
+      : t('turn.timeline.thinkingPlanning')
   } else if (turn.status === 'stopped') {
-    headerText = zh
-      ? `已停止本次执行${turn.toolCount ? `（完成 ${turn.toolCount} 步）` : ''}`
-      : `Stopped${turn.toolCount ? ` (${turn.toolCount} steps)` : ''}`
+    headerText = turn.toolCount
+      ? t('turn.timeline.stoppedSteps', { count: turn.toolCount })
+      : t('turn.timeline.stopped')
   } else if (turn.failedToolIndex !== null) {
-    headerText = zh
-      ? `执行含异常（第 ${turn.failedToolIndex} 步失败 · 共 ${turn.toolCount} 步）`
-      : `Completed with error (step ${turn.failedToolIndex} of ${turn.toolCount})`
+    headerText = t('turn.timeline.completedError', {
+      failed: turn.failedToolIndex,
+      total: turn.toolCount,
+    })
   } else if (turn.hasReasoning && turn.toolCount > 0) {
-    headerText = zh
-      ? `已思考并完成 ${turn.toolCount} 步工程执行${cats ? `（${cats}）` : ''}`
-      : `Thought & completed ${turn.toolCount} steps${cats ? ` (${cats})` : ''}`
+    headerText = cats
+      ? t('turn.timeline.thoughtAndStepsCats', { count: turn.toolCount, cats })
+      : t('turn.timeline.thoughtAndSteps', { count: turn.toolCount })
   } else if (turn.toolCount > 0) {
-    headerText = zh
-      ? `已完成 ${turn.toolCount} 步工程执行${cats ? `（${cats}）` : ''}`
-      : `Completed ${turn.toolCount} steps${cats ? ` (${cats})` : ''}`
+    headerText = cats
+      ? t('turn.timeline.completedStepsCats', { count: turn.toolCount, cats })
+      : t('turn.timeline.completedSteps', { count: turn.toolCount })
   } else if (turn.hasReasoning) {
-    headerText = zh ? '已完成深度思考' : 'Finished thinking'
+    headerText = t('turn.timeline.finishedThinking')
   } else {
-    headerText = zh ? '执行过程说明' : 'Execution notes'
+    headerText = t('turn.timeline.notes')
   }
 
   return (
@@ -270,7 +268,6 @@ export const TurnProcessTimeline = memo(function TurnProcessTimeline({
                 <ThinkingStepRow
                   key={step.id}
                   step={step}
-                  zh={zh}
                   defaultExpanded={isRunning}
                 />
               )
@@ -280,7 +277,7 @@ export const TurnProcessTimeline = memo(function TurnProcessTimeline({
                 <ToolStepRow
                   key={step.id}
                   step={step}
-                  zh={zh}
+                  locale={locale}
                   defaultExpanded={step.status === 'error'}
                 />
               )

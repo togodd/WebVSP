@@ -2,6 +2,7 @@ import { agentWorkspaceChanges, engineListEntries, getEngineSessionId, withAgent
 import { checkedWorkspacePath } from '../api/pythonSharedFs'
 import { WORKSPACE_ROOT, workspaceFileStamp, workspacePath } from '../api/workspacePersistence'
 import type { WorkspaceChangeInput, WorkspaceChangeResult } from '../api/workspaceChanges'
+import { t } from '../i18n'
 import { useWorkspaceFiles } from '../workspace/store'
 import { useStore } from '../store'
 import { markWorkspaceModelDeleted, useModelAssociation } from '../workspace/modelAssociation'
@@ -29,12 +30,12 @@ const workspace = () => agentWorkspaceChanges({
 
 function describeResult(result: WorkspaceChangeResult) {
   const { operation, effect_state, persistence, receipt_state, removed_count, restored_count, remaining_count, conflict_count } = result
-  const summary = effect_state === 'unknown' ? '工作区已写入存储，请重新加载以核对当前列表。'
-    : conflict_count ? `有 ${conflict_count} 个恢复路径冲突，未执行恢复。`
-    : persistence === 'not_committed' ? '操作尚未提交。'
-    : operation === 'restore' ? `已恢复 ${restored_count} 个文件。`
-    : receipt_state === 'restored' ? '这批文件已恢复。'
-    : `已移至回收站 ${removed_count} 个文件，操作完成时剩余 ${remaining_count} 个文件。`
+  const summary = effect_state === 'unknown' ? t('bridge.unknownOutcome')
+    : conflict_count ? t('bridge.restoreConflict', { count: conflict_count })
+    : persistence === 'not_committed' ? t('bridge.notCommitted')
+    : operation === 'restore' ? t('bridge.restoredCount', { count: restored_count })
+    : receipt_state === 'restored' ? t('bridge.batchRestored')
+    : t('bridge.trashedCount', { removed: removed_count, remaining: remaining_count })
   return { ...result, summary, ...(effect_state === 'unknown' ? { next_action: 'reload_workspace' } : {}) }
 }
 
@@ -78,7 +79,7 @@ export async function runAgentWorkspace(api: string, target: BrowserRunTarget, a
       const requested = typeof args.limit === 'number' ? args.limit : Number(args.limit ?? 50)
       const limit = Number.isFinite(requested) ? Math.min(500, Math.max(1, Math.trunc(requested))) : 50
       const page = entries.slice(offset, offset + limit)
-      return { summary: `找到 ${file_count} 个文件、${folder_count} 个文件夹`,
+      return { summary: t('bridge.listed', { files: file_count, folders: folder_count }),
         file_count, folder_count, entry_count: entries.length, returned_count: page.length, workspace_revision: revision,
         entries: page.map(e => ({ path: e.path.slice(WORKSPACE_ROOT.length + 1), kind: e.isDir ? 'directory' : 'file', size: e.size })),
         next_cursor: offset + limit < entries.length ? `${offset + limit}:${scope}` : null }
@@ -95,7 +96,7 @@ export async function runAgentWorkspace(api: string, target: BrowserRunTarget, a
         input.exclude_paths = [...new Set([...(input.exclude_paths ?? []), relative])]
       }
       const plan = await changes.plan(owner, input)
-      return { ...plan, summary: `计划移至回收站 ${plan.file_count} 个文件` }
+      return { ...plan, summary: t('bridge.plannedTrash', { count: plan.file_count }) }
     }
     case 'agent_workspace_apply_change':
       return describeResult(await withAgentWorkspaceMutation(() => changes.apply(owner, String(args.plan_id))))
@@ -111,7 +112,7 @@ export async function runAgentWorkspace(api: string, target: BrowserRunTarget, a
       const start = Number(args.line_start ?? 1), count = Number(args.line_count ?? 50)
       if (!Number.isInteger(start) || start < 1 || !Number.isInteger(count) || count < 1 || count > 200) throw new Error('Invalid line range.')
       const window = textWindow(lines, start, count)
-      return { summary: `读取 ${String(args.path)}`, file_version: await fingerprint(bytes), ...window,
+      return { summary: t('bridge.readFile', { path: String(args.path) }), file_version: await fingerprint(bytes), ...window,
         byte_count: bytes.length }
     }
     case 'agent_workspace_write_text': {
@@ -131,7 +132,7 @@ export async function runAgentWorkspace(api: string, target: BrowserRunTarget, a
           return { ok: false, code: 'FILE_EXISTS', message: 'Choose a new path or use the versioned overwrite operation.', effect_state: 'no_change' }
         }
         await persistAgentText(fs, resolved, bytes)
-        return { summary: `已写入 ${String(args.path)}`, path, byte_count: bytes.length, file_version: await fingerprint(bytes), effect_state: 'committed' }
+        return { summary: t('bridge.wroteFile', { path: String(args.path) }), path, byte_count: bytes.length, file_version: await fingerprint(bytes), effect_state: 'committed' }
       })
     }
     case 'agent_workspace_mkdir': {
@@ -158,7 +159,7 @@ export async function runAgentWorkspace(api: string, target: BrowserRunTarget, a
         }
       }
       void useWorkspaceFiles.getState().refresh(true).catch(() => {})
-      return { summary: createdPaths.length ? `已创建文件夹 ${relative}` : `文件夹已存在 ${relative}`,
+      return { summary: createdPaths.length ? t('bridge.createdDir', { path: relative }) : t('bridge.dirExists', { path: relative }),
         path: relative, created: createdPaths.length > 0, created_paths: createdPaths,
         effect_state: createdPaths.length ? 'committed' : 'no_change' }
     }
@@ -194,7 +195,7 @@ export async function runAgentWorkspace(api: string, target: BrowserRunTarget, a
         // A checkpoint can fail after the live file has already changed.
         const message = error instanceof Error ? error.message : String(error)
         return { ...evidence, ok: false, code: 'WRITE_FAILED',
-          message: `写入未完成验证：${message}。请核对持久化工作区后再决定是否重试。`, effect_state: 'unknown',
+          message: t('bridge.writeUnverified', { message }), effect_state: 'unknown',
           durability_status: 'unknown', durable_sha256: null }
       } finally {
         void useWorkspaceFiles.getState().refresh(true).catch(() => {})
@@ -205,15 +206,15 @@ export async function runAgentWorkspace(api: string, target: BrowserRunTarget, a
         durableDigest = persisted === null ? null : await fingerprint(persisted)
       } catch {
         return { ...evidence, ok: false, code: 'DURABLE_VERIFICATION_UNKNOWN',
-          message: '写入事务已返回，但无法读取持久化文件以核验。不要自动重试。', effect_state: 'unknown',
+          message: t('bridge.durableVerifyFailed'), effect_state: 'unknown',
           durability_status: 'unknown', durable_sha256: null }
       }
       if (durableDigest !== digest) {
         return { ...evidence, ok: false, code: durableDigest === null ? 'DURABLE_FILE_MISSING' : 'DURABLE_DIGEST_MISMATCH',
-          message: durableDigest === null ? '持久化核验未找到目标文件；不要自动重试。' : '持久化目标文件的摘要与候选不一致；不要自动重试。',
+          message: durableDigest === null ? t('bridge.durableMissing') : t('bridge.durableMismatch'),
           effect_state: 'unknown', durability_status: 'mismatch', durable_sha256: durableDigest }
       }
-      return { ...evidence, ok: true, summary: `已写入并核验 ${evidence.path}`, byte_count: bytes.length,
+      return { ...evidence, ok: true, summary: t('bridge.wroteAndVerified', { path: evidence.path }), byte_count: bytes.length,
         sha256: digest, file_version: digest, effect_state: 'committed', durability_status: 'verified', durable_sha256: durableDigest }
     }
     default: throw new Error('Unknown workspace operation.')

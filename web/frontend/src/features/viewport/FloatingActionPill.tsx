@@ -15,13 +15,13 @@ import { useAgent } from '../../agent/store'
 import { Button } from '../../design-system/primitives'
 import { useAgentStore } from '../../domain/agent/agentStore'
 import type { ActionPillSpec, StudioSnapshot } from '../../domain/projection/selectStudioState'
-import { useLocale } from '../../i18n'
+import { useT } from '../../i18n'
 import { useLayoutStore } from '../../shell/layoutStore'
 import { useStore } from '../../store'
 import { useWorkspaceFiles } from '../../workspace/store'
 
 export function FloatingActionPill({ snapshot }: { snapshot: StudioSnapshot }) {
-  const zh = useLocale((s) => s.locale === 'zh')
+  const t = useT()
   const stopRun = useAgentStore((s) => s.stopRun)
   const stopping = useAgentStore((s) => s.stopping)
   const resumeRun = useAgentStore((s) => s.resumeRun)
@@ -60,24 +60,19 @@ export function FloatingActionPill({ snapshot }: { snapshot: StudioSnapshot }) {
         case 'apply_anyway': {
           if (!candSnapshot) return
           if (candSnapshot.applyMode !== 'patch_edit' || !candSnapshot.applyBase) {
-            throw new CandidateConflict(
-              'patch',
-              zh
-                ? '缺少冻结基线凭据，为保护实时模型未直接覆盖。请使用「另存并打开副本」或重新生成补丁。'
-                : 'Frozen live baseline unavailable; use Save & Open Copy or regenerate patch.',
-            )
+            throw new CandidateConflict('patch', t('vp.pillMissingBaseline'))
           }
           await applyCandidateToLive(candSnapshot)
-          flash(zh ? '已应用候选到实时模型（可一键撤销）' : 'Candidate applied (Undo available)')
+          flash(t('vp.pillApplied'))
           break
         }
         case 'save_copy': {
           const res = await saveCandidateCopyOnly()
           if (res.ok) {
             void useWorkspaceFiles.getState().refresh(true)
-            flash(zh ? `已另存副本到工作区（未改动当前画布）：${res.path}` : `Saved copy to workspace: ${res.path}`)
+            flash(t('vp.pillSavedCopy', { path: res.path ?? '' }))
           } else {
-            flash(res.message || (zh ? '另存副本失败' : 'Failed to save copy'))
+            flash(res.message || t('vp.pillSaveCopyFailed'))
           }
           break
         }
@@ -85,15 +80,15 @@ export function FloatingActionPill({ snapshot }: { snapshot: StudioSnapshot }) {
           const res = await openCandidateAsModel()
           if (res.ok) {
             void useWorkspaceFiles.getState().refresh(true)
-            flash(zh ? `已另存并打开副本：${res.path}` : `Saved & opened copy: ${res.path}`)
+            flash(t('vp.pillSavedAndOpened', { path: res.path ?? '' }))
           } else {
-            flash(res.message || (zh ? '另存并打开副本失败' : 'Failed to save & open copy'))
+            flash(res.message || t('vp.pillSaveAndOpenFailed'))
           }
           break
         }
         case 'undo': {
           await undoCandidateApply()
-          flash(zh ? '已无损撤销候选应用并恢复基线' : 'Undone apply and restored baseline')
+          flash(t('vp.pillUndone'))
           break
         }
         case 'stop': {
@@ -108,7 +103,7 @@ export function FloatingActionPill({ snapshot }: { snapshot: StudioSnapshot }) {
           await connectAgent()
           reconnectStream()
           await loadTree().catch(() => {})
-          flash(zh ? '已尝试重连引擎与后端' : 'Reconnecting engine & backend')
+          flash(t('vp.pillReconnecting'))
           break
         }
         case 'focus_approval':
@@ -119,18 +114,14 @@ export function FloatingActionPill({ snapshot }: { snapshot: StudioSnapshot }) {
         }
         case 'recompute': {
           focusAi()
-          await sendTurn(
-            zh
-              ? '我已手动调整了实时模型参数，请冻结最新实时模型，保留我的手工修改与锁定参数，按上一轮相同的分析范围重新应用此前的候选改动（不要追加未请求的求解）。'
-              : 'I manually edited the live model. Please freeze the updated live model, preserve my manual edits and pinned parameters, and reapply the previous candidate changes using the same analysis scope as before (do not add unrequested solver runs).',
-          )
+          await sendTurn(t('vp.pillRecomputePrompt'))
           break
         }
         case 'inspect_live': {
           await loadTree()
           setCandMode('current')
           focusAi()
-          flash(zh ? '已重新读取实时模型，请核对回执后再决定后续操作' : 'Live model refreshed; verify receipt before retrying')
+          flash(t('vp.pillLiveRefreshed'))
           break
         }
         case 'open_constraints': {
@@ -168,12 +159,12 @@ export function FloatingActionPill({ snapshot }: { snapshot: StudioSnapshot }) {
           </span>
 
           {pill.showCompareToggle && (
-            <div className="vp-pill-compare" role="group" aria-label={zh ? '对比视图' : 'Compare mode'}>
+            <div className="vp-pill-compare" role="group" aria-label={t('vp.pillCompareAria')}>
               {(
                 [
-                  ['current', zh ? '当前' : 'Live'],
-                  ['overlay', zh ? '叠影' : 'Overlay'],
-                  ['candidate', zh ? '候选' : 'Cand'],
+                  ['current', t('vp.pillCompareLive')],
+                  ['overlay', t('vp.pillCompareOverlay')],
+                  ['candidate', t('vp.pillCompareCand')],
                 ] as const
               ).map(([m, text]) => (
                 <button

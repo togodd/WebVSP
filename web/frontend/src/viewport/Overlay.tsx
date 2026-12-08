@@ -30,6 +30,15 @@ function vmid(a: Vec3, b: Vec3): Vec3 {
   return [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, (a[2] + b[2]) * 0.5]
 }
 
+function vdot(a: Vec3, b: Vec3): number {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+function measureFontPx(ts?: number, fallbackTs?: number): number {
+  const raw = ts && ts > 0 ? ts : fallbackTs && fallbackTs > 0 ? fallbackTs : 2
+  return Math.round(Math.max(8, Math.min(32, raw * 5.5)))
+}
+
 function liftMeasureColor(hex: string): string {
   if (!hex || !hex.startsWith('#') || hex.length < 7) return '#f59e0b'
   const r = parseInt(hex.slice(1, 3), 16)
@@ -39,11 +48,12 @@ function liftMeasureColor(hex: string): string {
   return lum < 70 ? '#fbbf24' : hex
 }
 
-/** Native OpenVSP Ruler DrawObj: start->end dimension line, extension ticks, and exact OpenVSP label. */
-function RulerOverlay({ o }: { o: GlDrawObj }) {
+/** Native OpenVSP Ruler DrawObj: start->end dimension line with X/Y/Z axis projection, extension ticks, and TextSize label. */
+function RulerOverlay({ o, defaultTextSize }: { o: GlDrawObj; defaultTextSize?: number }) {
   const step = o.step ?? 0
   if (step < 1 || !o.s) return null
   const color = liftMeasureColor(o.c)
+  const fontSize = measureFontPx(o.ts, defaultTextSize)
   const s = o.s
   const e = o.e ?? s
   const off = o.o ?? vmid(s, e)
@@ -57,15 +67,37 @@ function RulerOverlay({ o }: { o: GlDrawObj }) {
     )
   }
 
-  // Compute offset displacement perpendicular/shifted for completed ruler (step === 3), else direct line
-  const mid = vmid(s, e)
-  const shift = step >= 3 ? vsub(off, mid) : ([0, 0, 0] as Vec3)
-  const sDim = vadd(s, shift)
-  const eDim = vadd(e, shift)
-  const labelPos = step >= 3 ? off : mid
-  const segs: Vec3[] = [sDim, eDim]
-  if (step >= 3 && Math.hypot(shift[0], shift[1], shift[2]) > 1e-5) {
-    segs.push(s, sDim, e, eDim)
+  // Compute perpendicular offset off segment s->e, matching OpenVSP's Ruler.cpp geometry.
+  let rulerStart: Vec3 = [s[0], s[1], s[2]]
+  let rulerEnd: Vec3 = [e[0], e[1], e[2]]
+  if (step >= 3) {
+    const d = vsub(e, s)
+    const d2 = vdot(d, d)
+    if (d2 > 1e-12) {
+      const proj = vadd(s, vscale(d, vdot(d, vsub(off, s)) / d2))
+      const perpOffset = vsub(off, proj)
+      rulerStart = vadd(s, perpOffset)
+      rulerEnd = vadd(e, perpOffset)
+    }
+  }
+
+  // Axis-projected distance mode: 0 = X, 1 = Y, 2 = Z, 3 = ALL (3D Euclidean), matching Ruler.cpp:101.
+  const dir = o.dir
+  if (dir === 0 || dir === 1 || dir === 2) {
+    const anchor = vmid(rulerStart, rulerEnd)
+    rulerStart = [anchor[0], anchor[1], anchor[2]]
+    rulerEnd = [anchor[0], anchor[1], anchor[2]]
+    rulerStart[dir] = s[dir]
+    rulerEnd[dir] = e[dir]
+  }
+
+  const labelPos = vmid(rulerStart, rulerEnd)
+  const segs: Vec3[] = [rulerStart, rulerEnd]
+  if (Math.hypot(rulerStart[0] - s[0], rulerStart[1] - s[1], rulerStart[2] - s[2]) > 1e-5) {
+    segs.push(s, rulerStart)
+  }
+  if (Math.hypot(rulerEnd[0] - e[0], rulerEnd[1] - e[1], rulerEnd[2] - e[2]) > 1e-5) {
+    segs.push(e, rulerEnd)
   }
 
   return (
@@ -81,7 +113,7 @@ function RulerOverlay({ o }: { o: GlDrawObj }) {
             background: 'rgba(15, 23, 42, 0.88)',
             border: `1px solid ${color}`,
             color: '#f8fafc',
-            fontSize: 11,
+            fontSize,
             fontFamily: 'var(--font-mono)',
             whiteSpace: 'nowrap',
             pointerEvents: 'none',
@@ -95,9 +127,10 @@ function RulerOverlay({ o }: { o: GlDrawObj }) {
 }
 
 /** Native OpenVSP Probe / RSTProbe DrawObj: surface point, normal leader vector, and readout label. */
-function ProbeOverlay({ o }: { o: GlDrawObj }) {
+function ProbeOverlay({ o, defaultTextSize }: { o: GlDrawObj; defaultTextSize?: number }) {
   if ((o.step ?? 0) < 1 || !o.pt) return null
   const color = liftMeasureColor(o.c)
+  const fontSize = measureFontPx(o.ts, defaultTextSize)
   const pt = o.pt
   const norm = o.norm ?? ([0, 0, 1] as Vec3)
   const len = Math.max(0.2, o.len || 1)
@@ -115,7 +148,7 @@ function ProbeOverlay({ o }: { o: GlDrawObj }) {
             background: 'rgba(15, 23, 42, 0.88)',
             border: `1px solid ${color}`,
             color: '#f8fafc',
-            fontSize: 11,
+            fontSize,
             fontFamily: 'var(--font-mono)',
             whiteSpace: 'pre',
             pointerEvents: 'none',
@@ -128,18 +161,43 @@ function ProbeOverlay({ o }: { o: GlDrawObj }) {
   )
 }
 
-/** Native OpenVSP Protractor DrawObj: rays from vertex mid to start & end + angle label. */
-function ProtractorOverlay({ o }: { o: GlDrawObj }) {
+/** Native OpenVSP Protractor DrawObj: rays from vertex mid to start & end (with axis-plane projection) + angle label. */
+function ProtractorOverlay({ o, defaultTextSize }: { o: GlDrawObj; defaultTextSize?: number }) {
   const step = o.step ?? 0
-  if (step < 2 || !o.s || !o.m) return null
+  if (step < 1 || !o.s) return null
   const color = liftMeasureColor(o.c)
-  const segs: Vec3[] = [o.m, o.s]
-  if (step >= 3 && o.e) segs.push(o.m, o.e)
+  if (step === 1 || !o.m) {
+    return (
+      <Html position={o.s} center zIndexRange={[8, 0]}>
+        <div className="vp-measure-dot" style={{ borderColor: color }} />
+      </Html>
+    )
+  }
+  const fontSize = measureFontPx(o.ts, defaultTextSize)
+  const pStart: Vec3 = [o.s[0], o.s[1], o.s[2]]
+  const pEnd: Vec3 | null = o.e ? [o.e[0], o.e[1], o.e[2]] : null
+  const dir = o.dir
+  const projected = step >= 3 && (dir === 0 || dir === 1 || dir === 2)
+  if (projected) {
+    // Project rays onto the plane perpendicular to the selected axis (YZ for X=0, XZ for Y=1, XY for Z=2)
+    pStart[dir] = o.m[dir]
+    if (pEnd) pEnd[dir] = o.m[dir]
+  }
+  const segs: Vec3[] = [o.m, pStart]
+  if (step >= 3 && pEnd) segs.push(o.m, pEnd)
+  if (projected) {
+    if (Math.hypot(o.s[0] - pStart[0], o.s[1] - pStart[1], o.s[2] - pStart[2]) > 1e-5) {
+      segs.push(o.s, pStart)
+    }
+    if (o.e && pEnd && Math.hypot(o.e[0] - pEnd[0], o.e[1] - pEnd[1], o.e[2] - pEnd[2]) > 1e-5) {
+      segs.push(o.e, pEnd)
+    }
+  }
   const labelPos = o.ld && Math.hypot(o.ld[0], o.ld[1], o.ld[2]) > 1e-6
     ? vadd(o.m, vscale(o.ld, Math.max(0.3, o.off || 1)))
-    : o.e
-      ? vmid(vmid(o.s, o.e), o.m)
-      : vmid(o.s, o.m)
+    : pEnd
+      ? vmid(vmid(pStart, pEnd), o.m)
+      : vmid(pStart, o.m)
   return (
     <group>
       <Line points={segs} segments color={color} lineWidth={2} depthTest={false} transparent renderOrder={14} />
@@ -154,7 +212,7 @@ function ProtractorOverlay({ o }: { o: GlDrawObj }) {
               background: 'rgba(15, 23, 42, 0.88)',
               border: `1px solid ${color}`,
               color: '#f8fafc',
-              fontSize: 11,
+              fontSize,
               fontFamily: 'var(--font-mono)',
               whiteSpace: 'nowrap',
               pointerEvents: 'none',
@@ -223,6 +281,7 @@ export function segmentPoints(o: GlDrawObj): Vec3[] {
  */
 export function Overlay() {
   const objs = useMirror((s) => s.overlay)
+  const defaultTextSize = useMirror((s) => s.viewState?.textSize)
   const items = useMemo(
     () =>
       objs.map((o) => {
@@ -253,9 +312,9 @@ export function Overlay() {
       {items.map((it, k) => {
         const o = it.o
         if (o.t === 'blank') return <BlankMarkers key={k} o={o} />
-        if (o.t === 'ruler') return <RulerOverlay key={`r-${o.id ?? k}`} o={o} />
-        if (o.t === 'probe') return <ProbeOverlay key={`p-${o.id ?? k}`} o={o} />
-        if (o.t === 'protractor') return <ProtractorOverlay key={`a-${o.id ?? k}`} o={o} />
+        if (o.t === 'ruler') return <RulerOverlay key={`r-${o.id ?? k}`} o={o} defaultTextSize={defaultTextSize} />
+        if (o.t === 'probe') return <ProbeOverlay key={`p-${o.id ?? k}`} o={o} defaultTextSize={defaultTextSize} />
+        if (o.t === 'protractor') return <ProtractorOverlay key={`a-${o.id ?? k}`} o={o} defaultTextSize={defaultTextSize} />
         if (o.t === 'points')
           return (
             <points key={k} geometry={it.geo!} renderOrder={12}>

@@ -6,6 +6,7 @@
 import { agentBase } from '../../agent/httpClient'
 import { runIsolatedNativeAnalysis } from '../../agent/isolatedSweep'
 import { engineWriteFile, snapshotModel } from '../../api/wasmEngine'
+import { translate, type Locale } from '../../i18n'
 
 export type CadExportFormat =
   | 'step'
@@ -70,7 +71,7 @@ export interface CadExportRequest {
   fileStem: string
   options: CadExportOptions
   saveToWorkspace?: boolean
-  zh: boolean
+  locale?: Locale
   signal?: AbortSignal
 }
 
@@ -263,17 +264,11 @@ export async function runCadExport(req: CadExportRequest): Promise<CadExportResu
   // Fallback path when vsp-worker or agent backend is unreachable
   if (req.format === 'step' || req.format === 'step_stitch') {
     throw new Error(
-      req.zh
-        ? `STEP 导出需要 Native OpenVSP Sidecar (vsp-worker) 支持（当前不可达：${fallbackReason}）。请启动默认 Docker Compose 栈，或改选 IGES / STL / DegenGeom 浏览器离线导出。`
-        : `STEP export requires the native vsp-worker sidecar (currently unreachable: ${fallbackReason}). Start the default Docker Compose stack or choose IGES / STL / DegenGeom for browser WASM export.`,
+      translate('export.errStepRequiresNative', { reason: fallbackReason ?? '' }, req.locale),
     )
   }
   if (req.source.kind === 'offline_file' && vsp3Bytes.byteLength > WASM_MAX_OFFLINE_BYTES) {
-    throw new Error(
-      req.zh
-        ? '大型离线模型导出需要 Native Sidecar (vsp-worker)，当前无法在浏览器 WASM 内存上限内完成。'
-        : 'Large offline model export requires the native vsp-worker sidecar and exceeds browser WASM memory limits.',
-    )
+    throw new Error(translate('export.errLargeOfflineRequiresNative', undefined, req.locale))
   }
 
   if (req.signal?.aborted) {
@@ -295,7 +290,7 @@ export async function runCadExport(req: CadExportRequest): Promise<CadExportResu
   const products = res.products ?? []
   const primary = products[0]
   if (!primary) {
-    throw new Error(req.zh ? '浏览器 WASM 导出未生成文件。' : 'Browser WASM export produced no file.')
+    throw new Error(translate('export.errWasmNoFile', undefined, req.locale))
   }
   let workspacePath: string | undefined
   for (const prod of products) {

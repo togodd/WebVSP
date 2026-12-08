@@ -289,20 +289,112 @@ try {
   await unitBtn.click()
   assert.equal((await unitBtn.textContent())?.trim(), unitBefore, 'Second toggle must restore unit system')
 
-  // Python Deck quick run (select-all + clear + live OpenVSP readback)
+  // Python Deck quick run (select-all + clear + live OpenVSP readback + ManageView + WebGL Screenshot PNG capture)
   await page.getByTestId('console-open').click()
   await page.getByTestId('python-deck-pane').waitFor({ state: 'visible', timeout: 10_000 })
   const cmContent = page.locator('[data-testid="python-deck-pane"] .cm-content')
   await cmContent.click()
   await page.keyboard.press('Control+a')
   await page.keyboard.press('Backspace')
-  await page.keyboard.type('import openvsp as vsp\nprint("E2E_GEOMS:", len(vsp.FindGeoms()))')
+  await page.keyboard.insertText(
+    'import openvsp as vsp\n' +
+    'veh = next(c for c in vsp.FindContainers() if vsp.FindParm(c, "AxisLength", "Axis"))\n' +
+    'vsp.SetParmVal(vsp.FindParm(veh, "AxisLength", "Axis"), 3.5)\n' +
+    'vsp.SetParmVal(vsp.FindParm(veh, "TextSize", "Text"), 3.0)\n' +
+    'vsp.Update()\n' +
+    'vsp.ScreenGrab("/work/e2e_shot.png", 320, 200, True, False)\n' +
+    'print("E2E_GEOMS:", len(vsp.FindGeoms()))',
+  )
   await page.getByTestId('console-run').click()
   await page.waitForFunction(
     () => (document.querySelector('[data-testid="console-output"]')?.textContent || '').includes('E2E_GEOMS: 15'),
     null,
     { timeout: 60_000 },
   )
+  // Verify ScreenshotBridge captured a real non-empty PNG into /work/e2e_shot.png via WebGL
+  await page.waitForFunction(
+    async () => {
+      try {
+        const st = await window.__webvspFileIO?.stat?.('/work/e2e_shot.png')
+        return Boolean(st && st.size > 500)
+      } catch {
+        return false
+      }
+    },
+    null,
+    { timeout: 20_000 },
+  )
+  const shotB64 = await page.evaluate(() => window.__webvspFileIO.read('/work/e2e_shot.png'))
+  const shotBuf = Buffer.from(shotB64, 'base64')
+  assert.ok(shotBuf.length > 500, `Expected non-empty WebGL PNG screenshot, got ${shotBuf.length} B`)
+  assert.equal(shotBuf.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', 'Screenshot file must have valid PNG magic signature')
+  const shotW = shotBuf.readUInt32BE(16)
+  const shotH = shotBuf.readUInt32BE(20)
+  assert.equal(shotW, 320, `Expected exact screenshot width 320, got ${shotW}`)
+  assert.equal(shotH, 200, `Expected exact screenshot height 200, got ${shotH}`)
+
+  // ── 3b. A2/A3: 4-Mode 3D Viewport Layout & Dual-Pane FLTK H/V Split Dock ───
+  const waitPaneCount = async (expected) => {
+    await page.waitForFunction(
+      (n) => document.querySelectorAll('.studio-vp-pane').length === n,
+      expected,
+      { timeout: 5_000 },
+    )
+  }
+  await page.getByTestId('vp-layout-twoH').click()
+  await waitPaneCount(2)
+  await page.getByTestId('vp-layout-twoV').click()
+  await waitPaneCount(2)
+  await page.getByTestId('vp-layout-four').click()
+  await waitPaneCount(4)
+  await page.getByTestId('vp-layout-one').click()
+  await waitPaneCount(1)
+
+  // Open Params tab and ensure 2 native windows are docked (Geom screen + docked Screenshot screen)
+  await page.getByTestId('right-tab-params').click()
+  // Open Screenshot screen via native FLTK Window menu (also proves OpenGL 2.1 error dialog is gone)
+  await page.locator('.studio-menubar-inline button').filter({ hasText: /^Window$|^窗口$/ }).first().click()
+  await page.locator('.menu-list button').filter({ hasText: /Screenshot|截图/ }).first().click()
+  const floatDockBtn = page.locator('[data-testid^="m-float-dock-btn-"]').first()
+  await floatDockBtn.waitFor({ state: 'visible', timeout: 10_000 })
+  // Verify NO OpenGL 2.1 warning alert modal popped up
+  assert.equal(await page.locator('.modal-backdrop').count(), 0, 'ScreenshotScreen must not trigger OpenGL 2.1 warning modal')
+  await floatDockBtn.click()
+  // Open ManageView ("View/Adjust...") and dock it alongside Screenshot to verify 2-window H/V split & swap
+  await page.locator('.studio-menubar-inline button').filter({ hasText: /^View$|^视图$/ }).first().click()
+  await page.locator('.menu-list button').filter({ hasText: /Adjust|调整/ }).first().click()
+  const floatDockBtn2 = page.locator('[data-testid^="m-float-dock-btn-"]').first()
+  await floatDockBtn2.waitFor({ state: 'visible', timeout: 10_000 })
+  await floatDockBtn2.click()
+  await page.getByTestId('fltk-dock-split-btn').waitFor({ state: 'visible', timeout: 10_000 })
+  await page.getByTestId('fltk-dock-split-btn').click()
+  await page.locator('[data-testid="fltk-inspector-split"][data-split-mode="vertical"]').waitFor({ state: 'visible', timeout: 5_000 })
+  await page.getByTestId('fltk-dock-split-h-btn').click()
+  await page.locator('[data-testid="fltk-inspector-split"][data-split-mode="horizontal"]').waitFor({ state: 'visible', timeout: 5_000 })
+  const miniHeadsBefore = await page.locator('.fltk-pane-minihead > span').allTextContents()
+  assert.equal(miniHeadsBefore.length, 2, `Expected 2 split pane headers, got ${JSON.stringify(miniHeadsBefore)}`)
+  await page.getByTestId('fltk-dock-swap-btn').click()
+  const miniHeadsAfter = await page.locator('.fltk-pane-minihead > span').allTextContents()
+  assert.deepEqual(miniHeadsAfter, [miniHeadsBefore[1], miniHeadsBefore[0]], 'Swap button must reverse primary and secondary split panes')
+  await page.getByTestId('fltk-dock-split-off').click()
+  assert.equal(await page.getByTestId('fltk-inspector-split').count(), 0, 'Single mode must close split container')
+
+  // ── 3c. E2: Live EN <-> ZH i18n Switch Sanity (zero leaked dictionary keys) ─
+  const leakedKeyRe = /\b(?:app|toolbar|delete|dialog|viewer|view|geomBrowser|keys|transform|window|solver|workspace|editor|studio|deck|copilot|outliner|starter|perf|chart|menu|settings|shortcuts|cmd|inspector|files|console|export|vp|pin|card|turn|bridge|conv|solverProg|fidelity|provenance|history|notice)\.[a-z][A-Za-z0-9_.]*/
+  const headerBeforeLang = (await page.locator('header').textContent()) || ''
+  const bodyBeforeLang = await page.evaluate(() => document.body.innerText || '')
+  assert.ok(!leakedKeyRe.test(bodyBeforeLang), `Raw i18n key leaked before toggle: ${bodyBeforeLang.match(leakedKeyRe)?.[0]}`)
+  await page.getByTestId('workspace-overflow-btn').click()
+  await page.getByTestId('workspace-menu-lang').click()
+  const headerAfterLang = (await page.locator('header').textContent()) || ''
+  const bodyAfterLang = await page.evaluate(() => document.body.innerText || '')
+  assert.notEqual(headerAfterLang, headerBeforeLang, 'Language switch must update topbar chrome text')
+  assert.ok(!leakedKeyRe.test(bodyAfterLang), `Raw i18n key leaked after toggle: ${bodyAfterLang.match(leakedKeyRe)?.[0]}`)
+  // Restore original language and assert header text matches original
+  await page.getByTestId('workspace-overflow-btn').click()
+  await page.getByTestId('workspace-menu-lang').click()
+  const headerRestored = (await page.locator('header').textContent()) || ''
+  assert.equal(headerRestored, headerBeforeLang, 'Restoring language must return topbar text to original locale')
 
   // ── 4. M3/M4 & Batch 1/2: Zero-AI Engineering Deck ─────────────────────────
   await page.getByTestId('deck-tab-envelopes').click()
@@ -465,6 +557,8 @@ try {
       step_bytes: stepText.length,
       bundle_bytes: bundleBuf.length,
       starter_geoms: starterGeomCount,
+      screenshot_bytes: shotBuf.length,
+      screenshot_dims: `${shotW}x${shotH}`,
       selected_design_point: sdp,
       wing_override_kg: ledgerAfterOverride.loads_weight.class2_weights.breakdown_kg.wing,
       review_html_bytes: reportHtml.length,

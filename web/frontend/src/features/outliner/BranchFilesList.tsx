@@ -14,15 +14,15 @@ import {
 } from '../../api/workspaceFiles'
 import { useWorkspacePersistence } from '../../api/workspacePersistence'
 import { Button } from '../../design-system/primitives'
-import { useLocale } from '../../i18n'
+import { renderDeferredMessage, useLocale, useT } from '../../i18n'
 import { useStore } from '../../store'
 import { useViewer } from '../../viewer/store'
-import { renderWorkspaceMessage } from '../../workspace/i18n'
 import { useModelAssociation } from '../../workspace/modelAssociation'
 import { useWorkspaceFiles, visibleFiles } from '../../workspace/store'
 
 export function BranchFilesList({ filter }: { filter: string }) {
-  const zh = useLocale((s) => s.locale === 'zh')
+  const locale = useLocale((s) => s.locale)
+  const t = useT()
   const root = useWorkspaceFiles((s) => s.root)
   const files = useWorkspaceFiles((s) => s.files)
   const sort = useWorkspaceFiles((s) => s.sort)
@@ -201,7 +201,7 @@ export function BranchFilesList({ filter }: { filter: string }) {
     if (ok) setRenamingPath(null)
   }
 
-  const statusMsg = renderWorkspaceMessage(message)
+  const statusMsg = renderDeferredMessage(message, locale)
 
   return (
     <>
@@ -240,7 +240,7 @@ export function BranchFilesList({ filter }: { filter: string }) {
             <button
               type="button"
               className="file-act-btn"
-              title={zh ? '上一级目录' : 'Up'}
+              title={t('files.up')}
               onClick={() => void up()}
             >
               ↑
@@ -250,7 +250,7 @@ export function BranchFilesList({ filter }: { filter: string }) {
             type="button"
             className="file-act-btn"
             data-testid="files-new-folder-btn"
-            title={zh ? '新建文件夹' : 'New folder'}
+            title={t('files.newFolder')}
             onClick={() => setCreatingDir((v) => !v)}
           >
             ⊞
@@ -258,7 +258,7 @@ export function BranchFilesList({ filter }: { filter: string }) {
           <button
             type="button"
             className="file-act-btn"
-            title={zh ? '上传到工作区' : 'Upload to workspace'}
+            title={t('files.upload')}
             onClick={() => uploadInput.current?.click()}
           >
             +
@@ -266,7 +266,7 @@ export function BranchFilesList({ filter }: { filter: string }) {
           <button
             type="button"
             className="file-act-btn"
-            title={zh ? '刷新' : 'Refresh'}
+            title={t('files.refresh')}
             onClick={() => void refresh(false)}
           >
             ↻
@@ -292,7 +292,7 @@ export function BranchFilesList({ filter }: { filter: string }) {
             value={newDirName}
             data-testid="files-new-folder-input"
             autoFocus
-            placeholder={zh ? '新文件夹名称…' : 'Folder name…'}
+            placeholder={t('files.newFolderPlaceholder')}
             onChange={(e) => setNewDirName(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') void handleCreateDir()
@@ -318,10 +318,8 @@ export function BranchFilesList({ filter }: { filter: string }) {
       {(persistState === 'error' || persistState === 'readonly') && (
         <div className="files-banner is-error" role="alert" data-testid="workspace-persist-banner">
           {persistState === 'readonly'
-            ? zh
-              ? '检测到多标签页工作区冲突，当前标签页已切换为只读。'
-              : 'Workspace conflict detected in another tab; this tab is now read-only.'
-            : persistError || (zh ? '工作区持久化检查点保存失败，请及时下载备份。' : 'Workspace checkpoint failed.')}
+            ? t('files.persistReadonly')
+            : persistError || t('files.persistError')}
         </div>
       )}
 
@@ -333,9 +331,9 @@ export function BranchFilesList({ filter }: { filter: string }) {
           style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
         >
           <span>
-            {zh
-              ? `确认永久删除${confirmDeleteFile.isDir ? '文件夹' : '文件'}「${confirmDeleteFile.name}」？`
-              : `Permanently delete ${confirmDeleteFile.isDir ? 'folder' : 'file'} "${confirmDeleteFile.name}"?`}
+            {confirmDeleteFile.isDir
+              ? t('files.deleteFolderConfirm', { name: confirmDeleteFile.name })
+              : t('files.deleteFileConfirm', { name: confirmDeleteFile.name })}
           </span>
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 4 }}>
             <Button
@@ -344,7 +342,7 @@ export function BranchFilesList({ filter }: { filter: string }) {
               data-testid="file-delete-cancel"
               onClick={() => setConfirmDeleteFile(null)}
             >
-              {zh ? '取消' : 'Cancel'}
+              {t('files.cancel')}
             </Button>
             <Button
               variant="accent"
@@ -356,7 +354,7 @@ export function BranchFilesList({ filter }: { filter: string }) {
                 void remove(target)
               }}
             >
-              {zh ? '确认删除' : 'Delete'}
+              {t('files.confirmDelete')}
             </Button>
           </div>
         </div>
@@ -370,13 +368,11 @@ export function BranchFilesList({ filter }: { filter: string }) {
           style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
         >
           <span>
-            {zh
-              ? `当前模型有未保存更改，打开「${confirmOpenVsp3.name}」将替换当前画布。是否继续？`
-              : `Current model has unsaved changes. Opening "${confirmOpenVsp3.name}" will replace it. Continue?`}
+            {t('files.openDirtyConfirm', { name: confirmOpenVsp3.name })}
           </span>
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 4 }}>
             <Button variant="ghost" size="xs" onClick={() => setConfirmOpenVsp3(null)}>
-              {zh ? '取消' : 'Cancel'}
+              {t('files.cancel')}
             </Button>
             <Button
               variant="accent"
@@ -384,7 +380,7 @@ export function BranchFilesList({ filter }: { filter: string }) {
               data-testid="file-open-dirty-confirm-btn"
               onClick={() => doOpenVsp3(confirmOpenVsp3)}
             >
-              {zh ? '继续打开' : 'Open Anyway'}
+              {t('files.openAnyway')}
             </Button>
           </div>
         </div>
@@ -398,7 +394,7 @@ export function BranchFilesList({ filter }: { filter: string }) {
 
       {!shown.length ? (
         <div className="outliner-empty">
-          {zh ? '当前工作区暂无文件' : 'No workspace files'}
+          {t('files.empty')}
         </div>
       ) : (
         shown.map((file) => {
@@ -411,7 +407,7 @@ export function BranchFilesList({ filter }: { filter: string }) {
               key={file.path}
               data-testid={`file-row-${file.name}`}
               className={`file-row${isCurrent ? ' is-current' : ''}${isRecent ? ' is-recent' : ''}`}
-              title={`${file.path} · ${file.isDir ? (zh ? '文件夹' : 'Folder') : formatSize(file.size)}`}
+              title={`${file.path} · ${file.isDir ? t('files.folder') : formatSize(file.size)}`}
               onClick={() => !isRenaming && openFile(file)}
             >
               <span className="geom-glyph" aria-hidden="true">
@@ -457,7 +453,7 @@ export function BranchFilesList({ filter }: { filter: string }) {
                     <button
                       type="button"
                       className="file-act-btn"
-                      title={zh ? '重命名' : 'Rename'}
+                      title={t('files.rename')}
                       data-testid={`file-rename-btn-${file.name}`}
                       onClick={() => {
                         setRenamingPath(file.path)
@@ -471,7 +467,7 @@ export function BranchFilesList({ filter }: { filter: string }) {
                       <button
                         type="button"
                         className="file-act-btn"
-                        title={zh ? '下载' : 'Download'}
+                        title={t('files.download')}
                         onClick={() => void download(file)}
                       >
                         ↓
@@ -480,7 +476,7 @@ export function BranchFilesList({ filter }: { filter: string }) {
                     <button
                       type="button"
                       className="file-act-btn is-danger"
-                      title={zh ? '删除' : 'Delete'}
+                      title={t('files.delete')}
                       data-testid={`file-delete-btn-${file.name}`}
                       onClick={() => setConfirmDeleteFile(file)}
                     >
@@ -516,7 +512,7 @@ export function BranchFilesList({ filter }: { filter: string }) {
                 <>
                   {preview.truncated && (
                     <div className="settings-status">
-                      {zh ? '文件较大，仅预览前 64 KiB。' : 'Large file: showing first 64 KiB.'}
+                      {t('files.previewTruncated')}
                     </div>
                   )}
                   <pre className="files-preview-pre">{preview.content}</pre>

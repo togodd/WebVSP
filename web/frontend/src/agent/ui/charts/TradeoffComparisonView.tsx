@@ -1,6 +1,7 @@
 /** Pure-SVG 2D IPOPT Pareto front + CasADi AD sensitivity + 3D/FLTK/ADB reconciliation table. */
 import { useState, type ReactNode } from 'react'
 import { convertFromSi, displayUnit, useUnitStore } from '../../../domain/units/unitSystem'
+import { useT } from '../../../i18n'
 import type { LedgerParetoPoint, LedgerTradeoff, LedgerVerifiedCandidate } from '../../transport/ledgerClient'
 
 function fmt(value: number | null | undefined, digits = 3): string {
@@ -17,14 +18,13 @@ export function TradeoffComparisonView({
   onPreviewCandidate,
   onFocusGeom,
   onOpenAdb,
-  l,
 }: {
   tradeoff: LedgerTradeoff
   onPreviewCandidate?: (candidateRef: string) => Promise<void>
   onFocusGeom?: (geomId: string) => Promise<void>
   onOpenAdb?: (cand: LedgerVerifiedCandidate) => Promise<void>
-  l: (cn: string, en: string) => string
 }) {
+  const t = useT()
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [err, setErr] = useState<string>('')
   const pareto = tradeoff.pareto_front ?? []
@@ -44,10 +44,10 @@ export function TradeoffComparisonView({
   const dCost = (v: number) =>
     isMassObj ? convertFromSi(v, 'kg', unitSystem).value : isSinkObj ? convertFromSi(v, 'm/s', unitSystem).value : v
   const chartTitle = isMassObj
-    ? l('2D Pareto 前沿（翼展 vs 燃油）', '2D Pareto Front (Span vs Fuel)')
+    ? t('chart.tradeoff.paretoFuel')
     : isSinkObj
-      ? l('2D Pareto 前沿（翼展 vs 下沉率）', '2D Pareto Front (Span vs Sink Rate)')
-      : l('2D Pareto 前沿（翼展 vs 能量）', '2D Pareto Front (Span vs Energy)')
+      ? t('chart.tradeoff.paretoSink')
+      : t('chart.tradeoff.paretoEnergy')
 
   const runAction = async (key: string, fn: () => Promise<void>) => {
     setBusyKey(key)
@@ -89,7 +89,7 @@ export function TradeoffComparisonView({
             const isTop = topKeys.has(`${pt.aspect_ratio}:${pt.wing_loading_pa}`)
             return <circle key={i} cx={sx(pt.span_m)} cy={sy(paretoObjective(pt))} r={isTop ? 3.8 : 2.3} fill={isTop ? '#facc15' : '#38bdf8'} />
           })}
-          <text x={pad.l + pw / 2} y={h - 5} textAnchor="middle" fontSize="8.5" fill="currentColor" fillOpacity="0.8">{l(`翼展 (${lenU})`, `Span (${lenU})`)}</text>
+          <text x={pad.l + pw / 2} y={h - 5} textAnchor="middle" fontSize="8.5" fill="currentColor" fillOpacity="0.8">{t('chart.tradeoff.spanAxis', { unit: lenU })}</text>
           <text x={4} y={pad.t + 9} fontSize="8.5" fill="currentColor" fillOpacity="0.7">{fmt(dCost(yMax), 3)} {yUnit}</text>
           <text x={4} y={pad.t + ph} fontSize="8.5" fill="currentColor" fillOpacity="0.7">{fmt(dCost(yMin), 3)}</text>
         </svg>
@@ -102,7 +102,7 @@ export function TradeoffComparisonView({
       {paretoSvg}
       {sens.length > 0 && (
         <div className="wb-led-sens" data-testid="wb-tradeoff-sensitivity">
-          <small className="wb-led-sub"><b>{l('解析灵敏度排序 (AD 弹性 ∂lnJ/∂lnx)', 'AD Sensitivities (∂lnJ/∂lnx)')}</b></small>
+          <small className="wb-led-sub"><b>{t('chart.tradeoff.adSensitivities')}</b></small>
           <div className="wb-led-sens-list">
             {sens.slice(0, 5).map(row => (
               <div key={row.variable} className="wb-led-sens-row">
@@ -113,22 +113,22 @@ export function TradeoffComparisonView({
           </div>
           {flips.length > 0 && (
             <small className="wb-led-reason">
-              {l('可能翻转排序的敏感假设', 'Rank-flipping assumptions (±10%)')}: {flips.map(f => f.variable).join(', ')}
+              {t('chart.tradeoff.rankFlipping')}: {flips.map(f => f.variable).join(', ')}
             </small>
           )}
         </div>
       )}
       {verified.length > 0 && (
         <div data-testid="wb-tradeoff-table">
-          <small className="wb-led-sub"><b>{l('多候选 3D 原生验真对比（筛选 vs OpenVSP）', 'Multi-Candidate 3D Native Reconciliation')}</b></small>
+          <small className="wb-led-sub"><b>{t('chart.tradeoff.reconciliationTitle')}</b></small>
           <table className="wb-led-table">
             <thead>
               <tr>
-                <th>{l('候选', 'Candidate')}</th>
-                <th>{l('翼展 / 质量', 'Span / Mass')}</th>
-                <th>{l('CD (Δ筛选)', 'CD (ΔScr)')}</th>
-                <th>{l('L/D / SM', 'L/D / SM')}</th>
-                <th>{l('联动', 'Actions')}</th>
+                <th>{t('chart.tradeoff.colCandidate')}</th>
+                <th>{t('chart.tradeoff.colSpanMass')}</th>
+                <th>{t('chart.tradeoff.colCdDelta')}</th>
+                <th>{t('chart.tradeoff.colLdSm')}</th>
+                <th>{t('chart.tradeoff.colActions')}</th>
               </tr>
             </thead>
             <tbody>
@@ -152,7 +152,7 @@ export function TradeoffComparisonView({
                       )}
                       {onFocusGeom && cand.geometry_id && (
                         <button type="button" className="wb-led-btn" data-testid="tradeoff-focus-fltk" disabled={busyKey !== null}
-                          onClick={() => void runAction(`fltk:${cand.candidate_ref}`, () => onFocusGeom(cand.geometry_id!))}>{l('参数', 'FLTK')}</button>
+                          onClick={() => void runAction(`fltk:${cand.candidate_ref}`, () => onFocusGeom(cand.geometry_id!))}>{t('chart.tradeoff.fltkBtn')}</button>
                       )}
                       {onOpenAdb && cand.adb_artifact_ref && (
                         <button type="button" className="wb-led-btn" data-testid="tradeoff-open-adb" disabled={busyKey !== null}

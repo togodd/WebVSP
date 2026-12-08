@@ -1,6 +1,7 @@
 /** Pure-SVG T/W vs W/S constraint envelope chart with interactive draggable design-point cursor. */
 import { useEffect, useRef, useState } from 'react'
 import { convertFromSi, displayUnit, M2_PER_FT2, useUnitStore } from '../../../domain/units/unitSystem'
+import { useT } from '../../../i18n'
 import type { LedgerBuildup, LedgerConstraintEnvelope } from '../../transport/ledgerClient'
 
 const G = 9.80665
@@ -12,18 +13,17 @@ function fmt(value: number | null | undefined, digits = 3): string {
 export function ConstraintEnvelopeSvg({
   envelope,
   buildup,
-  l,
   onDesignPointChange,
   onDesignPointCommit,
   onDesignPointClear,
 }: {
   envelope: LedgerConstraintEnvelope
   buildup: LedgerBuildup | null
-  l: (cn: string, en: string) => string
   onDesignPointChange?: (pt: { ws_pa: number; tw: number; feasible: boolean }) => void
   onDesignPointCommit?: (pt: { ws_pa: number; tw: number; feasible: boolean }) => void
   onDesignPointClear?: () => void
 }) {
+  const t = useT()
   const unitSystem = useUnitStore((s) => s.system)
   const wsU = displayUnit('Pa', unitSystem)
   const dWs = (v: number) => convertFromSi(v, 'Pa', unitSystem).value
@@ -176,20 +176,20 @@ export function ConstraintEnvelopeSvg({
   return (
     <div className="wb-led-chart" data-testid="wb-svg-constraint">
       <div className="wb-led-chart-title">
-        <span>{l('T/W – W/S 约束包线', 'T/W – W/S Constraint Envelope')}</span>
+        <span>{t('chart.constraint.title')}</span>
         <small style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
           {activeProbe ? (
             <>
               <span>
                 W/S={fmt(dWs(activeProbe.ws), 3)} {wsU} · T/W={fmt(activeProbe.tw, 3)} (
-                {activeProbe.feasible ? l('可行', 'Feasible') : l('受限', 'Infeasible')})
+                {activeProbe.feasible ? t('chart.constraint.feasible') : t('chart.constraint.infeasible')})
               </span>
               {onDesignPointClear && (
                 <button
                   type="button"
                   className="deck-icon-del"
                   data-testid="constraint-probe-clear"
-                  title={l('清除选定点', 'Clear selected design point')}
+                  title={t('chart.constraint.clearPoint')}
                   onClick={() => {
                     probeRef.current = null
                     setProbe(null)
@@ -201,7 +201,7 @@ export function ConstraintEnvelopeSvg({
               )}
             </>
           ) : (
-            l('拖动探索设计点 · 绿区可行', 'Drag to probe · Green: Feasible')
+            t('chart.constraint.dragHint')
           )}
         </small>
       </div>
@@ -254,7 +254,7 @@ export function ConstraintEnvelopeSvg({
           <g>
             <circle cx={designPt.x} cy={designPt.y} r="3.8" fill="#facc15" stroke="#0f172a" strokeWidth="1" />
             <text x={Math.min(pad.l + pw - 2, designPt.x + 5)} y={Math.max(pad.t + 10, designPt.y - 4)} fontSize="8.5" fill="#facc15">
-              {l('当前点', 'Design')} ({fmt(dWs(designPt.ws), 3)} {wsU})
+              {t('chart.constraint.currentDesign')} ({fmt(dWs(designPt.ws), 3)} {wsU})
             </text>
           </g>
         )}

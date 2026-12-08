@@ -1,3 +1,5 @@
+import { translate, type Locale } from '../../i18n'
+
 export type SolverProgressSummary = {
   caseIndex?: number
   caseCount?: number
@@ -27,12 +29,14 @@ export function parseSolverProgress(detail: unknown): SolverProgressSummary {
   }
 }
 
-export function solverProgressText(summary: SolverProgressSummary, l: (cn: string, en: string) => string = (_, en) => en) {
+export function solverProgressText(summary: SolverProgressSummary, locale: Locale = 'en') {
   const parts = []
-  if (summary.caseIndex !== undefined) parts.push(`${l('工况', 'case')} ${summary.caseIndex}${summary.caseCount !== undefined ? `/${summary.caseCount}` : ''}`)
+  if (summary.caseIndex !== undefined) {
+    parts.push(`${translate('solverProg.case', undefined, locale)} ${summary.caseIndex}${summary.caseCount !== undefined ? `/${summary.caseCount}` : ''}`)
+  }
   if (summary.alphaDeg !== undefined) parts.push(`α=${summary.alphaDeg}°`)
-  if (summary.wakeIteration !== undefined) parts.push(`${l('尾涡迭代', 'wake')} ${summary.wakeIteration}`)
-  if (summary.residual !== undefined) parts.push(`${l('log10 残差', 'log10 residual')} ${summary.residual}`)
+  if (summary.wakeIteration !== undefined) parts.push(`${translate('solverProg.wake', undefined, locale)} ${summary.wakeIteration}`)
+  if (summary.residual !== undefined) parts.push(`${translate('solverProg.log10Residual', undefined, locale)} ${summary.residual}`)
   return parts.join(' · ')
 }
 

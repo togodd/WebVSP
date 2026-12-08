@@ -4,8 +4,10 @@ import { useAgent } from '../../agent/store'
 import type { VehicleClass, VehiclePropulsion } from '../../agent/transport/ledgerClient'
 import { Button } from '../../design-system/primitives'
 import { useLedgerStore } from '../../domain/ledger/ledgerStore'
+import { useT } from '../../i18n'
 
-export function PerformanceFormCard({ l }: { l: (cn: string, en: string) => string }) {
+export function PerformanceFormCard() {
+  const t = useT()
   const projectId = useAgent((s) => s.projectId)
   const ledger = useLedgerStore((s) => s.ledger)
   const saving = useLedgerStore((s) => s.saving)
@@ -150,7 +152,7 @@ export function PerformanceFormCard({ l }: { l: (cn: string, en: string) => stri
   return (
     <div className="deck-card perf-form-card">
       <div className="deck-card-head">
-        <span>{l('跨构型概念性能分析（无需 AI）', 'Cross-Configuration Conceptual Performance (No AI Required)')}</span>
+        <span>{t('perf.form.title')}</span>
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           <Button size="xs" variant="ghost" data-testid="perf-preset-c172" onClick={() => applyPreset('c172')}>C172S</Button>
           <Button size="xs" variant="ghost" data-testid="perf-preset-ask21" onClick={() => applyPreset('ask21')}>ASK 21</Button>
@@ -164,7 +166,7 @@ export function PerformanceFormCard({ l }: { l: (cn: string, en: string) => stri
               checked={includeCost}
               onChange={(e) => setIncludeCost(e.target.checked)}
             />
-            <span>{l('含 DAPCA-IV 成本', 'DAPCA-IV Cost')}</span>
+            <span>{t('perf.form.includeCost')}</span>
           </label>
           <Button
             size="xs"
@@ -173,14 +175,14 @@ export function PerformanceFormCard({ l }: { l: (cn: string, en: string) => stri
             data-testid="perf-run-btn"
             onClick={() => void handleRun()}
           >
-            {saving ? l('计算中…', 'Computing…') : l('计算性能包线', 'Compute Performance')}
+            {saving ? t('deck.tools.computing') : t('perf.form.compute')}
           </Button>
         </div>
       </div>
 
       <div className="deck-form-grid">
         <label className="deck-field">
-          <span>{l('构型', 'Class')}</span>
+          <span>{t('deck.common.class')}</span>
           <select className="deck-input" data-testid="perf-class" value={acClass} onChange={(e) => setAcClass(e.target.value as VehicleClass)}>
             <option value="ga">GA</option>
             <option value="uav">UAV</option>
@@ -195,7 +197,7 @@ export function PerformanceFormCard({ l }: { l: (cn: string, en: string) => stri
           </select>
         </label>
         <label className="deck-field">
-          <span>{l('动力', 'Propulsion')}</span>
+          <span>{t('deck.common.propulsion')}</span>
           <select className="deck-input" data-testid="perf-propulsion" value={propType} onChange={(e) => setPropType(e.target.value as VehiclePropulsion)}>
             <option value="fuel">Fuel</option>
             <option value="electric">Electric</option>
@@ -205,7 +207,7 @@ export function PerformanceFormCard({ l }: { l: (cn: string, en: string) => stri
           </select>
         </label>
         <label className="deck-field">
-          <span>{l('发动机', 'Engine')}</span>
+          <span>{t('deck.common.engine')}</span>
           <select className="deck-input" data-testid="perf-engine" value={engineType} onChange={(e) => setEngineType(e.target.value as 'piston' | 'turboprop' | 'jet')}>
             <option value="piston">Piston</option>
             <option value="turboprop">Turboprop</option>
@@ -214,8 +216,8 @@ export function PerformanceFormCard({ l }: { l: (cn: string, en: string) => stri
         </label>
         <label className="deck-field"><span>MTOW (kg)</span><input className="deck-input" data-testid="perf-mtow" type="number" value={mtowKg} onChange={(e) => setMtowKg(e.target.value)} /></label>
         <label className="deck-field"><span>OEW (kg)</span><input className="deck-input" type="number" value={oewKg} onChange={(e) => setOewKg(e.target.value)} /></label>
-        <label className="deck-field"><span>{l('最大商载 (kg)', 'Max Payload (kg)')}</span><input className="deck-input" type="number" value={maxPayloadKg} onChange={(e) => setMaxPayloadKg(e.target.value)} /></label>
-        <label className="deck-field"><span>{l('最大燃油/电池 (kg)', 'Max Fuel/Batt (kg)')}</span><input className="deck-input" type="number" value={maxEnergyKg} onChange={(e) => setMaxEnergyKg(e.target.value)} /></label>
+        <label className="deck-field"><span>{t('perf.form.maxPayload')}</span><input className="deck-input" type="number" value={maxPayloadKg} onChange={(e) => setMaxPayloadKg(e.target.value)} /></label>
+        <label className="deck-field"><span>{t('perf.form.maxFuelBatt')}</span><input className="deck-input" type="number" value={maxEnergyKg} onChange={(e) => setMaxEnergyKg(e.target.value)} /></label>
         {acClass !== 'helicopter' && (
           <>
             <label className="deck-field"><span>Sref (m²)</span><input className="deck-input" type="number" step="0.1" value={srefM2} onChange={(e) => setSrefM2(e.target.value)} /></label>
@@ -236,33 +238,33 @@ export function PerformanceFormCard({ l }: { l: (cn: string, en: string) => stri
 
         {acClass === 'glider' && (
           <label className="deck-field">
-            <span>{l('脱钩高度 (m)', 'Release Alt (m)')}</span>
+            <span>{t('perf.form.releaseAlt')}</span>
             <input className="deck-input" data-testid="perf-release-alt" type="number" value={releaseAltM} onChange={(e) => setReleaseAltM(e.target.value)} />
           </label>
         )}
         {acClass === 'helicopter' && (
           <>
-            <label className="deck-field"><span>{l('旋翼直径 D (m)', 'Rotor D (m)')}</span><input className="deck-input" data-testid="perf-rotor-d" type="number" step="0.1" value={rotorD} onChange={(e) => setRotorD(e.target.value)} /></label>
-            <label className="deck-field"><span>{l('实度 σ', 'Solidity σ')}</span><input className="deck-input" data-testid="perf-rotor-solidity" type="number" step="0.002" value={rotorSolidity} onChange={(e) => setRotorSolidity(e.target.value)} /></label>
+            <label className="deck-field"><span>{t('perf.form.rotorD')}</span><input className="deck-input" data-testid="perf-rotor-d" type="number" step="0.1" value={rotorD} onChange={(e) => setRotorD(e.target.value)} /></label>
+            <label className="deck-field"><span>{t('perf.form.solidity')}</span><input className="deck-input" data-testid="perf-rotor-solidity" type="number" step="0.002" value={rotorSolidity} onChange={(e) => setRotorSolidity(e.target.value)} /></label>
             <label className="deck-field"><span>V_tip (m/s)</span><input className="deck-input" data-testid="perf-rotor-vtip" type="number" value={rotorVtip} onChange={(e) => setRotorVtip(e.target.value)} /></label>
             <label className="deck-field"><span>f_e (m²)</span><input className="deck-input" data-testid="perf-heli-fe" type="number" step="0.05" value={heliFe} onChange={(e) => setHeliFe(e.target.value)} /></label>
           </>
         )}
         {(acClass === 'hybrid' || propType === 'hybrid') && (
           <>
-            <label className="deck-field"><span>{l('电功率比 H_P', 'Power Split H_P')}</span><input className="deck-input" data-testid="perf-hybrid-hp" type="number" step="0.05" value={hybridHp} onChange={(e) => setHybridHp(e.target.value)} /></label>
-            <label className="deck-field"><span>{l('电池质量 (kg)', 'Battery (kg)')}</span><input className="deck-input" data-testid="perf-hybrid-batt" type="number" value={hybridBattKg} onChange={(e) => setHybridBattKg(e.target.value)} /></label>
+            <label className="deck-field"><span>{t('perf.form.powerSplit')}</span><input className="deck-input" data-testid="perf-hybrid-hp" type="number" step="0.05" value={hybridHp} onChange={(e) => setHybridHp(e.target.value)} /></label>
+            <label className="deck-field"><span>{t('perf.form.batteryMass')}</span><input className="deck-input" data-testid="perf-hybrid-batt" type="number" value={hybridBattKg} onChange={(e) => setHybridBattKg(e.target.value)} /></label>
           </>
         )}
         {acClass === 'supersonic' && (
           <>
-            <label className="deck-field"><span>{l('细长比 L/d', 'Fineness L/d')}</span><input className="deck-input" data-testid="perf-fineness" type="number" step="0.5" value={finenessRatio} onChange={(e) => setFinenessRatio(e.target.value)} /></label>
-            <label className="deck-field"><span>{l('加力比 AB', 'AB Ratio')}</span><input className="deck-input" data-testid="perf-ab-ratio" type="number" step="0.05" value={abRatio} onChange={(e) => setAbRatio(e.target.value)} /></label>
+            <label className="deck-field"><span>{t('perf.form.fineness')}</span><input className="deck-input" data-testid="perf-fineness" type="number" step="0.5" value={finenessRatio} onChange={(e) => setFinenessRatio(e.target.value)} /></label>
+            <label className="deck-field"><span>{t('perf.form.abRatio')}</span><input className="deck-input" data-testid="perf-ab-ratio" type="number" step="0.05" value={abRatio} onChange={(e) => setAbRatio(e.target.value)} /></label>
             <label className="deck-field"><span>M_MO</span><input className="deck-input" data-testid="perf-mmo" type="number" step="0.1" value={mMoInput} onChange={(e) => setMMoInput(e.target.value)} /></label>
           </>
         )}
         {includeCost && (
-          <label className="deck-field"><span>{l('产量 Q', 'Qty Q')}</span><input className="deck-input" type="number" value={prodQty} onChange={(e) => setProdQty(e.target.value)} /></label>
+          <label className="deck-field"><span>{t('perf.form.qty')}</span><input className="deck-input" type="number" value={prodQty} onChange={(e) => setProdQty(e.target.value)} /></label>
         )}
       </div>
       {error && <div className="deck-error">{error}</div>}

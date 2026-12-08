@@ -7,11 +7,7 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '../../design-system/primitives'
-import { useLocale, useT } from '../../i18n'
-import { EN } from '../../i18n/strings_en'
-import { ZH } from '../../i18n/strings_zh'
-
-type Key = keyof typeof EN
+import { tSearch, useT, type I18nKey } from '../../i18n'
 import { useLayoutStore, type KeymapScheme } from '../../shell/layoutStore'
 import './menu.css'
 
@@ -21,8 +17,8 @@ const KEYMAP_OPTIONS: Array<{ id: KeymapScheme; labelKey: 'studio.keymap.studio'
   { id: 'blender', labelKey: 'studio.keymap.blender' },
 ]
 
-function bilingualSearchText(key: Key): string {
-  return `${EN[key] ?? ''} ${ZH[key] ?? ''}`.toLowerCase()
+function bilingualSearchText(key: I18nKey): string {
+  return tSearch(key).toLowerCase()
 }
 
 export function ShortcutsModal() {
@@ -30,7 +26,6 @@ export function ShortcutsModal() {
   const setOpen = useLayoutStore((s) => s.setShortcutsOpen)
   const keymap = useLayoutStore((s) => s.keymap)
   const setKeymap = useLayoutStore((s) => s.setKeymap)
-  const zh = useLocale((s) => s.locale === 'zh')
   const t = useT()
   const [query, setQuery] = useState('')
   const searchInputRef = useRef<HTMLInputElement>(null)
@@ -59,13 +54,13 @@ export function ShortcutsModal() {
 
   if (!open) return null
 
-  const row = (keys: string, key: Key) => ({
+  const row = (keys: string, key: I18nKey) => ({
     keys,
     desc: t(key),
     haystack: `${keys.toLowerCase()} ${bilingualSearchText(key)}`,
   })
 
-  const sec = (titleKey: Key, rows: Array<{ keys: string; desc: string; haystack: string }>) => ({
+  const sec = (titleKey: I18nKey, rows: Array<{ keys: string; desc: string; haystack: string }>) => ({
     title: t(titleKey),
     titleHaystack: bilingualSearchText(titleKey),
     rows,
@@ -169,8 +164,8 @@ export function ShortcutsModal() {
             type="search"
             className="deck-input"
             data-testid="shortcuts-search-input"
-            placeholder={zh ? '搜索快捷键或命令（如 Undo、Ctrl+Z、Box）…' : 'Search shortcuts or commands (e.g. Undo, Ctrl+Z, Box)…'}
-            aria-label={zh ? '搜索快捷键' : 'Search shortcuts'}
+            placeholder={t('shortcuts.searchPlaceholder')}
+            aria-label={t('shortcuts.searchAria')}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             style={{ width: '100%' }}
@@ -193,7 +188,7 @@ export function ShortcutsModal() {
                   data-testid="shortcuts-empty-state"
                   style={{ fontSize: 12, color: 'var(--text-muted)', textAlign: 'center', padding: '16px 0' }}
                 >
-                  {zh ? `未找到匹配「${query.trim()}」的快捷键` : `No shortcuts matching "${query.trim()}"`}
+                  {t('shortcuts.empty', { query: query.trim() })}
                 </div>
               )
             }

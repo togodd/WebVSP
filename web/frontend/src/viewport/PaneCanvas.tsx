@@ -1,12 +1,15 @@
+import { Line } from '@react-three/drei'
 import { useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useRef, type ReactNode } from 'react'
 import * as THREE from 'three'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import { useCandidateView } from '../agent/candidateView'
 import { api } from '../api/client'
-import { useMirror } from '../mirror/store'
+import { engineWriteFile } from '../api/wasmEngine'
+import { sendMirror, useMirror } from '../mirror/store'
 import { NO_GEOMS, useStore, type ViewName } from '../store'
 import { useViewer } from '../viewer/store'
+import { Background3DPlanes } from './Background3DPlanes'
 import { Navigation } from './camera'
 import { CandidateView } from './CandidateView'
 import { GeomMesh } from './GeomMesh'
@@ -16,15 +19,30 @@ import { Overlay } from './Overlay'
 import { type PaneView, PaneViewContext } from './paneContext'
 import { TransformAxisLine, TransformDriver } from './transform'
 
+const MANAGE_VIEW_TAN_HALF_FOV = Math.tan(THREE.MathUtils.degToRad(35 / 2))
+
 /**
- * Synchronizes OpenVSP native ViewState (COR, View Normal To, and Measure location-offset clicks)
- * into the active Three.js pane's camera and raycaster.
+ * Synchronizes OpenVSP native ViewState (COR, ManageView Pan/Zoom/Rot, View Normal To,
+ * viewport pixel dimensions, and Measure location-offset clicks) with the active Three.js pane.
  */
 function ViewStateBridge({ active }: { active: boolean }) {
-  const { camera, controls, gl, invalidate } = useThree()
+  const { camera, controls, gl, size, invalidate } = useThree()
   const viewState = useMirror((s) => s.viewState)
   const prevCor = useRef<string | null>(null)
+  const prevCameraSig = useRef<string | null>(null)
   const prevVnSeq = useRef<number>(0)
+
+  // Keep OpenVSP's MainGLWindow pixel dimensions aligned with the active browser viewport
+  // so ManageView Viewport Size & Screenshot defaults match actual browser pixels.
+  useEffect(() => {
+    if (!active) return
+    const w = Math.max(64, Math.min(8192, Math.round(size.width)))
+    const h = Math.max(64, Math.min(8192, Math.round(size.height)))
+    const timer = setTimeout(() => {
+      sendMirror({ op: 'viewport_size', w, h })
+    }, 120)
+    return () => clearTimeout(timer)
+  }, [active, size.width, size.height])
 
   // Sync COR changes coming from ManageCORScreen / ManageViewScreen
   useEffect(() => {
@@ -46,20 +64,90 @@ function ViewStateBridge({ active }: { active: boolean }) {
     invalidate()
   }, [viewState?.cor, camera, controls, invalidate])
 
+  // Sync ManageViewScreen Pan / Zoom / Rotation edits into the active Three.js camera
+  useEffect(() => {
+    if (!viewState?.pan || !viewState?.rot || viewState.zoom === undefined) return
+    const sig = `${viewState.pan[0].toFixed(4)},${viewState.pan[1].toFixed(4)}|${viewState.zoom.toFixed(6)}|${viewState.rot[0].toFixed(3)},${viewState.rot[1].toFixed(3)},${viewState.rot[2].toFixed(3)}`
+    if (prevCameraSig.current === null) {
+      // Skip initial snapshot so startup auto-fit frames the model normally.
+      prevCameraSig.current = sig
+      return
+    }
+    if (sig === prevCameraSig.current) return
+    if (!active) {
+      // Keep inactive panes synchronized with latest seq so focusing them later does not replay stale edits.
+      prevCameraSig.current = sig
+      return
+    }
+
+    const ctl = controls as unknown as OrbitControlsImpl | null
+    if (!ctl) return
+    prevCameraSig.current = sig
+
+    const [rxDeg, ryDeg, rzDeg] = viewState.rot
+    const euler = new THREE.Euler(
+      THREE.MathUtils.degToRad(rxDeg),
+      THREE.MathUtils.degToRad(ryDeg),
+      THREE.MathUtils.degToRad(rzDeg),
+      'YXZ',
+    )
+    const q = new THREE.Quaternion().setFromEuler(euler)
+    const camDir = new THREE.Vector3(0, 0, 1).applyQuaternion(q).normalize()
+    const camRight = new THREE.Vector3(1, 0, 0).applyQuaternion(q).normalize()
+    const camUp = new THREE.Vector3(0, 1, 0).applyQuaternion(q).normalize()
+    if (Math.abs(camDir.z) > 0.9999) {
+      camDir.x = -1e-4
+      camDir.normalize()
+    }
+
+    const cor = viewState.cor ?? [0, 0, 0]
+    const [panX, panY] = viewState.pan
+    const effectiveTarget = new THREE.Vector3(cor[0], cor[1], cor[2])
+      .addScaledVector(camRight, -panX)
+      .addScaledVector(camUp, -panY)
+
+    const zoomVal = Math.max(1e-6, viewState.zoom)
+    const isOrtho = (camera as THREE.OrthographicCamera).isOrthographicCamera === true
+    const dist = Math.max(0.2, (Math.max(size.height, 1) * zoomVal) / (2 * MANAGE_VIEW_TAN_HALF_FOV))
+    if (isOrtho) {
+      const o = camera as THREE.OrthographicCamera
+      o.zoom = 1 / zoomVal
+      o.updateProjectionMatrix()
+    }
+    camera.up.set(0, 0, 1)
+    ctl.target.copy(effectiveTarget)
+    camera.position.copy(effectiveTarget).addScaledVector(camDir, dist)
+    ctl.update()
+    invalidate()
+  }, [active, viewState?.pan, viewState?.zoom, viewState?.rot, viewState?.cor, camera, controls, size.height, invalidate])
+
   // Align camera along surface normal on View -> View Normal To
   useEffect(() => {
-    if (!active || !viewState) return
+    if (!viewState) return
     const seq = viewState.viewNormalSeq ?? 0
     if (seq === prevVnSeq.current || seq === 0) return
-    prevVnSeq.current = seq
+    if (!active) {
+      prevVnSeq.current = seq
+      return
+    }
     const vn = viewState.viewNormal
+    if (!vn) {
+      prevVnSeq.current = seq
+      return
+    }
     const ctl = controls as unknown as OrbitControlsImpl | null
-    if (!vn || !ctl) return
+    if (!ctl) return
+    prevVnSeq.current = seq
     const dir = new THREE.Vector3(vn[0], vn[1], vn[2])
     if (dir.lengthSq() < 1e-9) return
     dir.normalize()
+    if (Math.abs(dir.z) > 0.9999) {
+      dir.x = -1e-4
+      dir.normalize()
+    }
     const target = new THREE.Vector3(viewState.cor[0], viewState.cor[1], viewState.cor[2])
     const dist = Math.max(1, camera.position.distanceTo(ctl.target))
+    camera.up.set(0, 0, 1)
     ctl.target.copy(target)
     camera.position.copy(target).addScaledVector(dir, dist)
     ctl.update()
@@ -107,6 +195,163 @@ function ViewStateBridge({ active }: { active: boolean }) {
       el.removeEventListener('pointerup', onUp)
     }
   }, [pickMode, anchor, gl, camera, controls])
+
+  return null
+}
+
+/** World origin XYZ axis triad scaled live by OpenVSP ManageView AxisLength. */
+function OriginAxesTriad() {
+  const axisLen = useMirror((s) => s.viewState?.axisLen)
+  const len = axisLen !== undefined && Number.isFinite(axisLen) && axisLen > 0 ? Math.min(1000, Math.max(0.05, axisLen)) : 0
+  if (len <= 0) return null
+  return (
+    <group name="vsp-origin-axes" userData={{ axisLen: len }}>
+      <Line points={[[0, 0, 0], [len, 0, 0]]} color="#ef4444" lineWidth={1.6} depthTest={false} transparent opacity={0.8} renderOrder={6} />
+      <Line points={[[0, 0, 0], [0, len, 0]]} color="#22c55e" lineWidth={1.6} depthTest={false} transparent opacity={0.8} renderOrder={6} />
+      <Line points={[[0, 0, 0], [0, 0, len]]} color="#3b82f6" lineWidth={1.6} depthTest={false} transparent opacity={0.8} renderOrder={6} />
+    </group>
+  )
+}
+
+function cropTransparentCanvas(src: HTMLCanvasElement): HTMLCanvasElement {
+  const ctx = src.getContext('2d', { willReadFrequently: true })
+  if (!ctx) return src
+  const { width, height } = src
+  const { data } = ctx.getImageData(0, 0, width, height)
+  let minX = width
+  let minY = height
+  let maxX = -1
+  let maxY = -1
+  for (let y = 0; y < height; y++) {
+    const row = y * width * 4
+    for (let x = 0; x < width; x++) {
+      if (data[row + x * 4 + 3] > 0) {
+        if (x < minX) minX = x
+        if (x > maxX) maxX = x
+        if (y < minY) minY = y
+        if (y > maxY) maxY = y
+      }
+    }
+  }
+  if (maxX < minX || maxY < minY) return src
+  const cw = maxX - minX + 1
+  const ch = maxY - minY + 1
+  const out = document.createElement('canvas')
+  out.width = cw
+  out.height = ch
+  const outCtx = out.getContext('2d')
+  if (!outCtx) return src
+  outCtx.drawImage(src, minX, minY, cw, ch, 0, 0, cw, ch)
+  return out
+}
+
+/** Module-level guard preventing duplicate screenshot captures across multi-pane focus switches. */
+const claimedScreenshotSeqs = new Set<number>()
+
+/** Captures WebGL PNG screenshots requested by OpenVSP ScreenshotScreen or vsp.ScreenGrab into /work. */
+function ScreenshotBridge({ active }: { active: boolean }) {
+  const { gl, scene, camera, size, invalidate } = useThree()
+  const req = useMirror((s) => s.screenshotQueue[0] ?? null)
+  const screenshotDone = useMirror((s) => s.screenshotDone)
+
+  useEffect(() => {
+    if (!active || !req || claimedScreenshotSeqs.has(req.seq)) return
+    const seq = req.seq
+    claimedScreenshotSeqs.add(seq)
+
+    void (async () => {
+      try {
+        const targetW = Math.max(16, Math.min(4096, Math.round(req.w > 0 ? req.w : size.width)))
+        const targetH = Math.max(16, Math.min(4096, Math.round(req.h > 0 ? req.h : size.height)))
+        const prevPixelRatio = gl.getPixelRatio()
+        const prevSize = new THREE.Vector2()
+        gl.getSize(prevSize)
+        const prevBg = scene.background
+        const prevClearAlpha = gl.getClearAlpha()
+        const isOrtho = (camera as THREE.OrthographicCamera).isOrthographicCamera === true
+        const prevAspect = !isOrtho ? (camera as THREE.PerspectiveCamera).aspect : 1
+        const prevOrtho = isOrtho
+          ? {
+              left: (camera as THREE.OrthographicCamera).left,
+              right: (camera as THREE.OrthographicCamera).right,
+              top: (camera as THREE.OrthographicCamera).top,
+              bottom: (camera as THREE.OrthographicCamera).bottom,
+              zoom: (camera as THREE.OrthographicCamera).zoom,
+            }
+          : null
+
+        let captureCanvas = document.createElement('canvas')
+        captureCanvas.width = targetW
+        captureCanvas.height = targetH
+
+        try {
+          gl.setPixelRatio(1)
+          gl.setSize(targetW, targetH, false)
+          if (isOrtho && prevOrtho) {
+            const o = camera as THREE.OrthographicCamera
+            o.left = -targetW / 2
+            o.right = targetW / 2
+            o.top = targetH / 2
+            o.bottom = -targetH / 2
+            o.zoom = prevOrtho.zoom * (targetH / Math.max(prevSize.y, 1))
+            o.updateProjectionMatrix()
+          } else {
+            const p = camera as THREE.PerspectiveCamera
+            p.aspect = targetW / targetH
+            p.updateProjectionMatrix()
+          }
+          if (req.transparent) {
+            scene.background = null
+            gl.setClearAlpha(0)
+            gl.clear(true, true, true)
+          }
+          gl.render(scene, camera)
+          const ctx = captureCanvas.getContext('2d', { willReadFrequently: req.transparent && req.autocrop })
+          if (ctx) {
+            ctx.drawImage(gl.domElement, 0, 0, targetW, targetH)
+          }
+        } finally {
+          scene.background = prevBg
+          gl.setClearAlpha(prevClearAlpha)
+          gl.setPixelRatio(prevPixelRatio)
+          gl.setSize(prevSize.x, prevSize.y, false)
+          if (isOrtho && prevOrtho) {
+            const o = camera as THREE.OrthographicCamera
+            o.left = prevOrtho.left
+            o.right = prevOrtho.right
+            o.top = prevOrtho.top
+            o.bottom = prevOrtho.bottom
+            o.zoom = prevOrtho.zoom
+            o.updateProjectionMatrix()
+          } else if (!isOrtho) {
+            const p = camera as THREE.PerspectiveCamera
+            p.aspect = prevAspect
+            p.updateProjectionMatrix()
+          }
+          gl.render(scene, camera)
+          invalidate()
+        }
+
+        if (req.transparent && req.autocrop) {
+          captureCanvas = cropTransparentCanvas(captureCanvas)
+        }
+
+        const blob = await new Promise<Blob | null>((resolve) => captureCanvas.toBlob(resolve, 'image/png'))
+        if (blob) {
+          const bytes = new Uint8Array(await blob.arrayBuffer())
+          await engineWriteFile(req.path, bytes)
+          void import('../workspace/store')
+            .then((m) => m.useWorkspaceFiles.getState().refresh(true))
+            .catch(() => {})
+        }
+      } catch (err) {
+        console.warn('[WebVSP ScreenshotBridge] capture failed:', err)
+      } finally {
+        claimedScreenshotSeqs.delete(seq)
+        screenshotDone(seq)
+      }
+    })()
+  }, [active, req, gl, scene, camera, size.width, size.height, invalidate, screenshotDone])
 
   return null
 }
@@ -265,8 +510,11 @@ export function Scene({
         onFrame={(radii) => (paneView.wireFade = THREE.MathUtils.clamp((14 - radii) / 8, 0, 1))}
       />
       <ViewStateBridge active={active} />
+      <ScreenshotBridge active={active} />
       <BoxSelectDriver paneIdx={paneIdx} req={boxSelectReq} />
       {showGrid && <GroundGrid center={gridPlace.center} size={gridPlace.size} />}
+      <OriginAxesTriad />
+      {!candidateOnly && <Background3DPlanes />}
       {!candidateOnly && shown.map((g) => (
         <GeomMesh key={g.id} id={g.id} />
       ))}

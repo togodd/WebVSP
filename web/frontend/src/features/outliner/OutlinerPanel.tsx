@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { api } from '../../api/client'
 import { Button, Popover } from '../../design-system/primitives'
-import { geomTypeLabel, useLocale } from '../../i18n'
+import { geomTypeLabel, useLocale, useT } from '../../i18n'
 import { useLayoutStore } from '../../shell/layoutStore'
 import { useStore } from '../../store'
 import { BranchFilesList } from './BranchFilesList'
@@ -12,7 +12,8 @@ import './outliner.css'
 const COMMON_TYPES = ['WING', 'FUSELAGE', 'POD', 'PROP', 'STACK', 'BODYOFREVOLUTION', 'BLANK']
 
 export function OutlinerPanel() {
-  const zh = useLocale((s) => s.locale === 'zh')
+  const locale = useLocale((s) => s.locale)
+  const t = useT()
   const geomTypes = useStore((s) => s.geomTypes)
   const run = useStore((s) => s.run)
   const loadTree = useStore((s) => s.loadTree)
@@ -26,8 +27,8 @@ export function OutlinerPanel() {
     const all = geomTypes.length ? geomTypes : COMMON_TYPES
     const priority = new Set(COMMON_TYPES)
     return [
-      ...COMMON_TYPES.filter((t) => all.includes(t)),
-      ...all.filter((t) => !priority.has(t)),
+      ...COMMON_TYPES.filter((type) => all.includes(type)),
+      ...all.filter((type) => !priority.has(type)),
     ]
   })()
 
@@ -40,7 +41,7 @@ export function OutlinerPanel() {
   }
 
   return (
-    <aside className="outliner" aria-label={zh ? '模型与文件大纲' : 'Model outliner'}>
+    <aside className="outliner" aria-label={t('outliner.aria')}>
       <div className="outliner-head">
         <div className="outliner-tabs" role="tablist">
           <button
@@ -50,7 +51,7 @@ export function OutlinerPanel() {
             className={`outliner-tab${tab === 'structure' ? ' is-active' : ''}`}
             onClick={() => setTab('structure')}
           >
-            {zh ? '结构' : 'Structure'}
+            {t('outliner.tabStructure')}
           </button>
           <button
             type="button"
@@ -60,7 +61,7 @@ export function OutlinerPanel() {
             className={`outliner-tab${tab === 'files' ? ' is-active' : ''}`}
             onClick={() => setTab('files')}
           >
-            {zh ? '文件' : 'Files'}
+            {t('outliner.tabFiles')}
           </button>
         </div>
 
@@ -69,7 +70,7 @@ export function OutlinerPanel() {
             variant="ghost"
             size="xs"
             iconOnly
-            title={zh ? '搜索过滤' : 'Filter'}
+            title={t('outliner.filter')}
             aria-pressed={searchOpen}
             onClick={() => {
               setSearchOpen((v) => !v)
@@ -84,10 +85,10 @@ export function OutlinerPanel() {
                 variant="ghost"
                 size="xs"
                 data-testid="outliner-library-btn"
-                title={zh ? '打开构型起点库与原生 .vsppart 部件库' : 'Open Starter Library & .vsppart gallery'}
+                title={t('outliner.openLibraryTitle')}
                 onClick={() => useLayoutStore.getState().setStarterLibraryOpen(true)}
               >
-                {zh ? '起点库' : 'Lib'}
+                {t('outliner.libraryBtn')}
               </Button>
               <Popover
               open={addOpen}
@@ -98,7 +99,7 @@ export function OutlinerPanel() {
                   variant="ghost"
                   size="xs"
                   iconOnly
-                  title={zh ? '添加 OpenVSP 原生部件' : 'Add native component'}
+                  title={t('outliner.addComponentTitle')}
                 >
                   +
                 </Button>
@@ -106,8 +107,8 @@ export function OutlinerPanel() {
             >
               <div className="add-geom-list">
                 {orderedTypes.map((type) => {
-                  const localized = geomTypeLabel(type, zh)
-                  const showCode = zh && localized.toUpperCase() !== type.toUpperCase()
+                  const localized = geomTypeLabel(type, locale)
+                  const showCode = locale === 'zh' && localized.toUpperCase() !== type.toUpperCase()
                   return (
                     <button
                       key={type}
@@ -136,12 +137,8 @@ export function OutlinerPanel() {
             onChange={(e) => setFilter(e.target.value)}
             placeholder={
               tab === 'structure'
-                ? zh
-                  ? '搜索部件名或类型…'
-                  : 'Filter components…'
-                : zh
-                  ? '搜索工作区文件…'
-                  : 'Filter files…'
+                ? t('outliner.filterComponents')
+                : t('outliner.filterFiles')
             }
           />
         </div>

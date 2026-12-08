@@ -7,7 +7,7 @@ import type { LedgerFidelity } from '../../agent/transport/ledgerClient'
 import { Button } from '../../design-system/primitives'
 import { useLedgerStore } from '../../domain/ledger/ledgerStore'
 import { convertFromSi, displayUnit, M2_PER_FT2, M_PER_FT, useUnitStore } from '../../domain/units/unitSystem'
-import { t, useLocale } from '../../i18n'
+import { useT } from '../../i18n'
 import { polarRow } from '../../viewer/adb'
 import { useViewer, type AdbQuantity } from '../../viewer/store'
 import { FidelityDisclosure } from '../engineering-deck/FidelityDisclosure'
@@ -51,7 +51,7 @@ function usefulComment(comment?: string): string {
  *  - `.vp-cp-metric` strictly renders the 3 headline KPIs (`CL`, `CDtot`, `L/D`).
  */
 export function CpFieldHud() {
-  const zh = useLocale((s) => s.locale === 'zh')
+  const t = useT()
   const open = useViewer((s) => s.open)
   const name = useViewer((s) => s.name)
   const adb = useViewer((s) => s.adb)
@@ -103,14 +103,14 @@ export function CpFieldHud() {
       <div className="vp-cp-hud" data-testid="cp-field-hud" role="alert">
         <div className="vp-cp-head">
           <span className="vp-cp-title" title={name}>
-            {zh ? '气动结果加载失败' : 'Aero field error'}{name ? ` · ${name}` : ''}
+            {t('vp.cpErrorTitle')}{name ? ` · ${name}` : ''}
           </span>
-          <Button variant="ghost" size="xs" iconOnly onClick={close} title={zh ? '关闭并恢复视口控制' : 'Close overlay'}>
+          <Button variant="ghost" size="xs" iconOnly onClick={close} title={t('vp.cpCloseOverlay')}>
             ✕
           </Button>
         </div>
         <div style={{ color: 'var(--danger)', lineHeight: 1.45 }}>
-          {error || (zh ? '无法解析该 .adb 文件。' : 'Could not parse .adb solution file.')}
+          {error || t('vp.cpParseError')}
         </div>
       </div>
     )
@@ -163,7 +163,7 @@ export function CpFieldHud() {
         <span className="vp-cp-title" title={name}>
           {quantityLabel(quantity)} · {name}
         </span>
-        <Button variant="ghost" size="xs" iconOnly onClick={close} title={zh ? '关闭压力场' : 'Close field'}>
+        <Button variant="ghost" size="xs" iconOnly onClick={close} title={t('vp.cpCloseField')}>
           ✕
         </Button>
       </div>
@@ -184,7 +184,7 @@ export function CpFieldHud() {
             className="vp-cp-select"
             value={caseIndex}
             onChange={(e) => setCaseIndex(Number(e.target.value))}
-            aria-label={zh ? '选择气动工况' : 'Select aero case'}
+            aria-label={t('vp.cpSelectCaseAria')}
           >
             {Array.from({ length: totalCases }, (_, idx) => {
               const ci = cases[idx]
@@ -217,7 +217,7 @@ export function CpFieldHud() {
         data-testid="cp-quantity-select"
         value={quantity}
         onChange={(e) => setQuantity(e.target.value as AdbQuantity)}
-        aria-label={zh ? '物理场切换' : 'Aerodynamic field quantity'}
+        aria-label={t('vp.cpQuantityAria')}
       >
         <option value="cp">{quantityLabel('cp')}</option>
         <option value="cpSteady">{quantityLabel('cpSteady')}</option>
@@ -328,7 +328,7 @@ export function CpFieldHud() {
       </div>
 
       <div data-testid="cp-fidelity-note" style={{ marginTop: 4, whiteSpace: 'normal', overflow: 'visible' }}>
-        <FidelityDisclosure fidelity={adbFidelity} zh={zh} compact />
+        <FidelityDisclosure fidelity={adbFidelity} compact />
       </div>
     </div>
   )

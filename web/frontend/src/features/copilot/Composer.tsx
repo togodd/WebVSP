@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useAgent } from '../../agent/store'
 import { useAgentStore } from '../../domain/agent/agentStore'
-import { useLocale, useT } from '../../i18n'
+import { useT } from '../../i18n'
 import { useTransform } from '../../viewport/transform'
 import { PinParamPicker } from './PinParamPicker'
 
@@ -25,7 +25,6 @@ function hasBlockingOverlay(): boolean {
 }
 
 export function Composer() {
-  const zh = useLocale((s) => s.locale === 'zh')
   const t = useT()
   const connected = useAgent((s) => s.connected)
   const connectAgent = useAgent((s) => s.connect)
@@ -146,7 +145,7 @@ export function Composer() {
               <span>{att.name}</span>
               <button
                 type="button"
-                aria-label={zh ? '移除附件' : 'Remove attachment'}
+                aria-label={t('copilot.composer.removeAttachment')}
                 onClick={() => removeAttachment(att.attachment_id)}
               >
                 ×
@@ -181,16 +180,10 @@ export function Composer() {
           }}
           placeholder={
             !connected
-              ? zh
-                ? 'AI 后端离线 — 草稿会保留；连接后可发送指令'
-                : 'AI backend offline — drafts are preserved until reconnected'
+              ? t('copilot.composer.placeholderOffline')
               : runActive
-                ? zh
-                  ? 'AI 正在执行中… 按 Esc 停止，或预先输入下一条追问'
-                  : 'AI is working… Press Esc to stop, or draft your next follow-up'
-                : zh
-                  ? '输入气动目标、约束或构型调整要求… (Enter 发送，Shift+Enter 换行)'
-                  : 'Describe aero target, constraint, or geometry edit… (Enter to send)'
+                ? t('copilot.composer.placeholderRunning')
+                : t('copilot.composer.placeholderIdle')
           }
           data-testid="copilot-input"
         />
@@ -201,8 +194,8 @@ export function Composer() {
               type="button"
               className="composer-tool-btn"
               disabled={!connected}
-              title={zh ? '添加参考图或规范文档' : 'Attach image or spec'}
-              aria-label={zh ? '添加附件' : 'Attach file'}
+              title={t('copilot.composer.attachTitle')}
+              aria-label={t('copilot.composer.attachAria')}
               onClick={() => fileRef.current?.click()}
             >
               <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
@@ -231,14 +224,10 @@ export function Composer() {
                 onClick={() => void stopRun('stop')}
                 title={
                   stopping
-                    ? zh
-                      ? '正在安全中止…'
-                      : 'Stopping safely…'
-                    : zh
-                      ? '停止生成与当前求解 (Esc)'
-                      : 'Stop generation & active solve (Esc)'
+                    ? t('copilot.composer.stoppingTitle')
+                    : t('copilot.composer.stopTitle')
                 }
-                aria-label={stopping ? (zh ? '停止中' : 'Stopping') : zh ? '停止' : 'Stop'}
+                aria-label={stopping ? t('copilot.composer.stoppingAria') : t('copilot.composer.stopAria')}
                 data-testid="copilot-stop-btn"
               >
                 {stopping ? (
@@ -253,8 +242,8 @@ export function Composer() {
                 className="composer-action-btn is-send"
                 disabled={!connected || !text.trim() || submitting}
                 onClick={() => void submit()}
-                title={connected ? (zh ? '发送 (Enter)' : 'Send (Enter)') : (zh ? 'AI 后端离线' : 'Agent backend offline')}
-                aria-label={zh ? '发送' : 'Send'}
+                title={connected ? t('copilot.composer.sendTitle') : t('copilot.composer.offlineTitle')}
+                aria-label={t('copilot.composer.sendAria')}
                 data-testid="copilot-send-btn"
               >
                 <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

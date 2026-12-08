@@ -3,7 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
-import { t, useLocale } from '../i18n'
+import { useT, type I18nKey } from '../i18n'
 import type { Layout, ViewName } from '../store'
 import { configureOpenVspMouse } from './openVspMouse'
 
@@ -491,7 +491,7 @@ export function useViewKeys(onView: (v: ViewName) => void, onToggleOrtho: () => 
   }, [onView, onToggleOrtho, active])
 }
 
-const VIEW_BUTTONS: { view: ViewName; labelKey: string; key: string }[] = [
+const VIEW_BUTTONS: { view: ViewName; labelKey: I18nKey; key: string }[] = [
   { view: 'front', labelKey: 'view.front', key: '1' },
   { view: 'left', labelKey: 'view.side', key: '3' },
   { view: 'top', labelKey: 'view.top', key: '7' },
@@ -548,7 +548,7 @@ function LayoutIcon({ layout }: { layout: Layout }) {
   )
 }
 
-const LAYOUTS: { layout: Layout; labelKey: string }[] = [
+const LAYOUTS: { layout: Layout; labelKey: I18nKey }[] = [
   { layout: 'twoH', labelKey: 'view.twoH' },
   { layout: 'twoV', labelKey: 'view.twoV' },
   { layout: 'four', labelKey: 'view.four' },
@@ -577,7 +577,7 @@ export function ViewTools({
   compact?: boolean
   currentView?: ViewName
 }) {
-  const zh = useLocale((s) => s.locale) === 'zh'
+  const t = useT()
   const [narrow, setNarrow] = useState(false)
   useEffect(() => {
     const media = window.matchMedia('(max-width: 1100px)')
@@ -605,7 +605,7 @@ export function ViewTools({
         {compact ? <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true"><path d="M6 2H2v4m10-4h4v4M2 12v4h4m6 0h4v-4"/><rect x="5" y="5" width="8" height="8" rx="1"/></svg> : t('view.fit')}
       </button>
       <span className="sep" />
-      {compact && narrow ? <details className="status-overflow"><summary aria-label={zh ? '显示与布局' : 'Display and layout'}>⋯</summary><div className="status-overflow-menu">{displayTools}</div></details> : displayTools}
+      {compact && narrow ? <details className="status-overflow"><summary aria-label={t('view.displayLayout')}>⋯</summary><div className="status-overflow-menu">{displayTools}</div></details> : displayTools}
 
     </div>
   )

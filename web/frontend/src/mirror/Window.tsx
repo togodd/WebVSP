@@ -183,7 +183,7 @@ export function FloatingWindow({
           <button
             className="ghost"
             data-testid={`m-float-dock-btn-${win.id}`}
-            title={useLocale.getState().locale === 'zh' ? '停靠到右侧参数面板' : 'Dock to right Inspector'}
+            title={t('window.dockInspector')}
             onClick={() => onDock(win.id)}
           >
             ⊡

@@ -2,11 +2,11 @@ import { memo } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useConsole } from '../../console/consoleStore'
-import { useLocale } from '../../i18n'
+import { useT } from '../../i18n'
 import { useLayoutStore } from '../../shell/layoutStore'
 
 export const MarkdownView = memo(function MarkdownView({ text }: { text: string }) {
-  const zh = useLocale((s) => s.locale === 'zh')
+  const t = useT()
 
   return (
     <div className="md-body">
@@ -33,7 +33,7 @@ export const MarkdownView = memo(function MarkdownView({ text }: { text: string 
             return (
               <div className="md-code-block">
                 <div className="md-code-head">
-                  <span>{lang || (zh ? '代码' : 'code')}</span>
+                  <span>{lang || t('copilot.md.code')}</span>
                   {isPython && (
                     <button
                       type="button"
@@ -43,7 +43,7 @@ export const MarkdownView = memo(function MarkdownView({ text }: { text: string 
                         useLayoutStore.getState().setDeckOpen(true, 'python')
                       }}
                     >
-                      {zh ? '送入 Python 控制台' : 'Open in Console'}
+                      {t('copilot.md.openInConsole')}
                     </button>
                   )}
                 </div>

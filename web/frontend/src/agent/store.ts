@@ -1,7 +1,7 @@
 /** Shared agent project connection & multi-project lifecycle state. */
 import { create } from 'zustand'
 import { useUnitStore, type UnitSystem } from '../domain/units/unitSystem'
-import { useLocale } from '../i18n'
+import { t } from '../i18n'
 import { agentApi, type ModelInfo, type NativeWorkerHealth, type Project, type ProjectState } from './api'
 import { PROJECT_KEY, THREAD_KEY, saveConnection, storedConnection } from './connectionStorage'
 import { AgentHttpError } from './httpClient'
@@ -30,7 +30,7 @@ interface AgentState {
 let connecting: Promise<void> | null = null
 
 function defaultProjectName(): string {
-  return useLocale.getState().locale === 'zh' ? '未命名飞机设计' : 'Untitled Aircraft Design'
+  return t('copilot.defaultProjectName')
 }
 
 export const useAgent = create<AgentState>((set, get) => ({

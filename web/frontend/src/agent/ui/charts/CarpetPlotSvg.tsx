@@ -1,17 +1,18 @@
 /** Pure-SVG 2D Parameter Sweep Carpet Plot (MTOW vs staggered X/Y iso-lines). */
 import { useEffect, useState } from 'react'
 import { convertFromSi, displayUnit, useUnitStore } from '../../../domain/units/unitSystem'
+import { useT, type I18nKey } from '../../../i18n'
 import type { LedgerParameterSweep, LedgerParameterSweepCell } from '../../transport/ledgerClient'
 
-const PARAM_LABELS: Record<string, { zh: string; en: string; siUnit?: string; unitLabel?: string }> = {
-  aspect_ratio: { zh: 'AR', en: 'AR' },
-  wing_loading_pa: { zh: 'W/S', en: 'W/S', siUnit: 'Pa' },
-  cd0: { zh: 'CD0', en: 'CD0' },
-  oswald_e: { zh: 'e', en: 'e' },
-  speed_m_s: { zh: 'V', en: 'V', siUnit: 'm/s' },
-  altitude_m: { zh: 'h', en: 'h', siUnit: 'm' },
-  battery_specific_energy_wh_kg: { zh: 'E_batt', en: 'E_batt', unitLabel: 'Wh/kg' },
-  empty_weight_fraction: { zh: 'We/W0', en: 'We/W0' },
+const PARAM_LABELS: Record<string, { labelKey: I18nKey; siUnit?: string; unitLabel?: string }> = {
+  aspect_ratio: { labelKey: 'chart.carpet.param.aspectRatio' },
+  wing_loading_pa: { labelKey: 'chart.carpet.param.wingLoading', siUnit: 'Pa' },
+  cd0: { labelKey: 'chart.carpet.param.cd0' },
+  oswald_e: { labelKey: 'chart.carpet.param.oswaldE' },
+  speed_m_s: { labelKey: 'chart.carpet.param.speed', siUnit: 'm/s' },
+  altitude_m: { labelKey: 'chart.carpet.param.altitude', siUnit: 'm' },
+  battery_specific_energy_wh_kg: { labelKey: 'chart.carpet.param.batteryEnergy', unitLabel: 'Wh/kg' },
+  empty_weight_fraction: { labelKey: 'chart.carpet.param.emptyWeightFraction' },
 }
 
 function fmtVal(v: number | null | undefined, digits = 3): string {
@@ -20,11 +21,10 @@ function fmtVal(v: number | null | undefined, digits = 3): string {
 
 export function CarpetPlotSvg({
   sweep,
-  l,
 }: {
   sweep: LedgerParameterSweep
-  l: (cn: string, en: string) => string
 }) {
+  const t = useT()
   const unitSystem = useUnitStore((s) => s.system)
   const massU = displayUnit('kg', unitSystem)
   const [hovered, setHovered] = useState<LedgerParameterSweepCell | null>(null)
@@ -54,7 +54,7 @@ export function CarpetPlotSvg({
   if (cells.length === 0) {
     return (
       <div className="wb-led-reason" data-testid="wb-svg-carpet">
-        {l('扫描范围内所有网格点均未闭合（不可行），请放宽约束或翼载/展弦比范围。', 'No closed design points in sweep bounds; widen AR / W/S or propulsion limits.')}
+        {t('chart.carpet.noClosedPoints')}
       </div>
     )
   }
@@ -112,48 +112,50 @@ export function CarpetPlotSvg({
     if (seg.length >= 2) xIsoPaths.push(`M ${seg.join(' L ')}`)
   }
 
-  const xMeta = PARAM_LABELS[sweep.x_param] ?? { zh: sweep.x_param, en: sweep.x_param }
-  const yMeta = PARAM_LABELS[sweep.y_param] ?? { zh: sweep.y_param, en: sweep.y_param }
-  const fmtAxis = (meta: { siUnit?: string; unitLabel?: string }, raw: number) => {
-    if (meta.siUnit) {
+  const xMeta = PARAM_LABELS[sweep.x_param]
+  const yMeta = PARAM_LABELS[sweep.y_param]
+  const xLabel = xMeta ? t(xMeta.labelKey) : sweep.x_param
+  const yLabel = yMeta ? t(yMeta.labelKey) : sweep.y_param
+  const fmtAxis = (meta: { siUnit?: string; unitLabel?: string } | undefined, raw: number) => {
+    if (meta?.siUnit) {
       const c = convertFromSi(raw, meta.siUnit, unitSystem)
       return `${fmtVal(c.value, 3)} ${c.unit}`
     }
-    return meta.unitLabel ? `${fmtVal(raw, 3)} ${meta.unitLabel}` : fmtVal(raw, 3)
+    return meta?.unitLabel ? `${fmtVal(raw, 3)} ${meta.unitLabel}` : fmtVal(raw, 3)
   }
 
   const active = hovered ?? sweep.best_point
   const activeStatus = active
     ? active.feasible
-      ? l('可行', 'Feasible')
+      ? t('chart.carpet.status.feasible')
       : !active.stall_ok
-        ? l('失速受限', 'Stall')
+        ? t('chart.carpet.status.stall')
         : !active.thrust_ok
-          ? l('推力不足', 'Thrust')
-          : l('不可行', 'Infeasible')
+          ? t('chart.carpet.status.thrust')
+          : t('chart.carpet.status.infeasible')
     : ''
 
   return (
     <div className="wb-led-chart" data-testid="wb-svg-carpet">
       <div className="wb-led-chart-title">
-        <span>{l(`地毯图 · ${xMeta.zh} × ${yMeta.zh} → MTOW (${massU})`, `Carpet Plot · ${xMeta.en} × ${yMeta.en} → MTOW (${massU})`)}</span>
+        <span>{t('chart.carpet.title', { x: xLabel, y: yLabel, unit: massU })}</span>
         <small>
           {active
-            ? `${xMeta.en}=${fmtAxis(xMeta, active.x)} · ${yMeta.en}=${fmtAxis(yMeta, active.y)} · MTOW=${
+            ? `${xLabel}=${fmtAxis(xMeta, active.x)} · ${yLabel}=${fmtAxis(yMeta, active.y)} · MTOW=${
                 active.mtow_kg != null ? fmtVal(convertFromSi(active.mtow_kg, 'kg', unitSystem).value, 3) : '—'
               } ${massU} · L/D=${fmtVal(active.ld_cruise, 3)} (${activeStatus})`
-            : `${sweep.feasible_count}/${sweep.total_count} ${l('可行', 'feasible')}`}
+            : t('chart.carpet.feasibleCount', { feasible: sweep.feasible_count, total: sweep.total_count })}
         </small>
       </div>
       <svg viewBox={`0 0 ${w} ${h}`} className="wb-led-svg" role="img" aria-label="Parameter sweep carpet plot">
         <text x={pad.l} y={12} fontSize="8" fill="currentColor" fillOpacity="0.8">MTOW ({massU})</text>
         <g fontSize="7.5" fill="currentColor" fillOpacity="0.75">
           <circle cx={w - 134} cy={9} r="2.6" fill="#22c55e" />
-          <text x={w - 129} y={11.5}>{l('可行', 'Feasible')}</text>
+          <text x={w - 129} y={11.5}>{t('chart.carpet.legend.feasible')}</text>
           <circle cx={w - 86} cy={9} r="2.6" fill="#ef4444" />
-          <text x={w - 81} y={11.5}>{l('受限', 'Infeas')}</text>
+          <text x={w - 81} y={11.5}>{t('chart.carpet.legend.infeasible')}</text>
           <circle cx={w - 40} cy={9} r="3.2" fill="#facc15" />
-          <text x={w - 34} y={11.5}>{l('最优', 'Best')}</text>
+          <text x={w - 34} y={11.5}>{t('chart.carpet.legend.best')}</text>
         </g>
         <line x1={pad.l} y1={pad.t} x2={pad.l} y2={pad.t + ph} stroke="currentColor" strokeOpacity="0.35" />
         <line x1={pad.l} y1={pad.t + ph} x2={pad.l + pw} y2={pad.t + ph} stroke="currentColor" strokeOpacity="0.35" />
@@ -168,7 +170,7 @@ export function CarpetPlotSvg({
             sweep.best_point &&
             Math.abs(it.cell.x - sweep.best_point.x) < 1e-6 &&
             Math.abs(it.cell.y - sweep.best_point.y) < 1e-6
-          const tip = `${xMeta.en}=${fmtAxis(xMeta, it.cell.x)}, ${yMeta.en}=${fmtAxis(yMeta, it.cell.y)} | MTOW=${fmtVal(it.mtowDisp, 3)} ${massU} | L/D=${fmtVal(it.cell.ld_cruise, 3)} | ${it.cell.feasible ? 'Feasible' : 'Infeasible'}`
+          const tip = `${xLabel}=${fmtAxis(xMeta, it.cell.x)}, ${yLabel}=${fmtAxis(yMeta, it.cell.y)} | MTOW=${fmtVal(it.mtowDisp, 3)} ${massU} | L/D=${fmtVal(it.cell.ld_cruise, 3)} | ${it.cell.feasible ? t('chart.carpet.status.feasible') : t('chart.carpet.status.infeasible')}`
           return (
             <circle
               key={`${it.iy}-${it.ix}`}
@@ -190,17 +192,17 @@ export function CarpetPlotSvg({
           )
         })}
         <text x={pad.l} y={h - 6} fontSize="8" fill="#38bdf8">
-          ― {xMeta.en}: {fmtAxis(xMeta, sweep.x_values[0])}..{fmtAxis(xMeta, sweep.x_values[nx - 1])}
+          ― {xLabel}: {fmtAxis(xMeta, sweep.x_values[0])}..{fmtAxis(xMeta, sweep.x_values[nx - 1])}
         </text>
         <text x={pad.l + pw} y={h - 6} textAnchor="end" fontSize="8" fill="#a78bfa">
-          ┈ {yMeta.en}: {fmtAxis(yMeta, sweep.y_values[0])}..{fmtAxis(yMeta, sweep.y_values[ny - 1])}
+          ┈ {yLabel}: {fmtAxis(yMeta, sweep.y_values[0])}..{fmtAxis(yMeta, sweep.y_values[ny - 1])}
         </text>
         <text x={4} y={pad.t + 9} fontSize="8" fill="currentColor" fillOpacity="0.75">{fmtVal(yMax, 3)}</text>
         <text x={4} y={pad.t + ph} fontSize="8" fill="currentColor" fillOpacity="0.75">{fmtVal(yMin, 3)}</text>
       </svg>
       {invariantMtow && (
         <div className="deck-card-sub" style={{ marginTop: 4 }}>
-          {l('注：当前扫参体制下 MTOW 为常数（如无动力滑翔机），最优点按最小下沉率与最大 L/D 选取。', 'Note: MTOW is invariant across these axes (e.g., unpowered glider); best point minimizes sink rate / maximizes L/D.')}
+          {t('chart.carpet.invariantMtowNote')}
         </div>
       )}
       {sweep.warnings && sweep.warnings.length > 0 && (

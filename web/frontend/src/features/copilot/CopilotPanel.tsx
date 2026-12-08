@@ -5,7 +5,7 @@ import { Button } from '../../design-system/primitives'
 import { useAgentStore } from '../../domain/agent/agentStore'
 import { projectConversationTurns } from '../../domain/projection/projectConversationTurns'
 import type { StudioSnapshot } from '../../domain/projection/selectStudioState'
-import { useLocale } from '../../i18n'
+import { useLocale, useT, type I18nKey } from '../../i18n'
 import { Composer } from './Composer'
 import { CopilotTokenStrip } from './CopilotTokenStrip'
 import { DeliverableStrip } from './DeliverableStrip'
@@ -16,20 +16,15 @@ import { RuntimeCards } from './RuntimeCards'
 import { TurnProcessTimeline } from './TurnProcessTimeline'
 import './copilot.css'
 
-const STARTERS_ZH = [
-  '检查当前模型几何参数并跑一次巡航点 VSPAERO 升阻比基线评估',
-  '保持翼展不变，优化机翼后掠角与梢根比以提升巡航 L/D',
-  '从零建立一架展弦比 10、翼展 14m 的轻型电动固定翼初始构型',
-]
-
-const STARTERS_EN = [
-  'Inspect current geometry and run a cruise VSPAERO L/D baseline',
-  'Keep span fixed and optimize wing sweep & taper to improve cruise L/D',
-  'Build a baseline AR=10, 14m span electric fixed-wing configuration from scratch',
+const STARTER_KEYS: readonly I18nKey[] = [
+  'copilot.starter1',
+  'copilot.starter2',
+  'copilot.starter3',
 ]
 
 export function CopilotPanel({ snapshot }: { snapshot: StudioSnapshot }) {
-  const zh = useLocale((s) => s.locale === 'zh')
+  const locale = useLocale((s) => s.locale)
+  const t = useT()
   const events = useAgentStore((s) => s.events)
   const reasoningSnapshots = useAgentStore((s) => s.reasoningSnapshots)
   const partialStopTexts = useAgentStore((s) => s.partialStopTexts)
@@ -70,9 +65,9 @@ export function CopilotPanel({ snapshot }: { snapshot: StudioSnapshot }) {
         toolProgressByCallId,
         optimisticAnswers,
         runActive,
-        zh,
+        locale,
       }),
-    [events, reasoningSnapshots, partialStopTexts, toolProgressByCallId, optimisticAnswers, runActive, zh],
+    [events, reasoningSnapshots, partialStopTexts, toolProgressByCallId, optimisticAnswers, runActive, locale],
   )
 
   const protectCollapseScroll = useCallback(() => {
@@ -172,10 +167,10 @@ export function CopilotPanel({ snapshot }: { snapshot: StudioSnapshot }) {
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
             <span style={{ fontSize: 10, color: 'var(--text-muted)', flexShrink: 0 }}>
-              {zh ? '项目' : 'Proj'}
+              {t('copilot.projLabel')}
             </span>
             <select
-              aria-label={zh ? '切换设计项目' : 'Switch design project'}
+              aria-label={t('copilot.switchProjectAria')}
               data-testid="copilot-project-select"
               value={projectId}
               disabled={runActive}
@@ -194,7 +189,7 @@ export function CopilotPanel({ snapshot }: { snapshot: StudioSnapshot }) {
               {activeProjects.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
-                  {p.status === 'archived' ? (zh ? ' (已归档)' : ' (archived)') : ''}
+                  {p.status === 'archived' ? t('copilot.archivedParen') : ''}
                 </option>
               ))}
             </select>
@@ -231,7 +226,7 @@ export function CopilotPanel({ snapshot }: { snapshot: StudioSnapshot }) {
             ) : (
               <>
                 <select
-                  aria-label={zh ? '切换设计会话' : 'Switch design thread'}
+                  aria-label={t('copilot.switchThreadAria')}
                   data-testid="copilot-thread-select"
                   value={activeThreadId ?? ''}
                   onChange={(e) => {
@@ -251,7 +246,7 @@ export function CopilotPanel({ snapshot }: { snapshot: StudioSnapshot }) {
                 >
                   {threads.map((th) => (
                     <option key={th.id} value={th.id}>
-                      {th.title || (zh ? '未命名会话' : 'Untitled')}
+                      {th.title || t('copilot.untitledThread')}
                     </option>
                   ))}
                 </select>
@@ -259,7 +254,7 @@ export function CopilotPanel({ snapshot }: { snapshot: StudioSnapshot }) {
                   variant="ghost"
                   size="xs"
                   iconOnly
-                  title={zh ? '新建会话' : 'New thread'}
+                  title={t('copilot.newThread')}
                   data-testid="copilot-thread-new-btn"
                   onClick={() => {
                     setConfirmDeleteThread(false)
@@ -275,7 +270,7 @@ export function CopilotPanel({ snapshot }: { snapshot: StudioSnapshot }) {
                   size="xs"
                   iconOnly
                   disabled={!activeThread}
-                  title={zh ? '重命名会话' : 'Rename thread'}
+                  title={t('copilot.renameThread')}
                   data-testid="copilot-thread-rename-btn"
                   onClick={() => {
                     if (!activeThread) return
@@ -291,7 +286,7 @@ export function CopilotPanel({ snapshot }: { snapshot: StudioSnapshot }) {
                   size="xs"
                   iconOnly
                   disabled={!activeThreadId}
-                  title={zh ? '导出会话为 Markdown' : 'Export thread as Markdown'}
+                  title={t('copilot.exportThreadMd')}
                   data-testid="copilot-thread-export-btn"
                   onClick={() => {
                     if (!activeThreadId) return
@@ -309,7 +304,7 @@ export function CopilotPanel({ snapshot }: { snapshot: StudioSnapshot }) {
                   size="xs"
                   iconOnly
                   disabled={!activeThreadId || runActive}
-                  title={zh ? '删除当前会话' : 'Delete thread'}
+                  title={t('copilot.deleteThread')}
                   data-testid="copilot-thread-delete-btn"
                   onClick={() => setConfirmDeleteThread((v) => !v)}
                 >
@@ -332,14 +327,14 @@ export function CopilotPanel({ snapshot }: { snapshot: StudioSnapshot }) {
                 fontSize: 11,
               }}
             >
-              <span>{zh ? '确认删除此会话？' : 'Delete this thread?'}</span>
+              <span>{t('copilot.deleteThreadConfirm')}</span>
               <span style={{ display: 'inline-flex', gap: 4 }}>
                 <Button
                   variant="ghost"
                   size="xs"
                   onClick={() => setConfirmDeleteThread(false)}
                 >
-                  {zh ? '取消' : 'Cancel'}
+                  {t('delete.cancel')}
                 </Button>
                 <Button
                   variant="accent"
@@ -350,7 +345,7 @@ export function CopilotPanel({ snapshot }: { snapshot: StudioSnapshot }) {
                     void deleteThread(activeThreadId)
                   }}
                 >
-                  {zh ? '删除' : 'Delete'}
+                  {t('delete.confirm')}
                 </Button>
               </span>
             </div>
@@ -363,40 +358,39 @@ export function CopilotPanel({ snapshot }: { snapshot: StudioSnapshot }) {
           {!agentConnected && isEmpty ? (
             <div className="copilot-zero">
               <div className="copilot-zero-title">
-                {zh ? 'WebVSP 协同设计助手' : 'WebVSP AI Copilot'}
+                {t('copilot.offlineTitle')}
               </div>
               <div className="copilot-zero-sub">
-                {zh
-                  ? '当前为纯浏览器 CAD 模式，OpenVSP 建模与原生 FLTK 参数编辑均可直接使用。启动 Agent 后端后即可启用 AI 气动协同与约束门禁。'
-                  : 'Standalone browser CAD mode is active. Connect the Agent backend for AI aerodynamic co-design and constraint gating.'}
+                {t('copilot.offlineSub')}
               </div>
               <div>
                 <Button variant="accent" size="xs" onClick={() => void connectAgent()}>
-                  {zh ? '尝试连接 Agent 后端' : 'Connect Agent Backend'}
+                  {t('copilot.connectBackendBtn')}
                 </Button>
               </div>
             </div>
           ) : isEmpty ? (
             <div className="copilot-zero">
               <div className="copilot-zero-title">
-                {zh ? '开始一次工程协同设计' : 'Start an engineering session'}
+                {t('copilot.emptyTitle')}
               </div>
               <div className="copilot-zero-sub">
-                {zh
-                  ? '你可以在左侧或「参数」页直接手改任意 OpenVSP 参数，AI 会自动感知手改差异并遵守你锁定的参数。'
-                  : 'Edit any OpenVSP parameter directly in Params — AI detects manual diffs and respects pinned locks.'}
+                {t('copilot.emptySub')}
               </div>
               <div className="copilot-starters">
-                {(zh ? STARTERS_ZH : STARTERS_EN).map((prompt) => (
-                  <button
-                    key={prompt}
-                    type="button"
-                    className="copilot-starter"
-                    onClick={() => void sendTurn(prompt)}
-                  >
-                    {prompt}
-                  </button>
-                ))}
+                {STARTER_KEYS.map((key) => {
+                  const prompt = t(key)
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      className="copilot-starter"
+                      onClick={() => void sendTurn(prompt)}
+                    >
+                      {prompt}
+                    </button>
+                  )
+                })}
               </div>
             </div>
           ) : (
@@ -406,7 +400,7 @@ export function CopilotPanel({ snapshot }: { snapshot: StudioSnapshot }) {
 
                 <TurnProcessTimeline
                   turn={turn}
-                  zh={zh}
+                  locale={locale}
                   onToggleCollapse={protectCollapseScroll}
                 />
 
@@ -420,12 +414,8 @@ export function CopilotPanel({ snapshot }: { snapshot: StudioSnapshot }) {
                         <div className="qa-record-q">
                           <span className="qa-record-tag">
                             {q.status === 'cancelled'
-                              ? zh
-                                ? '已中止'
-                                : 'Cancelled'
-                              : zh
-                                ? '已确认'
-                                : 'Confirmed'}
+                              ? t('copilot.qaCancelled')
+                              : t('copilot.qaConfirmed')}
                           </span>
                           <span>{q.question}</span>
                         </div>
@@ -439,7 +429,7 @@ export function CopilotPanel({ snapshot }: { snapshot: StudioSnapshot }) {
                     <MarkdownView text={turn.finalAnswer} />
                     {turn.isPartialAnswer && (
                       <div className="turn-stopped-tag">
-                        {zh ? '已停止本次执行' : 'Generation stopped'}
+                        {t('copilot.stoppedTag')}
                       </div>
                     )}
                   </div>
@@ -447,7 +437,7 @@ export function CopilotPanel({ snapshot }: { snapshot: StudioSnapshot }) {
 
                 {!turn.finalAnswer && turn.status === 'stopped' && (
                   <div className="turn-stopped-tag">
-                    {zh ? '已停止本次执行' : 'Generation stopped'}
+                    {t('copilot.stoppedTag')}
                   </div>
                 )}
               </div>
@@ -470,9 +460,9 @@ export function CopilotPanel({ snapshot }: { snapshot: StudioSnapshot }) {
             type="button"
             className="feed-scroll-btn"
             onClick={scrollToBottom}
-            aria-label={zh ? '回到底部' : 'Scroll to bottom'}
+            aria-label={t('copilot.scrollBottomAria')}
           >
-            ↓ {zh ? '回到底部' : 'Latest'}
+            ↓ {t('copilot.scrollBottomLabel')}
           </button>
         )}
       </div>

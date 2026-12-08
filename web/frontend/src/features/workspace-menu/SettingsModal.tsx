@@ -16,11 +16,33 @@ import { REASONING_EFFORTS, type ReasoningEffort } from '../../agent/workbench/r
 import { Button } from '../../design-system/primitives'
 import { useAgentStore } from '../../domain/agent/agentStore'
 import { useUnitStore, type UnitSystem } from '../../domain/units/unitSystem'
-import { useLocale, useT } from '../../i18n'
+import { pickLocale, useLocale, useT, type I18nKey, type Locale } from '../../i18n'
 import { useLayoutStore, type KeymapScheme, type ViewportBg } from '../../shell/layoutStore'
 import './menu.css'
 
 type SettingsTab = 'local' | 'provider' | 'permissions' | 'knowledge' | 'skills_memory'
+
+const REASONING_LABEL_KEYS: Record<string, I18nKey> = {
+  none: 'settings.reasoning.none',
+  minimal: 'settings.reasoning.minimal',
+  low: 'settings.reasoning.low',
+  medium: 'settings.reasoning.medium',
+  high: 'settings.reasoning.high',
+  xhigh: 'settings.reasoning.xhigh',
+}
+
+const GRANT_SCOPE_KEYS: Record<string, I18nKey> = {
+  once: 'settings.perm.scopeOnce',
+  thread: 'settings.perm.scopeThread',
+  project: 'settings.perm.scopeProject',
+}
+
+const MEMORY_KIND_KEYS: Record<string, I18nKey> = {
+  preference: 'settings.memory.kindPreference',
+  decision: 'settings.memory.kindDecision',
+  assumption: 'settings.memory.kindAssumption',
+  fact: 'settings.memory.kindFact',
+}
 
 export function SettingsModal() {
   const open = useLayoutStore((s) => s.settingsOpen)
@@ -35,7 +57,6 @@ export function SettingsModal() {
   const setTokenPricing = useLayoutStore((s) => s.setTokenPricing)
   const locale = useLocale((s) => s.locale)
   const setLocale = useLocale((s) => s.setLocale)
-  const zh = locale === 'zh'
   const t = useT()
   const unitSystem = useUnitStore((s) => s.system)
   const setProjectUnitSystem = useAgent((s) => s.setProjectUnitSystem)
@@ -148,7 +169,7 @@ export function SettingsModal() {
         list.map((p) => (p.id === updated.id ? updated : { ...p, active: false })),
       )
       setProvApiKey('')
-      setStatus(zh ? `已保存并启用模型服务：${updated.name} (${updated.default_model})` : `Saved & activated: ${updated.name}`)
+      setStatus(t('settings.providerSaved', { name: updated.name, model: updated.default_model }))
     } catch (err) {
       setStatus(err instanceof Error ? err.message : String(err))
     } finally {
@@ -168,7 +189,7 @@ export function SettingsModal() {
       setProviders((list) =>
         list.map((p) => (p.id === activeProv.id ? { ...p, models: res.models } : p)),
       )
-      setStatus(zh ? `已拉取 ${res.models.length} 个可用模型` : `Fetched ${res.models.length} models`)
+      setStatus(t('settings.modelsFetched', { count: res.models.length }))
     } catch (err) {
       setStatus(err instanceof Error ? err.message : String(err))
     } finally {
@@ -178,7 +199,7 @@ export function SettingsModal() {
 
   const testActiveProvider = async () => {
     setBusy(true)
-    setStatus(zh ? '正在测试模型连通性…' : 'Testing provider connection…')
+    setStatus(t('settings.testingProvider'))
     try {
       const res = await agent3.testProvider({
         provider_id: selectedProvId || undefined,
@@ -187,11 +208,7 @@ export function SettingsModal() {
         api_key: provApiKey.trim() || undefined,
         reasoning_effort: reasoningEffort,
       })
-      setStatus(
-        zh
-          ? `连接正常：${res.model} · 延迟 ${res.latency_ms} ms`
-          : `Connected: ${res.model} · ${res.latency_ms} ms`,
-      )
+      setStatus(t('settings.providerConnected', { model: res.model, ms: res.latency_ms }))
     } catch (err) {
       setStatus(err instanceof Error ? err.message : String(err))
     } finally {
@@ -208,7 +225,7 @@ export function SettingsModal() {
         model: embModel.trim(),
       })
       setEmbedder(saved)
-      setStatus(zh ? `向量检索配置已保存 (${saved.mode})` : `Embedder saved (${saved.mode})`)
+      setStatus(t('settings.embedderSaved', { mode: saved.mode }))
     } catch (err) {
       setStatus(err instanceof Error ? err.message : String(err))
     } finally {
@@ -228,7 +245,7 @@ export function SettingsModal() {
         live_model_edit: domain === 'live_model_edit' ? value : policy.live_model_edit,
       })
       setPolicy(saved)
-      setStatus(zh ? '权限策略已更新' : 'Permission policy saved')
+      setStatus(t('settings.policySaved'))
     } catch (err) {
       setStatus(err instanceof Error ? err.message : String(err))
     } finally {
@@ -242,7 +259,7 @@ export function SettingsModal() {
     try {
       const res = await agent3.search(projectId, kbQuery.trim())
       setKbHits(res.results.slice(0, 5))
-      setStatus(zh ? `找到 ${res.results.length} 条相关片段` : `Found ${res.results.length} matches`)
+      setStatus(t('settings.kbMatches', { count: res.results.length }))
     } catch (err) {
       setStatus(err instanceof Error ? err.message : String(err))
     } finally {
@@ -296,24 +313,24 @@ export function SettingsModal() {
             <div data-testid="settings-local-panel" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div className="settings-row">
                 <div className="settings-row-info">
-                  <span className="settings-row-title">{zh ? '界面语言' : 'Interface Language'}</span>
-                  <span className="settings-row-sub">{zh ? '切换中英文工作台与原生菜单标签' : 'Switch Studio & native mirror UI language'}</span>
+                  <span className="settings-row-title">{t('settings.lang.title')}</span>
+                  <span className="settings-row-sub">{t('settings.lang.sub')}</span>
                 </div>
                 <select
                   className="settings-select"
                   data-testid="settings-locale-select"
                   value={locale}
-                  onChange={(e) => setLocale(e.target.value as 'zh' | 'en')}
+                  onChange={(e) => setLocale(e.target.value as Locale)}
                 >
-                  <option value="zh">简体中文</option>
-                  <option value="en">English</option>
+                  <option value="zh">{t('settings.lang.zh')}</option>
+                  <option value="en">{t('settings.lang.en')}</option>
                 </select>
               </div>
 
               <div className="settings-row">
                 <div className="settings-row-info">
-                  <span className="settings-row-title">{zh ? '工程显示单位制' : 'Display Unit System'}</span>
-                  <span className="settings-row-sub">{zh ? '底层账本恒为 SI 存储，切换即同步转换全部工程图表' : 'Canonical SI persisted; converts charts & tables immediately'}</span>
+                  <span className="settings-row-title">{t('settings.units.title')}</span>
+                  <span className="settings-row-sub">{t('settings.units.sub')}</span>
                 </div>
                 <select
                   className="settings-select"
@@ -329,7 +346,7 @@ export function SettingsModal() {
               <div className="settings-row">
                 <div className="settings-row-info">
                   <span className="settings-row-title">{t('studio.keymap.label')}</span>
-                  <span className="settings-row-sub">{zh ? '默认 Studio CAD 保留 OpenVSP 原生 R/X 快捷键' : 'Default Studio CAD preserves native OpenVSP R/X bindings'}</span>
+                  <span className="settings-row-sub">{t('settings.keymap.sub')}</span>
                 </div>
                 <select
                   className="settings-select"
@@ -345,8 +362,8 @@ export function SettingsModal() {
 
               <div className="settings-row">
                 <div className="settings-row-info">
-                  <span className="settings-row-title">{zh ? '3D 视口背景' : '3D Viewport Backdrop'}</span>
-                  <span className="settings-row-sub">{zh ? '评审截图推荐浅色白纸画布' : 'Paper backdrop is ideal for design review captures'}</span>
+                  <span className="settings-row-title">{t('settings.backdrop.title')}</span>
+                  <span className="settings-row-sub">{t('settings.backdrop.sub')}</span>
                 </div>
                 <select
                   className="settings-select"
@@ -354,20 +371,20 @@ export function SettingsModal() {
                   value={viewportBg}
                   onChange={(e) => setViewportBg(e.target.value as ViewportBg)}
                 >
-                  <option value="dark">{zh ? '深空暗房 (Dark)' : 'Darkroom'}</option>
-                  <option value="studio">{zh ? '中灰影棚 (Studio)' : 'Studio Gray'}</option>
-                  <option value="paper">{zh ? '浅色白纸 (Paper)' : 'Paper Light'}</option>
+                  <option value="dark">{t('settings.backdrop.dark')}</option>
+                  <option value="studio">{t('settings.backdrop.studio')}</option>
+                  <option value="paper">{t('settings.backdrop.paper')}</option>
                 </select>
               </div>
 
               <div className="settings-card">
-                <span className="settings-row-title">{zh ? 'AI Token 估算单价（可选，本地保存）' : 'AI Token Pricing Estimate (Optional, Local Only)'}</span>
+                <span className="settings-row-title">{t('settings.pricing.title')}</span>
                 <span className="settings-row-sub">
-                  {zh ? '设为 0 则隐藏估算费用；仅用于右侧面板实时显示估算 USD 费用' : 'Set to 0 to hide cost estimate; used for live USD display in Copilot'}
+                  {t('settings.pricing.sub')}
                 </span>
                 <div className="settings-grid">
                   <label className="settings-field">
-                    <span>{zh ? '输入单价 (USD / 1M tokens)' : 'Input (USD / 1M tokens)'}</span>
+                    <span>{t('settings.pricing.input')}</span>
                     <input
                       className="settings-input"
                       type="number"
@@ -379,7 +396,7 @@ export function SettingsModal() {
                     />
                   </label>
                   <label className="settings-field">
-                    <span>{zh ? '输出单价 (USD / 1M tokens)' : 'Output (USD / 1M tokens)'}</span>
+                    <span>{t('settings.pricing.output')}</span>
                     <input
                       className="settings-input"
                       type="number"
@@ -395,20 +412,18 @@ export function SettingsModal() {
 
               <div className="settings-row">
                 <div className="settings-row-info">
-                  <span className="settings-row-title">{zh ? '重置面板布局' : 'Reset Workspace Layout'}</span>
-                  <span className="settings-row-sub">{zh ? '恢复左右侧栏宽度、底栏高度与默认停靠状态' : 'Restore default panel widths, deck height, and dock state'}</span>
+                  <span className="settings-row-title">{t('settings.layout.title')}</span>
+                  <span className="settings-row-sub">{t('settings.layout.sub')}</span>
                 </div>
                 <Button variant="ghost" size="xs" data-testid="settings-reset-layout" onClick={resetLayout}>
-                  {zh ? '重置布局' : 'Reset Layout'}
+                  {t('settings.layout.resetBtn')}
                 </Button>
               </div>
             </div>
           ) : !connected ? (
             <div className="settings-status" data-testid="settings-backend-offline">
               <div style={{ marginBottom: 8 }}>
-                {zh
-                  ? '当前运行于纯前端 CAD 模式（未连接 AI 后端）。本地偏好标签页仍可完整使用；启动后端后可配置模型、权限、知识库与 Skills。'
-                  : 'Running in standalone CAD mode (Agent backend offline). Local Preferences remain available; reconnect to configure Models, Permissions, Knowledge, and Skills.'}
+                {t('settings.offlineNotice')}
               </div>
               <Button variant="subtle" size="xs" onClick={() => void connectAgent()}>
                 {t('studio.reconnect')}
@@ -418,9 +433,9 @@ export function SettingsModal() {
             <>
               <div className="settings-row">
                 <div className="settings-row-info">
-                  <span className="settings-row-title">{zh ? '推理深度' : 'Reasoning Effort'}</span>
+                  <span className="settings-row-title">{t('settings.reasoning.title')}</span>
                   <span className="settings-row-sub">
-                    {zh ? '控制气动权衡与复杂建模推理预算' : 'Reasoning budget for aerodynamic trade studies'}
+                    {t('settings.reasoning.sub')}
                   </span>
                 </div>
                 <select
@@ -430,23 +445,7 @@ export function SettingsModal() {
                 >
                   {REASONING_EFFORTS.map((e) => (
                     <option key={e} value={e}>
-                      {zh
-                        ? ({
-                            none: '关闭',
-                            minimal: '极简',
-                            low: '低',
-                            medium: '中',
-                            high: '高',
-                            xhigh: '极高',
-                          }[e] ?? e)
-                        : ({
-                            none: 'Off',
-                            minimal: 'Minimal',
-                            low: 'Low',
-                            medium: 'Medium',
-                            high: 'High',
-                            xhigh: 'Max',
-                          }[e] ?? e)}
+                      {REASONING_LABEL_KEYS[e] ? t(REASONING_LABEL_KEYS[e]) : e}
                     </option>
                   ))}
                 </select>
@@ -455,7 +454,7 @@ export function SettingsModal() {
               {providers.length > 0 && (
                 <div className="settings-card">
                   <div className="settings-inline" style={{ justifyContent: 'space-between' }}>
-                    <span className="settings-row-title">{zh ? '模型服务商切换与配置' : 'Provider Configuration'}</span>
+                    <span className="settings-row-title">{t('settings.provider.title')}</span>
                     <select
                       className="settings-select"
                       value={selectedProvId}
@@ -463,7 +462,7 @@ export function SettingsModal() {
                     >
                       {providers.map((p) => (
                         <option key={p.id} value={p.id}>
-                          {p.name}{p.active ? (zh ? ' (当前)' : ' (Active)') : ''}
+                          {p.name}{p.active ? t('settings.provider.activeSuffix') : ''}
                         </option>
                       ))}
                     </select>
@@ -471,11 +470,11 @@ export function SettingsModal() {
 
                   <div className="settings-grid">
                     <label className="settings-field">
-                      <span>{zh ? '接口地址 (Base URL)' : 'Base URL'}</span>
+                      <span>{t('settings.provider.baseUrl')}</span>
                       <input className="settings-input" value={provBaseUrl} onChange={(e) => setProvBaseUrl(e.target.value)} />
                     </label>
                     <label className="settings-field">
-                      <span>{zh ? '默认模型' : 'Default Model'}</span>
+                      <span>{t('settings.provider.defaultModel')}</span>
                       <input
                         className="settings-input"
                         list="studio-provider-models"
@@ -492,27 +491,27 @@ export function SettingsModal() {
 
                   <label className="settings-field">
                     <span>
-                      {zh ? '访问密钥 (API Key)' : 'API Key'}{' '}
-                      {activeProv?.key_present ? `(${activeProv.key_hint || (zh ? '已配置' : 'Configured')})` : ''}
+                      {t('settings.provider.apiKey')}{' '}
+                      {activeProv?.key_present ? `(${activeProv.key_hint || t('settings.provider.configured')})` : ''}
                     </span>
                     <input
                       className="settings-input"
                       type="password"
                       value={provApiKey}
                       onChange={(e) => setProvApiKey(e.target.value)}
-                      placeholder={zh ? '留空保持已有密钥不变' : 'Leave blank to keep stored key'}
+                      placeholder={t('settings.provider.apiKeyPlaceholder')}
                     />
                   </label>
 
                   <div className="settings-inline" style={{ justifyContent: 'flex-end' }}>
                     <Button variant="ghost" size="xs" disabled={busy} onClick={() => void fetchProviderModels()}>
-                      {zh ? '拉取模型列表' : 'Fetch Models'}
+                      {t('settings.provider.fetchModels')}
                     </Button>
                     <Button variant="subtle" size="xs" disabled={busy} onClick={() => void testActiveProvider()}>
-                      {zh ? '测试连接' : 'Test'}
+                      {t('settings.provider.test')}
                     </Button>
                     <Button variant="primary" size="xs" disabled={busy} onClick={() => void saveAndActivateProvider()}>
-                      {zh ? '保存并启用' : 'Save & Activate'}
+                      {t('settings.provider.saveActivate')}
                     </Button>
                   </div>
                 </div>
@@ -520,30 +519,30 @@ export function SettingsModal() {
 
               {embedder && (
                 <div className="settings-card">
-                  <span className="settings-row-title">{zh ? '知识库向量嵌入 (Embedder)' : 'Knowledge Embedder'}</span>
+                  <span className="settings-row-title">{t('settings.embedder.title')}</span>
                   <div className="settings-grid">
                     <label className="settings-field">
-                      <span>{zh ? '模式' : 'Mode'}</span>
+                      <span>{t('settings.embedder.mode')}</span>
                       <select className="settings-select" value={embMode} onChange={(e) => setEmbMode(e.target.value as EmbedderMode)}>
-                        <option value="lexical">{zh ? '词法检索 (内置)' : 'Lexical (Built-in)'}</option>
-                        <option value="openai_compat">{zh ? 'OpenAI 兼容向量接口' : 'OpenAI-Compatible'}</option>
-                        <option value="ollama">{zh ? 'Ollama 本地向量' : 'Ollama Local'}</option>
+                        <option value="lexical">{t('settings.embedder.lexical')}</option>
+                        <option value="openai_compat">{t('settings.embedder.openaiCompat')}</option>
+                        <option value="ollama">{t('settings.embedder.ollama')}</option>
                       </select>
                     </label>
                     <label className="settings-field">
-                      <span>{zh ? '嵌入模型' : 'Model'}</span>
+                      <span>{t('settings.embedder.model')}</span>
                       <input className="settings-input" value={embModel} onChange={(e) => setEmbModel(e.target.value)} />
                     </label>
                   </div>
                   {embMode !== 'lexical' && (
                     <label className="settings-field">
-                      <span>{zh ? '接口地址 (Base URL)' : 'Base URL'}</span>
+                      <span>{t('settings.provider.baseUrl')}</span>
                       <input className="settings-input" value={embBaseUrl} onChange={(e) => setEmbBaseUrl(e.target.value)} />
                     </label>
                   )}
                   <div className="settings-inline" style={{ justifyContent: 'flex-end' }}>
                     <Button variant="subtle" size="xs" disabled={busy} onClick={() => void saveEmbedder()}>
-                      {zh ? '保存嵌入配置' : 'Save Embedder'}
+                      {t('settings.embedder.save')}
                     </Button>
                   </div>
                 </div>
@@ -556,10 +555,10 @@ export function SettingsModal() {
                   <div key={domain} className="settings-row">
                     <div className="settings-row-info">
                       <span className="settings-row-title">
-                        {zh ? policy.domains[domain]?.zh ?? domain : policy.domains[domain]?.en ?? domain}
+                        {pickLocale(policy.domains[domain], locale) || domain}
                       </span>
                       <span className="settings-row-sub">
-                        {(zh ? policy.domains[domain]?.capabilities?.zh : policy.domains[domain]?.capabilities?.en)?.join(' · ') ?? ''}
+                        {(policy.domains[domain]?.capabilities?.[locale] ?? []).join(' · ')}
                       </span>
                     </div>
                     <select
@@ -568,27 +567,24 @@ export function SettingsModal() {
                       value={policy[domain]}
                       onChange={(e) => void updatePolicy(domain, e.target.value as PolicyChoice)}
                     >
-                      <option value="allow">{zh ? '自动允许' : 'Allow'}</option>
-                      <option value="ask">{zh ? '执行前审批' : 'Ask'}</option>
-                      {domain !== 'isolated_modeling' && <option value="deny">{zh ? '禁止' : 'Deny'}</option>}
+                      <option value="allow">{t('settings.perm.allow')}</option>
+                      <option value="ask">{t('settings.perm.ask')}</option>
+                      {domain !== 'isolated_modeling' && <option value="deny">{t('settings.perm.deny')}</option>}
                     </select>
                   </div>
                 ))
               ) : (
-                <div className="settings-status">{zh ? '正在读取权限策略…' : 'Loading permissions…'}</div>
+                <div className="settings-status">{t('settings.perm.loading')}</div>
               )}
 
               {grants.length > 0 && (
                 <div className="settings-card">
-                  <span className="settings-row-title">{zh ? `已授予免审批白名单 (${grants.length})` : `Active Grants (${grants.length})`}</span>
+                  <span className="settings-row-title">{t('settings.perm.grantsTitle', { count: grants.length })}</span>
                   <div className="settings-list">
                     {grants.map((g) => (
                       <div key={g.id} className="settings-list-item">
                         <span>
-                          {g.tool} ·{' '}
-                          {zh
-                            ? ({ once: '单次', thread: '当前会话', project: '整个项目' }[g.scope] ?? g.scope)
-                            : ({ once: 'Once', thread: 'Thread', project: 'Project' }[g.scope] ?? g.scope)}
+                          {g.tool} · {GRANT_SCOPE_KEYS[g.scope] ? t(GRANT_SCOPE_KEYS[g.scope]) : g.scope}
                         </span>
                         <Button
                           variant="ghost"
@@ -599,7 +595,7 @@ export function SettingsModal() {
                             )
                           }
                         >
-                          {zh ? '撤销' : 'Revoke'}
+                          {t('settings.perm.revoke')}
                         </Button>
                       </div>
                     ))}
@@ -615,14 +611,14 @@ export function SettingsModal() {
                   style={{ flex: 1 }}
                   value={kbQuery}
                   onChange={(e) => setKbQuery(e.target.value)}
-                  placeholder={zh ? '检索项目规范、气动手册或历史文档…' : 'Search knowledge sources…'}
+                  placeholder={t('settings.kb.placeholder')}
                   onKeyDown={(e) => e.key === 'Enter' && void runKnowledgeSearch()}
                 />
                 <Button variant="subtle" size="xs" disabled={busy} onClick={() => void runKnowledgeSearch()}>
-                  {zh ? '检索' : 'Search'}
+                  {t('settings.kb.search')}
                 </Button>
                 <Button variant="primary" size="xs" disabled={busy || !projectId} onClick={() => kbFileRef.current?.click()}>
-                  {zh ? '上传文档' : 'Upload'}
+                  {t('settings.kb.upload')}
                 </Button>
                 <Button
                   variant="ghost"
@@ -630,10 +626,10 @@ export function SettingsModal() {
                   disabled={busy || !projectId}
                   onClick={() =>
                     projectId &&
-                    void agent3.reindex(projectId).then((r) => setStatus(zh ? `重建索引完成：${r.chunks} 片段` : `Reindexed ${r.chunks} chunks`))
+                    void agent3.reindex(projectId).then((r) => setStatus(t('settings.kb.reindexed', { chunks: r.chunks })))
                   }
                 >
-                  {zh ? '重建索引' : 'Reindex'}
+                  {t('settings.kb.reindex')}
                 </Button>
                 <input
                   ref={kbFileRef}
@@ -648,7 +644,7 @@ export function SettingsModal() {
                         .then(() => agent3.sources(projectId))
                         .then((list) => {
                           setSources(list)
-                          setStatus(zh ? `已上传并索引：${file.name}` : `Uploaded: ${file.name}`)
+                          setStatus(t('settings.kb.uploaded', { name: file.name }))
                         })
                         .catch((err) => setStatus(err instanceof Error ? err.message : String(err)))
                         .finally(() => setBusy(false))
@@ -670,10 +666,10 @@ export function SettingsModal() {
               )}
 
               <div className="settings-card">
-                <span className="settings-row-title">{zh ? `已索引文档 (${sources.length})` : `Sources (${sources.length})`}</span>
+                <span className="settings-row-title">{t('settings.kb.sourcesTitle', { count: sources.length })}</span>
                 <div className="settings-list">
                   {sources.length === 0 ? (
-                    <span className="settings-row-sub">{zh ? '暂无知识库文档' : 'No knowledge sources'}</span>
+                    <span className="settings-row-sub">{t('settings.kb.empty')}</span>
                   ) : (
                     sources.map((src) => (
                       <div key={src.id} className="settings-list-item">
@@ -689,7 +685,7 @@ export function SettingsModal() {
                             )
                           }
                         >
-                          {zh ? '移除' : 'Remove'}
+                          {t('settings.kb.remove')}
                         </Button>
                       </div>
                     ))
@@ -701,9 +697,9 @@ export function SettingsModal() {
             <>
               <div className="settings-card">
                 <div className="settings-inline" style={{ justifyContent: 'space-between' }}>
-                  <span className="settings-row-title">{zh ? `工程技能 (${skills.length})` : `Skills (${skills.length})`}</span>
+                  <span className="settings-row-title">{t('settings.skills.title', { count: skills.length })}</span>
                   <Button variant="subtle" size="xs" disabled={busy || !projectId} onClick={() => skillFileRef.current?.click()}>
-                    {zh ? '上传技能' : 'Upload Skill'}
+                    {t('settings.skills.upload')}
                   </Button>
                   <input
                     ref={skillFileRef}
@@ -718,7 +714,7 @@ export function SettingsModal() {
                           .then(() => agent3.skills(projectId))
                           .then((list) => {
                             setSkills(list)
-                            setStatus(zh ? `已安装技能：${file.name}` : `Installed skill: ${file.name}`)
+                            setStatus(t('settings.skills.installed', { name: file.name }))
                           })
                           .catch((err) => setStatus(err instanceof Error ? err.message : String(err)))
                           .finally(() => setBusy(false))
@@ -729,12 +725,12 @@ export function SettingsModal() {
                 </div>
                 <div className="settings-list">
                   {skills.length === 0 ? (
-                    <span className="settings-row-sub">{zh ? '暂无已加载技能' : 'No skills'}</span>
+                    <span className="settings-row-sub">{t('settings.skills.empty')}</span>
                   ) : (
                     skills.map((sk) => (
                       <div key={sk.id} className="settings-list-item">
                         <div className="settings-row-info">
-                          <span>{sk.name} {sk.builtin ? (zh ? '(内置)' : '(Built-in)') : ''}</span>
+                          <span>{sk.name} {sk.builtin ? t('settings.skills.builtin') : ''}</span>
                           {sk.description && <span className="settings-row-sub">{sk.description}</span>}
                         </div>
                         <Button
@@ -747,7 +743,7 @@ export function SettingsModal() {
                             )
                           }
                         >
-                          {sk.enabled ? (zh ? '已启用' : 'Enabled') : zh ? '已停用' : 'Disabled'}
+                          {sk.enabled ? t('settings.skills.enabled') : t('settings.skills.disabled')}
                         </Button>
                       </div>
                     ))
@@ -756,14 +752,14 @@ export function SettingsModal() {
               </div>
 
               <div className="settings-card">
-                <span className="settings-row-title">{zh ? `项目长期记忆 (${memories.length})` : `Project Memory (${memories.length})`}</span>
+                <span className="settings-row-title">{t('settings.memory.title', { count: memories.length })}</span>
                 <div className="settings-inline">
                   <input
                     className="settings-input"
                     style={{ flex: 1 }}
                     value={newMemText}
                     onChange={(e) => setNewMemText(e.target.value)}
-                    placeholder={zh ? '记录一条工程偏好或约束事实…' : 'Add an engineering decision or preference…'}
+                    placeholder={t('settings.memory.placeholder')}
                   />
                   <Button
                     variant="primary"
@@ -778,21 +774,17 @@ export function SettingsModal() {
                       )
                     }}
                   >
-                    {zh ? '添加' : 'Add'}
+                    {t('settings.memory.add')}
                   </Button>
                 </div>
                 <div className="settings-list">
                   {memories.length === 0 ? (
-                    <span className="settings-row-sub">{zh ? '暂无记忆条目' : 'No project memories'}</span>
+                    <span className="settings-row-sub">{t('settings.memory.empty')}</span>
                   ) : (
                     memories.map((m) => (
                       <div key={m.id} className="settings-list-item">
                         <span>
-                          [
-                          {zh
-                            ? ({ preference: '偏好', decision: '决策', assumption: '假设', fact: '事实' }[m.kind] ?? m.kind)
-                            : ({ preference: 'Preference', decision: 'Decision', assumption: 'Assumption', fact: 'Fact' }[m.kind] ?? m.kind)}
-                          ] {m.text}
+                          [{MEMORY_KIND_KEYS[m.kind] ? t(MEMORY_KIND_KEYS[m.kind]) : m.kind}] {m.text}
                         </span>
                         <div className="settings-inline">
                           {m.status === 'proposed' && (
@@ -805,7 +797,7 @@ export function SettingsModal() {
                                 )
                               }
                             >
-                              {zh ? '批准' : 'Approve'}
+                              {t('settings.memory.approve')}
                             </Button>
                           )}
                           <Button
@@ -817,7 +809,7 @@ export function SettingsModal() {
                               )
                             }
                           >
-                            {zh ? '遗忘' : 'Forget'}
+                            {t('settings.memory.forget')}
                           </Button>
                         </div>
                       </div>

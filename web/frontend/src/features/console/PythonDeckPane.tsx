@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useConsole } from '../../console/consoleStore'
 import { PythonEditor, type PythonEditorHandle } from '../../console/PythonEditor'
 import { Button } from '../../design-system/primitives'
-import { useLocale } from '../../i18n'
+import { useLocale, useT } from '../../i18n'
 import { engineListEntries, engineWriteFile, readEngineFile } from '../../api/wasmEngine'
 import { WORKSPACE_ROOT } from '../../api/workspaceFiles'
 import { useWorkspaceFiles } from '../../workspace/store'
@@ -19,7 +19,8 @@ function normalizeScriptPath(raw: string): string {
 }
 
 export function PythonDeckPane() {
-  const zh = useLocale((s) => s.locale === 'zh')
+  const locale = useLocale((s) => s.locale)
+  const t = useT()
   const code = useConsole((s) => s.code)
   const setCode = useConsole((s) => s.setCode)
   const busy = useConsole((s) => s.busy)
@@ -106,7 +107,7 @@ export function PythonDeckPane() {
       setCode(text)
       setActiveScriptPath(path)
       setPopover(null)
-      setStatusNotice(zh ? `已打开 ${path}` : `Opened ${path}`)
+      setStatusNotice(t('console.openedFile', { path }))
       editorRef.current?.focus()
     } catch (error) {
       setStatusErr(error instanceof Error ? error.message : String(error))
@@ -120,7 +121,7 @@ export function PythonDeckPane() {
       await engineWriteFile(target, new TextEncoder().encode(code))
       setActiveScriptPath(target)
       setPopover(null)
-      setStatusNotice(zh ? `已保存 ${target}` : `Saved ${target}`)
+      setStatusNotice(t('console.savedFile', { path: target }))
       void useWorkspaceFiles.getState().refresh(true)
     } catch (error) {
       setStatusErr(error instanceof Error ? error.message : String(error))
@@ -133,9 +134,7 @@ export function PythonDeckPane() {
         <div className="studio-console-bar">
           <div className="studio-console-meta">
             <span>
-              {zh
-                ? `Python · openvsp · 第 ${cursor.line} 行, 第 ${cursor.col} 列`
-                : `Python · openvsp · Ln ${cursor.line}, Col ${cursor.col}`}
+              {t('console.cursorMeta', { line: cursor.line, col: cursor.col })}
             </span>
             {activeScriptPath && (
               <span className="studio-console-file-pill" title={activeScriptPath}>
@@ -151,36 +150,36 @@ export function PythonDeckPane() {
               size="xs"
               data-testid="console-open-py-btn"
               onClick={() => void toggleOpenPopover()}
-              title={zh ? '从 /work 打开 .py 脚本' : 'Open .py script from /work'}
+              title={t('console.openPyTitle')}
             >
-              {zh ? '打开 .py' : 'Open .py'}
+              {t('console.openPy')}
             </Button>
             <Button
               variant="ghost"
               size="xs"
               data-testid="console-save-py-btn"
               onClick={toggleSavePopover}
-              title={zh ? '保存脚本到 /work/*.py' : 'Save script to /work/*.py'}
+              title={t('console.savePyTitle')}
             >
-              {zh ? '保存 .py' : 'Save .py'}
+              {t('console.savePy')}
             </Button>
             <Button
               variant="ghost"
               size="xs"
               data-testid="console-history-btn"
               onClick={() => setPopover((p) => (p === 'history' ? null : 'history'))}
-              title={zh ? `最近 ${history.length} 条执行历史` : `Last ${history.length} executed snippets`}
+              title={t('console.historyTitle', { count: history.length })}
             >
-              {zh ? `历史 (${history.length})` : `History (${history.length})`}
+              {t('console.historyBtn', { count: history.length })}
             </Button>
             <Button
               variant="ghost"
               size="xs"
               data-testid="console-restart"
               onClick={restart}
-              title={zh ? '重启 Pyodide 内核（随时可用）' : 'Restart Pyodide kernel (available anytime)'}
+              title={t('console.restartTitle')}
             >
-              {zh ? '重启内核' : 'Restart'}
+              {t('console.restart')}
             </Button>
             {busy && (
               <Button
@@ -189,9 +188,9 @@ export function PythonDeckPane() {
                 data-testid="console-stop"
                 disabled={stopping}
                 onClick={() => void stop()}
-                title={zh ? '中止当前脚本执行（SIGINT + 超时强杀兜底）' : 'Stop current script execution (SIGINT + worker reset fallback)'}
+                title={t('console.stopTitle')}
               >
-                {stopping ? (zh ? '中止中…' : 'Stopping…') : zh ? '中止' : 'Stop'}
+                {stopping ? t('console.stopping') : t('console.stop')}
               </Button>
             )}
             <Button
@@ -201,7 +200,7 @@ export function PythonDeckPane() {
               disabled={busy || !code.trim()}
               onClick={() => void run()}
             >
-              {busy ? (zh ? '运行中…' : 'Running…') : zh ? '运行 (Ctrl+Enter)' : 'Run'}
+              {busy ? t('console.running') : t('console.run')}
             </Button>
           </div>
         </div>
@@ -209,13 +208,13 @@ export function PythonDeckPane() {
         {popover === 'open' && (
           <div className="studio-console-popover" data-testid="console-open-popover">
             <div className="studio-console-popover-head">
-              <span>{zh ? '工作区 Python 脚本 (/work/**/*.py)' : 'Workspace Python scripts (/work/**/*.py)'}</span>
+              <span>{t('console.openPopoverTitle')}</span>
               <button type="button" className="studio-console-popover-close" onClick={() => setPopover(null)}>✕</button>
             </div>
             {loadingFiles ? (
-              <div className="studio-console-popover-empty">{zh ? '加载中…' : 'Loading…'}</div>
+              <div className="studio-console-popover-empty">{t('console.loading')}</div>
             ) : pyFiles.length === 0 ? (
-              <div className="studio-console-popover-empty">{zh ? '暂无 /work/*.py 文件，可先点击“保存 .py”。' : 'No /work/*.py files yet. Use "Save .py" to create one.'}</div>
+              <div className="studio-console-popover-empty">{t('console.openPopoverEmpty')}</div>
             ) : (
               <div className="studio-console-popover-list">
                 {pyFiles.map((path) => (
@@ -237,7 +236,7 @@ export function PythonDeckPane() {
         {popover === 'save' && (
           <div className="studio-console-popover" data-testid="console-save-popover">
             <div className="studio-console-popover-head">
-              <span>{zh ? '保存脚本到工作区 (/work)' : 'Save script to workspace (/work)'}</span>
+              <span>{t('console.savePopoverTitle')}</span>
               <button type="button" className="studio-console-popover-close" onClick={() => setPopover(null)}>✕</button>
             </div>
             <div className="studio-console-save-row">
@@ -254,7 +253,7 @@ export function PythonDeckPane() {
                 placeholder="/work/script.py"
               />
               <Button variant="primary" size="xs" data-testid="console-save-confirm-btn" onClick={() => void saveScriptFile()}>
-                {zh ? '确认保存' : 'Save'}
+                {t('console.saveConfirm')}
               </Button>
             </div>
           </div>
@@ -263,11 +262,11 @@ export function PythonDeckPane() {
         {popover === 'history' && (
           <div className="studio-console-popover" data-testid="console-history-popover">
             <div className="studio-console-popover-head">
-              <span>{zh ? `执行历史 (${history.length}/50)` : `Execution history (${history.length}/50)`}</span>
+              <span>{t('console.historyPopoverTitle', { count: history.length })}</span>
               <button type="button" className="studio-console-popover-close" onClick={() => setPopover(null)}>✕</button>
             </div>
             {history.length === 0 ? (
-              <div className="studio-console-popover-empty">{zh ? '尚无执行记录。' : 'No history entries yet.'}</div>
+              <div className="studio-console-popover-empty">{t('console.historyEmpty')}</div>
             ) : (
               <div className="studio-console-popover-list">
                 {history.map((snippet, idx) => {
@@ -299,7 +298,7 @@ export function PythonDeckPane() {
           <PythonEditor
             ref={editorRef}
             code={code}
-            locale={zh ? 'zh' : 'en'}
+            locale={locale}
             onChange={setCode}
             onRun={() => void run()}
             onCursor={(line, col) => setCursor({ line, col })}
@@ -309,17 +308,15 @@ export function PythonDeckPane() {
 
       <div className="studio-console-out">
         <div className="studio-console-bar">
-          <span>{zh ? `输出 (${entries.length})` : `Output (${entries.length})`}</span>
+          <span>{t('console.outputCount', { count: entries.length })}</span>
           <Button variant="ghost" size="xs" disabled={!entries.length} onClick={clear}>
-            {zh ? '清空' : 'Clear'}
+            {t('console.clear')}
           </Button>
         </div>
         <div ref={logRef} className="studio-console-log" data-testid="console-output">
           {entries.length === 0 ? (
             <div className="deck-empty">
-              {zh
-                ? '在此直接运行 Pyodide + OpenVSP API 脚本（支持 vk./vsp. 补全与 /work/*.py 读写）。按 Ctrl+Enter 执行。'
-                : 'Run Pyodide + OpenVSP API scripts directly against /work (with vk./vsp. autocomplete & /work/*.py open/save). Press Ctrl+Enter to execute.'}
+              {t('console.outputEmpty')}
             </div>
           ) : (
             entries.map((entry) => (

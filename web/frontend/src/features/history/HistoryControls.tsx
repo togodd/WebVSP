@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useCandidateApply } from '../../agent/candidateApply'
 import { Button, Popover } from '../../design-system/primitives'
 import { useHistoryStore } from '../../domain/history/historyStore'
-import { useLocale } from '../../i18n'
+import { useT } from '../../i18n'
 import { useStore } from '../../store'
 
 function fmtNum(v: number): string {
@@ -20,7 +20,7 @@ function fmtTime(ts: number): string {
 
 export function HistoryControls() {
   const [open, setOpen] = useState(false)
-  const zh = useLocale((s) => s.locale === 'zh')
+  const t = useT()
   const tree = useStore((s) => s.tree)
   const connected = useStore((s) => s.connected)
 
@@ -44,22 +44,18 @@ export function HistoryControls() {
   const canRedoAny = canRedoParm || redoCheckpoints.length >= 1
 
   const undoTitle = canUndoParm
-    ? `${zh ? '撤销参数修改' : 'Undo parameter'}: ${tree?.undo?.undoLabel || ''} (Ctrl+Z)`
+    ? t('history.undoParam', { label: tree?.undo?.undoLabel || '' })
     : candidateUndo
-      ? `${zh ? '撤销 AI 候选应用' : 'Undo AI candidate apply'} (Ctrl+Z)`
+      ? t('history.undoCandidate')
       : checkpoints.length >= 2
-        ? `${zh ? '撤销结构变更' : 'Undo structural change'} (Ctrl+Z)`
-        : zh
-          ? '撤销 (Ctrl+Z)'
-          : 'Undo (Ctrl+Z)'
+        ? t('history.undoStructural')
+        : t('history.undoTooltip')
 
   const redoTitle = canRedoParm
-    ? `${zh ? '重做参数修改' : 'Redo parameter'}: ${tree?.undo?.redoLabel || ''} (Ctrl+Shift+Z)`
+    ? t('history.redoParam', { label: tree?.undo?.redoLabel || '' })
     : redoCheckpoints.length >= 1
-      ? `${zh ? '重做结构变更' : 'Redo structural change'} (Ctrl+Shift+Z)`
-      : zh
-        ? '重做 (Ctrl+Shift+Z)'
-        : 'Redo (Ctrl+Shift+Z)'
+      ? t('history.redoStructural')
+      : t('history.redoTooltip')
 
   const handleOpenChange = (next: boolean) => {
     setOpen(next)
@@ -74,7 +70,7 @@ export function HistoryControls() {
         iconOnly
         disabled={!connected || busy || !canUndoAny}
         title={undoTitle}
-        aria-label={zh ? '撤销' : 'Undo'}
+        aria-label={t('history.undo')}
         data-testid="topbar-undo-btn"
         onClick={() => void performUndo()}
       >
@@ -86,7 +82,7 @@ export function HistoryControls() {
         iconOnly
         disabled={!connected || busy || !canRedoAny}
         title={redoTitle}
-        aria-label={zh ? '重做' : 'Redo'}
+        aria-label={t('history.redo')}
         data-testid="topbar-redo-btn"
         onClick={() => void performRedo()}
       >
@@ -102,10 +98,10 @@ export function HistoryControls() {
             variant="ghost"
             size="xs"
             disabled={!connected}
-            title={zh ? '打开统一修改历史与检查点面板' : 'Open unified undo history & checkpoints'}
+            title={t('history.openPanel')}
             data-testid="topbar-history-btn"
           >
-            {zh ? '历史' : 'History'}
+            {t('history.button')}
             {(tree?.undo?.undoDepth ?? 0) > 0 && (
               <span style={{ marginLeft: 4, opacity: 0.7, fontSize: 10 }}>
                 {tree?.undo?.undoDepth}
@@ -129,7 +125,7 @@ export function HistoryControls() {
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
             <strong style={{ fontSize: 12 }}>
-              {zh ? '修改历史与检查点' : 'Undo History & Checkpoints'}
+              {t('history.panelTitle')}
             </strong>
             <Button
               variant="ghost"
@@ -137,11 +133,11 @@ export function HistoryControls() {
               disabled={busy}
               data-testid="history-save-checkpoint-btn"
               onClick={() => {
-                const label = `${zh ? '手动检查点' : 'Checkpoint'} (${fmtTime(Date.now())})`
+                const label = t('history.manualCheckpoint', { time: fmtTime(Date.now()) })
                 void captureCheckpoint('manual', label)
               }}
             >
-              {zh ? '+ 检查点' : '+ Checkpoint'}
+              {t('history.addCheckpoint')}
             </Button>
           </div>
 
@@ -154,14 +150,14 @@ export function HistoryControls() {
           {/* Layer 1: Native ParmMgr parameter undo/redo stack */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
             <div style={{ fontSize: 11, color: 'var(--text-muted)', display: 'flex', justifyContent: 'space-between' }}>
-              <span>{zh ? '原生参数撤销栈（不丢锁与预览态）' : 'Native Parameter Stack (Zero-Reload)'}</span>
+              <span>{t('history.nativeStack')}</span>
               <span>
                 {parmUndoSteps.length} / {parmRedoSteps.length}
               </span>
             </div>
             {parmUndoSteps.length === 0 && parmRedoSteps.length === 0 ? (
               <div style={{ color: 'var(--text-muted)', padding: '4px 0' }}>
-                {zh ? '暂无可撤销参数修改' : 'No parameter edits recorded yet'}
+                {t('history.noParmEdits')}
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
@@ -220,7 +216,7 @@ export function HistoryControls() {
           {/* Layer 2: Structural & AI checkpoints */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
             <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-              {zh ? '结构与 AI 检查点' : 'Structural & AI Checkpoints'}
+              {t('history.structuralSection')}
             </div>
             {candidateUndo && (
               <div
@@ -234,20 +230,20 @@ export function HistoryControls() {
                   background: 'rgba(139, 92, 246, 0.14)',
                 }}
               >
-                <span>{zh ? '最近一次 AI 候选应用' : 'Latest AI Candidate Apply'}</span>
+                <span>{t('history.latestCandidateApply')}</span>
                 <Button
                   variant="ghost"
                   size="xs"
                   disabled={busy}
                   onClick={() => void useHistoryStore.getState().revertCandidateApply()}
                 >
-                  {zh ? '撤回' : 'Revert'}
+                  {t('history.revert')}
                 </Button>
               </div>
             )}
             {checkpoints.length === 0 ? (
               <div style={{ color: 'var(--text-muted)', padding: '4px 0' }}>
-                {zh ? '暂无结构检查点' : 'No checkpoints captured yet'}
+                {t('history.noCheckpoints')}
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
@@ -273,8 +269,7 @@ export function HistoryControls() {
                           {ckpt.label}
                         </div>
                         <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>
-                          {fmtTime(ckpt.createdAt)} · r{ckpt.rev} · {ckpt.geomCount}{' '}
-                          {zh ? '部件' : 'geoms'}
+                          {fmtTime(ckpt.createdAt)} · r{ckpt.rev} · {t('history.geomsCount', { count: ckpt.geomCount })}
                         </div>
                       </div>
                       <Button
@@ -286,7 +281,7 @@ export function HistoryControls() {
                           void restoreCheckpointById(ckpt.id)
                         }}
                       >
-                        {zh ? '恢复' : 'Restore'}
+                        {t('history.restore')}
                       </Button>
                     </div>
                   ))}
