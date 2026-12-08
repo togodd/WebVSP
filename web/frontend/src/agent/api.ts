@@ -10,6 +10,8 @@ export interface ModelInfo {
   base_url: string
   model: string
   session: string
+  temperature?: number
+  reasoning_effort?: string
 }
 
 export interface NativeWorkerHealth {

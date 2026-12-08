@@ -121,8 +121,8 @@ export function FloatingActionPill({ snapshot }: { snapshot: StudioSnapshot }) {
           focusAi()
           await sendTurn(
             zh
-              ? '我已手动调整了实时模型参数，请基于最新实时模型与锁定参数重新生成并验证候选方案。'
-              : 'I manually edited the live model. Please recompute and verify a fresh candidate respecting all pinned parameters.',
+              ? '我已手动调整了实时模型参数，请冻结最新实时模型，保留我的手工修改与锁定参数，按上一轮相同的分析范围重新应用此前的候选改动（不要追加未请求的求解）。'
+              : 'I manually edited the live model. Please freeze the updated live model, preserve my manual edits and pinned parameters, and reapply the previous candidate changes using the same analysis scope as before (do not add unrequested solver runs).',
           )
           break
         }

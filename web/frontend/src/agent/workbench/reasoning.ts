@@ -4,22 +4,41 @@ export const REASONING_EFFORTS = ['none', 'low', 'medium'] as const
 export type ReasoningEffort = typeof REASONING_EFFORTS[number]
 const KEY = 'webvsp.agent.reasoning-effort'
 
-export function readReasoningEffort(storage?: Pick<Storage, 'getItem'>): ReasoningEffort {
+export function parseReasoningEffort(value: unknown): ReasoningEffort | null {
+  return value === 'none' || value === 'low' || value === 'medium' ? value : null
+}
+
+export function readStoredReasoningEffort(storage?: Pick<Storage, 'getItem'>): ReasoningEffort | null {
   try {
-    const saved = (storage ?? globalThis.localStorage)?.getItem(KEY)
-    return saved === 'low' || saved === 'medium' ? saved : 'none'
+    return parseReasoningEffort((storage ?? globalThis.localStorage)?.getItem(KEY))
   } catch {
-    return 'none'
+    return null
   }
 }
 
+export function readReasoningEffort(storage?: Pick<Storage, 'getItem'>): ReasoningEffort {
+  return readStoredReasoningEffort(storage) ?? 'none'
+}
+
+const initialStored = readStoredReasoningEffort()
+
 export const useReasoning = create<{
   effort: ReasoningEffort
+  userSelected: boolean
   setEffort: (effort: ReasoningEffort) => void
-}>(set => ({
-  effort: readReasoningEffort(),
+  syncServerDefault: (effort: unknown) => void
+}>((set, get) => ({
+  effort: initialStored ?? 'none',
+  userSelected: initialStored !== null,
   setEffort: effort => {
     try { localStorage.setItem(KEY, effort) } catch { /* The current page still retains the selection. */ }
-    set({ effort })
+    set({ effort, userSelected: true })
+  },
+  syncServerDefault: effort => {
+    if (get().userSelected) return
+    const parsed = parseReasoningEffort(effort)
+    if (parsed && get().effort !== parsed) {
+      set({ effort: parsed })
+    }
   },
 }))

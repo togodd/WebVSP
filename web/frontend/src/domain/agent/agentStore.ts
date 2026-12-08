@@ -1202,7 +1202,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
           clientMessageId,
           attachmentIds,
           uiContext,
-          get().reasoningEffort,
+          useReasoning.getState().userSelected ? get().reasoningEffort : undefined,
         )
         // Only advance the manual-edit baseline after the backend durably accepted the turn.
         void syncManualBaseline().catch(() => {})
@@ -1352,5 +1352,11 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
       closeStream()
       set({ sseConnected: false })
     },
+  }
+})
+
+useReasoning.subscribe((state) => {
+  if (useAgentStore.getState().reasoningEffort !== state.effort) {
+    useAgentStore.setState({ reasoningEffort: state.effort })
   }
 })

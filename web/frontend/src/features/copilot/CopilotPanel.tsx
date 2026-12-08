@@ -445,7 +445,7 @@ export function CopilotPanel({ snapshot }: { snapshot: StudioSnapshot }) {
                   </div>
                 )}
 
-                {!turn.finalAnswer && turn.status === 'stopped' && turn.processSteps.length === 0 && (
+                {!turn.finalAnswer && turn.status === 'stopped' && (
                   <div className="turn-stopped-tag">
                     {zh ? '已停止本次执行' : 'Generation stopped'}
                   </div>

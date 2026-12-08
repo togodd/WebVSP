@@ -5,6 +5,7 @@ import { useLocale } from '../i18n'
 import { agentApi, type ModelInfo, type NativeWorkerHealth, type Project, type ProjectState } from './api'
 import { PROJECT_KEY, THREAD_KEY, saveConnection, storedConnection } from './connectionStorage'
 import { AgentHttpError } from './httpClient'
+import { useReasoning } from './workbench/reasoning'
 
 interface AgentState {
   connected: boolean
@@ -76,6 +77,7 @@ export const useAgent = create<AgentState>((set, get) => ({
           project = await agentApi.getProject(projectId)
         }
         const model = await agentApi.model().catch(() => null)
+        useReasoning.getState().syncServerDefault(model?.reasoning_effort)
         if (project?.project?.unit_system) {
           useUnitStore.getState().setSystemLocal(project.project.unit_system)
         }

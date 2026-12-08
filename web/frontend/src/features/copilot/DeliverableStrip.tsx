@@ -23,6 +23,7 @@ interface DeliverableItem {
   ref?: string
   casesRef?: string
   polarRef?: string
+  ownPolar?: boolean
   code?: string
 }
 
@@ -45,11 +46,32 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
     }
 
     const failedCallIds = new Set<string>()
+    const polarBySnapshot = new Map<string, string>()
+    const recordPolar = (container: Record<string, unknown>, fallbackSnap: string) => {
+      const snap = typeof container.snapshot_sha256 === 'string' && container.snapshot_sha256 ? container.snapshot_sha256 : fallbackSnap
+      if (!snap) return
+      const products = Array.isArray(container.products) ? container.products : []
+      for (const rawProd of products) {
+        const prod = asRecord(rawProd)
+        const ref = typeof prod.artifact_ref === 'string' ? prod.artifact_ref : ''
+        const name = typeof prod.name === 'string' ? prod.name : ''
+        if (ref && /\.polar$/i.test(name)) {
+          polarBySnapshot.set(snap, ref)
+        }
+      }
+    }
     for (const ev of events) {
       if (ev.type === 'tool_result') {
         const p = asRecord(ev.payload)
         if (p.ok === false && typeof p.call_id === 'string' && p.call_id) {
           failedCallIds.add(p.call_id)
+        } else if (p.ok !== false) {
+          const d = asRecord(p.data)
+          const topSnap = typeof d.snapshot_sha256 === 'string' ? d.snapshot_sha256 : ''
+          recordPolar(d, topSnap)
+          if (Array.isArray(d.batch)) {
+            for (const rawItem of d.batch) recordPolar(asRecord(rawItem), topSnap)
+          }
         }
       }
     }
@@ -110,6 +132,13 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
             else if (/\.polar$/i.test(name)) polarRef = ref
           }
           if (foundAdb) {
+            const snapSha =
+              typeof container.snapshot_sha256 === 'string' && container.snapshot_sha256
+                ? container.snapshot_sha256
+                : typeof data.snapshot_sha256 === 'string'
+                  ? data.snapshot_sha256
+                  : ''
+            const matchedPolar = polarRef ?? (snapSha ? polarBySnapshot.get(snapSha) : undefined)
             const snapLabel =
               typeof container.snapshot_label === 'string' && container.snapshot_label
                 ? `${container.snapshot_label}.adb`
@@ -122,13 +151,19 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
               label: snapLabel,
               ref: foundAdb.ref,
               casesRef,
-              polarRef,
+              polarRef: matchedPolar,
+              ownPolar: Boolean(polarRef),
             })
           }
         }
         pushProductsAdb(data)
         if (Array.isArray(data.batch)) {
-          for (const rawItem of data.batch) pushProductsAdb(asRecord(rawItem))
+          // Prefer sweep .adb items (carrying their own .polar) before polar-less stability .adb items.
+          const batchItems = data.batch.map(asRecord)
+          const hasOwnPolar = (c: Record<string, unknown>) =>
+            Array.isArray(c.products) && c.products.some(rp => /\.polar$/i.test(String(asRecord(rp).name ?? '')))
+          for (const item of batchItems) if (hasOwnPolar(item)) pushProductsAdb(item)
+          for (const item of batchItems) if (!hasOwnPolar(item)) pushProductsAdb(item)
         }
         const artRef = typeof data.artifact_ref === 'string' ? data.artifact_ref : ''
         if (artRef && !candRef && !adbRef) {
@@ -150,6 +185,19 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
           })
         }
       }
+    }
+    // Ensure sweep .adb deliverables with their own .polar appear before polar-less stability .adb pills.
+    const adbIndices: number[] = []
+    const adbItems: DeliverableItem[] = []
+    out.forEach((item, idx) => {
+      if (item.kind === 'adb') {
+        adbIndices.push(idx)
+        adbItems.push(item)
+      }
+    })
+    if (adbItems.length > 1) {
+      adbItems.sort((a, b) => Number(Boolean(b.ownPolar)) - Number(Boolean(a.ownPolar)))
+      adbIndices.forEach((idx, i) => { out[idx] = adbItems[i] })
     }
     return out
   }, [events, zh])
