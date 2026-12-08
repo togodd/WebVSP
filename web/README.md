@@ -22,9 +22,10 @@ web\wasm\build_wasm.ps1               # -> web\frontend\public\wasm\ (after C++ 
 cd web\frontend; npm ci; npm run dev   # http://localhost:5173/ with hot reload
 ```
 
-- From `web/frontend`, run `npm test` for the application and Node script suites and
-  `npm run typecheck` for TypeScript. CI runs these same commands. `npm run build`
-  writes `web/frontend/dist`.
+- From `web/frontend`, run `npm test` for Vitest unit tests (`vitest run src`),
+  `npm run typecheck` for TypeScript, `npm run lint` (`oxlint --deny-warnings`),
+  `npm run check:cycles` for acyclicity and layer boundaries, and `npm run check:i18n`
+  for EN/ZH parity. CI runs these same commands. `npm run build` writes `web/frontend/dist`.
 - `web\wasm\serve.ps1 -Open` builds the page and serves the production build at
   http://localhost:4173/.
 - Hard-refresh after rebuilding the engine: the browser caches the module.
@@ -73,16 +74,20 @@ libraries, takes much longer.
 
 Docker Compose is the primary local deployment path; see [Docker operations](../deploy/docker/README.md).
 The production Pyodide runtime is in `frontend/src/python/`; `pythonBridge.ts` coordinates its
-worker and shared filesystem. The isolated Agent worker uses normal module imports from
-`frontend/src/agent/isolated/`. GUI widgets and viewport drawing are split by responsibility;
-the main `Viewport.tsx` and `Widgets.tsx` remain composition/dispatch points.
+worker and shared filesystem. Pure browser leaf utilities live in `frontend/src/lib/`, and
+`frontend/src/api/` maintains zero upward imports. The isolated Agent worker uses normal module
+imports from `frontend/src/agent/isolated/`. GUI widgets and viewport drawing are split by
+responsibility; `StudioViewport.tsx` and `Widgets.tsx` remain composition/dispatch points.
 
 ```sh
 npm --prefix web/frontend run typecheck
 npm --prefix web/frontend run check:cycles
+npm --prefix web/frontend run check:i18n
+npm --prefix web/frontend run lint
 npm --prefix web/frontend test
 npm --prefix web/frontend run test:python-live
 python3 web/wasm/engine/audit_live_api.py
+python3 scripts/check-contracts.py
 ```
 
 Commands above run from the repository root. Build scripts are under `frontend/scripts/build/`,

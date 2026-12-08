@@ -32,7 +32,7 @@ web\wasm\serve.ps1 -Open   # builds the page, serves http://localhost:4173/
 | `-Targets vsp_wasm,vsp_worker,vspaero,vsploads` | Which programs to build (default all four). `vsp_wasm` is the page engine. |
 
 The first full build takes a while; later ones are incremental. The output
-(`vsp.js/.wasm`, `vspaero.js/.wasm`, `vsploads.js/.wasm`) is gitignored.
+(`vsp.js/.wasm`, `vsp_worker.js/.wasm`, `vspaero.js/.wasm`, `vsploads.js/.wasm`) is gitignored.
 
 During development, `cd web\frontend; npm run dev` serves the page with hot reload at
 http://localhost:5173/ using the same output. Hard-refresh after rebuilding the engine.
@@ -43,8 +43,8 @@ http://localhost:5173/ using the same output. Hard-refresh after rebuilding the 
 options and checks a C++ translation unit with the Release compiler flags on every
 configure, including after cached flag changes. A failed compile also fails closed.
 The option defaults to OFF for isolated test builds. Production definitions on
-`geom_core` and `vsp_wasm` additionally reject either test macro in `Parm.cpp` and
-`engine.cpp` at compile time, including target-specific definitions.
+`geom_core` and `vsp_wasm` additionally reject test macros across `Parm.cpp`, `ScriptMgr.cpp`,
+and all 21 translation units under `web/wasm/engine/` at compile time, including target-specific definitions.
 
 Run the independent configuration tests (CMake 3.24+ and a C++ compiler):
 
@@ -60,7 +60,7 @@ source preprocessor guard checks run when a GCC-compatible `c++` driver is found
 This is a build-time safeguard, not a security boundary: the configure probe sees
 compiler/toolchain and Release flags, not later target-specific flags, other build
 configurations, or macros introduced after the source guards. The source guards
-cover the two files above only; deliberately altering/undefining the production
+cover the 23 guarded files in the matrix above; deliberately altering/undefining the production
 macro, changing sources or build rules, or reusing old artifacts can bypass them.
 Use a clean, trusted production build configuration and toolchain.
 
@@ -116,14 +116,15 @@ block and reply.
 | Scripting | `src/geom_core/ScriptCall.h` | AngelScript can't call native functions in WebAssembly; registrations go through generic wrappers. |
 | Build | `build_wasm.ps1`, `toolchain.cmake` | Everything is built with `-pthread -fwasm-exceptions`. |
 
-## Not available (yet)
+## Not available in standalone browser WASM
 
 - **STEP export**: STEPcode's build runs a code generator, which can't run when cross-compiling
-  (`VSP_NO_STEP`).
+  (`VSP_NO_STEP`). Provided in Docker deployments by the default Linux `vsp-worker` sidecar
+  (`deploy/docker/vsp-worker.Dockerfile`).
 - **VSPAERO's desktop viewer** (`vspviewer`, an OpenGL program). VSPAERO > Launch Viewer opens
   the page's own results viewer instead (`web/frontend/src/viewer/`).
-- **Multithreaded VSPAERO** (no OpenMP) and **CalculiX** (structural analysis, not part of
-  OpenVSP).
+- **Multithreaded VSPAERO** (no OpenMP in WASM; provided by the default Linux `vsp-worker`
+  sidecar in Docker deployments) and **CalculiX** (structural analysis, not part of OpenVSP).
 - **Parallel mesh threading** works (each thread is a Web Worker) but is off by default:
   starting the workers costs more than a typical model repays. The FEA Structure and CFD
   Mesh screens still have the toggle, and a model saved with it on keeps it.

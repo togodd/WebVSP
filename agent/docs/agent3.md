@@ -8,27 +8,23 @@ See the [Agent platform plan](../../docs/agent-v2/OPENVSP_AGENT_PLATFORM_PLAN_V3
 
 ## Current tool contract
 
-The model receives exactly 15 tool names. Action fields are flat and typed; the
-provider schema and runtime validation retain required fields, unions, bounds and
-JSON Schema references. Validation happens before approvals, budget reservations or
-effects. Historical event names remain readable but cannot execute as tool aliases.
+The model receives **10** orthogonal public tools (budget cap `<= 15` tools, `<= 10,500 B` compact
+UTF-8 JSON, verified by `agent/evals/measure_tool_schemas.py`). Action fields are flat and typed;
+the provider schema and runtime validation retain required fields, unions, bounds and JSON Schema
+references. Validation happens before approvals, budget reservations or effects. Historical event
+names remain readable but cannot execute as tool aliases.
 
 | Tool | Purpose |
 | --- | --- |
-| `vsp_inspect` | Live/frozen model, geometry, parameters, sets, assets, artifacts and indexed evidence |
-| `vsp_base` | Empty native vehicle or frozen live snapshot |
-| `vsp_design` | Ordered native operations and verified readback on isolated candidates |
+| `vsp_inspect` | Live/frozen model, geometry, parameters, sets, assets, artifacts, Python API catalog and indexed evidence |
+| `vsp_edit` | Apply ordered, rebaseable atomic native edits to a frozen candidate with verified readback |
+| `vsp_python` | Coordinated native Python/`vspkit` operations in an isolated Worker or Native Sidecar |
+| `vsp_analyze` | Native mass, aerodynamic/stability (including parallel multi-modality batches), geometry analyses and CAD/mesh exports |
 | `vsp_compare` | Geometry and explicitly compatible engineering evidence comparisons |
-| `vsp_python` | Coordinated native Python/`vspkit` operations in an isolated Worker |
-| `vsp_analyze` | Native mass, aerodynamic/stability and geometry analyses or exports |
-| `vsp_trim` | Bounded trim with independent final coefficient verification |
-| `vsp_study` | Bounded exploration with explicit variables, objectives and solver usage |
-| `vsp_render` | Candidate views for inspection |
-| `flight_mechanics` | Explicit-assumption constraints, mission closure, modes and tail-volume algebra |
-| `engineering_math` | Atmosphere and bounded arithmetic with declared units |
-| `workspace` | Read/save files, reversible cleanup, receipts and gated live application |
+| `vsp_render` | Orthographic and isometric 4-view candidate renders for visual inspection |
+| `design_ledger` | Engineering specs, constraints, mission closure, NeuralFoil 2D→CST airfoils, Class II weights/V-n, 4-DOF dynamics, IPOPT Pareto tradeoff and design tree lineage |
+| `workspace` | Freeze live/blank base snapshots, read/save files, reversible cleanup, receipts and gated live application |
 | `knowledge` | Load method/reference text, retrieve citations and propose memory |
-| `task_update` | Durable stages, evidence, budgets, verification and reports |
 | `ask_user` | Durable questions with two or three choices and a custom answer |
 
 `model_tools.py` maps public actions to private handlers. These handler names in stored
@@ -38,11 +34,14 @@ task and Inspector evidence REST APIs remain available independently of the mode
 ## Native ownership and modeling
 
 The main page owns the GUI mirror. OpenVSP calls run on the engine thread; agent
-candidate work uses pooled non-GUI Workers. VSPAERO uses a fresh program Worker per
-invocation. The agent never replaces an OpenVSP screen or edits the live model through
-an isolated operation.
+candidate work runs through `engine_executor.py`, preferring the default Linux Native OpenMP +
+STEPCode sidecar (`agent/native_worker/`) in `auto` mode and falling back to pooled non-GUI
+browser Workers (`web/frontend/src/agent/isolated/`). Browser VSPAERO uses a fresh program Worker
+per invocation. The agent never replaces an OpenVSP screen or edits the live model through an
+isolated operation.
 
-`vsp_base` produces a frozen base; `vsp_design` or `vsp_python` produces a new candidate.
+`workspace(action="freeze_live")` or `workspace(action="freeze_blank")` produces a frozen base;
+`vsp_edit` or `vsp_python` produces a new candidate.
 Read native parameters/drivers before modifying coupled wing dimensions, and reopen the
 saved model to verify dimensions, airfoils, hierarchy, sets and controls. Native
 ReadFileAirfoil handles supported Selig/Lednicer files; analytic profiles use native
@@ -82,7 +81,7 @@ a mesh image or finite coefficients alone never establishes convergence or stabi
 
 Each successful analysis stores a complete JSON evidence artifact and separately
 hashed native products. Model-facing ToolMessages allow up to 12,000 serialized
-UTF-8 bytes by default and 16,000 for on-demand Skills, Packs, and input contracts.
+UTF-8 bytes by default and 16,000 for on-demand Skills loaded via `knowledge(action="skill_load")`.
 Compact calculation previews retain their smaller budget. Truncated receipts identify
 omitted detail and point to complete evidence. Invalid values,
 incomplete/duplicate coverage, snapshot or reference mismatch fail validation. Failed
@@ -97,15 +96,17 @@ transient read/model retries, progress, durable task usage, context editing, sum
 final review and audit. Tool failures are model-visible observations. Unknown write
 outcomes and deterministic refusals are not automatically repeated.
 
-Large tool history is cleared at 24,000 tokens while retaining recent calls; summary
-starts at 60,000 tokens by default. Task state retains an evidence ledger beyond prose
+Large tool history is cleared at `WEBVSP_CONTEXT_EDIT_TOKENS` (default 85,000 tokens) while
+retaining the 10 most recent tool uses (preserving core ledger/edit/analyze/inspect/workspace
+tools); summary starts at `WEBVSP_CONTEXT_TOKENS` (default 110,000 tokens) while retaining
+`WEBVSP_CONTEXT_KEEP` (default 24 messages). Task state retains an evidence ledger beyond prose
 compaction. Pending draft answers survive suspension; final review may request one
 text-only repair. A review or explanation returns text/citations without creating files
 or models unless the user requested those effects.
 
-Usage is reserved before work. Python declares an explicit native solver-launch budget
-(default zero); trim/study reserve their maximum evaluations and refund verified unused
-launches. A verified cache hit consumes no new solver launch. Failed or uncertain work
+Usage is reserved before work. `vsp_python` declares an explicit native solver-launch budget
+(`max_solver_launches`, default zero); multi-modality `vsp_analyze` batches and solver calls
+reserve expected launches and refund verified unused launches. A verified cache hit consumes no new solver launch. Failed or uncertain work
 remains charged unless the receipt proves actual usage. Budget increases follow the
 existing approval policy. Call limits are runaway guards, not evidence of a completed
 design or an optimum.
@@ -185,14 +186,17 @@ calls, tokens, cost and latency; these reporting totals differ from task reserva
 
 ## Maintenance and acceptance
 
-`bootstrap.py` owns construction/shutdown; `routes/` owns durable endpoints;
-`design/`, `engineering/` and `persistence/` own contracts and services. The preserved
+`bootstrap.py` owns construction/shutdown; `app/config.py` and `app/primitives.py` own runtime
+configuration and shared leaf primitives; `app/compute/` owns host/native-sidecar execution;
+`routes/` owns durable endpoints; `design/`, `ledger/` and `persistence/` (centralized `a3_*`
+schema in `persistence/schema.py`) own contracts and repositories. The preserved
 project/Inspector APIs use `evidence.py` and shared math in `app/engineering/`.
 The frontend workbench separates thread/SSE and resources from its views; canonical
-event types match the backend. Isolated jobs import a real static Worker entry.
+event types match the backend (`scripts/check-contracts.py`). Isolated jobs import a real static Worker entry.
 
-Run backend/frontend/Python contract checks, native API and production guards, then
-real WASM integration and the serial E1–E8 matrix described in the
+Run backend/frontend/Python contract checks (`scripts/check-contracts.py`,
+`scripts/check-python-cycles.py`), native API and production guards, then
+real WASM integration and the 4 golden zero-mock E2E suites described in the
 [evaluation guide](../evals/README.md). Completion status alone does not pass a case.
 Independent engineering review remains distinct from automated acceptance. Docker
 build/deployment and backup instructions are in the

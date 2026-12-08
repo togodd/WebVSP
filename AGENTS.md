@@ -26,20 +26,22 @@ changes. VSPAERO/vsploads run in a fresh `program.worker.js` per invocation.
 | `geometry_inspection.cpp` | Bounded native geometry/parameter inspection |
 | `live_api_bridge.cpp`, `live_results.cpp`, `*_ops.cpp`, `model_*.cpp` | Native API, results codecs and request families |
 | `test_hooks.cpp` | Fixed diagnostic fixtures, compiled only behind test macros |
+| `web/frontend/src/lib/` | Zero-upward-dependency pure browser primitives (`packet`, `crypto`, `download`, `records`, `storage`, `fltkLabel`, `programOutputGuard`) |
 | `web/frontend/src/api/wasmEngine.ts` | Page engine lifetime, request submission and result polling |
-| `api/engineTypes.ts`, `api/programRunner.ts` | ABI/error types and injected process effects; no import back into engine assembly |
+| `api/engineTypes.ts`, `api/workspacePath.ts`, `api/programRunner.ts` | ABI/error types, canonical `/work` path validation, and injected process effects; zero upward imports in `src/api/` |
 | `web/frontend/src/api/{moduleLoader,requestBridge,workspaceFs,programRunner}.ts` | Engine loading, route conversion, workspace files and child programs |
-| `src/python/` | Pyodide runtime: `pythonBridge.ts`, `pythonSession.ts`, `pythonWorker.ts`, shared FS and native facades |
+| `src/python/` | Pyodide runtime: `pythonBridge.ts`, `pythonSession.ts`, `pythonWorker.ts`, shared FS and native facades (`vspkit*.py`) |
+| `src/design-system/` | Tokens, primitives, shared modal chrome, and `FidelityDisclosure` |
 | `src/mirror/Widgets.tsx`, `mirror/widgets/` | Widget dispatch, layout, input, selectors and list/table rendering |
 | `mirror/widgets/childRenderer.tsx` | Recursive renderer context, avoiding container-to-dispatch runtime cycles |
-| `src/viewport/` & `src/features/viewport/` | `StudioViewport.tsx`, `PaneCanvas`, `GeomMesh`, `GroundGrid`, `MoveGizmo`, `Overlay`, `CpFieldOverlay`, camera and transforms |
-| `src/workspace/` & `src/features/outliner/` | File store, `BranchFilesList` (breadcrumbs, mkdir, rename, confirmed delete), preview and model association |
-| `src/shell/`, `src/domain/`, `src/features/` | Studio shell (`StudioApp`, `StudioShell`, `StudioTopbar`, `layoutStore`), dual-layer `historyStore` (native `ParmMgr` undo/redo + checkpoints), `agentStore`, `ledgerStore`, `relayStore`, `ShortcutsModal`, `CadExportModal`, `projectBundleClient`, `engineering-deck/` (`ClosureChecklistBar`, `PerformancePane`, `PerformanceC4Charts`, `ConstraintsPolarPane`, `EnvelopesModesPane`, `FidelityDisclosure`), `CopilotTokenStrip`, `PinParamPicker` |
+| `src/viewport/` & `src/features/viewport/` | `StudioViewport.tsx`, `PaneCanvas`, `GeomMesh`, `GroundGrid`, `MoveGizmo`, `Overlay`, `CpFieldOverlay`, `Background3DPlanes`, camera and transforms |
+| `src/workspace/` & `src/features/outliner/` | File store, `openWorkspaceModel`, `autosave`, `BranchFilesList` (breadcrumbs, mkdir, rename, confirmed delete), preview and model association |
+| `src/shell/`, `src/domain/`, `src/features/` | Studio shell (`StudioApp`, `StudioShell`, `StudioTopbar`, `layoutStore`, `blenderKeys`, `programHost`), dual-layer `historyStore` (native `ParmMgr` undo/redo + checkpoints), `agentStore`, `ledgerStore`, `relayStore`, `consoleStore`, `ShortcutsModal`, `CadExportModal`, `projectBundleClient`, `features/console/` (`PythonEditor`), `features/engineering-deck/` (`ClosureChecklistBar`, `PerformancePane`, `PerformanceC4Charts`, `ConstraintsPolarPane`, `EnvelopesModesPane`, `charts/`), `CopilotTokenStrip`, `PinParamPicker` |
 | `src/agent/isolated/` | Pooled non-GUI engine Worker, model queries, inspection, measurements, candidate construction and sweep validation |
-| `agent/native_worker/` | Default Linux headless OpenVSP 3.55.0 + OpenMP + STEPCode AP203 sidecar (bounded concurrency, process-group timeout kill, 2 GiB LRU cache, read-only `/app`) |
-| `agent/backend/app/bootstrap.py` | Resource construction and shutdown |
-| `app/api/routers/`, `app/agent3/routes/` | Project CRUD/archiving, unified project bundle `.zip`, native CAD export, health and durable Agent endpoints |
-| `app/agent3/design/`, `engineering/`, `persistence/` | Tool contracts and services, thread/resource/audit repositories |
+| `agent/native_worker/` | Default Linux headless OpenVSP 3.55.0 + OpenMP + STEPCode AP203 sidecar (`config.py`, `requirements.txt`, `render_{audit,raster,extract}.py`, bounded concurrency, process-group timeout kill, 1 GiB default LRU cache, read-only `/app`) |
+| `agent/backend/app/bootstrap.py`, `app/primitives.py`, `app/config.py` | Resource construction/shutdown, zero-upward-dependency shared primitives, and env-var SSOT |
+| `app/compute/`, `app/api/deps.py`, `app/api/routers/`, `app/agent3/routes/` | Native sidecar executor (`native_executor.py`, `export_verify.py`), shared FastAPI deps, project CRUD/archiving, unified project bundle `.zip`, native CAD export, health and durable Agent endpoints |
+| `app/agent3/design/`, `app/agent3/persistence/`, `app/store/connection.py` | Tool contracts and services, centralized `a3_*` schema (`schema.py`), thread/resource/audit repositories, and unified SQLite connection factory (`connect`, `open_persistent`) |
 | `app/agent3/evidence.py`, `app/engineering/` | Read-only project evidence plus shared units, sizing, Pareto optimization, airfoil 2D/CST, Class II weights/V-n, 4-DOF dynamics, cross-configuration performance (`performance.py`, `atmosphere.py`, `performance_*.py`) and structured fidelity cards (`fidelity.py`) |
 | `agent/backend/tests/vv/`, `agent/evals/`, `web/frontend/scripts/e2e/` | Public reference aircraft V&V numerical benchmarks (CI-gated), evaluation tools and zero-mock browser checks |
 
@@ -59,7 +61,7 @@ changes. VSPAERO/vsploads run in a fresh `program.worker.js` per invocation.
 - **Workspace.** Files live under `/work`; uploads are copies, downloads explicit. IndexedDB
   checkpoints use a revision transaction. A conflicting tab becomes read-only. Live deletion
   and durable checkpoint failure are distinct: refresh the live listing and retain the error
-  banner. Resolve canonical paths with `checkedWorkspacePath`; reject traversal/symlinks.
+  banner. Resolve canonical paths with `checkedWorkspacePath` (`api/workspacePath.ts`); reject traversal/symlinks.
 - **Python FS.** `python/sharedFsMount.ts` and `api/pythonSharedFs.ts` mount engine files into
   Pyodide during a run. Ordinary Python file access and native API paths refer to the same FS.
 - **Python generation.** After changing `VSP_Geom_API.h`, run the generator and audit below.
@@ -107,16 +109,19 @@ docker compose up -d --wait
 npm --prefix web/frontend ci
 npm --prefix web/frontend run typecheck
 npm --prefix web/frontend run check:cycles
+npm --prefix web/frontend run check:i18n
 npm --prefix web/frontend run lint
 npm --prefix web/frontend test
 npm --prefix web/frontend run test:python-live
 python3 web/wasm/engine/audit_live_api.py
 python3 scripts/check-doc-links.py
 python3 scripts/check-python-cycles.py
+python3 scripts/check-contracts.py
 ```
 
-Backend: from `agent/backend`, `uv sync --locked --extra dev`, then `uv run ruff check app tests`
-and `uv run pytest -q`. Frontend development: `npm --prefix web/frontend run dev` on :5173;
+Backend: from `agent/backend`, `uv sync --locked --extra dev`, then `uv run ruff check app tests ../native_worker`
+(Ruff enforces `E9, F, B, I, UP`; CI also lints `evals/`, `scripts/`, `web/wasm/engine/{gen_live_api,gen_enums,audit_live_api}.py`, `openvsp_live.py`, and `vspkit*.py`)
+and `uv run pytest -q`. Frontend `lint` enforces `oxlint --deny-warnings`; development uses `npm --prefix web/frontend run dev` on :5173;
 production build: `npm --prefix web/frontend run build`. Engine artifacts must already exist.
 
 Native toolchain builds use PowerShell 7, emsdk and Ninja:

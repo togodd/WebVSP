@@ -59,8 +59,8 @@ Tier assignment is task-driven by frequency across core conceptual design workfl
 | Screen | Status | Reason / Disposition |
 | --- | --- | --- |
 | `VSP_AERO_STRUCT_SCREEN` | `Unavailable` | Requires external `ccx` (CalculiX) + GUI-coupled `TransferLoads`/`ComputeStructure`; deferred to post-Phase-A exploration. |
-| `VSP_VIEW_SCREEN`, `VSP_COR_SCREEN`, `VSP_LIGHTING_SCREEN` | `Available` (Viewport-Synced) | M2 A3 syncs `LightMgr` directional lights, `ManageCORScreen` 3D COR picking & `view_normal` camera alignment, and `Window` 1/2H/2V/4 layouts into Three.js `PaneCanvas` via `view_state`. |
-| `VSP_BACKGROUND_SCREEN`, `VSP_BACKGROUND3D_SCREEN`, `VSP_BACKGROUND3D_PREVIEW_SCREEN`, `VSP_MANAGE_TEXTURE_SCREEN`, `VSP_SCREENSHOT_SCREEN` | `Unavailable` | Target desktop OpenGL `MainGLWindow` texture/backdrop/framebuffer (`gl_stub.c` no-op in WASM). |
+| `VSP_VIEW_SCREEN`, `VSP_COR_SCREEN`, `VSP_LIGHTING_SCREEN`, `VSP_BACKGROUND3D_SCREEN`, `VSP_SCREENSHOT_SCREEN` | `Available` (Viewport-Synced) | M2 A3 syncs `LightMgr` directional lights, `ManageCORScreen` 3D COR picking & `view_normal` camera alignment, `Window` 1/2H/2V/4 layouts, `Background3DPlanes` reference planes (`viewport/Background3DPlanes.tsx`), and `ScreenshotBridge` WebGL PNG capture into `/work` (`viewport/PaneCanvas.tsx`) via `view_state`. |
+| `VSP_BACKGROUND_SCREEN`, `VSP_BACKGROUND3D_PREVIEW_SCREEN`, `VSP_MANAGE_TEXTURE_SCREEN` | `Unavailable` | Target desktop OpenGL `MainGLWindow` 2D backdrop/preview/texture framebuffer (`gl_stub.c` no-op in WASM). |
 | `VSP_SELECT_FILE_SCREEN` | `Available` (Bypassed) | Intercepted intentionally by `WebMirror::FileChooser` → browser `WorkspaceFileDialog` against `/work`. |
 | `VSP_PREFERENCES_SCREEN` | `Unavailable` | Intentionally hidden in `Window.tsx` (desktop filesystem/OpenGL prefs). |
 | `VSP_PARM_DEBUG_SCREEN`, `VSP_NERF_MANAGE_GEOM_SCREEN` | `Unavailable` / Debug | Developer diagnostic screens (`NERF` disabled upstream in `ScreenMgr.cpp:121`). |

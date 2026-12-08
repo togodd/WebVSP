@@ -29,13 +29,13 @@ curl 和 Python 3。浏览器冒烟入口是 [browser-smoke.mjs](browser-smoke.m
 | [根 `.env.example`](../../.env.example) → `.env` | Compose 端口、镜像、UID/GID、数据目录和 env 文件位置 |
 | [Agent `.env.example`](../../agent/.env.example) → `agent/.env` | 模型服务地址、模型、API key、嵌入配置与 CORS |
 | `WEBVSP_PORT` | HTTP 端口，默认 8090 |
-| `WEBVSP_BUILD_JOBS` | 引擎并行编译数，默认 4；按内存调整 |
+| `WEBVSP_BUILD_JOBS` | 引擎并行编译数，默认 `web=2` / `vsp-worker=4`（`.env.example` 设为 `4`）；按内存调整 |
 | `WEBVSP_UID` / `WEBVSP_GID` | 容器运行用户，默认 1000:1000 |
 | `WEBVSP_AGENT_DATA_DIR` | 持久数据，默认 `./agent/.data` |
 | `WEBVSP_AGENT_ENV_FILE` | Agent 配置文件，默认 `./agent/.env` |
-| `WEBVSP_WEB_IMAGE` / `WEBVSP_AGENT_IMAGE` | 可选择版本镜像以升级或回滚 |
+| `WEBVSP_WEB_IMAGE` / `WEBVSP_AGENT_IMAGE` / `WEBVSP_NATIVE_WORKER_IMAGE` | 可选择版本镜像以升级或回滚 |
 | `WEBVSP_AGENT_LLM_BASE_URL` / `LLM_MODEL` / `LLM_API_KEY` | 后两项同样带 `WEBVSP_AGENT_` 前缀；OpenAI-compatible provider |
-| `WEBVSP_AGENT_REASONING_EFFORT` | 由所选模型支持的 reasoning 档位；默认 `low`，`none` 关闭 |
+| `WEBVSP_AGENT_REASONING_EFFORT` | 由所选模型支持的 reasoning 档位；未设置时后端默认为 `none`，`agent/.env.example` 模板设为 `low` |
 | `WEBVSP_EMBED_PROVIDER` | `lexical` 不需要外部服务；其他实现见 Agent 配置 |
 | `WEBVSP_EMBED_BASE_URL` | Docker 中的本机 Ollama 地址可设为 `http://host.docker.internal:11434` |
 | `WEBVSP_AGENT_CORS_ORIGINS` | 逗号分隔来源；同源生产部署不依赖 CORS 放行 |
@@ -43,11 +43,11 @@ curl 和 Python 3。浏览器冒烟入口是 [browser-smoke.mjs](browser-smoke.m
 | `WEBVSP_NATIVE_WORKER_URL` | Native OpenMP + STEPCode Sidecar 地址，默认 `http://vsp-worker:8099` |
 | `WEBVSP_NATIVE_NCPU` | Native Sidecar OpenMP 线程数，默认 `8` |
 | `WEBVSP_NATIVE_MAX_CONCURRENCY` | Native Sidecar 最大并发作业数，默认 `2`（防 OpenMP 线程与内存超卖） |
-| `WEBVSP_NATIVE_CACHE_MAX_BYTES` | Native Sidecar `/tmp/vsp-worker-cache` LRU 容量上限（字节），默认 `2147483648`（2 GiB） |
+| `WEBVSP_NATIVE_CACHE_MAX_BYTES` | Native Sidecar `/tmp/vsp-worker-cache` LRU 容量上限（字节），默认 `1073741824`（1 GiB） |
 
 ### 默认多核 Native OpenMP + STEPCode Sidecar（`vsp-worker`）
 
-默认 `docker compose up -d --wait` 会同时启动 `web`、`agent` 和 `vsp-worker`，开箱支持 **STEP AP203（`.stp` 曲面及裁剪缝合实体）导出**、多核 OpenMP VSPAERO 及大文件离线分析/导出。容器内部已启用并发信号量、进程组超时强杀（防孤儿 `vspaero`）、2 GiB LRU 缓存淘汰及 `/app`/`/opt` 只读隔离。
+默认 `docker compose up -d --wait` 会同时启动 `web`、`agent` 和 `vsp-worker`，开箱支持 **STEP AP203（`.stp` 曲面及裁剪缝合实体）导出**、多核 OpenMP VSPAERO 及大文件离线分析/导出。容器内部已启用并发信号量、进程组超时强杀（防孤儿 `vspaero`）、1 GiB 默认 LRU 缓存淘汰及 `/app`/`/opt` 只读隔离。
 
 若需关闭 Sidecar 仅以纯浏览器 WASM 运行，可设置 `WEBVSP_ENGINE_EXECUTOR=browser` 或停止 `vsp-worker`：`agent` 将自动检测并回退浏览器 WASM 执行端（IGES/STL/DegenGeom 照常导出，STEP 导出会明确提示需启动 `vsp-worker`）。
 
@@ -61,7 +61,7 @@ API key 不会打进镜像；不要把真实 env 文件、数据库或展开的 
 ## 构建方式
 
 源码构建使用根 [Dockerfile](../../Dockerfile)：固定 Emscripten、CMake；第三方库及 FLTK
-先构建，之后复制引擎 C++。修改 C++ 不再使库层失效。引擎阶段校验三套 JS/WASM，并运行
+先构建，之后复制引擎 C++。修改 C++ 不再使库层失效。引擎阶段校验四套 JS/WASM（`vsp`、`vsp_worker`、`vspaero`、`vsploads`），并运行
 原生模型 round-trip smoke。前端校验 vendored Python 源码和 Pyodide wheel 摘要。
 Agent 通过 uv.lock frozen 安装，依赖先于业务代码复制，默认以普通用户启动。
 
@@ -107,7 +107,7 @@ Nginx 在所有路径发送 COOP/COEP/CORP；哈希 assets 长期 immutable，WA
 追踪包含 thread/session、WebVSP run、模型/版本与批次元数据；客户端对大附件、二进制和
 凭据字段脱敏/限长。追踪故障不会重试原生写入。
 
-模型获得固定 **9 个正交公开工具**（总 Schema ≤ 9,000 B：`vsp_inspect`、`vsp_edit`、`vsp_python`、`vsp_analyze`、`vsp_compare`、`workspace`、`design_ledger`、`knowledge`、`ask_user`）：`vsp_analyze` 支持同快照单次并行多模态批处理，`design_ledger` 统一承载约束包线、NeuralFoil 2D→CST、Class II 重量/$V-n$、4 阶动态模态、IPOPT Pareto 与设计树血缘，`vsp_python` 在隔离候选中运行。
+模型获得固定 **10 个正交公开工具**（总 Schema ≤ 10,500 B：`vsp_inspect`、`vsp_edit`、`vsp_python`、`vsp_analyze`、`vsp_compare`、`vsp_render`、`workspace`、`design_ledger`、`knowledge`、`ask_user`）：`vsp_analyze` 支持同快照单次并行多模态批处理，`vsp_render` 提供四视图视觉自检，`design_ledger` 统一承载约束包线、NeuralFoil 2D→CST、Class II 重量/$V-n$、4 阶动态模态、IPOPT Pareto 与设计树血缘，`vsp_python` 在隔离候选中运行。
 工程筛选或计算成功不自动证明任务可行、实际质量重心或动态稳定；缺失原生真值时严格阻断为 `unverified`。实时应用、覆盖/删除、实时 Python 与预算增加按动作审批；隔离 Python 不修改实时模型。
 
 端到端验证收口为 4 条零重叠黄金 E2E（`web/frontend/scripts/e2e/e2e-*.mjs`），测试必须使用临时数据目录与独立端口；参见

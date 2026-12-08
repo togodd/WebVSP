@@ -34,7 +34,7 @@ Wave 2 architectural governance executes in an isolated Git worktree (`/home/tog
 
 **Context:** The native Linux OpenVSP sidecar client (`native_executor.py`) and dual-executor router (`engine_executor.py`) lived inside `app/agent3/`, forcing `api/routers/health.py` and `api/routers/native_export.py` to import from `agent3` and duplicating snapshot compaction/retry across executors.
 
-**Decision:** Move `native_executor.py` and `engine_executor.py` to `app/compute/`, share snapshot compaction/hydration, pool HTTP connections, bound snapshot cache memory, and keep `app/compute/` independent of `app/agent3/`.
+**Decision:** Move `native_executor.py` and `export_verify.py` to `app/compute/`, bound the per-host snapshot LRU cache, keep `app/compute/` independent of `app/agent3/`, and let `app/agent3/engine_executor.py` compose `app/compute/native_executor.py` with the browser host executor.
 
 ## ADR-007 — Centralized SQLite schema authority & connection PRAGMAs (accepted 2026-12-09)
 
@@ -44,6 +44,6 @@ Wave 2 architectural governance executes in an isolated Git worktree (`/home/tog
 
 ## ADR-008 — Machine-enforced cross-language & multi-runtime contracts (accepted 2026-12-09)
 
-**Context:** `EventType` vs `AGENT_EVENT_TYPES`, `nginx.conf` CSP vs `sandbox-policy.mjs`, `vspkit*.py` vs `pythonWorker.ts`/`vspkit_inspect.py`/`apiCatalog.generated.ts`, and dual-executor op/format registries previously drifted silently (e.g. `add_boom` missing from completions, `bem` missing from `native_export.py`, `links_total` crashing `InspectionReceipt`).
+**Context:** `EventType` vs `AGENT_EVENT_TYPES`, `nginx.conf` CSP vs `sandbox-policy.mjs`, `vspkit*.py` vs `pythonWorker.ts`/`vspkit.py` (`_VSPKIT_MODULES`)/`apiCatalog.generated.ts`, and dual-executor op/format registries previously drifted silently (e.g. `add_boom` missing from completions, `bem` missing from `native_export.py`, `links_total` crashing `InspectionReceipt`).
 
 **Decision:** Add `scripts/check-contracts.py` and wire it into CI alongside `gen-python-completions.mjs --check`, `oxlint --deny-warnings`, expanded Ruff rules (`E9, F, B, I, UP`), and `docker compose config -q`.
