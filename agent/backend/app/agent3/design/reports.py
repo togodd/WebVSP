@@ -206,31 +206,44 @@ class ReportsTools:
                 document = json.loads(text)
             except json.JSONDecodeError:
                 q = args.query.strip()
-                start = max(0, int(args.range.start)) if args.range is not None else 0
-                length = min(4000, max(1, int(args.range.length))) if args.range is not None else 4000
-                if q.lower() in {"text", "content", "stdout", "preview", ""}:
-                    excerpt = text[start:start + length]
-                    end = min(len(text), start + len(excerpt))
-                    next_start = end if end < len(text) else None
+                limits = args.range or ArtifactRange(length=4000)
+                start = max(0, int(limits.start))
+                length = min(8000, max(1, int(limits.length)))
+                is_raw_preview = q.lower() in {"text", "content", "stdout", "preview", ""}
+                if is_raw_preview:
+                    target = text
+                    matched_lines: int | None = None
                 else:
                     hits = [line for line in text.splitlines() if q.lower() in line.lower()]
-                    joined = "\n".join(hits) if hits else text
-                    excerpt = joined[start:start + length]
-                    end = min(len(joined), start + len(excerpt))
-                    next_start = end if end < len(joined) else None
+                    target = "\n".join(hits)
+                    matched_lines = len(hits)
+                if start > len(target):
+                    raise ScopeError(
+                        "INVALID_RANGE",
+                        "The range starts after the end of the artifact.",
+                        "Use an offset between zero and the reported total character count.",
+                        total_chars=len(target),
+                    )
+                end = min(start + length, len(target))
+                excerpt = target[start:end]
+                next_start = end if end < len(target) else None
+                payload_out: dict[str, Any] = {
+                    **data,
+                    "preview_available": True,
+                    "query": args.query,
+                    "content": excerpt,
+                    "start": start,
+                    "end": end,
+                    "next_start": next_start,
+                    "truncated": next_start is not None,
+                    "total_chars": len(target),
+                }
+                if matched_lines is not None:
+                    payload_out["matched_lines"] = matched_lines
+                    payload_out["source_total_chars"] = len(text)
                 return _result(
                     "Read bounded text preview of native product artifact",
-                    {
-                        **data,
-                        "preview_available": True,
-                        "query": args.query,
-                        "text": excerpt,
-                        "start": start,
-                        "end": end,
-                        "next_start": next_start,
-                        "truncated": next_start is not None,
-                        "total_chars": len(text),
-                    },
+                    payload_out,
                 )
             try:
                 value = _json_path(document, args.query)

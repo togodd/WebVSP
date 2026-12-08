@@ -35,9 +35,11 @@ export async function renderIsolatedViews(
   const preview = await previewIsolatedDesign(snapshot, options)
   options.signal?.throwIfAborted()
   const partNames: string[] = Array.from({ length: preview.meshes.length }, (_, idx) => `Part ${idx + 1}`)
+  const partTypes: string[] = Array.from({ length: preview.meshes.length }, () => '')
   for (const gm of preview.geometry_meshes ?? []) {
-    if (typeof gm.mesh_index === 'number' && gm.mesh_index >= 0 && gm.mesh_index < partNames.length && gm.name) {
-      partNames[gm.mesh_index] = gm.name
+    if (typeof gm.mesh_index === 'number' && gm.mesh_index >= 0 && gm.mesh_index < partNames.length) {
+      if (gm.name) partNames[gm.mesh_index] = gm.name
+      if (gm.type) partTypes[gm.mesh_index] = gm.type
     }
   }
   const { renderEngineeringViews } = await import('../viewport/renderEngineeringViews')
@@ -46,8 +48,13 @@ export async function renderIsolatedViews(
     model_label: options.modelLabel || snapshot.name || undefined,
     snapshot_sha256: preview.snapshotSha256,
   }
-  return { ...await renderEngineeringViews(preview.meshes, annotations, 512, preview.control_outlines, [], partNames, provenance),
-    snapshot_sha256: preview.snapshotSha256, warnings: preview.warnings }
+  const rendered = await renderEngineeringViews(preview.meshes, annotations, 512, preview.control_outlines, [], partNames, provenance, partTypes)
+  const { render_warnings, ...viewResult } = rendered
+  return {
+    ...viewResult,
+    snapshot_sha256: preview.snapshotSha256,
+    warnings: [...(preview.warnings ?? []), ...(render_warnings ?? [])],
+  }
 }
 
 /**

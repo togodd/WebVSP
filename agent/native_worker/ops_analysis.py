@@ -487,12 +487,20 @@ def run_generic_analysis(snapshot_sha: str, options: dict[str, Any], workdir: Pa
         mode_id = options.get("mode_id")
         raw_inputs = dict(options.get("inputs") or {})
         raw_settings = dict(options.get("settings") or {})
+        applied_overrides: dict[str, list[Any]] = {}
         if mode_id:
-            if "ModeID" in raw_inputs or "UseModeFlag" in raw_inputs:
+            if (
+                "ModeID" in raw_inputs
+                or "UseModeFlag" in raw_inputs
+                or "ModeID" in raw_settings
+                or "UseModeFlag" in raw_settings
+            ):
                 raise ValueError("Provide native Mode through mode_id or typed inputs, not both")
             resolve_mode(mode_id)
             vsp.SetIntAnalysisInput(native_name, "UseModeFlag", [1])
             vsp.SetStringAnalysisInput(native_name, "ModeID", [mode_id])
+            applied_overrides["UseModeFlag"] = [1]
+            applied_overrides["ModeID"] = [mode_id]
 
         if raw_settings and kind != "parasite_drag":
             raise ValueError(f"options.settings is only supported for parasite_drag (use options.inputs for {kind})")
@@ -514,7 +522,12 @@ def run_generic_analysis(snapshot_sha: str, options: dict[str, Any], workdir: Pa
                 ref_flag_val = 0
                 if ref_flag_spec is not None:
                     rf_vals = ref_flag_spec.get("values") if isinstance(ref_flag_spec, dict) else None
-                    if not isinstance(rf_vals, list) or len(rf_vals) != 1 or int(rf_vals[0]) != 0:
+                    if (
+                        not isinstance(rf_vals, list)
+                        or len(rf_vals) != 1
+                        or isinstance(rf_vals[0], bool)
+                        or rf_vals[0] != 0
+                    ):
                         raise ValueError("Explicit WaveDrag Sref requires RefFlag=0 (MANUAL_REF)")
                 rf_pid = vsp.FindParm(wd_cont, "RefFlag", "WaveDrag")
                 if rf_pid:
@@ -531,83 +544,109 @@ def run_generic_analysis(snapshot_sha: str, options: dict[str, Any], workdir: Pa
                 wave_sref_override = sref_v
             elif ref_flag_spec is not None:
                 rf_vals = ref_flag_spec.get("values") if isinstance(ref_flag_spec, dict) else None
-                if isinstance(rf_vals, list) and len(rf_vals) == 1:
-                    wd_cont = vsp.FindContainer("WaveDragSettings", 0)
-                    rf_pid = vsp.FindParm(wd_cont, "RefFlag", "WaveDrag") if wd_cont else ""
-                    if rf_pid:
-                        vsp.SetParmVal(rf_pid, float(int(rf_vals[0])))
-                        vsp.Update()
+                if (
+                    not isinstance(rf_vals, list)
+                    or len(rf_vals) != 1
+                    or isinstance(rf_vals[0], bool)
+                    or rf_vals[0] not in (0, 1)
+                ):
+                    raise ValueError("WaveDrag RefFlag must be a single integer 0 or 1")
+                wd_cont = vsp.FindContainer("WaveDragSettings", 0)
+                rf_pid = vsp.FindParm(wd_cont, "RefFlag", "WaveDrag") if wd_cont else ""
+                if rf_pid:
+                    vsp.SetParmVal(rf_pid, float(int(rf_vals[0])))
+                    vsp.Update()
         if kind == "parasite_drag" and (raw_settings or raw_inputs):
             # Merge options.inputs scalars into validation view so neither inputs nor settings bypasses mode/Mach checks.
+            scalar_pd_keys = {
+                "FreestreamPropChoice", "Vinf", "VelocityUnit", "Mach", "Altitude", "AltLengthUnit",
+                "Re_L", "Density", "Temperature", "Pressure", "DynaVisc", "KineVisc", "DeltaTemp",
+                "Sref", "RefFlag", "LengthUnit",
+            }
             merged_pd: dict[str, Any] = {}
             for k, spec in raw_inputs.items():
-                if isinstance(spec, dict) and isinstance(spec.get("values"), list) and len(spec["values"]) == 1:
-                    merged_pd[k] = spec["values"][0]
+                vals = spec.get("values") if isinstance(spec, dict) else None
+                if k in scalar_pd_keys and (not isinstance(vals, list) or len(vals) != 1):
+                    raise ValueError(f"ParasiteDrag.{k} must be a single scalar value")
+                if isinstance(vals, list) and len(vals) == 1:
+                    merged_pd[k] = vals[0]
             for k, val in raw_settings.items():
-                if k in merged_pd and merged_pd[k] != val:
-                    raise ValueError(f"Conflicting settings/inputs for {k}")
+                if k in raw_inputs:
+                    in_vals = raw_inputs[k].get("values") if isinstance(raw_inputs[k], dict) else None
+                    if not (isinstance(in_vals, list) and len(in_vals) == 1 and in_vals[0] == val):
+                        raise ValueError(f"Conflicting settings/inputs for {k}")
                 merged_pd[k] = val
             if "Vinf" in merged_pd and "Mach" in merged_pd:
                 raise ValueError("Provide either Vinf or Mach in parasite_drag settings/inputs, not both")
             mode_val = merged_pd.get("FreestreamPropChoice")
             if mode_val is None:
-                # OpenVSP APIDefines.h: MANUAL_P_R = 2 (Pressure + Density), MANUAL_P_T = 3, MANUAL_R_T = 4 (Density + Temp), RE_L = 5
-                if "Re_L" in merged_pd:
-                    mode_val = 5
-                elif "Pressure" in merged_pd and "Density" in merged_pd:
-                    mode_val = 2
-                elif "Pressure" in merged_pd and "Temperature" in merged_pd:
-                    mode_val = 3
-                elif "Density" in merged_pd and "Temperature" in merged_pd:
-                    mode_val = 4
-                else:
-                    mode_val = 0
-                raw_settings["FreestreamPropChoice"] = int(mode_val)
-            else:
+                if any(k in merged_pd for k in ("Vinf", "Altitude", "Mach", "Re_L", "Density", "Temperature", "Pressure", "AltLengthUnit")):
+                    # OpenVSP APIDefines.h: MANUAL_P_R = 2 (Pressure + Density), MANUAL_P_T = 3, MANUAL_R_T = 4 (Density + Temp), RE_L = 5
+                    if "Re_L" in merged_pd:
+                        mode_val = 5
+                    elif "Pressure" in merged_pd and "Density" in merged_pd:
+                        mode_val = 2
+                    elif "Pressure" in merged_pd and "Temperature" in merged_pd:
+                        mode_val = 3
+                    elif "Density" in merged_pd and "Temperature" in merged_pd:
+                        mode_val = 4
+                    else:
+                        mode_val = 0
+                    raw_settings["FreestreamPropChoice"] = int(mode_val)
+                elif any(k in merged_pd for k in ("DynaVisc", "KineVisc", "DeltaTemp")):
+                    raise ValueError("Specify FreestreamPropChoice for viscosity or temperature deviation settings")
+            if mode_val is not None:
+                if isinstance(mode_val, bool) or not isinstance(mode_val, (int, float)) or not float(mode_val).is_integer():
+                    raise ValueError("Invalid FreestreamPropChoice (0..5)")
                 mode_val = int(mode_val)
-            if mode_val < 0 or mode_val > 5:
-                raise ValueError("Invalid FreestreamPropChoice (0..5)")
-            required_by_mode = {
-                2: ("Pressure", "Density"),
-                3: ("Pressure", "Temperature"),
-                4: ("Density", "Temperature"),
-                5: ("Re_L", "Mach"),
-            }
-            for req_key in required_by_mode.get(mode_val, ()):
-                if req_key not in merged_pd:
-                    raise ValueError(f"FreestreamPropChoice={mode_val} requires explicit {req_key}")
-            if mode_val == 5:
-                inactive = ("Vinf", "Altitude", "Density", "Temperature", "Pressure", "DynaVisc")
-            elif mode_val < 2:
-                inactive = ("Re_L", "Density", "Temperature", "Pressure", "DynaVisc")
-            else:
-                inactive = ("Altitude", "Re_L", *(k for k in ("Density", "Temperature", "Pressure") if k not in required_by_mode[mode_val]))
-            for inact in inactive:
-                if inact in merged_pd:
-                    raise ValueError(f"{inact} is inactive in FreestreamPropChoice={mode_val}; select a matching freestream mode")
-            if mode_val in (0, 1) and merged_pd.get("AltLengthUnit") == 1 and "Altitude" not in merged_pd:
-                raise ValueError("Explicit AltLengthUnit=1 in ISA mode requires Altitude (in meters) to avoid OpenVSP's 20,000 default")
-            if "Mach" in raw_settings and mode_val != 5:
-                mach_v = float(raw_settings.pop("Mach"))
-                raw_settings["Vinf"] = mach_v
-                raw_settings["VelocityUnit"] = 6  # vsp::V_UNIT_MACH
-                expected_parasite_flow["FC_Mach"] = mach_v
-            elif "Mach" in raw_inputs and mode_val != 5:
-                mach_spec = raw_inputs.pop("Mach")
-                mach_v = float(mach_spec["values"][0])
-                raw_inputs["Vinf"] = {"type": "double", "values": [mach_v]}
-                raw_inputs["VelocityUnit"] = {"type": "int", "values": [6]}
-                expected_parasite_flow["FC_Mach"] = mach_v
-            elif "Vinf" in merged_pd:
-                expected_parasite_flow["FC_Vinf"] = float(merged_pd["Vinf"])
+                if mode_val < 0 or mode_val > 5:
+                    raise ValueError("Invalid FreestreamPropChoice (0..5)")
+                required_by_mode = {
+                    2: ("Pressure", "Density"),
+                    3: ("Pressure", "Temperature"),
+                    4: ("Density", "Temperature"),
+                    5: ("Re_L", "Mach"),
+                }
+                for req_key in required_by_mode.get(mode_val, ()):
+                    if req_key not in merged_pd:
+                        raise ValueError(f"FreestreamPropChoice={mode_val} requires explicit {req_key}")
+                if mode_val == 5:
+                    inactive = ("Vinf", "Altitude", "Density", "Temperature", "Pressure", "DynaVisc")
+                elif mode_val < 2:
+                    inactive = ("Re_L", "Density", "Temperature", "Pressure", "DynaVisc")
+                else:
+                    inactive = ("Altitude", "Re_L", *(k for k in ("Density", "Temperature", "Pressure") if k not in required_by_mode[mode_val]))
+                for inact in inactive:
+                    if inact in merged_pd:
+                        raise ValueError(f"{inact} is inactive in FreestreamPropChoice={mode_val}; select a matching freestream mode")
+                if mode_val in (0, 1) and merged_pd.get("AltLengthUnit") == 1 and "Altitude" not in merged_pd:
+                    raise ValueError("Explicit AltLengthUnit=1 in ISA mode requires Altitude (in meters) to avoid OpenVSP's 20,000 default")
+                if mode_val != 5 and "Mach" in merged_pd:
+                    vu_existing = merged_pd.get("VelocityUnit")
+                    if vu_existing is not None and vu_existing != 6:
+                        raise ValueError(
+                            "Specify Vinf with VelocityUnit, or Mach alone; Mach is derived from Vinf in atmospheric modes"
+                        )
+                    mach_v = float(merged_pd["Mach"])
+                    raw_settings.pop("Mach", None)
+                    raw_inputs.pop("Mach", None)
+                    raw_inputs.pop("Vinf", None)
+                    raw_inputs.pop("VelocityUnit", None)
+                    raw_settings["Vinf"] = mach_v
+                    raw_settings["VelocityUnit"] = 6  # vsp::V_UNIT_MACH
+                    expected_parasite_flow["FC_Mach"] = mach_v
+                elif mode_val == 5 and "Mach" in merged_pd:
+                    expected_parasite_flow["FC_Mach"] = float(merged_pd["Mach"])
+                elif "Vinf" in merged_pd:
+                    expected_parasite_flow["FC_Vinf"] = float(merged_pd["Vinf"])
+                if "Altitude" in merged_pd and mode_val in (0, 1):
+                    expected_parasite_flow["FC_Alt"] = float(merged_pd["Altitude"])
+                if "Re_L" in merged_pd and mode_val == 5:
+                    expected_parasite_flow["Re_L"] = float(merged_pd["Re_L"])
             if "Sref" in merged_pd:
                 expected_parasite_flow["FC_Sref"] = float(merged_pd["Sref"])
             if "Density" in merged_pd:
                 expected_parasite_flow["FC_Rho"] = float(merged_pd["Density"])
-            if "Altitude" in merged_pd and mode_val in (0, 1):
-                expected_parasite_flow["FC_Alt"] = float(merged_pd["Altitude"])
-            if "Re_L" in merged_pd and mode_val == 5:
-                expected_parasite_flow["Re_L"] = float(merged_pd["Re_L"])
         if kind == "blade_element":
             prop_spec = raw_inputs.get("PropID")
             if not isinstance(prop_spec, dict) or prop_spec.get("type") != "string" or len(prop_spec.get("values") or []) != 1:
@@ -633,15 +672,27 @@ def run_generic_analysis(snapshot_sha: str, options: dict[str, Any], workdir: Pa
             if spec.get("type") == "string" and re.search(r"(?:FileName|File|Path)$", name, re.I):
                 vals = [_safe_workdir_path(str(v), workdir) for v in vals]
             set_analysis_input(native_name, name, vals, spec.get("type"))
+            applied_overrides[name] = vals
         for name, val in raw_settings.items():
             if name not in valid_names:
                 raise ValueError(f"Unknown native setting {native_name}.{name}")
             set_analysis_input(native_name, name, val)
+            applied_overrides[name] = [val]
 
         res_id = vsp.ExecAnalysis(native_name)
         if not res_id:
             raise ValueError("Native analysis returned no result")
         eff_inputs = collect_analysis_inputs(native_name)
+        for name, expected_vals in applied_overrides.items():
+            actual_vals = eff_inputs.get(name)
+            if not isinstance(actual_vals, list) or len(actual_vals) != len(expected_vals):
+                raise ValueError(f"Native input did not read back: {native_name}.{name}")
+            for ev, av in zip(expected_vals, actual_vals):
+                if isinstance(ev, (int, float)) and not isinstance(ev, bool) and isinstance(av, (int, float)):
+                    if not math.isfinite(float(av)) or abs(float(av) - float(ev)) > 1e-8 * max(1.0, abs(float(av))):
+                        raise ValueError(f"Native input did not read back: {native_name}.{name} ({ev} vs {av})")
+                elif av != ev:
+                    raise ValueError(f"Native input did not read back: {native_name}.{name} ({ev!r} vs {av!r})")
         if kind == "wave_drag":
             wd_cont = vsp.FindContainer("WaveDragSettings", 0)
             sref_pid = vsp.FindParm(wd_cont, "Sref", "WaveDrag") if wd_cont else ""

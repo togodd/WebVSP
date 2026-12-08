@@ -204,11 +204,14 @@ export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, 
       delete override.Sref
       delete override.RefFlag
       if (srefBinding) {
-        const val = srefBinding.values?.[0]
+        if (srefBinding.values.length !== 1) {
+          throw new Error('WaveDrag Sref must be a single positive finite number')
+        }
+        const val = srefBinding.values[0]
         if (typeof val !== 'number' || !finite(val) || val < 0.001 || val > 1e12) {
           throw new Error(`WaveDrag Sref out of native bounds [0.001, 1e12]: ${String(val)}`)
         }
-        if (refFlagBinding && refFlagBinding.values?.[0] !== 0) {
+        if (refFlagBinding && (refFlagBinding.values.length !== 1 || refFlagBinding.values[0] !== 0)) {
           throw new Error('Explicit WaveDrag Sref requires RefFlag=0 (MANUAL_REF)')
         }
         const api = createModelQueries(call).api
@@ -228,12 +231,16 @@ export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, 
           throw new Error(`WaveDrag Sref readback mismatch: requested ${val}, got ${obs}`)
         }
         waveSrefOverride = val
-      } else if (refFlagBinding && typeof refFlagBinding.values?.[0] === 'number') {
+      } else if (refFlagBinding) {
+        const rfVal = refFlagBinding.values[0]
+        if (refFlagBinding.values.length !== 1 || (rfVal !== 0 && rfVal !== 1)) {
+          throw new Error('WaveDrag RefFlag must be a single integer 0 or 1')
+        }
         const api = createModelQueries(call).api
         const settings = await api<string>('FindContainer', 'Si', 'WaveDragSettings', 0)
         const rfPid = settings ? await call<string>('liveParmFind', settings, 'WaveDrag\x1fRefFlag') : ''
         if (rfPid) {
-          await call('liveParmSetById', rfPid, '', refFlagBinding.values[0])
+          await call('liveParmSetById', rfPid, '', rfVal)
           await call('liveUpdate')
         }
       }

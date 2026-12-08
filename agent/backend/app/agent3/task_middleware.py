@@ -219,10 +219,17 @@ def _render_provenance_stub(msg: ToolMessage, keep_last_k: int) -> str:
                         break
                 except ValueError:
                     pass
+    tail = (
+        "No render images are attached in this turn (keep_last_k=0)."
+        if keep_last_k <= 0
+        else "Only the latest active vsp_render image below is attached."
+        if keep_last_k == 1
+        else f"Only the latest {keep_last_k} active vsp_render images below are attached."
+    )
     return (
         f"[Superseded render image omitted (keep_last_k={keep_last_k}): "
         f"model='{label}', snapshot_ref='{snap_ref}', sha256='{short_sha}', artifact_ref='{art_ref}'. "
-        "Only the latest active vsp_render image below is attached.]"
+        f"{tail}]"
     )
 
 
@@ -337,12 +344,21 @@ class TaskBudgetMiddleware(AgentMiddleware):
             # Pivot a temperature=0 model out of repeating an identical Python script without aborting the task.
             remaining_tools = [t for t in request.tools if _tool_name(t) not in exhausted and _tool_name(t) != 'vsp_python']
             if remaining_tools:
+                avail = [n for n in ('vsp_analyze', 'vsp_render', 'vsp_edit', 'workspace') if any(_tool_name(t) == n for t in remaining_tools)]
+                avail_str = ', '.join(avail) if avail else 'the remaining tools'
                 note = (
                     'Runtime guardrail: vsp_python is temporarily omitted for this turn because the '
                     'last script was identical to an already-built candidate. Proceed immediately with '
-                    'that candidate_ref using vsp_analyze, vsp_render, vsp_edit, or workspace(action="save_candidate").'
+                    f'that candidate_ref using {avail_str} (or write an honest final report).'
                 )
                 request = request.override(tools=remaining_tools, messages=[*messages, HumanMessage(content=note)])
+            else:
+                forced_no_tools = True
+                note = (
+                    'Runtime guardrail: vsp_python is paused after repeated duplicate scripts and no other '
+                    'tools remain. Write an honest final status report with verified results and open gaps.'
+                )
+                request = request.override(tools=[], messages=[*messages, HumanMessage(content=note)])
         elif exhausted and getattr(request, 'tools', None):
             remaining_tools = [t for t in request.tools if _tool_name(t) not in exhausted]
             names = ', '.join(sorted(exhausted))

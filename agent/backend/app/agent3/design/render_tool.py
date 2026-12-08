@@ -66,7 +66,8 @@ def execute(tools, args: RenderInput):
         raise _invalid_host(detail='Invalid engineering view PNG dimensions')
     audit = receipt.geometry_audit if isinstance(receipt.geometry_audit, dict) else None
     part_names = list(audit.get('part_names') or [])[:16] if audit else []
-    part_count = int(audit.get('part_count', len(part_names))) if audit else None
+    raw_pc = audit.get('part_count') if audit else None
+    part_count = raw_pc if isinstance(raw_pc, int) and not isinstance(raw_pc, bool) else (len(part_names) if audit else None)
     model_identity = {
         'snapshot_ref': source.id,
         'label': label,

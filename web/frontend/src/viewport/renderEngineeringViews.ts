@@ -40,8 +40,21 @@ function boxGap3D(a: THREE.Box3, b: THREE.Box3): number {
   return Math.hypot(dx, dy, dz)
 }
 
+function partGap3D(a: THREE.Box3[], b: THREE.Box3[]): number {
+  let best = Infinity
+  for (const sa of a) {
+    if (sa.isEmpty()) continue
+    for (const sb of b) {
+      if (sb.isEmpty()) continue
+      const g = boxGap3D(sa, sb)
+      if (g < best) best = g
+    }
+  }
+  return best
+}
+
 function computeGeometryAudit(
-  partBoxes: { name: string; box: THREE.Box3 }[],
+  partBoxes: { name: string; type?: string; box: THREE.Box3; surfaceBoxes: THREE.Box3[] }[],
   overall: THREE.Box3,
 ): GeometryAuditSummary {
   const valid = partBoxes.filter(p => !p.box.isEmpty())
@@ -57,7 +70,7 @@ function computeGeometryAudit(
       let nearest = ''
       for (let j = 0; j < valid.length; j++) {
         if (i === j) continue
-        const g = boxGap3D(p.box, valid[j].box)
+        const g = partGap3D(p.surfaceBoxes, valid[j].surfaceBoxes)
         if (g < bestGap) {
           bestGap = g
           nearest = valid[j].name
@@ -70,11 +83,15 @@ function computeGeometryAudit(
     const yMin = p.box.min.y
     const yMax = p.box.max.y
     const yCenter = (yMin + yMax) / 2
-    // Strictly one-sided off-center part: check whether a counterpart mirrors it at -yCenter.
+    // Strictly one-sided off-center part: check whether a counterpart mirrors it strictly on the opposite side of Y=0.
     if (Math.abs(yCenter) > 0.05 && (yMin > 0.02 || yMax < -0.02)) {
       const hasMirror = valid.some((o, j) => {
         if (j === i) return false
         const oYc = (o.box.min.y + o.box.max.y) / 2
+        const onOppositeSide = yCenter > 0
+          ? (o.box.max.y < 0.02 && oYc < -0.05)
+          : (o.box.min.y > -0.02 && oYc > 0.05)
+        if (!onOppositeSide) return false
         return Math.abs(oYc + yCenter) < Math.max(0.25, 0.15 * Math.abs(yCenter))
       })
       if (!hasMirror) {
@@ -88,14 +105,24 @@ function computeGeometryAudit(
     }
   }
 
-  // Primary centerline fuselage for overhang & width-ratio checks
-  const centerlineParts = valid.filter(p => p.box.min.y <= 0.05 && p.box.max.y >= -0.05)
+  // Primary centerline fuselage for overhang & width-ratio checks (never pick a Wing on flying-wing / BWB configs)
+  const centerlineParts = valid.filter(p => p.surfaceBoxes.some(s => s.min.y <= 0.05 && s.max.y >= -0.05))
+  const isWingType = (p: { type?: string }) => (p.type ?? '').toUpperCase() === 'WING'
+  const isBodyType = (p: { type?: string }) => /^(FUSELAGE|POD|STACK|BODY)$/i.test(p.type ?? '')
+  const nonWingCenterline = centerlineParts.filter(p => !isWingType(p))
   const fusePart =
-    centerlineParts.find(p => /^fuselage$|^body$/i.test(p.name))
-    ?? centerlineParts
-      .filter(p => /fuse|body|hull/i.test(p.name) && !/canopy|cockpit|intake|inlet|chin/i.test(p.name))
+    nonWingCenterline.find(p => /^fuselage$|^body$|^机身$/i.test(p.name))
+    ?? nonWingCenterline
+      .filter(p => /fuse|body|hull|机身/i.test(p.name) && !/canopy|cockpit|intake|inlet|chin|座舱|进气/i.test(p.name))
       .sort((a, b) => (b.box.max.x - b.box.min.x) - (a.box.max.x - a.box.min.x))[0]
-    ?? [...centerlineParts].sort((a, b) => (b.box.max.x - b.box.min.x) - (a.box.max.x - a.box.min.x))[0]
+    ?? nonWingCenterline
+      .filter(p => isBodyType(p) && !/canopy|cockpit|intake|inlet|chin|座舱|进气/i.test(p.name))
+      .sort((a, b) => (b.box.max.x - b.box.min.x) - (a.box.max.x - a.box.min.x))[0]
+    ?? (nonWingCenterline.every(p => !p.type)
+      ? [...nonWingCenterline]
+          .filter(p => !/wing|tail|fin|stab|canard|rudder|翼|尾/i.test(p.name))
+          .sort((a, b) => (b.box.max.x - b.box.min.x) - (a.box.max.x - a.box.min.x))[0]
+      : undefined)
 
   if (fusePart) {
     const fuseWidth = fusePart.box.max.y - fusePart.box.min.y
@@ -168,7 +195,7 @@ function releaseEngineeringRenderer() {
 
 export async function renderEngineeringViews(buffers: ArrayBuffer[], annotations: ViewAnnotations, tile = 512,
   controls: { segments: [number,number,number][] }[] = [], baseBuffers: ArrayBuffer[] = [], partNames: string[] = [],
-  provenance?: RenderProvenance) {
+  provenance?: RenderProvenance, partTypes: string[] = []) {
   if (!Number.isInteger(tile) || tile < 256 || tile > 1024) throw new Error('View tile must be 256–1024 pixels')
   const renderer = engineeringRenderer()
   const scene = new THREE.Scene()
@@ -187,11 +214,14 @@ export async function renderEngineeringViews(buffers: ArrayBuffer[], annotations
   const baseMaterial = new THREE.MeshBasicMaterial({ color: '#79838d', wireframe: true, transparent: true, opacity: .28, depthWrite: false })
   const geometries: THREE.BufferGeometry[] = []
   const controlMaterial = new THREE.LineBasicMaterial({ color: '#e87916', depthTest: false })
+  const renderWarnings: string[] = []
   try {
     let vertices = 0
-    const partBoxes: { name: string; box: THREE.Box3 }[] = buffers.map((_, idx) => ({
+    const partBoxes: { name: string; type?: string; box: THREE.Box3; surfaceBoxes: THREE.Box3[] }[] = buffers.map((_, idx) => ({
       name: (partNames[idx] || '').trim() || `Part ${idx + 1}`,
+      type: partTypes[idx] || undefined,
       box: new THREE.Box3(),
+      surfaceBoxes: [],
     }))
     for (const [part, buffer] of [...buffers,...baseBuffers].entries()) for (const surface of decodeMesh(buffer)) {
       if (!surface.positions.length) continue
@@ -204,7 +234,13 @@ export async function renderEngineeringViews(buffers: ArrayBuffer[], annotations
       if (surface.indices.length) geometry.setIndex(new THREE.BufferAttribute(surface.indices, 1))
       const mesh = new THREE.Mesh(geometry, part < buffers.length ? materials[part] : baseMaterial)
       scene.add(mesh)
-      if (part < buffers.length) partBoxes[part].box.expandByObject(mesh)
+      if (part < buffers.length) {
+        const surfBox = new THREE.Box3().setFromObject(mesh)
+        if (!surfBox.isEmpty()) {
+          partBoxes[part].surfaceBoxes.push(surfBox)
+          partBoxes[part].box.union(surfBox)
+        }
+      }
     }
     const bounds = new THREE.Box3()
     for (const item of scene.children) if (item instanceof THREE.Mesh) bounds.expandByObject(item)
@@ -216,7 +252,11 @@ export async function renderEngineeringViews(buffers: ArrayBuffer[], annotations
       for (const p of partBoxes) {
         if (!p.box.isEmpty() && wanted.has(p.name.toLowerCase())) focused.union(p.box)
       }
-      if (!focused.isEmpty()) framingBounds = focused
+      if (!focused.isEmpty()) {
+        framingBounds = focused
+      } else if (wanted.size > 0) {
+        renderWarnings.push(`focus_geoms matched no geometry (${annotations.focus_geoms.join(', ')}); framed full model instead.`)
+      }
     }
     let controlPoints = 0
     for (const control of silhouette ? [] : controls) {
@@ -232,14 +272,16 @@ export async function renderEngineeringViews(buffers: ArrayBuffer[], annotations
     }
     const center = framingBounds.getCenter(new THREE.Vector3()), extent = framingBounds.getSize(new THREE.Vector3())
     const radius = extent.length() / 2
-    if (!Number.isFinite(radius) || radius <= 0) throw new Error('No finite geometry to render')
+    const sceneRadius = bounds.getSize(new THREE.Vector3()).length() / 2
+    if (!Number.isFinite(radius) || radius <= 0 || !Number.isFinite(sceneRadius) || sceneRadius <= 0) throw new Error('No finite geometry to render')
+    const camRadius = Math.max(radius, sceneRadius)
     const output = document.createElement('canvas')
     output.width = output.height = silhouette ? tile : tile * 2
     const ctx = output.getContext('2d')
     if (!ctx) throw new Error('Engineering view canvas unavailable')
     renderer.setSize(tile, tile, false)
     const half = radius * 1.22
-    const camera = new THREE.OrthographicCamera(-half, half, half, -half, radius / 100, radius * 20)
+    const camera = new THREE.OrthographicCamera(-half, half, half, -half, camRadius / 100, camRadius * 20)
     const allViews = [
       { name: 'TOP · X/Y · nose −X up', dir: [0,0,1], up: [-1,0,0] },
       { name: 'SIDE · X/Z', dir: [0,-1,0], up: [0,0,1] },
@@ -254,7 +296,7 @@ export async function renderEngineeringViews(buffers: ArrayBuffer[], annotations
     for (const [index, view] of views.entries()) {
       const x = index % 2 * tile, y = Math.floor(index / 2) * tile
       camera.up.fromArray(view.up)
-      camera.position.copy(center).add(new THREE.Vector3().fromArray(view.dir).normalize().multiplyScalar(radius * 5))
+      camera.position.copy(center).add(new THREE.Vector3().fromArray(view.dir).normalize().multiplyScalar(camRadius * 5))
       camera.lookAt(center)
       camera.updateMatrixWorld()
       renderer.render(scene, camera)
@@ -315,13 +357,17 @@ export async function renderEngineeringViews(buffers: ArrayBuffer[], annotations
         if (provenance.model_label) tagParts.push(provenance.model_label.slice(0, 18))
         if (provenance.snapshot_ref) tagParts.push(`ref:${provenance.snapshot_ref.slice(0, 8)}`)
         if (provenance.snapshot_sha256) tagParts.push(`sha:${provenance.snapshot_sha256.slice(0, 8)}`)
-        const stamp = tagParts.join(' · ')
+        let stamp = tagParts.join(' · ')
         ctx.font = '11px monospace'
-        const tw = ctx.measureText(stamp).width
+        const maxStampWidth = Math.max(80, tile - 124)
+        while (stamp.length > 8 && ctx.measureText(stamp).width > maxStampWidth) {
+          stamp = `${stamp.slice(0, -2)}…`
+        }
+        const tw = Math.min(ctx.measureText(stamp).width, maxStampWidth)
         ctx.fillStyle = 'rgba(245,247,250,0.88)'
         ctx.fillRect(x + tile - tw - 18, y + 8, tw + 12, 18)
         ctx.fillStyle = '#334155'
-        ctx.fillText(stamp, x + tile - tw - 12, y + 21)
+        ctx.fillText(stamp, x + tile - tw - 12, y + 21, maxStampWidth)
       }
       ctx.restore()
       ctx.strokeStyle = '#cbd5e1'; ctx.strokeRect(x + .5,y + .5,tile - 1,tile - 1)
@@ -330,6 +376,7 @@ export async function renderEngineeringViews(buffers: ArrayBuffer[], annotations
     return { bytes: new Uint8Array(await blob.arrayBuffer()), width: output.width, height: output.height,
       bounds: { min: bounds.min.toArray(), max: bounds.max.toArray() }, grid_spacing: spacing, length_unit: annotations.length_unit,
       geometry_audit,
+      render_warnings: renderWarnings,
       ...(silhouette ? { view_type: silhouette } : {}) }
   } finally {
     for (const geometry of geometries) geometry.dispose()

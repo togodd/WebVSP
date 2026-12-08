@@ -65,8 +65,20 @@ def _wing_panel_parameters(geom_id):
     return panels
 
 
-def _wing_tip_coords(x0, y0, z0, rotate_x_deg, panels, sym):
+def _wing_tip_coords(x0, y0, z0, rotate_x_deg, panels, sym, geom_id=None):
     """Compute world-space wingtip LE/TE coordinates of the primary (+span) tip."""
+    if geom_id:
+        try:
+            comp = _api('CompPnt01')
+            p_le = comp(geom_id, 0, 1.0, 0.5)
+            p_te = comp(geom_id, 0, 1.0, 0.0)
+            from vspkit_bodies import _vec3_to_list
+            le = _vec3_to_list(p_le)
+            te = _vec3_to_list(p_te)
+            if all(math.isfinite(v) for v in le + te):
+                return [round(v, 4) for v in le], [round(v, 4) for v in te]
+        except Exception:
+            pass
     div = 2.0 if sym != 'none' else 1.0
     dx = 0.0
     dy_local = 0.0
@@ -149,6 +161,7 @@ def add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0,
         [{'span': actual_span, 'sweep_le_deg': sweep_le_deg, 'dihedral_deg': dihedral_deg,
           'tip_chord': reads[("XSec_1", "Tip_Chord")]}],
         sym,
+        geom_id=g,
     )
     return {
         "geom_id": g, "id": g, "name": name,
@@ -239,7 +252,7 @@ def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0, p
         raise ValueError("multi-panel span readback %s != requested %s" % (actual_span, span))
     if actual_area is None or abs(actual_area - area) > 1e-6 * max(1.0, area):
         raise ValueError("multi-panel area readback %s != requested %s" % (actual_area, area))
-    tip_le, tip_te = _wing_tip_coords(x, y, z, rotate_x, rows, sym)
+    tip_le, tip_te = _wing_tip_coords(x, y, z, rotate_x, rows, sym, geom_id=g)
     return {
         "geom_id": g, "id": g, "name": name,
         "span": actual_span, "area": actual_area, "aspect_ratio": actual_ar,

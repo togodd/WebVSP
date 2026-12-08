@@ -75,7 +75,7 @@ def compact_python_data(data: dict[str, Any]) -> dict[str, Any]:
         result['summary_error'] = None
         result['details_scope'] = 'Full output: vsp_inspect artifact, python_evidence.artifact_ref'
     # Keep useful stdout even when fixed descriptors dominate the budget.
-    while not short_stdout and size() > 3400 and len(result['stdout']) > 160:
+    while not short_stdout and size() > 6000 and len(result['stdout']) > 160:
         result['stdout'] = result['stdout'][:max(160, len(result['stdout']) - 80)]
     result['stdout_truncated'] = len(result['stdout']) < len(data['stdout'])
     if result['stdout_truncated']:

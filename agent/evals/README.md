@@ -2,7 +2,7 @@
 
 Maintained guard scripts for the WebVSP Agent platform:
 
-- [`measure_tool_schemas.py`](measure_tool_schemas.py) — Measures the exact wire JSON schema sent to model providers and enforces the platform contract (`<= 9` public tools, `<= 9,000 B` compact UTF-8 JSON, `unavailable_actions == []`).
+- [`measure_tool_schemas.py`](measure_tool_schemas.py) — Measures the exact wire JSON schema sent to model providers and enforces the platform contract (`<= 15` public tools, currently `10` with first-class `vsp_render`; `<= 10,500 B` compact UTF-8 JSON; `unavailable_actions == []`).
 - [`resource_guard.py`](resource_guard.py) — Zero-swap Linux cgroup v2 runner used to isolate full-stack browser/WASM and Docker benchmarks under explicit memory and CPU caps.
 
 ## Golden End-to-End Verification Suites

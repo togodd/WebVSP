@@ -143,12 +143,12 @@ Combine CST airfoil, `with vk.batch():` topology + controls + mass + `ModeMgr` +
 
 ### Exact `vspkit` Core Signatures
 - `vk.batch()` — batches Pyodide↔WASM calls into C++ `liveApiBatch`.
-- `vk.add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0, twist_tip_deg=0.0, airfoil=None, sym="xz", x=0, y=0, z=0, rotate_x=0, aspect=None, parent=None, projected_span=None)` → `{"geom_id","tip_le_xyz","tip_te_xyz","bbox",...}`
-- `vk.add_fuselage(name, length, max_width, max_height, x=0, y=0, z=0, nose_type=..., tail_type=..., sections=None, sym="none", parent=None)` → `{"geom_id","bbox",...}`
+- `vk.add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0, twist_tip_deg=0.0, airfoil="2412", sym="xz", x=0, y=0, z=0, rotate_x=0, aspect=None, parent="", projected_span=None)` → `{"geom_id","tip_le_xyz","tip_te_xyz","bbox",...}`
+- `vk.add_fuselage(name, length, max_width=None, max_height=None, x=0, y=0, z=0, nose_type=..., tail_type=..., sections=None, sym="none", parent="")` → `{"geom_id","bbox",...}`
 - `vk.add_pod(name, length, max_width, x=0, y=0, z=0, sym="none", parent="")` → `{"geom_id","copies","bbox"}` (`sym="xz"` for paired rails/nacelles)
-- `vk.add_prop(name, diameter, blades=3, x=0, y=0, z=0, normal=None, rpm=None, ct=None, cp=None, sym="none", parent="")` → `{"geom_id","copies","bbox",...}`
+- `vk.add_prop(name, diameter, blades=2, x=0, y=0, z=0, normal=(1,0,0), rpm=None, ct=None, cp=None, sym="none", parent="")` → `{"geom_id","copies","bbox",...}`
 - `vk.add_control_surface(geom_id, name, u_start=0.2, u_end=0.8, chord_frac=0.25, mode="pitch"|"roll"|"yaw"|"elevon"|"flaperon", group_name=None, cs_group=None)` (`0.12 <= u_start < u_end <= 0.88`)
 - `vk.set_airfoil(geom_id, spec, stations=None)` (`"naca2412"` or `kulfan_parameters` dict)
-- `vk.set_mass_props(geom_id, mass_kg=None, density=None, mass_area=None, cg=None, shell=None, inertia=None)` (`cg=(dx,dy,dz)` is **geometry-local**, NOT world coords!)
+- `vk.set_mass_props(geom_id, mass_kg=None, density=None, mass_area=None, cg=None, shell=False, inertia=None)` (`cg=(dx,dy,dz)` is **geometry-local**, NOT world coords!)
 - `vk.geometry_set(name, members)` → set index; `vk.configure_vspaero(mode="vlm", GeomSet=-1, ThinGeomSet=<set>, RefFlag=0, Sref=..., bref=..., cref=..., Xcg=..., Ycg=..., Zcg=..., Vinf=..., Rho=..., MachStart=..., ReCref=..., WakeNumIter=16)`
 - `vk.add_mode(...)` / `vk.bind_vspaero_mode(...)` / `vk.add_var_preset(...)` / `vk.add_adv_link(...)` / `vk.trim(...)`.

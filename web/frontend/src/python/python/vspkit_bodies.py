@@ -27,17 +27,26 @@ def configure_actuator_disk(geom_id, rpm, ct, cp):
         raise ValueError('Finite nonzero rpm and finite ct/cp required')
     _set(geom_id, 'PropMode', 'Design', vsp.PROP_DISK)
     vsp.Update()
-    disk = vsp.FindActuatorDiskByGeom(geom_id, 0)
-    if not disk or vsp.GetActuatorDiskGeomID(disk) != geom_id:
-        raise ValueError('Native actuator disk was not created in the active geometry sets')
+    copies = _geometry_copies(geom_id)
     diameter = _get(geom_id, 'Diameter', 'Design')
     if diameter is None or not math.isfinite(diameter) or diameter <= 0:
         raise ValueError('Propeller geometry has no positive native diameter')
     values = {'RotorDiameter': diameter, 'RotorRPM': rpm, 'RotorCT': ct, 'RotorCP': cp}
-    actual = {name: _write_parm(_parm(disk, name, 'Rotor'), value) for name, value in values.items()}
-    if not math.isclose(actual['RotorDiameter'], diameter, rel_tol=1e-6, abs_tol=1e-9):
-        raise ValueError('Actuator disk diameter did not match its propeller geometry')
-    return {'disk_id': disk, **actual}
+    disk_ids = []
+    first_actual = None
+    for surf_idx in range(copies):
+        disk = vsp.FindActuatorDiskByGeom(geom_id, surf_idx)
+        if not disk or vsp.GetActuatorDiskGeomID(disk) != geom_id:
+            if surf_idx == 0:
+                raise ValueError('Native actuator disk was not created in the active geometry sets')
+            raise ValueError(f'Native actuator disk for symmetric copy {surf_idx} was not created')
+        actual = {name: _write_parm(_parm(disk, name, 'Rotor'), value) for name, value in values.items()}
+        if not math.isclose(actual['RotorDiameter'], diameter, rel_tol=1e-6, abs_tol=1e-9):
+            raise ValueError('Actuator disk diameter did not match its propeller geometry')
+        disk_ids.append(disk)
+        if first_actual is None:
+            first_actual = actual
+    return {'disk_id': disk_ids[0], 'disk_ids': disk_ids, **(first_actual or {})}
 
 
 def add_prop(name, diameter, blades=2, x=0.0, y=0.0, z=0.0, normal=(1, 0, 0),
@@ -140,10 +149,10 @@ def set_mass_props(geom_id, mass_kg=None, density=None, mass_area=None, cg=None,
                 f'WARNING: CGx={cg_local[0]:.3f} is close to X_Rel_Location={x_rel:.3f}; '
                 f'OpenVSP CGx is a LOCAL offset from X_Rel_Location, so world X will be ~{x_rel + cg_local[0]:.3f}!'
             )
-        if copies == 1 and abs(y_rel) > 0.1:
+        if copies == 1 and abs(y_rel + cg_local[1]) > 0.1:
             warnings.append(
-                f'WARNING: Component at Y_Rel_Location={y_rel:.3f} has copies=1 (no XZ mirror); '
-                'full mass is placed on one side only, shifting lateral Y_CG! Pass sym="xz" if this is a paired component.'
+                f'WARNING: Component lateral CG (Y_Rel_Location={y_rel:.3f} + CGy={cg_local[1]:.3f}) has copies=1 '
+                '(no XZ mirror); full mass is placed on one side only, shifting lateral Y_CG! Pass sym="xz" if paired.'
             )
     except Exception:
         pass
@@ -228,7 +237,27 @@ def _bbox_readback(geom_id):
 
 
 def _mirrored_bbox_readback(geom_id):
-    """Compact world AABB rounded to 4 decimals, expanded across XZ symmetry when active."""
+    """Compact world AABB rounded to 4 decimals across all native surfaces (blades + symmetry copies)."""
+    try:
+        total_surfs = int(_api('GetTotalNumSurfs')(geom_id))
+    except Exception:
+        total_surfs = 0
+    if total_surfs >= 1:
+        lo = [float('inf'), float('inf'), float('inf')]
+        hi = [float('-inf'), float('-inf'), float('-inf')]
+        got_any = False
+        for surf_idx in range(total_surfs):
+            try:
+                s_lo = _vec3_to_list(_api('GetGeomBBoxMin')(geom_id, surf_idx, True))
+                s_hi = _vec3_to_list(_api('GetGeomBBoxMax')(geom_id, surf_idx, True))
+                for axis in range(3):
+                    lo[axis] = min(lo[axis], s_lo[axis])
+                    hi[axis] = max(hi[axis], s_hi[axis])
+                got_any = True
+            except Exception:
+                continue
+        if got_any and all(math.isfinite(v) for v in lo + hi):
+            return {'min': [round(v, 4) for v in lo], 'max': [round(v, 4) for v in hi]}
     bb = _bbox_readback(geom_id)
     if not bb:
         return None

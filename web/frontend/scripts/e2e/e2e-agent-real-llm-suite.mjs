@@ -240,10 +240,14 @@ function summarizeEvents(events, fromIndex = 0) {
   const stabilityResults = []
   const sweepResults = []
   const waveResults = []
+  let succeededRenderCalls = 0
   for (const r of toolResults) {
     if (r.payload?.ok === false) continue
     const d = r.payload?.data || {}
     if (typeof d.candidate_ref === 'string' && d.candidate_ref) candidateRefs.push(d.candidate_ref)
+    if (r.payload?.tool === 'vsp_render') {
+      succeededRenderCalls++
+    }
     if (r.payload?.tool === 'vsp_analyze') {
       const items = Array.isArray(d.batch) ? d.batch : [d]
       for (const item of items) {
@@ -269,6 +273,7 @@ function summarizeEvents(events, fromIndex = 0) {
     toolBreakdown: byTool,
     parallelAnalyzeBatches,
     succeededAnalyses: [...succeededAnalyses].sort(),
+    succeededRenderCalls,
     failedTools,
     candidateRefs,
     lastCandidateRef: candidateRefs.at(-1) || null,
@@ -1462,21 +1467,28 @@ geoms = []
 for gid in vsp.FindGeoms():
     gt = vsp.GetGeomTypeName(gid)
     gn = vsp.GetGeomName(gid)
-    lo = vsp.GetGeomBBoxMin(gid, 0, True)
-    hi = vsp.GetGeomBBoxMax(gid, 0, True)
-    bb = {"min": [float(lo.x()), float(lo.y()), float(lo.z())], "max": [float(hi.x()), float(hi.y()), float(hi.z())]}
     sym = gp(gid, "Sym_Planar_Flag", "Sym") or 0.0
-    if int(round(sym)) == 2 and bb["min"][1] >= -1e-4:
-        bb_full = {"min": [bb["min"][0], -bb["max"][1], bb["min"][2]], "max": list(bb["max"])}
-    else:
-        bb_full = bb
+    n_surfs = max(1, int(vsp.GetTotalNumSurfs(gid)))
+    sub_bboxes = []
+    for s_idx in range(n_surfs):
+        lo = vsp.GetGeomBBoxMin(gid, s_idx, True)
+        hi = vsp.GetGeomBBoxMax(gid, s_idx, True)
+        sub_bboxes.append({"min": [float(lo.x()), float(lo.y()), float(lo.z())], "max": [float(hi.x()), float(hi.y()), float(hi.z())]})
+    if len(sub_bboxes) == 1 and (int(round(sym)) & 2):
+        b0 = sub_bboxes[0]
+        if b0["min"][1] >= -1e-4 or b0["max"][1] <= 1e-4:
+            sub_bboxes.append({"min": [b0["min"][0], -b0["max"][1], b0["min"][2]], "max": [b0["max"][0], -b0["min"][1], b0["max"][2]]})
+    bb_full = {
+        "min": [min(b["min"][i] for b in sub_bboxes) for i in range(3)],
+        "max": [max(b["max"][i] for b in sub_bboxes) for i in range(3)],
+    }
     item = {
         "id": gid, "name": gn, "type": gt,
         "x": gp(gid, "X_Rel_Location", "XForm") or 0.0,
         "y": gp(gid, "Y_Rel_Location", "XForm") or 0.0,
         "z": gp(gid, "Z_Rel_Location", "XForm") or 0.0,
         "x_rot": gp(gid, "X_Rel_Rotation", "XForm") or 0.0,
-        "sym": sym, "bbox": bb_full,
+        "sym": sym, "bbox": bb_full, "sub_bboxes": sub_bboxes,
         "size": [round(bb_full["max"][i] - bb_full["min"][i], 4) for i in range(3)],
     }
     if gt.upper() == "WING":
@@ -1508,13 +1520,18 @@ overall_min_x = min((g["bbox"]["min"][0] for g in geoms), default=0.0)
 overall_max_x = max((g["bbox"]["max"][0] for g in geoms), default=0.0)
 overall_len = round(overall_max_x - overall_min_x, 3)
 
-# Connectivity: each component should touch at least one other component (single connected airframe)
+# Connectivity: each component copy should touch at least one other component (single connected airframe)
 max_min_gap = 0.0
 detached = []
 for i, g in enumerate(geoms):
     if len(geoms) <= 1:
         break
-    best = min(gap3(g["bbox"], o["bbox"]) for j, o in enumerate(geoms) if j != i)
+    best = min(
+        gap3(sa, sb)
+        for j, o in enumerate(geoms) if j != i
+        for sa in g["sub_bboxes"]
+        for sb in o["sub_bboxes"]
+    )
     if best > max_min_gap:
         max_min_gap = best
     if best > 0.08:
@@ -1564,7 +1581,7 @@ async function runCaseF16(browser, baseUrl) {
       zeroFloatingParts: false,
       lateralSymmetryOk: false,
       validMassAndCg: false,
-      visualSelfCheckUsed: (summary.toolBreakdown?.vsp_render || 0) >= 1,
+      visualSelfCheckUsed: (summary.succeededRenderCalls || 0) >= 1,
       multiRegimeAnalysesSucceeded:
         summary.succeededAnalyses.includes('comp_mass') &&
         summary.succeededAnalyses.includes('parasite_drag') &&
@@ -1604,7 +1621,7 @@ async function runCaseF16(browser, baseUrl) {
 
     const lastSweep = summary.sweepResults.at(-1)
     const sweepCasesLen = Array.isArray(lastSweep?.digest?.cases) ? lastSweep.digest.cases.length : 0
-    checks.fullPolarReturned = sweepCasesLen >= 3
+    checks.fullPolarReturned = sweepCasesLen >= 5
 
     if (summary.lastCandidateRef) {
       const b64 = await fetchCandidateB64(baseUrl, projectId, summary.lastCandidateRef)
@@ -1650,7 +1667,14 @@ async function runCaseF16(browser, baseUrl) {
       const singleSidedOffCenter = audit.geoms.filter(g => {
         const yc = (g.bbox.min[1] + g.bbox.max[1]) / 2
         if (Math.abs(yc) <= 0.05 || (g.bbox.min[1] <= 0.02 && g.bbox.max[1] >= -0.02)) return false
-        return !audit.geoms.some(o => o !== g && Math.abs((o.bbox.min[1] + o.bbox.max[1]) / 2 + yc) < Math.max(0.25, 0.15 * Math.abs(yc)))
+        return !audit.geoms.some(o => {
+          if (o === g) return false
+          const oYc = (o.bbox.min[1] + o.bbox.max[1]) / 2
+          const onOppSide = yc > 0
+            ? (o.bbox.max[1] < 0.02 && oYc < -0.05)
+            : (o.bbox.min[1] > -0.02 && oYc > 0.05)
+          return onOppSide && Math.abs(oYc + yc) < Math.max(0.25, 0.15 * Math.abs(yc))
+        })
       })
       checks.lateralSymmetryOk =
         singleSidedOffCenter.length === 0 &&

@@ -137,7 +137,7 @@ def _compact_analysis_batch(batch: list, count: int) -> list:
         if not isinstance(digest, dict):
             rows.append(row)
             continue
-        compact = {key: digest[key] for key in ('snapshot_sha256', 'artifact_ref', 'reference', 'totals', 'drag', 'freestream', 'max_ld_case')
+        compact = {key: digest[key] for key in ('snapshot_sha256', 'artifact_ref', 'reference', 'totals', 'drag', 'freestream', 'max_ld_case', 'wave_drag', 'effective_inputs', 'units')
                    if digest.get(key) is not None}
         if isinstance(digest.get('mass_properties'), dict):
             compact['mass_properties'] = {
@@ -146,16 +146,17 @@ def _compact_analysis_batch(batch: list, count: int) -> list:
             }
         if isinstance(digest.get('cases'), list):
             compact['cases'] = [
-                {key: case[key] for key in ('alpha_deg', 'beta_deg', 'mach', 'reynolds', 'cl', 'cd', 'cmy', 'ld', 'log10_max_residual')
+                {key: case[key] for key in ('alpha_deg', 'beta_deg', 'mach', 'reynolds', 'cl', 'cd', 'cdi', 'cmy', 'ld', 'log10_max_residual')
                  if key in case}
-                for case in digest['cases'][:max(count, 5)] if isinstance(case, dict)
+                for case in digest['cases'][:max(count, 10)] if isinstance(case, dict)
             ]
             compact['case_count'] = digest.get('case_count', len(digest['cases']))
         if isinstance(digest.get('rows'), list):
             compact['rows'] = [
                 {k: v for k, v in r.items() if k in {
-                    'alpha_deg', 'beta_deg', 'CL', 'CD', 'CMy', 'CL_alpha', 'CMy_alpha',
-                    'CMm_q', 'CN_beta', 'Cl_beta', 'CY_beta', 'static_margin', 'neutral_point_x',
+                    'alpha_deg', 'beta_deg', 'CL', 'CD', 'CMy', 'CL_alpha', 'CMy_alpha', 'CMm_alpha',
+                    'X_np', 'SM', 'CS_beta', 'Cl_beta', 'Cn_beta', 'Cl_p', 'Cm_q', 'Cn_r',
+                    'Cmq', 'Cnr', 'CMm_q', 'CN_beta', 'CY_beta', 'static_margin', 'neutral_point_x',
                 }} if isinstance(r, dict) else r
                 for r in digest['rows'][:min(count, 2)]
             ]

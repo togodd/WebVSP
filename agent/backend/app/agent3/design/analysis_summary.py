@@ -416,7 +416,7 @@ def summarize_wave_drag(evidence: dict[str, Any], products: list[dict[str, Any]]
     wd_f = (wd_obj or {}).get('fields') or {}
     eff = evidence.get('effective_inputs') or {}
     sref = _compact_scalar(eff.get('NativeReferenceArea'))
-    ref_overridden = bool(eff.get('SrefOverridden'))
+    ref_overridden = bool(_compact_scalar(eff.get('SrefOverridden')))
     wd_summary: dict[str, Any] = {
         'cd_wave': wd_f.get('CDWave'),
         'mach': wd_f.get('Mach'),

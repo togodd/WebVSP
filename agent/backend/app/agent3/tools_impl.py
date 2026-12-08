@@ -50,18 +50,22 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
             if loaded is None:
                 raise RuntimeError("Skill does not exist or is not enabled")
             reference = args.get("reference")
+            known_refs = {str(r).replace("\\", "/") for r in (loaded.get("references") or [])}
             if reference is None and isinstance(requested, str):
                 req_norm = requested.strip().replace("\\", "/")
-                known_refs = {str(r).replace("\\", "/") for r in (loaded.get("references") or [])}
                 req_stripped = req_norm.removeprefix("references/")
                 if (
                     req_norm.startswith("references/")
                     or req_norm in known_refs
                     or req_stripped in known_refs
-                    or req_norm.lower().endswith((".md", ".txt", ".json", ".yaml", ".yml", ".py"))
+                    or req_norm.lower().endswith((".md", ".txt"))
                 ):
                     reference = req_stripped if req_stripped in known_refs else req_norm
             if reference is not None:
+                ref_norm = str(reference).strip().replace("\\", "/")
+                ref_stripped = ref_norm.removeprefix("references/")
+                if ref_norm.startswith("references/") or ref_stripped in known_refs:
+                    reference = ref_stripped
                 try:
                     selected = skills.load_reference(Path(loaded["path"]), str(reference))
                 except ValueError as error:

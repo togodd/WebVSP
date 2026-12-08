@@ -56,7 +56,8 @@ def _parse_airfoil_spec(spec):
     text = raw.upper()
     if isinstance(spec, dict):
         kind = str(spec.get("type", "")).lower()
-        digits = str(spec.get("code", ""))
+        raw_code = str(spec.get("code", "")).strip().upper()
+        digits = re.sub(r'^NACA[\s-]*', '', raw_code).strip()
         if not kind and (spec.get("file") or spec.get("path")):
             kind = "dat_file"
             spec = {**spec, "path": spec.get("file") or spec.get("path")}
@@ -68,21 +69,23 @@ def _parse_airfoil_spec(spec):
             kind = "dat_file"
     else:
         kind = "naca" if text.startswith("NACA") else text.lower()
-        digits = text[4:] if text.startswith("NACA") else text
+        digits = re.sub(r'^NACA[\s-]*', '', text).strip() if text.startswith("NACA") else text
         if kind.startswith("file:") or kind.endswith(".dat"):
             spec = {"type": "dat_file", "path": raw[5:] if raw.lower().startswith("file:") else raw}
             kind = "dat_file"
-    if kind in ("naca4", "4") or (kind == "naca" and len(digits) == 4) or (digits.isdigit() and len(digits) == 4):
+    is_explicit_six = kind in ("six_series", "naca6")
+    if not is_explicit_six and (kind in ("naca4", "4") or (kind == "naca" and len(digits) == 4) or (digits.isdigit() and len(digits) == 4)):
         return spec, kind, vsp.XS_FOUR_SERIES, int(digits[2:]) / 100.0, int(digits[0]) / 100.0, int(digits[1]) / 10.0
-    if kind in ("naca5", "5") or (kind == "naca" and len(digits) == 5) or (digits.isdigit() and len(digits) == 5):
-        if not re.fullmatch(r'[1-6][1-5]0(?:0[1-9]|[1-9][0-9])', digits):
+    is_five_digit = bool(re.fullmatch(r'[1-6][1-5]0(?:0[1-9]|[1-9][0-9])', digits))
+    if not is_explicit_six and (kind in ("naca5", "5") or (is_five_digit and (kind == "naca" or digits.isdigit()))):
+        if not is_five_digit:
             raise ValueError('Native five-digit profiles require non-reflex NACA codes; use CST/points for reflex')
         return spec, kind, vsp.XS_FIVE_DIGIT, int(digits[3:]) / 100.0, int(digits[0]) * .15, int(digits[1]) * .05
-    m6 = re.fullmatch(r'(6[3-7]A?)[-\s]?(\d)(\d{2})', digits.strip())
+    m6 = re.fullmatch(r'(6[3-5]A|6[3-7])[-\s]?(\d)(\d{2})', digits)
     if m6:
         series_code, cli_digit, tc_digits = m6.group(1), int(m6.group(2)), int(m6.group(3))
         if tc_digits < 1:
-            raise ValueError('NACA 6-series thickness must be >= 1%%')
+            raise ValueError('NACA 6-series thickness must be >= 1%')
         spec_dict = {
             "type": "six_series",
             "series": series_code,
@@ -91,8 +94,19 @@ def _parse_airfoil_spec(spec):
             "a": 0.8 if series_code.endswith("A") else 1.0,
         }
         return spec_dict, "six_series", vsp.XS_SIX_SERIES, spec_dict["tc"], spec_dict["ideal_cl"], spec_dict["a"]
-    if kind in ("six_series", "naca6") and isinstance(spec, dict):
-        return spec, kind, vsp.XS_SIX_SERIES, spec['tc'], spec['ideal_cl'], spec.get('a', 1.)
+    if not is_explicit_six and ((kind == "naca" and len(digits) == 5 and digits.isdigit()) or (digits.isdigit() and len(digits) == 5)):
+        raise ValueError('Native five-digit profiles require non-reflex NACA codes; use CST/points for reflex')
+    if is_explicit_six and isinstance(spec, dict):
+        if spec.get("code") is not None:
+            raise ValueError(
+                f"Unsupported NACA 6-series code {spec.get('code')!r}; supported native series are 63/64/65/66/67 and 63A/64A/65A."
+            )
+        if "series" not in spec or "tc" not in spec or "ideal_cl" not in spec:
+            raise ValueError("NACA 6-series dict requires 'code' or explicit 'series', 'tc', and 'ideal_cl'")
+        series_norm = str(spec["series"]).strip().upper()
+        if series_norm not in ('63', '64', '65', '66', '67', '63A', '64A', '65A'):
+            raise ValueError(f"Unsupported NACA 6-series {spec['series']!r}; supported native series are 63/64/65/66/67 and 63A/64A/65A.")
+        return {**spec, "series": series_norm}, kind, vsp.XS_SIX_SERIES, spec['tc'], spec['ideal_cl'], spec.get('a', 1.)
     if kind in ('cst', 'dat_file', 'points'):
         return spec, kind, (vsp.XS_CST_AIRFOIL if kind == 'cst' else vsp.XS_FILE_AIRFOIL), None, None, None
     if kind in ("biconvex", "bi"):

@@ -276,8 +276,8 @@ def _wire_schema(name, raw):
                 'type': 'object',
                 'properties': {
                     'length_unit': {'type': 'string', 'enum': ['m', 'ft', 'native']},
-                    'cg': {'type': 'array'},
-                    'neutral_point': {'type': 'array'},
+                    'cg': {'type': ['array', 'null']},
+                    'neutral_point': {'type': ['array', 'null']},
                     'silhouette_view': {'type': ['string', 'null']},
                     'focus_geoms': {'type': ['array', 'null']},
                 },
@@ -587,18 +587,30 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
             if not raw_name.lower().endswith('.vsp3'):
                 raw_name = f'{raw_name}.vsp3'
             arguments['path'] = raw_name if '/' in raw_name else f'/work/{raw_name}'
-    if target == 'vsp_analyze':
-        from app.agent3.design.analysis_normalize import normalize_option_entry
-        if isinstance(arguments.get('options'), dict):
-            arguments['options'] = normalize_option_entry(arguments['options'])
-        if isinstance(arguments.get('batch_options'), dict):
-            arguments['batch_options'] = {
-                k: normalize_option_entry(v, k) if isinstance(v, dict) else v
-                for k, v in arguments['batch_options'].items()
-            }
-    arguments = _coerce_wire_arguments(spec.parameters, arguments)
     allowed = list(spec.parameters.get('properties', {}))
     required = spec.parameters.get('required', [])
+    if target == 'vsp_analyze':
+        from app.agent3.design.analysis_normalize import normalize_option_entry
+        try:
+            if isinstance(arguments.get('options'), dict):
+                arguments['options'] = normalize_option_entry(arguments['options'])
+            if isinstance(arguments.get('batch_options'), dict):
+                arguments['batch_options'] = {
+                    k: normalize_option_entry(v, k) if isinstance(v, dict) else v
+                    for k, v in arguments['batch_options'].items()
+                }
+        except ValueError as error:
+            raise ToolError(
+                str(error)[:1200],
+                code='INVALID_ARGUMENT',
+                solver_launches=0,
+                solver_usage_verified=True,
+                effect_state='no_change',
+                next_action=f'Use {contract}) for the exact inputs.',
+                required=required,
+                allowed_fields=allowed,
+            ) from error
+    arguments = _coerce_wire_arguments(spec.parameters, arguments)
     extra = arguments.keys() - set(allowed)
     sibling_fields = [f"{sibling}: {', '.join(sorted(extra & registered.parameters.get('properties', {}).keys()))}"
                       for sibling, private in (choices or {}).items() if private != target

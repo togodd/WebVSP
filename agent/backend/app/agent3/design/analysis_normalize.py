@@ -1,11 +1,12 @@
 """Boundary normalizers for native analysis options (inputs, comp_mass, alpha conditions)."""
 from __future__ import annotations
 
+import math
 from typing import Any
 
 _MASS_KEYS = frozenset({
     "length_unit", "mass_mode", "stored_mass_unit", "densities_kg_m3",
-    "num_slices", "slices", "geom_set", "set_index", "set_name", "use_mode_flag", "mode_id",
+    "num_slices", "slices", "geom_set", "set_index", "set_name", "use_mode_flag",
     "mass_unit",
 })
 _WAVE_DRAG_INPUTS = frozenset({
@@ -45,6 +46,12 @@ _PARASITE_ALIASES = {
     "MachStart": "Mach",
     "rho": "Density",
     "Rho": "Density",
+    "density": "Density",
+    "pressure": "Pressure",
+    "temperature": "Temperature",
+    "re_l": "Re_L",
+    "delta_temp": "DeltaTemp",
+    "freestream_prop_choice": "FreestreamPropChoice",
     "geom_set": "GeomSet",
     "ref_flag": "RefFlag",
     "length_unit": "LengthUnit",
@@ -120,12 +127,66 @@ _TOP_LEVEL_SETTINGS = _PARASITE_ALLOWED | frozenset({
 })
 
 
-def _wrap_native_input(val: Any) -> Any:
+_DOUBLE_NATIVE_INPUTS: dict[str, frozenset[str]] = {
+    "wave_drag": frozenset({"Mach", "Sref"}),
+    "parasite_drag": frozenset({
+        "Altitude", "DeltaTemp", "Temperature", "Pressure", "Density",
+        "DynaVisc", "SpecificHeatRatio", "KineVisc", "Mach", "Re_L", "Vinf", "Sref",
+    }),
+}
+_INT_NATIVE_INPUTS: dict[str, frozenset[str]] = {
+    "wave_drag": frozenset({"NumSlices", "NumRotSects", "Set", "SymmFlag", "UseModeFlag", "RefFlag"}),
+    "parasite_drag": frozenset({
+        "LengthUnit", "VelocityUnit", "TempUnit", "AltLengthUnit", "PresUnit",
+        "ExportSubCompFlag", "FreestreamPropChoice", "LamCfEqnChoice",
+        "TurbCfEqnChoice", "RecomputeGeom", "GeomSet", "UseModeFlag", "RefFlag",
+    }),
+}
+
+
+def _expected_input_type(kind: str | None, key: str) -> str | None:
+    if not kind:
+        return None
+    if key in _DOUBLE_NATIVE_INPUTS.get(kind, ()):
+        return "double"
+    if key in _INT_NATIVE_INPUTS.get(kind, ()):
+        return "int"
+    return None
+
+
+def _wrap_native_input(val: Any, *, expected_type: str | None = None) -> Any:
     if isinstance(val, dict) and "type" in val and "values" in val:
+        if (
+            expected_type == "double"
+            and val.get("type") == "int"
+            and isinstance(val.get("values"), list)
+            and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in val["values"])
+        ):
+            return {"type": "double", "values": [float(v) for v in val["values"]]}
+        if (
+            expected_type == "int"
+            and val.get("type") == "double"
+            and isinstance(val.get("values"), list)
+            and all(
+                isinstance(v, (int, float))
+                and not isinstance(v, bool)
+                and math.isfinite(float(v))
+                and float(v).is_integer()
+                for v in val["values"]
+            )
+        ):
+            return {"type": "int", "values": [int(v) for v in val["values"]]}
         return val
     items = val if isinstance(val, list) else [val]
     if not items:
         return val
+    if expected_type == "double" and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in items):
+        return {"type": "double", "values": [float(v) for v in items]}
+    if expected_type == "int" and all(
+        (isinstance(v, int) and not isinstance(v, bool)) or (isinstance(v, float) and v.is_integer())
+        for v in items
+    ):
+        return {"type": "int", "values": [int(v) for v in items]}
     if all(isinstance(v, bool) for v in items):
         return {"type": "int", "values": [int(v) for v in items]}
     if all(isinstance(v, int) and not isinstance(v, bool) for v in items):
@@ -141,8 +202,8 @@ def normalize_option_entry(entry: dict[str, Any], analysis_name: str | None = No
     out = dict(entry)
     kind = analysis_name or out.get("analysis")
 
-    if isinstance(out.get("inputs"), dict):
-        out["inputs"] = {k: _wrap_native_input(v) for k, v in out["inputs"].items()}
+    if isinstance(out.get("inputs"), dict) and kind not in (None, "parasite_drag", "wave_drag"):
+        out["inputs"] = {k: _wrap_native_input(v, expected_type=_expected_input_type(kind, k)) for k, v in out["inputs"].items()}
 
     if kind in ("parasite_drag", "vspaero_sweep", "vspaero_stability"):
         hoisted = {k: out.pop(k) for k in list(out) if k in _TOP_LEVEL_SETTINGS}
@@ -156,14 +217,19 @@ def normalize_option_entry(entry: dict[str, Any], analysis_name: str | None = No
         pd_norm: dict[str, Any] = {}
         for k, v in raw_pd.items():
             canonical = _PARASITE_ALIASES.get(k, k)
-            pd_norm.setdefault(canonical, v)
+            if canonical in pd_norm and pd_norm[canonical] != v:
+                raise ValueError(f"Conflicting settings aliases for {canonical}")
+            pd_norm[canonical] = v
         out["settings"] = pd_norm
     if kind == "parasite_drag" and isinstance(out.get("inputs"), dict):
         raw_pd_in = dict(out["inputs"])
         pd_in_norm: dict[str, Any] = {}
         for k, v in raw_pd_in.items():
             canonical = _PARASITE_ALIASES.get(k, k)
-            pd_in_norm.setdefault(canonical, v)
+            wrapped = _wrap_native_input(v, expected_type=_expected_input_type("parasite_drag", canonical))
+            if canonical in pd_in_norm and pd_in_norm[canonical] != wrapped:
+                raise ValueError(f"Conflicting input aliases for {canonical}")
+            pd_in_norm[canonical] = wrapped
         out["inputs"] = pd_in_norm
 
     if kind == "blade_element":
@@ -183,7 +249,9 @@ def normalize_option_entry(entry: dict[str, Any], analysis_name: str | None = No
                     v = mapped
             elif canonical == "Symmetry" and isinstance(v, bool):
                 v = 1 if v else 0
-            s.setdefault(canonical, v)
+            if canonical in s and s[canonical] != v:
+                raise ValueError(f"Conflicting settings aliases for {canonical}")
+            s[canonical] = v
         if any(k in s for k in ("AlphaStart", "AlphaEnd", "AlphaNpts")):
             a0 = s.pop("AlphaStart", None)
             a1 = s.pop("AlphaEnd", a0)
@@ -197,22 +265,28 @@ def normalize_option_entry(entry: dict[str, Any], analysis_name: str | None = No
         wd_inputs: dict[str, Any] = {}
         for k, v in raw_wd_inputs.items():
             key = _WAVE_DRAG_ALIASES.get(k, k)
-            wd_inputs.setdefault(key, _wrap_native_input(v))
+            wrapped = _wrap_native_input(v, expected_type=_expected_input_type("wave_drag", key))
+            if key in wd_inputs and wd_inputs[key] != wrapped:
+                raise ValueError(f"Conflicting input aliases for {key}")
+            wd_inputs[key] = wrapped
         raw_sources: list[dict[str, Any]] = []
         if isinstance(out.get("settings"), dict):
             raw_sources.append(out.pop("settings"))
+        wd_top_extra_keys = (_WAVE_DRAG_INPUTS | set(_WAVE_DRAG_ALIASES)) - {"mode_id", "set", "ModeID", "Set"}
         top_extra = {
             k: out.pop(k)
             for k in list(out)
-            if k in _TOP_LEVEL_SETTINGS or k in _WAVE_DRAG_INPUTS or k in _WAVE_DRAG_ALIASES
+            if k in wd_top_extra_keys and out[k] is not None
         }
         if top_extra:
             raw_sources.append(top_extra)
         for src in raw_sources:
             for k, v in src.items():
                 key = _WAVE_DRAG_ALIASES.get(k, k)
-                if key in _WAVE_DRAG_INPUTS:
-                    wd_inputs.setdefault(key, _wrap_native_input(v))
+                wrapped = _wrap_native_input(v, expected_type=_expected_input_type("wave_drag", key))
+                if key in wd_inputs and wd_inputs[key] != wrapped:
+                    raise ValueError(f"Conflicting wave_drag aliases for {key}")
+                wd_inputs[key] = wrapped
         if wd_inputs:
             out["inputs"] = wd_inputs
 
@@ -220,7 +294,7 @@ def normalize_option_entry(entry: dict[str, Any], analysis_name: str | None = No
         mass = dict(out.get("mass") or {}) if isinstance(out.get("mass"), dict) else {}
         moved = False
         for key in list(out):
-            if key in _MASS_KEYS:
+            if key in _MASS_KEYS and out[key] is not None:
                 val = out.pop(key)
                 if key == "mass_unit":
                     mass.setdefault("stored_mass_unit", val)
@@ -263,11 +337,12 @@ def normalize_option_entry(entry: dict[str, Any], analysis_name: str | None = No
                 cond[target_k] = cond.pop(alias_k)
         settings = dict(out.get("settings") or {}) if isinstance(out.get("settings"), dict) else {}
         moved_setting = False
-        for ck in list(cond):
-            sk = _COND_TO_SETTING.get(ck.lower())
-            if sk and isinstance(cond[ck], (int, float)) and not isinstance(cond[ck], bool):
-                settings.setdefault(sk, float(cond.pop(ck)))
-                moved_setting = True
+        if kind in (None, "vspaero_sweep", "vspaero_stability"):
+            for ck in list(cond):
+                sk = _COND_TO_SETTING.get(ck.lower())
+                if sk and isinstance(cond[ck], (int, float)) and not isinstance(cond[ck], bool):
+                    settings.setdefault(sk, float(cond.pop(ck)))
+                    moved_setting = True
         if "alpha_deg" in cond and "alpha_start_deg" not in cond:
             a = cond.pop("alpha_deg")
             if isinstance(a, (int, float)) and not isinstance(a, bool):

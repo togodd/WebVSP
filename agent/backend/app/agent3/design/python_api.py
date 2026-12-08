@@ -76,12 +76,15 @@ def _catalogue():
 
 def inspect_python_api(args):
     catalogue = _catalogue()[args["module"]]
+    def _strip_prefix(token: str) -> str:
+        t = token.strip().casefold()
+        for pfx in ("vk.", "vsp."):
+            if t.startswith(pfx):
+                t = t[len(pfx):]
+        return t
+
     raw = args.get("query", "").strip()
-    parts = [
-        p.strip().removeprefix("vk.").removeprefix("vsp.").casefold()
-        for p in raw.split(",")
-        if p.strip()
-    ]
+    parts = [_strip_prefix(p) for p in raw.split(",") if p.strip()]
     if len(parts) > 1:
         seen = set()
         names = []
@@ -101,7 +104,8 @@ def inspect_python_api(args):
             key=lambda name: (name.casefold() != single, not name.casefold().startswith(single), name),
         )
         if not names and single:
-            tokens = [tok for tok in single.replace(",", " ").split() if len(tok) >= 2]
+            tokens = [_strip_prefix(tok) for tok in single.replace(",", " ").split() if len(tok) >= 2]
+            tokens = [tok for tok in tokens if len(tok) >= 2]
             if tokens:
                 scored = []
                 for name, entry in catalogue.items():

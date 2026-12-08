@@ -91,7 +91,7 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
             from app.compute.host import Cancelled
             if isinstance(err, (ToolError, Cancelled)) or actual_spec.effect == "read":
                 raise
-            # Never allow ToolRetryMiddleware to replay non-read actions (e.g. vsp_inspect(render)).
+            # Never allow ToolRetryMiddleware to replay non-read actions (e.g. vsp_render).
             raise RuntimeError(f"NON_READ_NO_RETRY: {err}") from err
 
     if vision_enabled is None:
@@ -165,8 +165,14 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
         )
         art_slice_key = None
         if art_ref:
-            rng = canon_args.get("range") if isinstance(canon_args.get("range"), dict) else {}
-            art_slice_key = f"{art_ref}:{canon_args.get('query') or ''}:{rng.get('start', 0)}:{rng.get('length', 4000)}"
+            raw_rng = canon_args.get("range")
+            q_str = str(canon_args.get("query") or "")
+            if isinstance(raw_rng, dict):
+                r_start = raw_rng.get("start", 0)
+                r_len = raw_rng.get("length", 2000)
+                art_slice_key = f"{art_ref}:{q_str}:{r_start}:{r_len}"
+            else:
+                art_slice_key = f"{art_ref}:{q_str}:default"
         py_api_key = (
             f"{str(canon_args.get('module') or 'vspkit').strip().lower()}:{str(canon_args.get('query') or '').strip().lower()}"
             if canon_name == "python_api"
@@ -269,8 +275,9 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                 data={**_BLOCKED_BUDGET_FIELDS, "code": "MISSING_ARTIFACT_BLOCKED", "artifact_ref": art_ref},
             )
         elif py_api_key is not None and (py_api_hits >= 1 or py_api_total >= 6):
-            with repeat_lock:
-                python_api_reads[py_api_key] = py_api_hits + 1
+            if py_api_hits >= 1:
+                with repeat_lock:
+                    python_api_reads[py_api_key] = py_api_hits + 1
             reason = (
                 f"DUPLICATE_PYTHON_API_BLOCKED (query '{py_api_key}' already read {py_api_hits} time(s)): "
                 if py_api_hits >= 1
@@ -315,7 +322,7 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
         elif art_slice_hits >= 1 or art_hits >= 4:
             with repeat_lock:
                 artifact_reads[art_ref] = art_hits + 1
-                if art_slice_key:
+                if art_slice_key and art_slice_hits >= 1:
                     st.artifact_slice_reads[art_slice_key] = art_slice_hits + 1
             reason = (
                 f"DUPLICATE_ARTIFACT_READ (identical slice '{art_slice_key}' already read): "
@@ -531,11 +538,17 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                 and isinstance(result.data, dict)
                 and not (image_block is not None and vision_enabled)
             ):
+                is_sil = bool((call.arguments.get("annotations") or {}).get("silhouette_view"))
+                extra_clause = (
+                    " This silhouette artifact can be used for reference visual_diff if requested."
+                    if is_sil
+                    else " Do NOT pass view_image artifact_ref to knowledge(action='vision')."
+                )
                 payload["data"] = {
                     **result.data,
                     "next_action": (
                         "Direct image attachment is disabled for this text-only model; use geometry_audit above "
-                        "to check symmetry/connectivity/bounds and do NOT pass view_image artifact_ref to knowledge(action='vision')."
+                        f"to check symmetry/connectivity/bounds.{extra_clause}"
                     ),
                 }
             else:

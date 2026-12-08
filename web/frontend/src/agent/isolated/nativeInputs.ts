@@ -33,7 +33,7 @@ export async function nativeInputOverrides(
   const has = (key: string) => result[key] !== undefined
   // Atmosphere enums: 0/1 standard; 2 P/rho; 3 P/T; 4 rho/T; 5 Re/length.
   let mode = scalar('FreestreamPropChoice')
-  if (mode === undefined && ['Vinf', 'Altitude', 'Mach', 'Re_L', 'Density', 'Temperature', 'Pressure'].some(has)) {
+  if (mode === undefined && ['Vinf', 'Altitude', 'Mach', 'Re_L', 'Density', 'Temperature', 'Pressure', 'AltLengthUnit'].some(has)) {
     if (has('Re_L')) mode = 5
     else if (has('Pressure') && has('Density')) mode = 2
     else if (has('Pressure') && has('Temperature')) mode = 3

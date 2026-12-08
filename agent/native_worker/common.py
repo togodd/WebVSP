@@ -78,15 +78,32 @@ def collect_analysis_inputs(analysis: str) -> dict[str, Any]:
 
 def set_analysis_input(analysis: str, name: str, value: Any, explicit_type: str | None = None) -> None:
     t = vsp.GetAnalysisInputType(analysis, name)
-    if explicit_type == "int" or (explicit_type is None and t == vsp.INT_DATA):
-        vals = [int(v) for v in (value if isinstance(value, list) else [value])]
+    expected = {
+        vsp.INT_DATA: "int",
+        vsp.DOUBLE_DATA: "double",
+        vsp.STRING_DATA: "string",
+    }.get(t)
+    if explicit_type is not None and expected is not None and explicit_type != expected:
+        raise ValueError(f"Native type mismatch for {analysis}.{name}: expected {expected}, got {explicit_type}")
+    if expected == "int" or (expected is None and explicit_type == "int"):
+        raw_vals = value if isinstance(value, list) else [value]
+        vals = []
+        for v in raw_vals:
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not float(v).is_integer():
+                raise ValueError(f"Invalid integer value for {analysis}.{name}: {v!r}")
+            vals.append(int(v))
         vsp.SetIntAnalysisInput(analysis, name, vals)
-    elif explicit_type == "double" or (explicit_type is None and t == vsp.DOUBLE_DATA):
-        vals = [float(v) for v in (value if isinstance(value, list) else [value])]
-        vsp.SetDoubleAnalysisInput(analysis, name, vals)
-    elif explicit_type == "string" or (explicit_type is None and t == vsp.STRING_DATA):
-        vals = [str(v) for v in (value if isinstance(value, list) else [value])]
-        vsp.SetStringAnalysisInput(analysis, name, vals)
+    elif expected == "double" or (expected is None and explicit_type == "double"):
+        raw_vals = value if isinstance(value, list) else [value]
+        vals_f = []
+        for v in raw_vals:
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)):
+                raise ValueError(f"Invalid double value for {analysis}.{name}: {v!r}")
+            vals_f.append(float(v))
+        vsp.SetDoubleAnalysisInput(analysis, name, vals_f)
+    elif expected == "string" or (expected is None and explicit_type == "string"):
+        vals_s = [str(v) for v in (value if isinstance(value, list) else [value])]
+        vsp.SetStringAnalysisInput(analysis, name, vals_s)
     else:
         raise ValueError(f"Unsupported native input {analysis}.{name}")
 
