@@ -1,16 +1,23 @@
 # WebVSP architecture governance
 
-Original governance baseline: `70b85beb`; the current refactor starts at `2241354c`.
-Current execution evidence is in [REFACTOR_PROGRESS](../REFACTOR_PROGRESS.md). This area tracks boundaries and decisions. Product setup and behavior remain documented in the component guides, not duplicated here.
+Historical Wave 1 baseline: `70b85beb` → `80902c84` (2026-11-29; archived execution log in [REFACTOR_PROGRESS](../REFACTOR_PROGRESS.md)).
+Current Wave 2 governance baseline: `ec30ab1c` (2026-12-09), executed in an isolated Git worktree (`refactor/arch-governance-202612`) with independent objective review after every batch.
 
-- [Repository and ownership map](map.md)
+This area owns architectural boundaries, state ownership, enforceable invariants, decisions, and the active governance backlog. Product setup and runtime behavior remain documented in the component guides, not duplicated here.
+
+- [Repository, layer and state ownership map](map.md)
 - [OpenVSP 3.55.0 native parity coverage matrix](native-parity-matrix.md)
-- [Decision records](decisions.md)
-- [Prioritized task pool](backlog.md)
-- [Progress and verification](progress.md)
+- [Architecture decision records](decisions.md)
+- [Prioritized governance task pool](backlog.md)
+- [Wave 2 governance progress and verification](progress.md)
 
-## How to work in parallel
+## Governance loop and parallel work rules
 
-Each batch names its owner, paths, consumers, behavior to preserve, and independent reviewer. Reserve paths before edits; do not run bulk formatters or generators against another agent's work. For a contract change, characterize both ends and migrate all known consumers in the same batch, or record a bounded compatibility window and retirement condition. Shared entry points and generated outputs need an integration owner. When a helper appears unused, inspect build/package edges, string registries, public hooks, runtime script loading and documented consumers before deletion.
+Every governance batch follows a strict closed loop:
+**observe → verify authority & callers → compare lowest-complexity options → characterize baseline → migrate all callers → delete replaced code → independent objective review → fix review findings → enforce anti-regression gate → verify → commit**.
 
-The sequence is **observe → verify authority and callers → compare options → migrate → delete → independently review → test → commit**. An inventory is a starting point, not proof of exhaustive reachability. Unknown external contracts, destructive migrations, or architecture decisions affecting the product are marked for confirmation while independent batches continue. This governance effort follows the [checkout and integration decision](decisions.md#adr-003--work-in-the-original-repository-accepted-scope-updated-2026-11-29).
+Rules:
+- Never introduce a new abstraction without migrating 100% of supported callers and deleting the superseded implementation in the same batch.
+- Apply the **Deletion Test** to every layer: keep an abstraction only if removing it would leak real complexity into callers.
+- Never break upstream OpenVSP desktop behavior (`src/`, `Libraries/`), public read-only project/evidence HTTP contracts, SQLite migration safety, `window.__*` browser hooks, or FLTK mirror fidelity.
+- Items requiring product decisions or breaking external migrations are tracked explicitly under `PD-*` in [backlog.md](backlog.md) while independent batches proceed.

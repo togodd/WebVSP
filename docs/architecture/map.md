@@ -1,36 +1,71 @@
-# Repository and ownership map
+# Repository, layer and state ownership map
 
-Survey baseline: `70b85beb` (9,505 tracked files: 8,777 in `src/`, 339 in `web/`, 165 in `agent/`, 116 in `examples/`, 39 in `Libraries/`, 38 in `docs/`, plus release and root assets). Counts are inventory, not a deletion target. Scope was checked through tracked references, static module imports, executable entry points, build inputs and focused interface reviews; generated contracts, dynamic registration and external consumers require their own reachability checks.
+Wave 2 audit baseline: `ec30ab1c` (2026-12-09) — **279** hand-written frontend files (`web/frontend/src/`), **186** backend modules (`agent/backend/app/`), **11** native worker modules (`agent/native_worker/`), **22** core WASM engine C++/H files (`web/wasm/engine/`), and **66** Markdown docs. Upstream `src/` and `Libraries/` (OpenVSP 3.55.0) remain read-only except targeted browser adaptations.
 
-## Module ownership
+The contributor file index and command reference live in [AGENTS](../../AGENTS.md). This document owns **layer directions**, **state ownership**, and **cross-boundary contracts**.
 
-The contributor module map and command reference live in [AGENTS](../../AGENTS.md).
-This document owns state boundaries and architectural constraints rather than a second file inventory.
-The [task pool](backlog.md) records acceptance; the [execution log](../REFACTOR_PROGRESS.md)
-records this refactor's measured results. Executable evaluation fixtures are in
-[agent/evals](../../agent/evals/README.md); historical traces are indexed
-[separately](../trace-observability/README.md).
+## Canonical layer architecture
 
-## State ownership
+### Frontend (`web/frontend/src/`)
 
-| Concept | Authority and read models |
-|---|---|
-| Live model, parameters, selection | OpenVSP owns values and the selection. [Browser model store](../../web/frontend/src/store.ts) projects engine events for rendering and invalidates mesh views. Model reference binding is project/session/epoch scoped; it is not a saved revision or serialized model. |
-| Workspace files and conflict | Engine `/work` is the live view. [Workspace persistence](../../web/frontend/src/api/workspacePersistence.ts) owns tab-local checkpoint/restore and detects conflicting revisions; durable receipt means independently verified persisted bytes, not a live FS read. [Workspace model association](../../web/frontend/src/workspace/modelAssociation.ts) tracks the UI's explicit path and identity. [Draft autosave](../../web/frontend/src/api/autosave.ts) is a different restore policy, not the file store. |
-| Candidate and analysis evidence | Content-addressed artifact bytes and metadata plus task/solver provenance. [Native analysis](../../agent/backend/app/agent3/design/analysis_tool.py) binds effective inputs and immutable results to frozen snapshots. [Candidate preview](../../web/frontend/src/agent/candidateView.ts) is a disposable presentation state. |
-| Project/revisions/jobs vs. Agent conversation | [Domain database](../../agent/backend/app/store/sqlite_store.py) owns project records and domain jobs. [AgentStore](../../agent/backend/app/agent3/store.py) owns runs, turns, approvals and event/audit rows in the same database file. Engineering tasks use the AgentStore connection. LangGraph checkpoints have separate semantics and use a separate SQLite file by default, with in-memory fallback. Do not combine migrations without durable fixture/recovery tests. |
-| Agent resource and workspace actions | [Agent task state](../../agent/backend/app/agent3/task_state.py) persists planning, answers and budget. [Workspace changes](../../web/frontend/src/api/workspaceChanges.ts) own versioned, reversible Agent actions; the human workspace UI has deliberately different deletion semantics. |
-| Provider settings | Agent environment defaults and optional persisted overrides; fixed mode prevents switching. [Configuration](../../agent/backend/app/config.py) owns environment file and home resolution, while [backend composition](../../agent/backend/app/bootstrap.py) applies provider policy. Explicit Compose overrides remain opt-in. |
-| UI preferences and transient state | [Studio layout store](../../web/frontend/src/shell/layoutStore.ts), [StudioShell](../../web/frontend/src/shell/StudioShell.tsx), [FltkInspectorHost](../../web/frontend/src/features/inspector/FltkInspectorHost.tsx), and [ShortcutsModal](../../web/frontend/src/features/workspace-menu/ShortcutsModal.tsx) own workspace modes, panel widths, dual-pane horizontal/vertical FLTK dock splits, bottom engineering deck, three keymap profiles (`studio` / `openvsp` / `blender`), searchable shortcuts, and 4-mode 3D viewport layout separately from persisted domain state. [History store](../../web/frontend/src/domain/history/historyStore.ts) bridges native `ParmMgr` undo/redo and structural checkpoints. [Locale & typed i18n dictionaries](../../web/frontend/src/i18n/index.ts) (`src/i18n/dicts/*`, gated by `check:i18n`) own all page UI strings; native labels retain their own mirror/layout constraints. |
-| Conceptual physics & V&V | [Engineering ledger service](../../agent/backend/app/agent3/ledger/service.py) owns project specs, missions, applicability checks, 2D parameter sweeps ([parameter_sweep.py](../../agent/backend/app/engineering/parameter_sweep.py)), and conceptual physics outputs ([performance.py](../../agent/backend/app/engineering/performance.py), [performance_helicopter.py](../../agent/backend/app/engineering/performance_helicopter.py), [performance_ext.py](../../agent/backend/app/engineering/performance_ext.py), [fidelity.py](../../agent/backend/app/engineering/fidelity.py)). Public reference aircraft V&V numerical benchmarks — including Flying-Wing/BWB, pure multi-rotor, and real 3D OpenVSP/VSPAERO wind-tunnel polar checks — live in [tests/vv](../../agent/backend/tests/vv/test_vv_subsonic_fixed_wing.py) and run automatically in CI (`agent-regression.yml` and `docker-smoke.yml`). |
+Dependency arrows point strictly downward; cycles and upward arrows are forbidden and enforced by `npm run check:cycles`:
 
-## Dependency observations
+```mermaid
+flowchart TD
+    Shell["shell/ (StudioApp, StudioShell, StudioTopbar, keymap)"] --> Features["features/* (isolated feature slices; no feature->feature imports)"]
+    Features --> Domain["domain/* (agent, ledger, history, relay, units, projection)"]
+    Features --> Design["design-system/ (tokens, primitives, shared badges)"]
+    Features --> Viewport["viewport/ & mirror/ & viewer/"]
+    Domain --> AgentCore["agent/ (httpClient, isolated worker pool, WS bridge, transport)"]
+    Domain --> Workspace["workspace/ (file store, modelAssociation, open/autosave)"]
+    Viewport --> Api["api/ (WASM engine ABI, VSPM codec, workspacePath, programRunner)"]
+    Mirror["mirror/ (FLTK window/widget mirror)"] --> Api
+    Workspace --> Api
+    AgentCore --> Api
+    Python["python/ (Pyodide runtime, sharedFsMount, vspkit)"] --> Api
+    Api --> Lib["lib/ & i18n/ (pure leaf utilities: packet, crypto, download, storage, i18n)"]
+    Design --> Lib
+```
 
-The Python import checker resolves runtime imports, including nested imports, and excludes
-`TYPE_CHECKING` branches. The TypeScript AST checker excludes type-only and lazy dynamic
-imports. Their current counts and results are in the execution log. Neither proves reachability
-through registries or external consumers; use contract evidence before removal.
+### Backend & Native Worker (`agent/backend/app/`, `agent/native_worker/`)
 
-## Documentation authority
+```mermaid
+flowchart TD
+    Bootstrap["bootstrap.py (composition root, lifespan)"] --> Api["api/routers/ (HTTP/WS edge, deps)"]
+    Bootstrap --> Agent3["agent3/ (runs, graph, tools, design, ledger, routes)"]
+    Api --> Agent3
+    Api --> Compute["compute/ (WS host registry, native sidecar & dual executor)"]
+    Api --> Store["store/ & artifacts/ (SQLite authority, migrations, blob store)"]
+    Agent3 --> Compute
+    Agent3 --> Engineering["engineering/ (conceptual physics, sizing, V&V, fidelity)"]
+    Agent3 --> Models["models/ (LLM client, reasoning, proxy, vision capability)"]
+    Agent3 --> Store
+    Compute --> Config["config.py & primitives (env SSOT, Strict, IDs, sanitizers, Cancelled)"]
+    Models --> Config
+    Store --> Config
+    Engineering --> Config
+```
 
-Behavior is decided by runtime code, executable configs and verified contracts. [Root README](../../README.md) routes audiences, [AGENTS](../../AGENTS.md) describes contributor boundaries, [web README](../../web/README.md) owns frontend development, [WASM README](../../web/wasm/README.md) the engine runbook, [Docker README](../../deploy/docker/README.md) deployment, and [Agent3 guide](../../agent/docs/agent3.md) the Agent contract. Fork [CHANGES](../../CHANGES.md) and trace evidence are historical/reference material, not operational configuration. Several still contain old behavior and are listed in the task pool.
+## State ownership map
+
+| Concept | Authoritative owner | Read models / constraints |
+|---|---|---|
+| Live 3D model, parameters, selection | OpenVSP WASM engine (`web/wasm/engine/`) | `web/frontend/src/store.ts` projects engine events and bumps mesh/value/schema revisions. Native selection is authoritative. |
+| Workspace files (`/work`) & conflict | Engine `/work` live FS + `api/workspacePersistence.ts` (IndexedDB checkpoints) | `workspace/modelAssociation.ts` tracks open `.vsp3` path (updated on open, save, rename, delete). `api/autosave.ts` owns crash-recovery draft restore. Canonical path validation lives in `api/workspacePath.ts`. |
+| Candidate snapshots & analysis evidence | Content-addressed `app/artifacts/store.py` + `agent/snapshotStore.ts` (48 MiB browser LRU) | `agent/candidateView.ts` is disposable preview state. Native OpenMP sidecar `agent/native_worker/` caches `.vsp3` inputs in 1 GiB LRU (`/tmp/vsp-worker-cache`). |
+| Domain projects/artifacts vs Agent runs | `app/store/sqlite_store.py` (versioned migrations, backup-before-upgrade) + `app/agent3/persistence/schema.py` (centralized `a3_*` schema) on `agent.db` | All SQLite connections must go through `app/store/connection.py` (`WAL`, `foreign_keys=ON`, `busy_timeout=10000`). LangGraph checkpoints use a separate SQLite DB (`checkpoints.db`). |
+| Agent execution & thread streaming | `app/agent3/runs.py` (`RunService`) + `web/frontend/src/domain/agent/agentStore.ts` | Canonical `EventType` (`app/agent3/models.py`) === `AGENT_EVENT_TYPES` (`web/frontend/src/agent/workbench/eventTypes.ts`), enforced by `scripts/check-contracts.py`. |
+| Dual compute execution (WASM vs Native) | `app/compute/engine_executor.py` + `app/compute/native_executor.py` + `agent/native_worker/` | Native sidecar owns headless OpenVSP 3.55.0 + OpenMP VSPAERO + STEP AP203 + Phase 5 4-view renderer (`ops_render.py`). Browser isolated worker (`agent/isolated/`) is fallback & interactive preview executor. |
+| Engineering ledger & conceptual physics | `app/agent3/ledger/service.py` + `app/engineering/` | Physical constants single-sourced in `app/engineering/atmosphere.py`. Public V&V suite in `agent/backend/tests/vv/`. |
+| Runtime configuration & env vars | `agent/backend/app/config.py` (backend SSOT); `agent/native_worker/common.py` (worker config) | Direct `os.environ`/`os.getenv` reads outside config modules (except standard HTTP proxy env vars in `models/proxy.py`) are forbidden by automated AST check. |
+| UI layout, modals, keymap & i18n | `shell/layoutStore.ts` + `i18n/index.ts` (`src/i18n/dicts/*`, gated by `check:i18n`) | Global modal chrome belongs in `design-system/`, never imported implicitly from feature CSS. |
+| `vspkit` Python SDK | `web/frontend/src/python/python/vspkit*.py` (single git-tracked source) | Consumed by Pyodide (`pythonWorker.ts`), backend AST introspection (`python_api.py`), completions generator (`gen-python-completions.mjs`), and native worker (`/opt/vspkit`). Parity enforced by `scripts/check-contracts.py`. |
+
+## Cross-boundary contracts (machine-enforced)
+
+1. **Event vocabulary**: `app/agent3/models.py:EventType` === `web/frontend/src/agent/workbench/eventTypes.ts:AGENT_EVENT_TYPES`.
+2. **Sandbox CSP**: `deploy/docker/nginx.conf` === `web/frontend/scripts/build/sandbox-policy.mjs`.
+3. **`vspkit` manifest & completions**: `vspkit*.py` on disk === `pythonWorker.ts` imports === `vspkit_inspect.py` stems === `apiCatalog.generated.ts` freshness.
+4. **Native worker op/analysis & CAD format parity**: `compute/native_executor.py`, `agent/native_worker/{ops_analysis,vsp_runner}.py`, `agent3/design/analysis_options.py`, and `api/routers/native_export.py`.
+5. **Upstream Python & Live API parity**: `check-native-modules.mjs` (byte-identical vendored modules) and `web/wasm/engine/audit_live_api.py` (780 functions / 122 shapes).
+6. **C++ production macro guard**: `web/wasm/tests/production_guard/run.cmake` across all 21 engine TUs + `Parm.cpp` + `ScriptMgr.cpp`.
