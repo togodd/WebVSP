@@ -151,7 +151,7 @@ export function useBlenderKeys() {
 let swallowGesture: { pointerId: number; button: number; expiresAt: number } | null = null
 
 /** The 3D view's keys are free: no prompt open and the results viewer (which covers it) shut. */
-const viewKeysFree = () => !useMirror.getState().dialogs.length && !document.querySelector('.modal-backdrop, .studio-modal-backdrop') && !useViewer.getState().open
+const viewKeysFree = () => !useMirror.getState().dialogs.length && !document.querySelector('.modal-backdrop, .studio-modal-backdrop, .cmd-backdrop') && !useViewer.getState().open
 
 // Notices may be dismissed during a transform, but never through a modal or the viewer.
 const isImportNotice = (e: Event) => e.target instanceof Element && !!e.target.closest('[data-partial-import-notice]')

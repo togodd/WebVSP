@@ -404,7 +404,7 @@
 }
 
 .deck-select {
-  font-family: var(--font-sans);
+  font-family: var(--font);
 }
 
 .deck-num-xs { width: 58px; }

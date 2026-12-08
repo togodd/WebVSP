@@ -7,7 +7,6 @@ import {
   readEngineFile,
 } from './wasmEngine'
 import type { EngineEntryInfo } from './wasmEngine'
-import { useLocale } from '../i18n'
 
 export const WORKSPACE_ROOT = '/work'
 /** Preview reads at most this much; bigger files load on demand after a warning. */
@@ -120,13 +119,4 @@ export function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10240 ? 1 : 0)} KiB`
   return `${(bytes / 1024 / 1024).toFixed(1)} MiB`
-}
-
-export function formatTime(ms: number): string {
-  const date = new Date(ms)
-  const today = new Date()
-  const sameDay = date.toDateString() === today.toDateString()
-  return sameDay
-    ? date.toLocaleTimeString(useLocale.getState().locale === 'zh' ? 'zh-CN' : 'en-US', { hour: '2-digit', minute: '2-digit' })
-    : date.toLocaleDateString(useLocale.getState().locale === 'zh' ? 'zh-CN' : 'en-US', { month: '2-digit', day: '2-digit' })
 }

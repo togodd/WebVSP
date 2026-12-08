@@ -330,13 +330,7 @@ export function StudioApp() {
     useHistoryStore.getState().observeModelTree(tree)
   }, [connected, tree])
 
-  // 6. Focus Params when native focus-geom-editor event fires; open Python deck on incoming script
-  useEffect(() => {
-    const onFocusGeom = () => useLayoutStore.getState().focusParams()
-    window.addEventListener('webvsp:focus-geom-editor', onFocusGeom)
-    return () => window.removeEventListener('webvsp:focus-geom-editor', onFocusGeom)
-  }, [])
-
+  // 6. Open Python deck on incoming script
   useEffect(() => {
     if (incomingScript !== null) {
       useLayoutStore.getState().setDeckOpen(true, 'python')

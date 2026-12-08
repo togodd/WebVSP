@@ -45,10 +45,6 @@ const actions = {
 export type NativeGeomAction = keyof typeof actions
 export type GeomAction = NativeGeomAction | 'duplicate' | 'rename' | 'pasteRoot' | 'showAll'
 
-export function geomChoice(section: 'Surface' | 'Sets', layout = geomBrowserLayout()) {
-  return layout?.sections.get(section)?.find(w => w.k === 'choice' && w.vis)
-}
-
 export function geomActionWidget(action: NativeGeomAction, layout = geomBrowserLayout()) {
   const [section, name] = actions[action]
   const widgets = section === 'order' ? layout?.order : layout?.sections.get(section)
@@ -63,7 +59,7 @@ export function clickGeomAction(action: NativeGeomAction) {
 export function geomCommandsAvailable() {
   return !useTransform.getState().mode && !useViewer.getState().open && !useMirror.getState().dialogs.length &&
     !Object.values(useMirror.getState().windows).some(w => w.modal && !w.closing) &&
-    !document.querySelector('.modal-backdrop, .studio-modal-backdrop, .ws-modal-backdrop, .python-confirm-shade')
+    !document.querySelector('.modal-backdrop, .studio-modal-backdrop, .cmd-backdrop')
 }
 
 export function isTextOrUtility(target: EventTarget | null) {

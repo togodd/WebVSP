@@ -19,8 +19,6 @@ export const ledgerClient = {
     request<ProjectLedger>(`/api/agent3/ledger?project_id=${encodeURIComponent(projectId)}`),
   update: (projectId: string, body: Record<string, unknown>) =>
     postJson<ProjectLedger>('/api/agent3/ledger/update', projectId, body),
-  buildup: (projectId: string, body: Record<string, unknown>) =>
-    postJson<ProjectLedger>('/api/agent3/ledger/buildup', projectId, body),
   screen: (projectId: string, body: Record<string, unknown>) =>
     postJson<ProjectLedger>('/api/agent3/ledger/screen', projectId, body),
   tradeoff: (projectId: string, body: Record<string, unknown>) =>
@@ -35,8 +33,6 @@ export const ledgerClient = {
     postJson<ProjectLedger>('/api/agent3/ledger/performance', projectId, body),
   sweep: (projectId: string, body: Record<string, unknown>) =>
     postJson<ProjectLedger>('/api/agent3/ledger/sweep', projectId, body),
-  bind: (projectId: string, body: Record<string, unknown>) =>
-    postJson<ProjectLedger>('/api/agent3/ledger/bind', projectId, body),
   importCsv: (projectId: string, body: Record<string, unknown>) =>
     postJson<ProjectLedger>('/api/agent3/ledger/external-csv', projectId, body),
   rollback: (projectId: string, candidateRef: string, decisionNote?: string) =>

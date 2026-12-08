@@ -22,10 +22,6 @@ let ambiguous = false
 let exitCode: number | null = null
 let previous: Run = { start: null, end: null, code: null }
 
-/** Called when a run ends, with vspaero's exit code, or null if it is not known. */
-const endListeners = new Set<(code: number | null) => void>()
-export const onSolverEnded = (listener: (code: number | null) => void) => endListeners.add(listener)
-
 export const solverSpawned = (id: number) => {
   // Overlapping launches cannot be attributed confidently to one GUI run.
   if (spawnedId !== null && spawnedId !== id) ambiguous = true
@@ -54,6 +50,5 @@ export function setSolverRunning(running: boolean) {
     spawnedId = null
     ambiguous = false
     exitCode = null
-    if (real) endListeners.forEach((l) => l(code))
   }
 }

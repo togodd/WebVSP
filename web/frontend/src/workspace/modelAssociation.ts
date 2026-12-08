@@ -39,10 +39,21 @@ export function reconcileModelAssociation(model: ModelTree): void {
   }
 }
 
-/** A renamed workspace file keeps its association under the new path. */
-export function renameWorkspaceModelAssociation(from: string, to: string): void {
+/** Return the updated path when an active ('present') association is affected by a rename. */
+export function computeRenamedAssociationPath(from: string, to: string): string | null {
   const state = useModelAssociation.getState()
-  if (state.path === from) useModelAssociation.setState({ path: to, status: 'present' })
+  if (!state.path || state.status !== 'present') return null
+  if (state.path === from) return to
+  if (state.path.startsWith(`${from}/`)) return `${to}${state.path.slice(from.length)}`
+  return null
+}
+
+/** A renamed workspace file (or ancestor folder) keeps its active association under the new path. */
+export function renameWorkspaceModelAssociation(from: string, to: string): void {
+  const nextPath = computeRenamedAssociationPath(from, to)
+  if (nextPath !== null) {
+    useModelAssociation.setState({ path: nextPath, status: 'present' })
+  }
 }
 
 /** Deleting the workspace file does not discard the live model. */

@@ -6,8 +6,13 @@
 // interrupt a download/delete operation.
 import { create } from 'zustand'
 import { deferredMessage, type DeferredMessage } from '../i18n'
-import { markWorkspaceModelDeleted, useModelAssociation } from './modelAssociation'
-import { engineMakeDir, engineRenamePath } from '../api/wasmEngine'
+import {
+  computeRenamedAssociationPath,
+  markWorkspaceModelDeleted,
+  renameWorkspaceModelAssociation,
+  useModelAssociation,
+} from './modelAssociation'
+import { engineMakeDir, engineRenamePath, setEngineModelFileName } from '../api/wasmEngine'
 import {
   deleteWorkspaceFile,
   downloadWorkspaceFile,
@@ -256,7 +261,19 @@ export const useWorkspaceFiles = create<WorkspaceState>((set, get) => ({
     set({ busy: true })
     try {
       const dir = file.path.slice(0, file.path.lastIndexOf('/')) || WORKSPACE_ROOT
-      await engineRenamePath(file.path, `${dir}/${clean}`)
+      const nextPath = `${dir}/${clean}`
+      await engineRenamePath(file.path, nextPath)
+      const nextAssociated = computeRenamedAssociationPath(file.path, nextPath)
+      if (nextAssociated !== null) {
+        const previousAssociated = useModelAssociation.getState().path
+        try {
+          await setEngineModelFileName(nextAssociated)
+          renameWorkspaceModelAssociation(file.path, nextPath)
+        } catch (err) {
+          if (previousAssociated) markWorkspaceModelDeleted(previousAssociated)
+          throw err
+        }
+      }
       const files = await listSerial(get().root)
       if (owner === operation) set({ files, loaded: true, busy: false, message: '' })
       return true

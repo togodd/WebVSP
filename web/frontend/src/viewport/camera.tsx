@@ -1,10 +1,9 @@
 import { GizmoHelper, GizmoViewport, OrthographicCamera, PerspectiveCamera } from '@react-three/drei'
 import { useFrame, useThree } from '@react-three/fiber'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
-import { useT, type I18nKey } from '../i18n'
-import type { Layout, ViewName } from '../store'
+import type { ViewName } from '../store'
 import { configureOpenVspMouse } from './openVspMouse'
 
 /**
@@ -489,124 +488,4 @@ export function useViewKeys(onView: (v: ViewName) => void, onToggleOrtho: () => 
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [onView, onToggleOrtho, active])
-}
-
-const VIEW_BUTTONS: { view: ViewName; labelKey: I18nKey; key: string }[] = [
-  { view: 'front', labelKey: 'view.front', key: '1' },
-  { view: 'left', labelKey: 'view.side', key: '3' },
-  { view: 'top', labelKey: 'view.top', key: '7' },
-  { view: 'bottom', labelKey: 'view.bottom', key: 'Ctrl+7' },
-  { view: 'leftiso', labelKey: 'view.iso', key: '' },
-]
-
-/** Box whose back face shrinks into the distance: perspective projection. */
-function PerspIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round">
-      <rect x="1.5" y="6.5" width="10" height="10" />
-      <rect x="10.5" y="1.5" width="5" height="5" strokeOpacity="0.7" />
-      <path d="M1.5 6.5 L10.5 1.5 M11.5 6.5 L15.5 1.5 M11.5 16.5 L15.5 6.5" strokeOpacity="0.7" />
-    </svg>
-  )
-}
-
-/** Box with equal front and back faces and parallel edges: orthographic projection. */
-function OrthoIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round">
-      <rect x="1.5" y="6.5" width="10" height="10" />
-      <rect x="6.5" y="1.5" width="10" height="10" strokeOpacity="0.7" />
-      <path d="M1.5 6.5 L6.5 1.5 M11.5 6.5 L16.5 1.5 M11.5 16.5 L16.5 11.5 M1.5 16.5 L6.5 11.5" strokeOpacity="0.7" />
-    </svg>
-  )
-}
-
-/** A grid of lines: the ground grid switch. */
-function GridIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.2">
-      <path d="M1.5 6 H16.5 M1.5 12 H16.5 M6 1.5 V16.5 M12 1.5 V16.5" />
-      <rect x="1.5" y="1.5" width="15" height="15" strokeOpacity="0.6" />
-    </svg>
-  )
-}
-
-/** The 3D view's split layouts: one view, two side by side, two stacked, four. */
-function LayoutIcon({ layout }: { layout: Layout }) {
-  const panes = {
-    one: [[1.5, 1.5, 15, 15]],
-    twoH: [[1.5, 1.5, 7, 15], [9.5, 1.5, 7, 15]],
-    twoV: [[1.5, 1.5, 15, 7], [1.5, 9.5, 15, 7]],
-    four: [[1.5, 1.5, 7, 7], [9.5, 1.5, 7, 7], [1.5, 9.5, 7, 7], [9.5, 9.5, 7, 7]],
-  }[layout]
-  return (
-    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.2">
-      {panes.map(([x, y, w, h], i) => (
-        <rect key={i} x={x} y={y} width={w} height={h} rx="0.8" />
-      ))}
-    </svg>
-  )
-}
-
-const LAYOUTS: { layout: Layout; labelKey: I18nKey }[] = [
-  { layout: 'twoH', labelKey: 'view.twoH' },
-  { layout: 'twoV', labelKey: 'view.twoV' },
-  { layout: 'four', labelKey: 'view.four' },
-]
-
-/** The view preset buttons, the projection switch and (if given) the ground grid switch and
- *  the split layouts. */
-export function ViewTools({
-  onView,
-  ortho,
-  onToggleOrtho,
-  grid,
-  onToggleGrid,
-  layout,
-  onLayout,
-  compact = false,
-  currentView,
-}: {
-  onView: (v: ViewName) => void
-  ortho: boolean
-  onToggleOrtho: () => void
-  grid?: boolean
-  onToggleGrid?: () => void
-  layout?: Layout
-  onLayout?: (l: Layout) => void
-  compact?: boolean
-  currentView?: ViewName
-}) {
-  const t = useT()
-  const [narrow, setNarrow] = useState(false)
-  useEffect(() => {
-    const media = window.matchMedia('(max-width: 1100px)')
-    const update = () => setNarrow(media.matches)
-    update()
-    media.addEventListener('change', update)
-    return () => media.removeEventListener('change', update)
-  }, [])
-  const displayTools = <>
-    <button className="proj" onClick={onToggleOrtho} title={ortho ? t('view.toPersp') : t('view.toOrtho')} aria-label={ortho ? t('view.ortho') : t('view.persp')}>{ortho ? <OrthoIcon /> : <PerspIcon />}</button>
-    {onToggleGrid && <button className={'proj' + (grid ? ' on' : ' off')} onClick={onToggleGrid} title={grid ? t('view.gridHide') : t('view.gridShow')} aria-label={grid ? t('view.gridHideAria') : t('view.gridShowAria')} aria-pressed={!!grid}><GridIcon /></button>}
-    {onLayout && <><span className="sep" />{LAYOUTS.map((l) => <button key={l.layout} className={'proj' + (layout === l.layout ? ' on' : ' off')} onClick={() => onLayout(layout === l.layout ? 'one' : l.layout)} title={layout === l.layout ? t('view.toOne', { label: t(l.labelKey) }) : t(l.labelKey)} aria-label={t(l.labelKey)} aria-pressed={layout === l.layout}><LayoutIcon layout={l.layout} /></button>)}</>}
-  </>
-  return (
-    <div className={compact ? "view-tools compact-tools" : "view-tools"}>
-      {VIEW_BUTTONS.map((b) => {
-        const label = t(b.labelKey)
-        return (
-          <button key={b.view} aria-label={label} aria-pressed={currentView === b.view} className={currentView === b.view ? 'on' : undefined} onClick={() => onView(b.view)} title={b.key ? `${label} ${t('view.suffix')} (${b.key})` : `${label} ${t('view.suffix')}`}>
-            {compact ? ({ front: 'F', left: 'S', top: 'T', bottom: 'B', leftiso: 'I' } as Partial<Record<ViewName, string>>)[b.view] : label}
-          </button>
-        )
-      })}
-      <button aria-label={t('view.fitAll')} onClick={() => onView('fit')} title={t('view.fitAll')}>
-        {compact ? <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true"><path d="M6 2H2v4m10-4h4v4M2 12v4h4m6 0h4v-4"/><rect x="5" y="5" width="8" height="8" rx="1"/></svg> : t('view.fit')}
-      </button>
-      <span className="sep" />
-      {compact && narrow ? <details className="status-overflow"><summary aria-label={t('view.displayLayout')}>⋯</summary><div className="status-overflow-menu">{displayTools}</div></details> : displayTools}
-
-    </div>
-  )
 }

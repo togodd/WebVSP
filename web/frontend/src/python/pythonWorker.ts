@@ -356,9 +356,6 @@ export function handlePythonMessage(event: MessageEvent<ConsoleMessage>) {
       await setupLive(pyodide)
       mountSharedWorkspace(pyodide.FS, scope)
       if (!sandbox) pyodide.runPython('import openvsp as vsp, vspkit as vk')
-      const lines: string[] = []
-      pyodide.setStdout({ batched: (text) => { if (lines.length < 2000) lines.push(text) } })
-      pyodide.setStderr({ batched: (text) => { if (lines.length < 2000) lines.push(text) } })
       consoleReady = pyodide
       scope.postMessage({ type: 'ready' })
       return

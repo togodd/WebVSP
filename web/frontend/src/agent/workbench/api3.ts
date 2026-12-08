@@ -175,12 +175,6 @@ export interface A3UsageReport {
   last_prompt_tokens: number | null
   context_budget: number
 }
-export interface A3RunAudit {
-  run_id: string
-  status?: string
-  summary?: Record<string, unknown>
-  entries?: Array<Record<string, unknown>>
-}
 export interface CatalogModel { id: string; label: string; capabilities: string[] }
 export interface ProviderCatalogItem {
   id: string
@@ -263,11 +257,6 @@ export const agent3 = {
       `/api/agent3/questions/${encodeURIComponent(questionId)}/answer`,
       { method: 'POST', body: JSON.stringify({ selected: answer.selected, custom: answer.custom ?? '', browser_session_id: getEngineSessionId() }) },
     ),
-  decide: (approvalId: string, approved: boolean, scope: 'once' | 'thread' | 'project' = 'once') =>
-    request<{ approval: { status: string }; grant: { id: string } | null }>(
-      `/api/agent3/approvals/${approvalId}`,
-      { method: 'POST', body: JSON.stringify({ approved, scope }) },
-    ),
   grants: (projectId: string) =>
     request<{ id: string; tool: string; scope: string; thread_id: string }[]>(
       `/api/agent3/grants?project_id=${encodeURIComponent(projectId)}`),
@@ -290,46 +279,22 @@ export const agent3 = {
       citations: { chunk_id: string; source_path: string; page: number | null; heading: string; generation: number | null; quote: string }[]
     }>('/api/agent3/knowledge/search',
       { method: 'POST', body: JSON.stringify({ project_id: projectId, query }) }),
-  report: (projectId: string) =>
-    request<{ html_artifact_id: string; pdf_artifact_id: string | null; verified: boolean }>(
-      `/api/agent3/report?project_id=${encodeURIComponent(projectId)}`, { method: 'POST' }),
   reindex: (projectId?: string) =>
     request<{ chunks: number }>(`/api/agent3/knowledge/reindex${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ''}`,
       { method: 'POST' }),
   sources: (projectId: string) =>
     request<{ id: string; project_id?: string; collection: string; path: string; status: string; generation: number }[]>(
       `/api/agent3/knowledge/sources?project_id=${encodeURIComponent(projectId)}&include_reference=true&include_inactive=false`),
-  sourceContent: (projectId: string, sourceId: string) =>
-    request<{ id: string; name: string; body: string; truncated: boolean }>(
-      `/api/agent3/knowledge/sources/${encodeURIComponent(sourceId)}/content?project_id=${encodeURIComponent(projectId)}`),
   removeSource: (sourceId: string) =>
     request<{ status: string }>(`/api/agent3/knowledge/remove?source_id=${encodeURIComponent(sourceId)}`,
       { method: 'POST' }),
   skills: (projectId: string, includeArchived = false) =>
     request<A3Skill[]>(
       `/api/agent3/skills?project_id=${encodeURIComponent(projectId)}&include_archived=${includeArchived ? 'true' : 'false'}`),
-  createSkill: (projectId: string, input: {
-    name: string; description: string; body: string; auto_enable?: boolean
-  }) =>
-    request<A3Skill>('/api/agent3/skills/create', {
-      method: 'POST',
-      body: JSON.stringify({ project_id: projectId, ...input }),
-    }),
-  skillContent: (projectId: string, skillId: string) =>
-    request<{ id: string; name: string; version: string; builtin: boolean; readonly: boolean;
-              description: string; body: string; references: string[]; raw_bytes: number }>(
-      `/api/agent3/skills/${encodeURIComponent(skillId)}/content?project_id=${encodeURIComponent(projectId)}`),
-  skillReference: (projectId: string, skillId: string, path: string) =>
-    request<{ path: string; body: string; bytes: number; sha256: string }>(
-      `/api/agent3/skills/${encodeURIComponent(skillId)}/reference?${new URLSearchParams({ project_id: projectId, path })}`),
   toggleSkill: (projectId: string, skillId: string, enabled: boolean) =>
     request<A3Skill>(`/api/agent3/skills/${encodeURIComponent(skillId)}/toggle`, {
       method: 'POST', body: JSON.stringify({ project_id: projectId, enabled }),
     }),
-  deleteSkill: (projectId: string, skillId: string) =>
-    request<{ deleted: string; name: string }>(
-      `/api/agent3/skills/${encodeURIComponent(skillId)}?project_id=${encodeURIComponent(projectId)}`,
-      { method: 'DELETE' }),
   testProvider: (draft: { base_url?: string; model?: string; api_key?: string; reasoning_effort?: ReasoningEffort; provider_id?: string } = {}) =>
     request<{ ok: boolean; latency_ms: number; model: string; reasoning_effort: string; via_proxy: boolean }>(
       '/api/agent3/provider/test', { method: 'POST', body: JSON.stringify(draft) }),
@@ -351,10 +316,6 @@ export const agent3 = {
     request<ThreadTrace>(`/api/agent3/threads/${threadId}/trace`),
   usage: (projectId: string) =>
     request<A3UsageReport>(`/api/agent3/usage?project_id=${encodeURIComponent(projectId)}`),
-  runAudit: (runId: string) =>
-    request<A3RunAudit>(`/api/agent3/runs/${encodeURIComponent(runId)}/audit`),
-  extractMemory: (threadId: string) =>
-    request<{ created: A3Memory[]; skipped: number }>(`/api/agent3/threads/${threadId}/extract-memory`, { method: 'POST' }),
   providers: () => request<ProviderCatalogItem[]>('/api/agent3/providers'),
   saveNamedProvider: (id: string, input: NamedProviderDraft) =>
     request<ProviderCatalogItem>(`/api/agent3/providers/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(input) }),
@@ -363,14 +324,9 @@ export const agent3 = {
   embedderConfig: () => request<EmbedderConfig>('/api/agent3/embedder/config'),
   saveEmbedder: (input: EmbedderDraft) =>
     request<EmbedderConfig>('/api/agent3/embedder/config', { method: 'PUT', body: JSON.stringify(input) }),
-  testEmbedder: (input: EmbedderDraft) =>
-    request<{ ok: boolean; dim: number; latency_ms: number; mode: EmbedderMode; model: string }>(
-      '/api/agent3/embedder/test', { method: 'POST', body: JSON.stringify(input) }),
   permissions: (projectId: string) =>
     request<PermissionPolicy>(`/api/agent3/permissions?project_id=${encodeURIComponent(projectId)}`),
   savePermissions: (input: PolicyDraft) =>
     request<PermissionPolicy>('/api/agent3/permissions', { method: 'PUT', body: JSON.stringify(input) }),
-  resetPermissions: (projectId: string, clearGrants = false) =>
-    request<PermissionPolicy>(`/api/agent3/permissions/reset?project_id=${encodeURIComponent(projectId)}&clear_grants=${clearGrants}`, { method: 'POST' }),
 
 }

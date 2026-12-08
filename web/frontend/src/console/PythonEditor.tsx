@@ -185,7 +185,7 @@ export function PythonEditor({ code, locale, onChange, onRun, onCursor, ref }: P
       }),
       EditorView.theme({
         '&': { height: '100%', backgroundColor: 'var(--bg-1)', color: 'var(--fg-0)' },
-        '.cm-scroller': { overflow: 'auto', fontFamily: 'var(--mono)', fontSize: 'var(--text-code)', lineHeight: '1.6' },
+        '.cm-scroller': { overflow: 'auto', fontFamily: 'var(--mono)', fontSize: 'var(--s-text-body)', lineHeight: '1.6' },
         '.cm-content': { padding: '12px 0', caretColor: 'var(--focus)' },
         '.cm-gutters': { backgroundColor: 'var(--bg-1)', color: 'var(--fg-3)', border: 'none' },
         '.cm-activeLineGutter': { backgroundColor: 'var(--bg-3)', color: 'var(--fg-0)' },
@@ -203,7 +203,7 @@ export function PythonEditor({ code, locale, onChange, onRun, onCursor, ref }: P
         '.cm-completionInfo': { backgroundColor: 'var(--bg-surface, #161b22)', borderLeft: '1px solid var(--border-subtle, #2a3240)', padding: '6px 8px', fontSize: '11px', maxWidth: '300px', whiteSpace: 'pre-wrap' },
         '.cm-api-hover': { padding: '6px 8px', maxWidth: '380px', fontFamily: 'var(--font-mono, monospace)' },
         '.cm-api-hover-sig': { fontWeight: 600, color: 'var(--accent, #58a6ff)', wordBreak: 'break-word' },
-        '.cm-api-hover-doc': { marginTop: '4px', fontFamily: 'var(--font-sans, sans-serif)', color: 'var(--text-secondary, #c9d1d9)', lineHeight: '1.4' },
+        '.cm-api-hover-doc': { marginTop: '4px', fontFamily: 'var(--font)', color: 'var(--text-secondary, #c9d1d9)', lineHeight: '1.4' },
       }, { dark: true }),
     ] }) })
     view.current = v

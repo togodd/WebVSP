@@ -2,7 +2,6 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
 import { StudioApp } from './shell/StudioApp'
-import { FileErrorNotice } from './FileErrorNotice'
 import { PartialImportNotice } from './PartialImportNotice'
 import { installBrowserReadApi } from './modeling/browserReadApi'
 
@@ -66,7 +65,6 @@ void isolate().then((ok) => {
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       <StudioApp />
-      <FileErrorNotice />
       <PartialImportNotice />
     </StrictMode>,
   )

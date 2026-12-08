@@ -55,47 +55,27 @@
   --s-shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.52);
   --s-shadow-float: 0 14px 40px rgba(0, 0, 0, 0.58);
 
-  /* Layout metrics */
-  --s-topbar-h: 38px;
-  --s-deckbar-h: 28px;
-
   /* Z-index stack */
   --s-z-hud: 10;
   --s-z-resizer: 15;
-  --s-z-drawer: 22;
   --s-z-topbar: 30;
   --s-z-float: 40;
   --s-z-popover: 900;
   --s-z-modal: 950;
 
   /* Alias tokens for shared chart/legacy SVG components */
-  --bg-0: var(--s-bg-0);
   --bg-1: var(--s-bg-1);
-  --bg-2: var(--s-bg-2);
   --bg-3: var(--s-bg-3);
-  --bg-4: var(--s-bg-4);
-  --bg-5: var(--s-bg-5);
-  --line: var(--s-line);
   --line-strong: var(--s-line-hi);
   --fg-0: var(--s-fg-0);
   --fg-1: var(--s-fg-1);
-  --fg-2: var(--s-fg-2);
   --fg-3: var(--s-fg-3);
   --accent: var(--s-ai);
   --accent-hover: var(--s-ai-hi);
   --accent-soft: var(--s-ai-soft);
-  --cad-blue: var(--s-ai);
-  --cad-blue-hi: var(--s-ai-hi);
-  --cad-blue-ink: var(--s-ai-ink);
-  --cad-blue-fg: #d5eaff;
-  --cad-blue-soft: var(--s-ai-soft);
   --cad-blue-border: var(--s-ai-border);
-  --cad-amber: var(--s-sel);
-  --cad-amber-soft: var(--s-sel-soft);
-  --cad-amber-border: var(--s-sel-border);
   --success: var(--s-ok);
   --success-soft: var(--s-ok-soft);
-  --success-border: var(--s-ok-border);
   --warning: var(--s-sel);
   --warning-soft: var(--s-sel-soft);
   --warning-border: var(--s-sel-border);
@@ -148,7 +128,6 @@
 
   --z-sticky: var(--s-z-topbar);
   --z-floating: var(--s-z-float);
-  --z-popover: var(--s-z-popover);
   --z-modal: var(--s-z-modal);
 
   color-scheme: dark;

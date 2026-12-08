@@ -17,15 +17,6 @@ export type Locale = 'en' | 'zh'
 export type I18nParams = Record<string, string | number>
 export type TranslateFn = (key: I18nKey, params?: I18nParams) => string
 
-export const LOCALE_LABELS: Record<Locale, string> = {
-  zh: '中文',
-  en: 'English',
-}
-
-export function getLocaleTag(locale: Locale = useLocale.getState().locale): string {
-  return locale === 'zh' ? 'zh-CN' : 'en-US'
-}
-
 export function getCodeMirrorPhrases(locale: Locale = useLocale.getState().locale): Record<string, string> {
   return locale === 'zh' ? CODEMIRROR_ZH : {}
 }

@@ -206,18 +206,6 @@ export function convertInputString(
   return formatSiForInput(parsed.siValue, siUnit, nextSystem, digits)
 }
 
-export function fmtInSystem(
-  value: number | null | undefined,
-  siUnit: string,
-  system: UnitSystem,
-  digits = 4,
-): string {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return '—'
-  const conv = convertFromSi(value, siUnit, system)
-  const numStr = Number(conv.value.toPrecision(digits)).toString()
-  return conv.unit ? `${numStr} ${conv.unit}` : numStr
-}
-
 function loadStoredUnit(): UnitSystem {
   try {
     return localStorage.getItem(STORAGE_KEY) === 'imperial' ? 'imperial' : 'si'

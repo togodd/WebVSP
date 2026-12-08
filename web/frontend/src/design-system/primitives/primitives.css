@@ -51,6 +51,15 @@
 .ds-seg button:hover { color: var(--s-fg-0); }
 .ds-seg button[aria-pressed='true'],
 .ds-seg button[aria-selected='true'] { background: var(--s-bg-3); color: var(--s-fg-0); font-weight: 600; }
+.studio-tab-dot {
+  display: inline-block;
+  width: 5.5px;
+  height: 5.5px;
+  margin-left: 5px;
+  border-radius: 50%;
+  background: var(--s-ai);
+  vertical-align: middle;
+}
 
 .ds-pill {
   display: inline-flex;
@@ -139,4 +148,78 @@
   padding: 16px 12px;
   color: var(--s-fg-2);
   font-size: var(--s-text-body);
+}
+
+/* Shared menu divider & modal shell used across WorkspaceMenu, Settings, Shortcuts, Export, Starters, Outliner, History */
+.ws-menu-divider {
+  border: none;
+  border-top: 1px solid var(--border-subtle);
+  margin: 4px 4px;
+}
+
+.studio-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  background: rgba(5, 8, 12, 0.72);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-4);
+}
+
+.studio-modal {
+  width: min(640px, 94vw);
+  max-height: 82vh;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.studio-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.studio-modal-head h2 {
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+
+.studio-modal-tabs {
+  display: flex;
+  gap: 4px;
+  padding: var(--sp-2) var(--sp-4) 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.studio-modal-tab {
+  padding: 6px 10px 8px;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--text-tertiary);
+  border-bottom: 2px solid transparent;
+}
+
+.studio-modal-tab.is-active {
+  color: var(--text-primary);
+  border-bottom-color: var(--accent);
+}
+
+.studio-modal-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--sp-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
 }

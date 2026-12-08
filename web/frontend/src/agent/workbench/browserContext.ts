@@ -32,7 +32,6 @@ export function clearDimensionCache() {
   cachedEpoch = undefined
   cacheGeneration++
 }
-export function dimensionCacheSize() { return dimensionCache.size }
 function cacheSet(key: string, value: { revision: number; epoch: string; dimensions: Record<string, number> }) {
   dimensionCache.delete(key)
   dimensionCache.set(key, value)

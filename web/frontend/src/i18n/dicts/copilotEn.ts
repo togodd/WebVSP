@@ -107,11 +107,7 @@ export const COPILOT_EN = {
   'bridge.wroteAndVerified': 'Wrote and verified {path}',
 
   // Convergence grades
-  'conv.tight': 'Tight',
   'conv.standard': 'Standard',
-  'conv.coarse': 'Exploratory (not standard)',
-  'conv.diverged': 'Not converged',
-  'conv.unknown': 'Residual not recorded',
   'conv.exploratory': 'Exploratory',
   'conv.unconverged': 'Unconverged',
   'conv.invalid': 'Invalid',

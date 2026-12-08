@@ -29,9 +29,7 @@ export const api = {
   /** Every geom's bounding box, hidden ones too. */
   bboxAll: () => request<BBox | null>('GET', '/bbox/all'),
   mesh: (id: string) => request<ArrayBuffer>('GET', `/geoms/${enc(id)}/mesh`),
-  /** Native geometry parameter IDs, XSec ownership, and metadata reads. */
-  geomXSecs: (id: string) => request<Array<{ id: string; xsecs: string[] }>>('GET', `/geoms/${enc(id)}/xsecs`),
-  xsecParmIds: (xsecId: string) => request<string[]>('GET', `/xsecs/${enc(xsecId)}/parms`),
+  /** Native geometry parameter IDs and metadata reads. */
   geomParmIds: (id: string) => request<string[]>('GET', `/geoms/${enc(id)}/parms`),
   geomParm: (id: string, parm: string) =>
     request<{ id?: string; name: string; value: number; group: string; groupName?: string; container?: string; active?: boolean }>(
@@ -60,7 +58,6 @@ export const api = {
   history: (limit = 32) => request<NativeUndoHistory>('GET', '/history', { limit }),
   /** Native OpenVSP ResultsMgr queries and WriteResultsCSVFile export. */
   resultsNames: () => request<string[]>('GET', '/results/names'),
-  resultsIds: () => request<string[]>('GET', '/results/ids'),
   latestResultId: (name: string) => request<string>('GET', `/results/latest/${enc(name)}`),
   exportResultsCsv: (id: string, path: string) => request('POST', '/results/export-csv', { id, path }),
 }

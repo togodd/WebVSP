@@ -113,7 +113,3 @@ export function CgPotatoSvg({
     </div>
   )
 }
-
-export function CgStaticMarginSvg({ wb }: { wb: LedgerWeightBalance }) {
-  return <CgPotatoSvg wb={wb} />
-}

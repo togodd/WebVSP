@@ -108,11 +108,7 @@ export const COPILOT_ZH: Record<keyof typeof COPILOT_EN, string> = {
   'bridge.wroteAndVerified': '已写入并核验 {path}',
 
   // Convergence grades
-  'conv.tight': '严格收敛',
   'conv.standard': '标准收敛',
-  'conv.coarse': '探索性（未达标准收敛）',
-  'conv.diverged': '未收敛',
-  'conv.unknown': '未记录残差',
   'conv.exploratory': '探索级收敛',
   'conv.unconverged': '未收敛',
   'conv.invalid': '无效物理值',

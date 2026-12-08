@@ -228,13 +228,3 @@ async function persistAgentText(fs: Awaited<ReturnType<typeof workspaceEngineFs>
   catch { throw Object.assign(new Error('The file was written in this tab, but durable storage could not be verified.'), { code: 'OUTCOME_UNKNOWN' }) }
   void useWorkspaceFiles.getState().refresh(true).catch(() => {})
 }
-
-/** A user gesture in the receipt UI uses the same service and workspace boundary. */
-export function restoreAgentWorkspaceBatch(projectId: string, expectedWorkspaceId: string, receiptId: string) {
-  return workspace().then(({ workspaceId }) => {
-    if (expectedWorkspaceId !== workspaceId) throw new Error('This receipt belongs to another browser workspace.')
-    return runAgentWorkspace('agent_workspace_restore', {
-      session_id: getEngineSessionId(), project_id: projectId, run_id: `ui_${receiptId}`,
-    }, { receipt_id: receiptId }) as Promise<ReturnType<typeof describeResult>>
-  })
-}
