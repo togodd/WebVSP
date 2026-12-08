@@ -54,7 +54,7 @@ def export_backend_state(
                 pass
 
     a3_tables: dict[str, list[dict[str, Any]]] = {}
-    with closing(state.a3store._connect(load_vec=False)) as conn:
+    with state.a3store.open_connection(load_vec=False) as conn:
         for table in A3_TABLES_BY_PROJECT:
             if not table_exists(conn, table):
                 continue

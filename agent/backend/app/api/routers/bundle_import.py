@@ -7,7 +7,6 @@ import logging
 import re
 import shutil
 import sqlite3
-from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -151,7 +150,7 @@ def import_backend_state(
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_bytes(raw)
 
-        with closing(state.a3store._connect(load_vec=False)) as conn:
+        with state.a3store.open_connection(load_vec=False) as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 for table in DOMAIN_TABLES_BY_PROJECT + ("task_events",):

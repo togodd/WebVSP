@@ -106,6 +106,48 @@ CREATE TABLE IF NOT EXISTS a3_vision_rounds (
     scope TEXT NOT NULL, iteration INTEGER NOT NULL, report TEXT,
     PRIMARY KEY(scope, iteration)
 );
+CREATE TABLE IF NOT EXISTS a3_thread_attachments (
+    id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, name TEXT NOT NULL,
+    kind TEXT NOT NULL, content_type TEXT NOT NULL, size_bytes INTEGER NOT NULL,
+    sha256 TEXT NOT NULL, width INTEGER, height INTEGER, text_content TEXT,
+    content BLOB NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS a3_thread_attachments_thread_idx
+    ON a3_thread_attachments(thread_id, created_at, id);
+CREATE TABLE IF NOT EXISTS a3_engineering_tasks (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL,
+    thread_id TEXT NOT NULL, data TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS a3_engineering_tasks_thread
+    ON a3_engineering_tasks(thread_id, seq);
+CREATE TABLE IF NOT EXISTS a3_task_usage (
+    task_id TEXT NOT NULL, kind TEXT NOT NULL, call_key TEXT NOT NULL,
+    status TEXT NOT NULL, PRIMARY KEY(task_id, kind, call_key)
+);
+CREATE TABLE IF NOT EXISTS a3_task_receipts (
+    task_id TEXT NOT NULL, receipt_key TEXT NOT NULL, data TEXT NOT NULL,
+    PRIMARY KEY(task_id, receipt_key)
+);
+CREATE TABLE IF NOT EXISTS a3_task_questions (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL,
+    run_id TEXT NOT NULL, interrupt_id TEXT NOT NULL, status TEXT NOT NULL,
+    data TEXT NOT NULL, UNIQUE(run_id, interrupt_id)
+);
+CREATE INDEX IF NOT EXISTS a3_task_questions_queue
+    ON a3_task_questions(run_id, status, seq);
+CREATE TABLE IF NOT EXISTS a3_prior_releases (
+    digest TEXT PRIMARY KEY, manifest TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS a3_prior_active (
+    id INTEGER PRIMARY KEY CHECK(id = 1), digest TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS a3_prior_cards (
+    release TEXT NOT NULL, card_id TEXT NOT NULL, source_id TEXT NOT NULL,
+    card TEXT NOT NULL, source TEXT NOT NULL, PRIMARY KEY(release, card_id)
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS a3_prior_fts USING fts5(
+    release UNINDEXED, card_id UNINDEXED, text
+);
 """
 
 

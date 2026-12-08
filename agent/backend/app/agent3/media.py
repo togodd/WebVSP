@@ -53,22 +53,6 @@ class AttachmentError(ValueError):
         return {"code": self.code, "message": self.message}
 
 
-def _ensure_schema(store: AgentStore) -> None:
-    """Create this feature's table lazily without altering the shared store module."""
-    with store._connect() as connection:
-        connection.execute(
-            "CREATE TABLE IF NOT EXISTS a3_thread_attachments ("
-            "id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, name TEXT NOT NULL,"
-            "kind TEXT NOT NULL, content_type TEXT NOT NULL, size_bytes INTEGER NOT NULL,"
-            "sha256 TEXT NOT NULL, width INTEGER, height INTEGER, text_content TEXT,"
-            "content BLOB NOT NULL, created_at TEXT NOT NULL)"
-        )
-        connection.execute(
-            "CREATE INDEX IF NOT EXISTS a3_thread_attachments_thread_idx "
-            "ON a3_thread_attachments(thread_id, created_at, id)"
-        )
-
-
 def _safe_name(name: str) -> str:
     # Treat Windows and POSIX separators as path separators; a client filename is
     # display metadata only and is never used as a storage path.
@@ -288,12 +272,11 @@ def ingest_thread_attachment(
             # Never let a caller-provided MIME string turn decoded text into active content.
             mime_type = "text/plain"
 
-    _ensure_schema(store)
     if store.get_thread(thread_id) is None:
         raise AttachmentError("THREAD_NOT_FOUND", "Thread not found", 404)
     attachment_id = new_id("att_")
     digest = hashlib.sha256(data).hexdigest()
-    with store._connect() as connection:
+    with store.open_connection() as connection:
         connection.execute(
             "INSERT INTO a3_thread_attachments "
             "(id, thread_id, name, kind, content_type, size_bytes, sha256, width, height, "
@@ -320,11 +303,10 @@ def _fetch_rows(store: AgentStore, thread_id: str, attachment_ids: Iterable[str]
         return []
     if len(set(ids)) != len(ids):
         raise AttachmentError("DUPLICATE_ATTACHMENT_ID", "Attachment IDs must be unique")
-    _ensure_schema(store)
     if sum(len(item) for item in ids) > 4096:
         raise AttachmentError("INVALID_ATTACHMENT_ID", "Attachment ID is invalid")
     placeholders = ",".join("?" for _ in ids)
-    with store._connect() as connection:
+    with store.open_connection() as connection:
         fetched = connection.execute(
             f"SELECT * FROM a3_thread_attachments WHERE thread_id = ? AND id IN ({placeholders})",
             (thread_id, *ids),
@@ -343,9 +325,8 @@ def _fetch_rows(store: AgentStore, thread_id: str, attachment_ids: Iterable[str]
 def get_thread_attachments(store: AgentStore, thread_id: str,
                            attachment_ids: Iterable[str] | None = None) -> list[dict[str, Any]]:
     """List safe attachment metadata, optionally selecting IDs in the caller's order."""
-    _ensure_schema(store)
     if attachment_ids is None:
-        with store._connect() as connection:
+        with store.open_connection() as connection:
             rows = connection.execute(
                 "SELECT * FROM a3_thread_attachments WHERE thread_id = ? ORDER BY created_at, id",
                 (thread_id,),

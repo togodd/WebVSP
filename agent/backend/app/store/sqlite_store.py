@@ -279,40 +279,6 @@ class Database:
 
     # ----------------------------------------------------------- revisions
 
-    def save_revision(self, revision: DesignRevision) -> DesignRevision:
-        with self.transaction() as connection:
-            connection.execute(
-                """INSERT INTO design_revisions
-                   (id, project_id, parent_id, reason, created_by, created_at, changed_parameters,
-                    geometry_artifact_id, analysis_artifact_ids, status)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                   ON CONFLICT(id) DO UPDATE SET
-                     reason=excluded.reason, status=excluded.status,
-                     changed_parameters=excluded.changed_parameters,
-                     geometry_artifact_id=excluded.geometry_artifact_id,
-                     analysis_artifact_ids=excluded.analysis_artifact_ids""",
-                (
-                    revision.id,
-                    revision.project_id,
-                    revision.parent_id,
-                    revision.reason,
-                    revision.created_by,
-                    revision.created_at.isoformat(),
-                    _json([change.model_dump(mode="json") for change in revision.changed_parameters]),
-                    revision.geometry_artifact_id,
-                    _json(revision.analysis_artifact_ids),
-                    revision.status,
-                ),
-            )
-        return revision
-
-    def get_revision(self, revision_id: str) -> DesignRevision | None:
-        with self.transaction() as connection:
-            row = connection.execute(
-                "SELECT * FROM design_revisions WHERE id = ?", (revision_id,)
-            ).fetchone()
-        return _revision(row) if row else None
-
     def list_revisions(self, project_id: str) -> list[DesignRevision]:
         with self.transaction() as connection:
             rows = connection.execute(
@@ -323,31 +289,12 @@ class Database:
 
     # ---------------------------------------------------------- collections
 
-    def save_requirements(self, project_id: str, revision_id: str | None, payload: dict[str, Any]) -> None:
-        with self.transaction() as connection:
-            connection.execute(
-                """INSERT INTO requirements (project_id, revision_id, payload, updated_at)
-                   VALUES (?, ?, ?, ?)
-                   ON CONFLICT(project_id) DO UPDATE SET
-                     revision_id=excluded.revision_id, payload=excluded.payload, updated_at=excluded.updated_at""",
-                (project_id, revision_id, _json(payload), utcnow().isoformat()),
-            )
-
     def get_requirements(self, project_id: str) -> dict[str, Any] | None:
         with self.transaction() as connection:
             row = connection.execute(
                 "SELECT payload FROM requirements WHERE project_id = ?", (project_id,)
             ).fetchone()
         return json.loads(row["payload"]) if row else None
-
-    def save_concepts(self, project_id: str, revision_id: str | None, concepts: list[Concept]) -> None:
-        with self.transaction() as connection:
-            connection.execute("DELETE FROM concepts WHERE project_id = ?", (project_id,))
-            for concept in concepts:
-                connection.execute(
-                    "INSERT INTO concepts (id, project_id, revision_id, payload) VALUES (?, ?, ?, ?)",
-                    (concept.id, project_id, revision_id, _json(concept.model_dump(mode="json"))),
-                )
 
     def list_concepts(self, project_id: str) -> list[Concept]:
         with self.transaction() as connection:
@@ -356,15 +303,6 @@ class Database:
             ).fetchall()
         return [Concept.model_validate(json.loads(row["payload"])) for row in rows]
 
-    def save_assumptions(self, project_id: str, revision_id: str | None, assumptions: list[dict[str, Any]]) -> None:
-        with self.transaction() as connection:
-            connection.execute("DELETE FROM assumptions WHERE project_id = ?", (project_id,))
-            for item in assumptions:
-                connection.execute(
-                    "INSERT INTO assumptions (id, project_id, revision_id, payload) VALUES (?, ?, ?, ?)",
-                    (item["id"], project_id, revision_id, _json(item)),
-                )
-
     def list_assumptions(self, project_id: str) -> list[dict[str, Any]]:
         with self.transaction() as connection:
             rows = connection.execute(
@@ -372,32 +310,12 @@ class Database:
             ).fetchall()
         return [json.loads(row["payload"]) for row in rows]
 
-    def save_constraints(self, project_id: str, revision_id: str | None, constraints: list[dict[str, Any]]) -> None:
-        with self.transaction() as connection:
-            connection.execute("DELETE FROM constraints WHERE project_id = ?", (project_id,))
-            for item in constraints:
-                connection.execute(
-                    "INSERT INTO constraints (id, project_id, revision_id, payload) VALUES (?, ?, ?, ?)",
-                    (item["id"], project_id, revision_id, _json(item)),
-                )
-
     def list_constraints(self, project_id: str) -> list[dict[str, Any]]:
         with self.transaction() as connection:
             rows = connection.execute(
                 "SELECT payload FROM constraints WHERE project_id = ? ORDER BY id", (project_id,)
             ).fetchall()
         return [json.loads(row["payload"]) for row in rows]
-
-    def save_sizing(self, project_id: str, revision_id: str | None, payload: dict[str, Any]) -> None:
-        with self.transaction() as connection:
-            connection.execute(
-                """INSERT INTO sizing_results (project_id, revision_id, payload, updated_at)
-                   VALUES (?, ?, ?, ?)
-                   ON CONFLICT(project_id) DO UPDATE SET
-                     revision_id=excluded.revision_id, payload=excluded.payload,
-                     updated_at=excluded.updated_at""",
-                (project_id, revision_id, _json(payload), utcnow().isoformat()),
-            )
 
     def get_sizing(self, project_id: str) -> dict[str, Any] | None:
         with self.transaction() as connection:
@@ -408,35 +326,6 @@ class Database:
 
     # ------------------------------------------------------------ approvals
 
-    def save_approval(self, approval: Approval) -> Approval:
-        with self.transaction() as connection:
-            connection.execute(
-                """INSERT INTO approvals (id, project_id, revision_id, stage, kind, status, payload,
-                                          requested_at, decided_at, decided_by)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                   ON CONFLICT(id) DO UPDATE SET
-                     status=excluded.status, payload=excluded.payload,
-                     decided_at=excluded.decided_at, decided_by=excluded.decided_by""",
-                (
-                    approval.id,
-                    approval.project_id,
-                    approval.revision_id,
-                    approval.stage.value,
-                    approval.kind,
-                    approval.status,
-                    _json(approval.model_dump(mode="json")),
-                    approval.requested_at.isoformat(),
-                    approval.decided_at.isoformat() if approval.decided_at else None,
-                    approval.decided_by,
-                ),
-            )
-        return approval
-
-    def get_approval(self, approval_id: str) -> Approval | None:
-        with self.transaction() as connection:
-            row = connection.execute("SELECT payload FROM approvals WHERE id = ?", (approval_id,)).fetchone()
-        return Approval.model_validate(json.loads(row["payload"])) if row else None
-
     def pending_approval(self, project_id: str) -> Approval | None:
         with self.transaction() as connection:
             row = connection.execute(
@@ -446,26 +335,6 @@ class Database:
             ).fetchone()
         return Approval.model_validate(json.loads(row["payload"])) if row else None
 
-    def save_tool_execution(self, execution: Any) -> Any:
-        payload = execution.model_dump(mode="json")
-        with self.transaction() as connection:
-            connection.execute(
-                """INSERT INTO tool_executions
-                   (execution_id, project_id, revision_id, task_id, tool_name, at, payload)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)
-                   ON CONFLICT(execution_id) DO UPDATE SET payload=excluded.payload""",
-                (
-                    execution.execution_id,
-                    execution.project_id,
-                    execution.revision_id,
-                    execution.task_id,
-                    execution.tool_name,
-                    utcnow().isoformat(),
-                    _json(payload),
-                ),
-            )
-        return execution
-
     def list_tool_executions(self, project_id: str, limit: int = 200) -> list[dict[str, Any]]:
         with self.transaction() as connection:
             rows = connection.execute(
@@ -473,22 +342,6 @@ class Database:
                 (project_id, limit),
             ).fetchall()
         return [json.loads(row["payload"]) for row in rows]
-
-    def save_design_doc(self, project_id: str, payload: dict[str, Any]) -> None:
-        with self.transaction() as connection:
-            connection.execute(
-                """INSERT INTO design_docs (project_id, payload, updated_at) VALUES (?, ?, ?)
-                   ON CONFLICT(project_id) DO UPDATE SET payload=excluded.payload,
-                     updated_at=excluded.updated_at""",
-                (project_id, _json(payload), utcnow().isoformat()),
-            )
-
-    def get_design_doc(self, project_id: str) -> dict[str, Any] | None:
-        with self.transaction() as connection:
-            row = connection.execute(
-                "SELECT payload FROM design_docs WHERE project_id = ?", (project_id,)
-            ).fetchone()
-        return json.loads(row["payload"]) if row else None
 
     def save_model_call(self, project_id: str | None, call: dict[str, Any]) -> None:
         import uuid
@@ -511,30 +364,6 @@ class Database:
                 "SELECT * FROM model_calls WHERE project_id = ? ORDER BY at", (project_id,)
             ).fetchall()
         return [dict(row) for row in rows]
-
-    def save_ledger(self, project_id: str, payload: dict[str, Any]) -> None:
-        with self.transaction() as connection:
-            connection.execute(
-                """INSERT INTO task_ledgers (project_id, payload, updated_at) VALUES (?, ?, ?)
-                   ON CONFLICT(project_id) DO UPDATE SET payload=excluded.payload,
-                     updated_at=excluded.updated_at""",
-                (project_id, _json(payload), utcnow().isoformat()),
-            )
-
-    def get_ledger(self, project_id: str) -> dict[str, Any] | None:
-        with self.transaction() as connection:
-            row = connection.execute(
-                "SELECT payload FROM task_ledgers WHERE project_id = ?", (project_id,)
-            ).fetchone()
-        return json.loads(row["payload"]) if row else None
-
-    def list_approvals(self, project_id: str) -> list[Approval]:
-        with self.transaction() as connection:
-            rows = connection.execute(
-                "SELECT payload FROM approvals WHERE project_id = ? ORDER BY requested_at",
-                (project_id,),
-            ).fetchall()
-        return [Approval.model_validate(json.loads(row["payload"])) for row in rows]
 
     # ------------------------------------------------------------ artifacts
 

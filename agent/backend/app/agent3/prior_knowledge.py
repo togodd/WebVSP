@@ -19,12 +19,8 @@ NO_MATCH = 'No applicable verified value. Provide a primary document with exact 
 def install(store, root: Path | None = None) -> str:
     bundle = load_bundle(root)
     release = bundle['manifest'].release_sha256
-    with store._connect() as connection:
+    with store.open_connection() as connection:
         connection.execute('BEGIN IMMEDIATE')
-        connection.execute('CREATE TABLE IF NOT EXISTS a3_prior_releases (digest TEXT PRIMARY KEY, manifest TEXT NOT NULL)')
-        connection.execute('CREATE TABLE IF NOT EXISTS a3_prior_active (id INTEGER PRIMARY KEY CHECK(id=1), digest TEXT NOT NULL)')
-        connection.execute('CREATE TABLE IF NOT EXISTS a3_prior_cards (release TEXT NOT NULL, card_id TEXT NOT NULL, source_id TEXT NOT NULL, card TEXT NOT NULL, source TEXT NOT NULL, PRIMARY KEY(release,card_id))')
-        connection.execute('CREATE VIRTUAL TABLE IF NOT EXISTS a3_prior_fts USING fts5(release UNINDEXED, card_id UNINDEXED, text)')
         if not connection.execute('SELECT 1 FROM a3_prior_releases WHERE digest=?', (release,)).fetchone():
             for card in bundle['cards']:
                 source = bundle['sources'][card.source_id]
@@ -42,17 +38,14 @@ def _ensure(store):
     try:
         install(store)
     except (OSError, ValueError, sqlite3.Error):
-        with store._connect() as connection:
-            active = connection.execute("SELECT name FROM sqlite_master WHERE name='a3_prior_active'").fetchone()
-            if not active or not connection.execute('SELECT 1 FROM a3_prior_active').fetchone():
+        with store.open_connection() as connection:
+            if not connection.execute('SELECT 1 FROM a3_prior_active').fetchone():
                 raise
         logging.getLogger(__name__).exception('Prior release rejected; serving the complete previously validated release')
 
 
 def is_builtin_id(store, source_id: str) -> bool:
-    with store._connect() as connection:
-        if not connection.execute("SELECT 1 FROM sqlite_master WHERE name='a3_prior_cards'").fetchone():
-            return False
+    with store.open_connection() as connection:
         return connection.execute('SELECT 1 FROM a3_prior_cards WHERE source_id=? OR card_id=? LIMIT 1', (source_id, source_id)).fetchone() is not None
 
 
@@ -61,7 +54,7 @@ def search(store, query: str, limit: int) -> list[KnowledgeChunk]:
     query = query.strip()
     if not query:
         return []
-    with store._connect() as connection:
+    with store.open_connection() as connection:
         # All reads share one snapshot, including the active release pointer.
         connection.execute('BEGIN')
         release = connection.execute('SELECT digest FROM a3_prior_active WHERE id=1').fetchone()['digest']

@@ -138,7 +138,7 @@ def run_housekeeping(
     vacuum_pages: int = 200,
 ) -> dict[str, int]:
     cutoff = time.time() - max(0, orphan_min_age_seconds)
-    with state.a3store._connect(load_vec=state.a3store.vec_available) as connection:
+    with state.a3store.open_connection(load_vec=state.a3store.vec_available) as connection:
         connection.execute("PRAGMA busy_timeout=250")
         removed, freed = _collect_orphans(state, connection, cutoff)
         chunks = _prune_knowledge(connection, superseded_max_age_hours)

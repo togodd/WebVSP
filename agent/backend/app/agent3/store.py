@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import sqlite3
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -16,14 +17,15 @@ from .persistence.audit_repo import AuditRepo
 
 
 class AgentStore(ThreadsRepo, ResourcesRepo, AuditRepo):
-    def __init__(self, path: str | Path):
+    def __init__(self, path: str | Path, *, init_domain_db: bool = True):
         self.event_bus = ThreadEventBus()
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        # Validate/migrate the shared database before creating Agent tables.
-        from app.store.sqlite_store import Database
+        if init_domain_db:
+            # Validate/migrate the shared database before creating Agent tables.
+            from app.store.sqlite_store import Database
 
-        Database(self.path).init()
+            Database(self.path).init()
         self.vec_enabled = False
         self.vec_available = False
         try:
@@ -179,6 +181,12 @@ class AgentStore(ThreadsRepo, ResourcesRepo, AuditRepo):
                 connection.execute(
                     "ALTER TABLE a3_knowledge_chunks ADD COLUMN ordinal INTEGER NOT NULL DEFAULT 0"
                 )
+
+    @contextmanager
+    def open_connection(self, *, load_vec: bool = False) -> Iterator[sqlite3.Connection]:
+        """Open a transaction-scoped SQLite connection that always closes on exit."""
+        with closing(self._connect(load_vec=load_vec)) as connection, connection:
+            yield connection
 
     def _connect(self, load_vec: bool | None = None) -> sqlite3.Connection:
         from app.store.connection import connect

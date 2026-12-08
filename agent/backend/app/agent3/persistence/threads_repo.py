@@ -170,11 +170,7 @@ class ThreadsRepo:
                 "DELETE FROM a3_task_receipts WHERE task_id IN (SELECT id FROM a3_engineering_tasks WHERE thread_id = ?)",
                 "DELETE FROM a3_engineering_tasks WHERE thread_id = ?",
             ):
-                try:
-                    connection.execute(stmt, (thread_id,))
-                except sqlite3.OperationalError as exc:
-                    if not _is_missing_table(exc):
-                        raise
+                connection.execute(stmt, (thread_id,))
             connection.execute("DELETE FROM a3_runs WHERE thread_id = ?", (thread_id,))
             connection.execute(
                 "DELETE FROM a3_approvals WHERE thread_id = ?", (thread_id,)
@@ -221,11 +217,7 @@ class ThreadsRepo:
                     "DELETE FROM a3_task_receipts WHERE task_id IN (SELECT id FROM a3_engineering_tasks WHERE thread_id = ?)",
                     "DELETE FROM a3_engineering_tasks WHERE thread_id = ?",
                 ):
-                    try:
-                        connection.execute(stmt, (tid,))
-                    except sqlite3.OperationalError as exc:
-                        if not _is_missing_table(exc):
-                            raise
+                    connection.execute(stmt, (tid,))
                 connection.execute("DELETE FROM a3_runs WHERE thread_id = ?", (tid,))
                 connection.execute("DELETE FROM a3_approvals WHERE thread_id = ?", (tid,))
                 connection.execute("DELETE FROM a3_threads WHERE id = ?", (tid,))
@@ -508,12 +500,7 @@ class ThreadsRepo:
             connection.execute(
                 "UPDATE a3_threads SET status=? WHERE id=?", (thread_status, thread_id)
             )
-            if (
-                task_status
-                and connection.execute(
-                    "SELECT 1 FROM sqlite_master WHERE name='a3_engineering_tasks'"
-                ).fetchone()
-            ):
+            if task_status:
                 from app.agent3.task_state import EngineeringTaskStore
 
                 task = EngineeringTaskStore._current(connection, thread_id)
@@ -623,15 +610,11 @@ class ThreadsRepo:
                         },
                         run_id,
                     )
-                # The task store can be empty on an older database.
-                if connection.execute(
-                    "SELECT 1 FROM sqlite_master WHERE name='a3_task_questions'"
-                ).fetchone():
-                    connection.execute(
-                        "UPDATE a3_task_questions SET status='expired', data=json_set(data,'$.status','expired')"
-                        " WHERE run_id=? AND status IN ('pending','answered')",
-                        (run_id,),
-                    )
+                connection.execute(
+                    "UPDATE a3_task_questions SET status='expired', data=json_set(data,'$.status','expired')"
+                    " WHERE run_id=? AND status IN ('pending','answered')",
+                    (run_id,),
+                )
                 self._append_event(
                     connection,
                     thread_id,
@@ -643,26 +626,23 @@ class ThreadsRepo:
                 connection.execute(
                     "UPDATE a3_threads SET status='paused' WHERE id=?", (thread_id,)
                 )
-                if connection.execute(
-                    "SELECT 1 FROM sqlite_master WHERE name='a3_engineering_tasks'"
-                ).fetchone():
-                    from app.agent3.task_state import EngineeringTaskStore
+                from app.agent3.task_state import EngineeringTaskStore
 
-                    task = EngineeringTaskStore._current(connection, thread_id)
-                    if task and task["status"] != "completed":
-                        task.update(
-                            status=task_status,
-                            version=task["version"] + 1,
-                            updated_at=now.isoformat(),
-                        )
-                        task = EngineeringTaskStore._save_task(connection, task)
-                        self._append_event(
-                            connection,
-                            thread_id,
-                            "task_progress",
-                            {"task": task},
-                            ids[-1],
-                        )
+                task = EngineeringTaskStore._current(connection, thread_id)
+                if task and task["status"] != "completed":
+                    task.update(
+                        status=task_status,
+                        version=task["version"] + 1,
+                        updated_at=now.isoformat(),
+                    )
+                    task = EngineeringTaskStore._save_task(connection, task)
+                    self._append_event(
+                        connection,
+                        thread_id,
+                        "task_progress",
+                        {"task": task},
+                        ids[-1],
+                    )
         if ids:
             self.event_bus.notify_persisted(thread_id)
         return ids

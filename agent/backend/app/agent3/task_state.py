@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import threading
 from contextlib import contextmanager
 from typing import Any, Literal
 from uuid import uuid4
@@ -101,29 +100,6 @@ class UsageLimitError(TaskStateError):
     pass
 
 
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS a3_engineering_tasks (
-    seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL,
-    thread_id TEXT NOT NULL, data TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS a3_engineering_tasks_thread ON a3_engineering_tasks(thread_id, seq);
-CREATE TABLE IF NOT EXISTS a3_task_usage (
-    task_id TEXT NOT NULL, kind TEXT NOT NULL, call_key TEXT NOT NULL,
-    status TEXT NOT NULL, PRIMARY KEY(task_id, kind, call_key)
-);
-CREATE TABLE IF NOT EXISTS a3_task_receipts (
-    task_id TEXT NOT NULL, receipt_key TEXT NOT NULL, data TEXT NOT NULL,
-    PRIMARY KEY(task_id, receipt_key)
-);
-CREATE TABLE IF NOT EXISTS a3_task_questions (
-    seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL,
-    run_id TEXT NOT NULL, interrupt_id TEXT NOT NULL, status TEXT NOT NULL,
-    data TEXT NOT NULL, UNIQUE(run_id, interrupt_id)
-);
-CREATE INDEX IF NOT EXISTS a3_task_questions_queue ON a3_task_questions(run_id, status, seq);
-"""
-
-
 def _json(value: Any) -> str:
     return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 
@@ -133,28 +109,17 @@ def _digest(value: Any) -> str:
 
 
 class EngineeringTaskStore:
-    """Use an existing AgentStore's SQLite connection, initializing tables lazily."""
+    """Persist durable task state, usage, receipts, and questions via AgentStore."""
 
     def __init__(self, store):
         self.store = store
-        self._ready = False
-        self._schema_lock = threading.Lock()
 
     @contextmanager
     def _connection(self, write=False):
-        connection = self.store._connect(load_vec=False)
-        try:
-            if not self._ready:
-                with self._schema_lock:
-                    if not self._ready:
-                        connection.executescript(_SCHEMA)
-                        self._ready = True
-            with connection:
-                if write:
-                    connection.execute("BEGIN IMMEDIATE")
-                yield connection
-        finally:
-            connection.close()
+        with self.store.open_connection(load_vec=False) as connection:
+            if write:
+                connection.execute("BEGIN IMMEDIATE")
+            yield connection
 
     @staticmethod
     def _task(connection, task_id):

@@ -162,20 +162,7 @@ class Requirements(BaseModel):
         return [name for name in self.missing_fields() if name != "mission.endurance" or self.mission.range is None]
 
 
-# ---------------------------------------------------- assumptions/constraints
-
-
-class Assumption(BaseModel):
-    id: str
-    key: str
-    value: Any
-    unit: str | None = None
-    reason: str
-    source: str
-    confidence: Confidence = Confidence.estimated
-    affects: list[str] = Field(default_factory=list)
-    status: Literal["proposed", "accepted", "rejected"] = "proposed"
-    approved_by: str | None = None
+# ------------------------------------------------------------ constraints
 
 
 class ConstraintCategory(str, Enum):
@@ -382,16 +369,3 @@ class Approval(BaseModel):
     requested_at: datetime = Field(default_factory=utcnow)
     decided_at: datetime | None = None
     decided_by: str | None = None
-
-
-# ------------------------------------------------------------------- events
-
-
-class DesignEvent(BaseModel):
-    id: str
-    project_id: str
-    at: datetime = Field(default_factory=utcnow)
-    stage: DesignStage
-    type: str
-    message: str
-    payload: dict[str, Any] = Field(default_factory=dict)

@@ -52,7 +52,7 @@ class AppState:
         self.artifacts = ArtifactStore(settings.artifacts_dir)
         self.evidence = ProjectEvidence(self.database, self.artifacts)
         self.llm = ChatClient(load_llm_config(), recorder=self._record_model_call)
-        self.a3store = AgentStore(settings.database_path)
+        self.a3store = AgentStore(settings.database_path, init_domain_db=False)
         from app.agent3.skill_registry import ensure_builtin_skills
 
         ensure_builtin_skills(self.a3store)
