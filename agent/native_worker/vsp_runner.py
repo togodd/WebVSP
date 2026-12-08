@@ -1,8 +1,10 @@
 """Thin per-job subprocess entrypoint for the Linux native headless OpenVSP 3.55.0 worker."""
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import re
 import sys
 import tempfile
 import traceback
@@ -17,6 +19,14 @@ from native_worker.ops_inspect import run_inspect
 from native_worker.ops_model import run_blank, run_candidate_create, run_python
 from native_worker.ops_render import run_render_views
 from native_worker.ops_vspaero import run_vspaero
+
+_STRUCTURED_CODE_RE = re.compile(r"^([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+):\s*(.*)$", re.DOTALL)
+
+
+def extract_error_code(exc: Exception) -> str:
+    """Preserve structured UPPER_SNAKE error codes prefixed on exception messages."""
+    match = _STRUCTURED_CODE_RE.match(str(exc).strip())
+    return match.group(1) if match else "NATIVE_WORKER_FAILED"
 
 
 def _dispatch(
@@ -68,9 +78,12 @@ def main() -> int:
             sys.stdout.write(encoded)
 
     requested_workdir = req.get("workdir")
-    if requested_workdir:
-        workdir = Path(requested_workdir)
-        workdir.mkdir(parents=True, exist_ok=True)
+    with contextlib.ExitStack() as stack:
+        if requested_workdir:
+            workdir = Path(requested_workdir)
+            workdir.mkdir(parents=True, exist_ok=True)
+        else:
+            workdir = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="vsp-job-")))
         os.chdir(workdir)
         try:
             out = _dispatch(
@@ -81,39 +94,15 @@ def main() -> int:
                 workdir,
             )
             _emit(out)
-            return 0
         except Exception as exc:
             _emit({
                 "ok": False,
-                "code": "NATIVE_WORKER_FAILED",
+                "code": extract_error_code(exc),
                 "message": str(exc),
                 "effect_state": "no_change",
                 "trace": traceback.format_exc()[-800:],
             })
-            return 0
-
-    with tempfile.TemporaryDirectory(prefix="vsp-job-") as tmp:
-        workdir = Path(tmp)
-        os.chdir(workdir)
-        try:
-            out = _dispatch(
-                req["operation"],
-                req.get("args") or {},
-                req.get("snapshot_file"),
-                req.get("snapshot_sha256") or "",
-                workdir,
-            )
-            _emit(out)
-            return 0
-        except Exception as exc:
-            _emit({
-                "ok": False,
-                "code": "NATIVE_WORKER_FAILED",
-                "message": str(exc),
-                "effect_state": "no_change",
-                "trace": traceback.format_exc()[-800:],
-            })
-            return 0
+        return 0
 
 
 if __name__ == "__main__":

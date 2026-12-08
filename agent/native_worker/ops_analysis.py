@@ -16,6 +16,7 @@ from native_worker.common import (
     encode_product,
     finite,
     geom_tree,
+    near,
     resolve_mode,
     set_analysis_input,
 )
@@ -333,8 +334,19 @@ def run_comp_mass(snapshot_sha: str, options: dict[str, Any], workdir: Path) -> 
                 d = resolved_dens[g["id"]]
                 if not finite(d) or d <= 0 or d > 1e7:
                     raise ValueError("Invalid effective solid density")
-                vsp.SetParmVal(vsp.FindParm(g["id"], "Shell_Flag", "Mass_Props"), 0.0)
-                vsp.SetParmVal(vsp.FindParm(g["id"], "Density", "Mass_Props"), d * (scale ** 3))
+                shell_pid = vsp.FindParm(g["id"], "Shell_Flag", "Mass_Props")
+                dens_pid = vsp.FindParm(g["id"], "Density", "Mass_Props")
+                if not shell_pid or not dens_pid:
+                    raise ValueError(
+                        f"Geometry {g['name']} ({g['id']}) missing Mass_Props Shell_Flag/Density parameters"
+                    )
+                target_density = d * (scale ** 3)
+                vsp.SetParmVal(shell_pid, 0.0)
+                vsp.SetParmVal(dens_pid, target_density)
+                if not near(float(vsp.GetParmVal(shell_pid)), 0.0, 1e-6):
+                    raise ValueError(f"Shell_Flag readback mismatch on {g['name']} ({g['id']})")
+                if not near(float(vsp.GetParmVal(dens_pid)), target_density, 1e-6):
+                    raise ValueError(f"Density readback mismatch on {g['name']} ({g['id']})")
         vsp.Update()
         vsp.SetAnalysisInputDefaults("MassProp")
         vsp.SetIntAnalysisInput("MassProp", "Set", [geom_set])

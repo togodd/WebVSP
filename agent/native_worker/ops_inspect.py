@@ -6,15 +6,22 @@ from typing import Any
 
 import openvsp as vsp
 
-from native_worker.common import configuration_summary, finite, geom_tree, parm_info, vspaero_settings_container
+from native_worker.common import (
+    HEADLINE_TOTALS,
+    configuration_summary,
+    finite,
+    geom_tree,
+    get_surfaces,
+    parm_info,
+    resolve_container,
+    vspaero_settings_container,
+)
 
 _WING_SOURCE_PARMS = frozenset({
     "Span", "ProjectedSpan", "Area", "Root_Chord", "Tip_Chord",
     "Avg_Chord", "Taper", "Sweep", "Dihedral", "Twist",
 })
-_HEADLINE_TOTALS = frozenset({
-    "TotalSpan", "TotalArea", "TotalChord", "TotalAR", "TotalProjectedSpan", "TotalLength",
-})
+_HEADLINE_TOTALS = HEADLINE_TOTALS
 _DRIVER_RE = re.compile(
     r"(?:span|chord|area|aspect|taper|sweep|dihedral|twist|length|width|height|diameter|"
     r"fine|thick|camber|location|rotation|pointmass|density|mass_area|ustart|uend|deflection)",
@@ -73,14 +80,6 @@ def _matches_query(p: dict[str, Any], query: str | None) -> bool:
     return any(t in hay for t in terms)
 
 
-def _get_surfaces(gid: str) -> list[dict[str, Any]]:
-    out = []
-    for sid in vsp.GetXSecSurfIDVec(gid):
-        n = vsp.GetNumXSec(sid)
-        out.append({"id": sid, "xsecs": [vsp.GetXSec(sid, i) for i in range(n)]})
-    return out
-
-
 def _bbox(gid: str) -> dict[str, list[float]] | None:
     try:
         lo = vsp.GetGeomBBoxMin(gid, 0, True)
@@ -121,9 +120,9 @@ def _part_summary(geom: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str,
         max_w = max((float(r["value"]) for r in rows if r["name"] == "Width" and finite(r["value"])), default=None)
         max_h = max((float(r["value"]) for r in rows if r["name"] == "Height" and finite(r["value"])), default=None)
         if max_w is not None:
-            dims["MaxWidth"] = max_w
+            dims["Width"] = max_w
         if max_h is not None:
-            dims["MaxHeight"] = max_h
+            dims["Height"] = max_h
     elif gtype in ("PROP", "PROPELLER"):
         for r in rows:
             if r["group"] == "Design" and r["name"] in ("Diameter", "NumBlade", "RPM") and finite(r["value"]):
@@ -327,16 +326,7 @@ def run_inspect(snapshot_sha: str, args: dict[str, Any]) -> dict[str, Any]:
     if query.get("container_id") or query.get("container_name"):
         if query.get("container_id") and query.get("container_name"):
             raise ValueError("Use one native container selector")
-        cname_req = query.get("container_name")
-        if query.get("container_id"):
-            cid = query["container_id"]
-        elif cname_req == "VSPAEROSettings":
-            cid = vspaero_settings_container()
-        else:
-            c_matches = list(vsp.FindContainersWithName(str(cname_req or "")))
-            if len(c_matches) > 1:
-                raise ValueError(f"Container name {cname_req!r} is ambiguous ({len(c_matches)} containers)")
-            cid = c_matches[0] if c_matches else ""
+        cid = resolve_container(query.get("container_id"), query.get("container_name"))
         if not cid:
             raise ValueError("Unknown native container")
         c_parms = [parm_info(p) for p in vsp.FindContainerParmIDs(cid)]
@@ -366,7 +356,7 @@ def run_inspect(snapshot_sha: str, args: dict[str, Any]) -> dict[str, Any]:
             g_entry = {**geom, "summary": _part_summary(geom, rows)}
             bb = _bbox(gid)
             parts.append({
-                "geometry": g_entry, "surfaces": _get_surfaces(gid),
+                "geometry": g_entry, "surfaces": get_surfaces(gid),
                 **({"drivers": usable[:10]} if usable else {}),
                 **({"bbox": bb} if bb else {"bbox_missing": True}),
             })
@@ -415,14 +405,14 @@ def run_inspect(snapshot_sha: str, args: dict[str, Any]) -> dict[str, Any]:
             "vehicle_summary": _vehicle_summary(geom_ids),
             **({"analysis_settings": analysis_settings} if analysis_settings is not None else {}),
             **({"sets": sets} if sets is not None else {}),
-            **({"links": links_payload["links"], "links_total": links_payload["total"]} if links_payload is not None else {}),
+            **({"links": links_payload["links"][:50]} if links_payload is not None else {}),
             "total": len(geoms), "next_offset": _next(len(geoms)),
         }
 
     geom = next((g for g in geoms if g["id"] == query["geometry_id"]), None)
     if not geom:
         raise ValueError("Geometry does not exist in the frozen candidate")
-    surfaces = _get_surfaces(geom["id"])
+    surfaces = get_surfaces(geom["id"])
     station = query.get("section")
     section_id = None
     if station:

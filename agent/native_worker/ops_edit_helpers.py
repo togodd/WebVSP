@@ -6,7 +6,7 @@ from typing import Any
 
 import openvsp as vsp
 
-from native_worker.common import finite, near, parm_info
+from native_worker.common import finite, get_surfaces, near, parm_info
 
 _PANEL_INPUTS = frozenset({
     "Taper", "Sweep", "Sweep_Location", "Sec_Sweep", "Sec_Sweep_Location",
@@ -14,11 +14,6 @@ _PANEL_INPUTS = frozenset({
     "Aspect", "Twist", "Twist_Location",
 })
 _WING_PANEL_DRIVERS = _PANEL_INPUTS - {"Twist", "Twist_Location"}
-
-
-def get_surfaces(gid: str) -> list[dict[str, Any]]:
-    return [{"id": sid, "xsecs": [vsp.GetXSec(sid, i) for i in range(vsp.GetNumXSec(sid))]}
-            for sid in vsp.GetXSecSurfIDVec(gid)]
 
 
 def section_id_for(gid: str, section: dict[str, Any]) -> str:

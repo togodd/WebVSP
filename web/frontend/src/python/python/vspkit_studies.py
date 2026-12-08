@@ -3,8 +3,8 @@ from collections.abc import Mapping
 from itertools import product
 import math
 
-import openvsp as vsp
 from vspkit_configuration import apply_var_preset, var_presets
+from vspkit_core import vsp
 
 
 def _parameter(parm):

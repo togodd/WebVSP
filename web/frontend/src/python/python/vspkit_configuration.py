@@ -2,8 +2,7 @@
 import math
 import re
 
-import openvsp as vsp
-from vspkit_core import _vspaero_settings_id
+from vspkit_core import _vspaero_settings_id, vsp
 
 
 def _value(parm):

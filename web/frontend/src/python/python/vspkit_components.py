@@ -7,7 +7,7 @@ FUSELAGE/STACK. Audits cover explicit pairs at discrete poses, not swept motion.
 from __future__ import annotations
 
 import math
-import openvsp as vsp
+from vspkit_core import vsp
 
 
 def _kit():

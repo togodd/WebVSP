@@ -10,14 +10,16 @@ from typing import Any
 import openvsp as vsp
 
 from native_worker.common import (
+    HEADLINE_TOTALS,
     adv_link_output_readback,
     finite,
     geom_tree,
     near,
     parm_info,
+    resolve_container,
     sha256_bytes,
-    vspaero_settings_container,
 )
+from native_worker.config import VSPAERO_BIN_DIR
 from native_worker.ops_edit_helpers import (
     apply_add_parm_link,
     apply_set_geom_set,
@@ -26,7 +28,7 @@ from native_worker.ops_edit_helpers import (
     resolve_target,
 )
 
-_HEADLINE_TOTALS = ("TotalSpan", "TotalArea", "TotalLength", "TotalChord", "TotalAR", "TotalProjectedSpan")
+_HEADLINE_TOTALS = HEADLINE_TOTALS
 
 
 def run_blank(workdir: Path) -> dict[str, Any]:
@@ -53,7 +55,7 @@ def run_python(snapshot_path: Path, args: dict[str, Any], workdir: Path) -> dict
 
     max_launches = int(args.get("max_solver_launches") if args.get("max_solver_launches") is not None else 0)
     if max_launches > 0:
-        vsp.SetVSPAEROPath("/usr/local/bin")
+        vsp.SetVSPAEROPath(VSPAERO_BIN_DIR)
     vsp.ClearVSPModel()
     vsp.ReadVSPFile(str(snapshot_path))
     vsp.Update()
@@ -208,16 +210,9 @@ def run_candidate_create(snapshot_path: Path, snapshot_sha: str, args: dict[str,
             any_mutated = any_mutated or mutated
             readback.append(entry)
         elif kind == "set_container_parameter":
-            cname_req = op.get("container_name")
-            if op.get("container_id"):
-                cid = op["container_id"]
-            elif cname_req == "VSPAEROSettings":
-                cid = vspaero_settings_container()
-            else:
-                matches_c = list(vsp.FindContainersWithName(str(cname_req or "")))
-                if len(matches_c) != 1:
-                    raise ValueError(f"Container name {cname_req!r} matched {len(matches_c)} native containers")
-                cid = matches_c[0]
+            cid = resolve_container(op.get("container_id"), op.get("container_name"))
+            if not cid:
+                raise ValueError(f"Container name {op.get('container_name')!r} matched 0 native containers")
             c_rows = [parm_info(p) for p in vsp.FindContainerParmIDs(cid)]
             pspec = op["parameter"]
             matches = [r for r in c_rows if (r["id"] == pspec["parameter_ref"] if "parameter_ref" in pspec else (r["name"] == pspec["name"] and (not pspec.get("group") or r["groupName"] == pspec["group"] or r["group"] == pspec["group"])))]

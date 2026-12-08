@@ -19,6 +19,7 @@ from native_worker.common import (
     set_analysis_input,
     vspaero_settings_container,
 )
+from native_worker.config import VSPAERO_BIN_DIR
 from native_worker.vspaero_results import (
     extract_spanwise_loads,
     extract_stability_derivatives,
@@ -85,13 +86,38 @@ def _collect_vspaero_products(workdir: Path) -> list[dict[str, Any]]:
     return products
 
 
+def _product_byte_size(product: dict[str, Any]) -> int:
+    size = product.get("snapshot_size")
+    if isinstance(size, int) and not isinstance(size, bool) and size >= 0:
+        return size
+    b64 = product.get("snapshot_base64") or ""
+    return (len(b64) * 3) // 4 if isinstance(b64, str) else 0
+
+
+def _bind_vspaero_sets(
+    analysis: str, mode_id: str | None, thick_set: Any, thin_set: Any
+) -> None:
+    if mode_id:
+        vsp.SetIntAnalysisInput(analysis, "UseModeFlag", [1])
+        vsp.SetStringAnalysisInput(analysis, "ModeID", [mode_id])
+        vsp.SetIntAnalysisInput(analysis, "GeomSet", [thick_set])
+        vsp.SetIntAnalysisInput(analysis, "ThinGeomSet", [thin_set])
+        return
+    if thick_set is not None or thin_set is not None:
+        vsp.SetIntAnalysisInput(analysis, "UseModeFlag", [0])
+    if thick_set is not None:
+        vsp.SetIntAnalysisInput(analysis, "GeomSet", [int(thick_set)])
+    if thin_set is not None:
+        vsp.SetIntAnalysisInput(analysis, "ThinGeomSet", [int(thin_set)])
+
+
 def _read_setup_text(workdir: Path) -> str:
     matches = sorted(workdir.glob("*.vspaero"))
     return matches[0].read_text(encoding="utf-8", errors="replace") if matches else ""
 
 
 def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, stability: bool) -> dict[str, Any]:
-    vsp.SetVSPAEROPath("/usr/local/bin")
+    vsp.SetVSPAEROPath(VSPAERO_BIN_DIR)
     flight_grid = options.get("flight_grid") or {}
     if flight_grid.get("control"):
         ctrl = flight_grid["control"]
@@ -137,7 +163,7 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
             runs.append({"control": {"group_index": grp_idx, "deflection_deg": delta},
                          "data": res["data"], "effective_inputs": res["effective_inputs"], "warnings": res["warnings"]})
             for p in res["products"]:
-                total_prod_bytes += int(p.get("size_bytes") or len(p.get("base64") or ""))
+                total_prod_bytes += _product_byte_size(p)
                 if total_prod_bytes > MAX_PRODUCT_BYTES:
                     raise ValueError("Combined control-sweep viewer products exceed 32 MiB")
                 products.append({**p, "name": f"c{idx}-{p['name']}"})
@@ -196,18 +222,7 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
     vsp.Update()
 
     vsp.SetAnalysisInputDefaults("VSPAEROComputeGeometry")
-    if mode_id:
-        vsp.SetIntAnalysisInput("VSPAEROComputeGeometry", "UseModeFlag", [1])
-        vsp.SetStringAnalysisInput("VSPAEROComputeGeometry", "ModeID", [mode_id])
-        vsp.SetIntAnalysisInput("VSPAEROComputeGeometry", "GeomSet", [thick_set])
-        vsp.SetIntAnalysisInput("VSPAEROComputeGeometry", "ThinGeomSet", [thin_set])
-    else:
-        if thick_set is not None or thin_set is not None:
-            vsp.SetIntAnalysisInput("VSPAEROComputeGeometry", "UseModeFlag", [0])
-        if thick_set is not None:
-            vsp.SetIntAnalysisInput("VSPAEROComputeGeometry", "GeomSet", [int(thick_set)])
-        if thin_set is not None:
-            vsp.SetIntAnalysisInput("VSPAEROComputeGeometry", "ThinGeomSet", [int(thin_set)])
+    _bind_vspaero_sets("VSPAEROComputeGeometry", mode_id, thick_set, thin_set)
     if "Symmetry" in normalized and "Symmetry" in valid_geom:
         set_analysis_input("VSPAEROComputeGeometry", "Symmetry", normalized["Symmetry"])
     geom_inputs = {k: (v[0] if isinstance(v, list) and len(v) == 1 else v)
@@ -215,18 +230,7 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
     vsp.ExecAnalysis("VSPAEROComputeGeometry")
 
     vsp.SetAnalysisInputDefaults("VSPAEROSweep")
-    if mode_id:
-        vsp.SetIntAnalysisInput("VSPAEROSweep", "UseModeFlag", [1])
-        vsp.SetStringAnalysisInput("VSPAEROSweep", "ModeID", [mode_id])
-        vsp.SetIntAnalysisInput("VSPAEROSweep", "GeomSet", [thick_set])
-        vsp.SetIntAnalysisInput("VSPAEROSweep", "ThinGeomSet", [thin_set])
-    else:
-        if thick_set is not None or thin_set is not None:
-            vsp.SetIntAnalysisInput("VSPAEROSweep", "UseModeFlag", [0])
-        if thick_set is not None:
-            vsp.SetIntAnalysisInput("VSPAEROSweep", "GeomSet", [int(thick_set)])
-        if thin_set is not None:
-            vsp.SetIntAnalysisInput("VSPAEROSweep", "ThinGeomSet", [int(thin_set)])
+    _bind_vspaero_sets("VSPAEROSweep", mode_id, thick_set, thin_set)
 
     ncpu = int(normalized.pop("NCPU", DEFAULT_NCPU))
     vsp.SetIntAnalysisInput("VSPAEROSweep", "NCPU", [max(1, min(ncpu, DEFAULT_NCPU))])
@@ -412,7 +416,7 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
                         h for h in hist_by_key
                         if near(h["alpha_deg"], a, 1e-4) and near(h["beta_deg"], b, 1e-4)
                         and (near(h["mach"], m, 1e-4) or (m == 0.0 and near(h["mach"], 0.001, 1e-4)))
-                        and near(h["reynolds"], re_v, max(1e-3 * abs(re_v), 1.0))
+                        and near(h["reynolds"], re_v, 1e-3)
                     ),
                     None,
                 ) or next(

@@ -89,11 +89,37 @@ for (const m of vspkitSrc.matchAll(importRe)) {
   }
 }
 
+const checkMode = process.argv.includes('--check')
+
 const vkAllDefs = new Map()
+const vkAliases = new Map()
 for (const file of fs.readdirSync(pyDir)) {
   if (!/^vspkit.*\.py$/.test(file)) continue
-  for (const [name, entry] of extractPyDefs(readText(file))) {
+  const src = readText(file)
+  for (const [name, entry] of extractPyDefs(src)) {
     vkAllDefs.set(name, entry)
+  }
+  for (const line of src.split(/\r?\n/)) {
+    const aliasMatch = /^([A-Za-z][A-Za-z0-9_]*)\s*=\s*([A-Za-z][A-Za-z0-9_]*)\s*(?:#.*)?$/.exec(line)
+    if (!aliasMatch) continue
+    const [, aliasName, targetName] = aliasMatch
+    if (!aliasName.startsWith('_') && !targetName.startsWith('_')) {
+      vkAliases.set(aliasName, targetName)
+    }
+  }
+}
+
+for (const [aliasName, targetName] of vkAliases) {
+  if (vkAllDefs.has(aliasName)) continue
+  let resolved = targetName
+  const seen = new Set([aliasName])
+  while (!vkAllDefs.has(resolved) && vkAliases.has(resolved) && !seen.has(resolved)) {
+    seen.add(resolved)
+    resolved = vkAliases.get(resolved)
+  }
+  const targetEntry = vkAllDefs.get(resolved)
+  if (targetEntry) {
+    vkAllDefs.set(aliasName, [aliasName, targetEntry[1], targetEntry[2]])
   }
 }
 
@@ -151,9 +177,21 @@ export const VSP_ENUMS: readonly EnumCompletionEntry[] = ${JSON.stringify(enumIt
 `
 
 const prev = fs.existsSync(outFile) ? fs.readFileSync(outFile, 'utf8') : ''
-if (prev !== header) {
-  fs.writeFileSync(outFile, header, 'utf8')
+if (checkMode) {
+  if (prev !== header) {
+    console.error(
+      `gen-python-completions: ${path.relative(frontendDir, outFile)} is stale. Run \`node scripts/build/gen-python-completions.mjs\`.`,
+    )
+    process.exit(1)
+  }
+  console.log(
+    `gen-python-completions --check passed: ${vkItems.length} vspkit, ${vspItems.length} openvsp functions, ${enumItems.length} enums`,
+  )
+} else {
+  if (prev !== header) {
+    fs.writeFileSync(outFile, header, 'utf8')
+  }
+  console.log(
+    `gen-python-completions: ${vkItems.length} vspkit, ${vspItems.length} openvsp functions, ${enumItems.length} enums -> ${path.relative(frontendDir, outFile)}`,
+  )
 }
-console.log(
-  `gen-python-completions: ${vkItems.length} vspkit, ${vspItems.length} openvsp functions, ${enumItems.length} enums -> ${path.relative(frontendDir, outFile)}`,
-)

@@ -1,0 +1,262 @@
+"""Focused contract and bug-regression tests for AG-02 (native_worker & vspkit)."""
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import importlib
+import sys
+import threading
+import types
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.agent3.design.receipt_schemas import InspectionReceipt
+
+_AGENT_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _install_fake_openvsp(monkeypatch) -> types.SimpleNamespace:
+    fake = types.SimpleNamespace(
+        INT_DATA=1,
+        DOUBLE_DATA=2,
+        STRING_DATA=3,
+        VEC3D_DATA=4,
+        DOUBLE_MATRIX_DATA=5,
+        INT_MATRIX_DATA=6,
+        SS_CONTROL=1,
+        XS_CST_AIRFOIL=15,
+        XS_FOUR_SERIES=1,
+        SET_ALL=0,
+    )
+    monkeypatch.setitem(sys.modules, "openvsp", fake)
+    return fake
+
+
+def _load_native_mod(monkeypatch, mod_name: str):
+    monkeypatch.syspath_prepend(str(_AGENT_ROOT))
+    for key in list(sys.modules):
+        if key == "native_worker" or key.startswith("native_worker."):
+            monkeypatch.delitem(sys.modules, key, raising=False)
+    return importlib.import_module(mod_name)
+
+
+def test_vspaero_product_byte_size_reads_snapshot_size(monkeypatch):
+    _install_fake_openvsp(monkeypatch)
+    ops_vspaero = _load_native_mod(monkeypatch, "native_worker.ops_vspaero")
+    common = sys.modules["native_worker.common"]
+
+    prod = common.encode_product("case.adb", b"x" * 1024)
+    assert ops_vspaero._product_byte_size(prod) == 1024
+    assert ops_vspaero._product_byte_size({"snapshot_size": True, "snapshot_base64": prod["snapshot_base64"]}) >= 1024
+    assert ops_vspaero._product_byte_size({"snapshot_base64": prod["snapshot_base64"]}) >= 1024
+
+
+def test_reynolds_near_tolerance_does_not_square_reynolds(monkeypatch):
+    _install_fake_openvsp(monkeypatch)
+    common = _load_native_mod(monkeypatch, "native_worker.common")
+
+    assert common.near(1_000_500.0, 1_000_000.0, 1e-3) is True
+    assert common.near(2_000_000.0, 1_000_000.0, 1e-3) is False
+
+
+def test_vsp_runner_preserves_only_upper_snake_error_codes(monkeypatch):
+    _install_fake_openvsp(monkeypatch)
+    vsp_runner = _load_native_mod(monkeypatch, "native_worker.vsp_runner")
+
+    assert vsp_runner.extract_error_code(ValueError("INVALID_GEOM_SET: GeomSet=99 out of range")) == "INVALID_GEOM_SET"
+    assert vsp_runner.extract_error_code(ValueError("EMPTY_GEOM_SET: both sets empty")) == "EMPTY_GEOM_SET"
+    assert vsp_runner.extract_error_code(ValueError("OVERLAPPING_GEOM_SETS: 2 geoms")) == "OVERLAPPING_GEOM_SETS"
+    assert vsp_runner.extract_error_code(ValueError("SOLVER_LAUNCH_LIMIT_EXCEEDED: max 1")) == "SOLVER_LAUNCH_LIMIT_EXCEEDED"
+    # Single-word uppercase prefixes must NOT be mistaken for structured error codes.
+    assert vsp_runner.extract_error_code(ValueError("ERROR: something broke")) == "NATIVE_WORKER_FAILED"
+    assert vsp_runner.extract_error_code(ValueError("WARNING: bad mesh")) == "NATIVE_WORKER_FAILED"
+    assert vsp_runner.extract_error_code(ValueError("VSPAERO: solver failed")) == "NATIVE_WORKER_FAILED"
+    assert vsp_runner.extract_error_code(RuntimeError("Generic unexpected error")) == "NATIVE_WORKER_FAILED"
+
+
+def test_ops_inspect_combined_links_and_fuselage_dimensions_match_strict_receipt(monkeypatch):
+    fake = _install_fake_openvsp(monkeypatch)
+
+    class _Vec3:
+        def __init__(self, x: float, y: float, z: float):
+            self._v = (x, y, z)
+
+        def x(self):
+            return self._v[0]
+
+        def y(self):
+            return self._v[1]
+
+        def z(self):
+            return self._v[2]
+
+    parms = {
+        "p_len": ("Length", "Design", "Design", "g_fuse", 0, True, 0.1, 100.0, 8.5),
+        "p_w": ("Width", "XSecCurve_1", "XSecCurve", "g_fuse", 0, True, 0.1, 10.0, 1.4),
+        "p_h": ("Height", "XSecCurve_1", "XSecCurve", "g_fuse", 0, True, 0.1, 10.0, 1.6),
+    }
+
+    fake.FindGeoms = lambda: ["g_fuse"]
+    fake.GetGeomParent = lambda gid: "NONE"
+    fake.GetGeomName = lambda gid: "Fuselage"
+    fake.GetGeomTypeName = lambda gid: "Fuselage"
+    fake.FindParm = lambda cid, name, grp: ""
+    fake.GetGeomParmIDs = lambda gid: list(parms.keys())
+    fake.GetParmVal = lambda pid: parms[pid][8]
+    fake.GetParmLowerLimit = lambda pid: parms[pid][6]
+    fake.GetParmUpperLimit = lambda pid: parms[pid][7]
+    fake.GetParmName = lambda pid: parms[pid][0]
+    fake.GetParmDisplayGroupName = lambda pid: parms[pid][1]
+    fake.GetParmGroupName = lambda pid: parms[pid][2]
+    fake.GetParmContainer = lambda pid: parms[pid][3]
+    fake.GetParmType = lambda pid: parms[pid][4]
+    fake.GetParmActiveFlag = lambda pid: parms[pid][5]
+    fake.GetGeomBBoxMin = lambda gid, *a: _Vec3(0.0, -0.7, -0.8)
+    fake.GetGeomBBoxMax = lambda gid, *a: _Vec3(8.5, 0.7, 0.8)
+    fake.GetSubSurfIDVec = lambda gid: []
+    fake.GetNumSets = lambda: 4
+    fake.GetSetName = lambda idx: f"Set_{idx}"
+    fake.GetGeomSetAtIndex = lambda idx: ["g_fuse"] if idx == 0 else []
+    fake.GetControlSurfaceGroupIDVec = lambda: []
+    fake.FindContainer = lambda name, idx: ""
+    fake.FindContainers = lambda: []
+    fake.GetAdvLinkNames = lambda: []
+    fake.GetVarPresetGroups = lambda: []
+    fake.GetAllModes = lambda: []
+    fake.GetNumParmLinks = lambda: 1
+    fake.GetParmLinkID = lambda idx: "lnk_1"
+    fake.GetParmLinkAParm = lambda lid: "p_len"
+    fake.GetParmLinkBParm = lambda lid: "p_w"
+    fake.GetParmLinkScaleFlag = lambda lid: False
+    fake.GetParmLinkOffsetFlag = lambda lid: False
+
+    ops_inspect = _load_native_mod(monkeypatch, "native_worker.ops_inspect")
+    sha = "a" * 64
+    result = ops_inspect.run_inspect(sha, {"query": {"include": ["links", "sets"], "offset": 0, "limit": 20}})
+
+    receipt = InspectionReceipt.model_validate(result)
+    assert receipt.links is not None and len(receipt.links) == 1
+    assert receipt.geometries is not None and len(receipt.geometries) == 1
+    dims = receipt.geometries[0].summary.dimensions
+    assert dims["Length"] == 8.5
+    assert dims["Width"] == 1.4
+    assert dims["Height"] == 1.6
+    assert "MaxWidth" not in dims and "MaxHeight" not in dims
+
+
+def test_native_worker_server_cache_verification_and_child_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("WEBVSP_NATIVE_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("WEBVSP_NATIVE_RUNS_DIR", str(tmp_path / "runs"))
+    monkeypatch.setenv("WEBVSP_NATIVE_VSPAERO_BIN", "/custom/bin/vspaero")
+    server = _load_native_mod(monkeypatch, "native_worker.server")
+
+    # _child_env propagates WEBVSP_NATIVE_VSPAERO_BIN consistently with config.py
+    child_env = server._child_env(tmp_path)
+    assert child_env["WEBVSP_NATIVE_VSPAERO_BIN"] == "/custom/bin/vspaero"
+
+    # Invalid sha rejected by _verify_cached_file without touching filesystem
+    assert server._verify_cached_file(tmp_path / "not-a-sha.vsp3", "../evil") is False
+
+    raw = b"VSP3_TEST_PAYLOAD"
+    sha = hashlib.sha256(raw).hexdigest()
+    cached = server._cache_write(sha, raw)
+    assert cached.is_file()
+    assert sha in server._VERIFIED_CACHE
+    assert server._verify_cached_file(cached, sha) is True
+
+    # Simulate cold start with corrupted file on disk -> must reject and unlink.
+    server._VERIFIED_CACHE.clear()
+    cached.write_bytes(b"CORRUPTED_BYTES")
+    assert server._verify_cached_file(cached, sha) is False
+    assert not cached.exists()
+
+    with TestClient(server.app) as client:
+        h = client.get("/healthz")
+        assert h.status_code == 200
+        body = h.json()
+        assert body["ok"] is True
+        assert body["render_views"] is True
+        sb = client.post("/execute", json={"operation": "solver_build", "args": {}})
+        assert sb.status_code == 200
+        assert "solver_build" in sb.json()
+
+
+def test_native_worker_acquire_slot_no_semaphore_leak_on_cancel_race(tmp_path, monkeypatch):
+    monkeypatch.setenv("WEBVSP_NATIVE_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("WEBVSP_NATIVE_RUNS_DIR", str(tmp_path / "runs"))
+    server = _load_native_mod(monkeypatch, "native_worker.server")
+
+    async def _run():
+        sem = asyncio.Semaphore(1)
+        # Hold slot while task awaits, then release slot and cancel task in the same turn
+        # so acquire_task finishes just before cancellation hits _acquire_slot.
+        await sem.acquire()
+        entered_disconnect = asyncio.Event()
+
+        class _SlowDisconnectReq:
+            async def is_disconnected(self) -> bool:
+                entered_disconnect.set()
+                await asyncio.sleep(10)
+                return False
+
+        monkeypatch.setattr(server, "_DISCONNECT_POLL_S", 0.01)
+        task = asyncio.create_task(server._acquire_slot(sem, _SlowDisconnectReq()))
+        await entered_disconnect.wait()
+        # Release semaphore so acquire_task completes while _acquire_slot is suspended in is_disconnected.
+        sem.release()
+        await asyncio.sleep(0.02)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        # Semaphore must NOT be leaked — acquiring immediately must succeed.
+        await asyncio.wait_for(sem.acquire(), timeout=0.5)
+        sem.release()
+
+    asyncio.run(_run())
+
+
+def test_native_worker_execute_no_pin_leak_on_to_thread_cancel(tmp_path, monkeypatch):
+    monkeypatch.setenv("WEBVSP_NATIVE_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("WEBVSP_NATIVE_RUNS_DIR", str(tmp_path / "runs"))
+    server = _load_native_mod(monkeypatch, "native_worker.server")
+
+    raw = b"CANCEL_RACE_PAYLOAD"
+    sha = hashlib.sha256(raw).hexdigest()
+    b64 = base64.b64encode(raw).decode("ascii")
+
+    started = threading.Event()
+    unblock = threading.Event()
+    real_cache_write = server._cache_write
+
+    def _slow_cache_write(s, r, *, pin_guard=None):
+        started.set()
+        unblock.wait(timeout=5)
+        return real_cache_write(s, r, pin_guard=pin_guard)
+
+    monkeypatch.setattr(server, "_cache_write", _slow_cache_write)
+
+    async def _run():
+        class _FakeReq:
+            async def is_disconnected(self) -> bool:
+                return False
+
+        req = server.ExecuteRequest(
+            operation="candidate_inspect",
+            args={"snapshot_sha256": sha, "snapshot_base64": b64},
+        )
+        task = asyncio.create_task(server.execute(req, _FakeReq()))
+        # Wait until background thread is inside _cache_write before cancelling execute().
+        while not started.is_set():
+            await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        # Now let the background worker finish its _cache_write attempt.
+        unblock.set()
+        await asyncio.sleep(0.05)
+        assert server._INFLIGHT_SHAS == {}
+
+    asyncio.run(_run())

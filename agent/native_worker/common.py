@@ -4,10 +4,12 @@ from __future__ import annotations
 import base64
 import hashlib
 import math
-import os
 from typing import Any
 
 import openvsp as vsp
+
+from native_worker.config import DEFAULT_NCPU, HEADLINE_TOTALS, MAX_PRODUCT_BYTES
+
 
 def vspaero_settings_container() -> str:
     """Resolve the native VSPAERO settings container even when legacy .vsp3 files name it 'Default'."""
@@ -23,8 +25,49 @@ def vspaero_settings_container() -> str:
 if not hasattr(vsp, "GetVSPAEROSettingsID"):
     vsp.GetVSPAEROSettingsID = vspaero_settings_container
 
-MAX_PRODUCT_BYTES = 32 * 1024 * 1024
-DEFAULT_NCPU = max(1, min(int(os.environ.get("WEBVSP_NATIVE_NCPU", "8")), os.cpu_count() or 4))
+
+def get_surfaces(gid: str) -> list[dict[str, Any]]:
+    return [
+        {"id": sid, "xsecs": [vsp.GetXSec(sid, i) for i in range(vsp.GetNumXSec(sid))]}
+        for sid in vsp.GetXSecSurfIDVec(gid)
+    ]
+
+
+def resolve_container(container_id: str | None, container_name: str | None) -> str:
+    """Resolve an explicit container ID or unambiguous container name (including VSPAEROSettings)."""
+    if container_id:
+        return container_id
+    if container_name == "VSPAEROSettings":
+        return vspaero_settings_container()
+    matches = list(vsp.FindContainersWithName(str(container_name or "")))
+    if len(matches) > 1:
+        raise ValueError(f"Container name {container_name!r} is ambiguous ({len(matches)} containers)")
+    return matches[0] if matches else ""
+
+
+__all__ = [
+    "DEFAULT_NCPU",
+    "HEADLINE_TOTALS",
+    "MAX_PRODUCT_BYTES",
+    "RAW_NATIVE_WARNING",
+    "adv_link_output_readback",
+    "collect_analysis_inputs",
+    "collect_result_tree",
+    "configuration_summary",
+    "encode_product",
+    "finite",
+    "geom_tree",
+    "get_surfaces",
+    "near",
+    "parm_info",
+    "resolve_container",
+    "resolve_mode",
+    "result_object",
+    "sanitize_json",
+    "set_analysis_input",
+    "sha256_bytes",
+    "vspaero_settings_container",
+]
 
 RAW_NATIVE_WARNING = (
     "Raw native results in the configured model and analysis units. "
