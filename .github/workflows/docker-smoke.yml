@@ -112,6 +112,7 @@ jobs:
           printf 'WEBVSP_EMBED_PROVIDER=lexical\n' > "$WEBVSP_AGENT_ENV_FILE"
           docker compose -p webvsp-ci up -d --wait --no-build
           ./deploy/docker/smoke.sh
+          docker compose -p webvsp-ci exec -T -e PYTHONPATH=/app -e WEBVSP_NATIVE_VV_REQUIRED=1 agent python - < agent/backend/tests/vv/_native_vspaero_suite.py
           node deploy/docker/browser-smoke.mjs
           WEBVSP_TEST_PAGE=http://127.0.0.1:8090 WEBVSP_TEST_PROD=1 node web/frontend/scripts/e2e/e2e-modeling-interop.mjs
           WEBVSP_TEST_PAGE=http://127.0.0.1:8090 WEBVSP_TEST_PROD=1 node web/frontend/scripts/e2e/e2e-studio-workbench.mjs

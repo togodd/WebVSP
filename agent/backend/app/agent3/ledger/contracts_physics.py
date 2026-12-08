@@ -36,17 +36,18 @@ class LoadingStation(Strict):
 class LoadsWeightSpec(Strict):
     aircraft_class: Literal["ga", "uav", "transport", "evtol", "glider", "helicopter", "supersonic", "hybrid"] = "ga"
     category: Literal["normal", "utility", "aerobatic", "transport", "uav"] = "normal"
-    rotor_diameter_m: float | None = Field(default=None, gt=0.5, le=50.0)
+    rotor_diameter_m: float | None = Field(default=None, gt=0.1, le=50.0)
+    n_rotors: int | None = Field(default=None, ge=1, le=32)
     mtow_kg: float = Field(gt=0, le=1e6)
     sref_m2: float = Field(gt=0, le=2000)
     aspect_ratio: float = Field(gt=1, le=50)
     taper_ratio: float = Field(default=0.5, gt=0, le=1.5)
     t_c_ratio: float = Field(default=0.12, gt=0.02, le=0.35)
     sweep_c4_deg: float = Field(default=0.0, ge=-30, le=65)
-    fuselage_length_m: float = Field(gt=0, le=150)
-    fuselage_diameter_m: float = Field(gt=0, le=20)
-    htail_area_m2: float | None = Field(default=None, gt=0, le=500)
-    vtail_area_m2: float | None = Field(default=None, gt=0, le=500)
+    fuselage_length_m: float = Field(ge=0, le=150)
+    fuselage_diameter_m: float = Field(ge=0, le=20)
+    htail_area_m2: float | None = Field(default=None, ge=0, le=500)
+    vtail_area_m2: float | None = Field(default=None, ge=0, le=500)
     cref_m: float | None = Field(default=None, gt=0, le=50)
     bref_m: float | None = Field(default=None, gt=0, le=150)
     altitude_m: float = Field(default=0.0, ge=-500, le=25000)
@@ -101,7 +102,8 @@ class LoadsWeightActionInput(Strict):
 class HttpLoadsWeightSpec(LoadsWeightSpec):
     """HTTP-facing Class II loads/weight spec supporting C4 configurations without inflating LLM tool schema."""
     aircraft_class: Literal["ga", "uav", "transport", "evtol", "glider", "helicopter", "supersonic", "hybrid"] = "ga"
-    rotor_diameter_m: float | None = Field(default=None, gt=0.5, le=50.0)
+    rotor_diameter_m: float | None = Field(default=None, gt=0.1, le=50.0)
+    n_rotors: int | None = Field(default=None, ge=1, le=32)
 
 
 class HttpLoadsWeightActionInput(Strict):
@@ -232,10 +234,13 @@ class PerformanceSpec(Strict):
     production_qty: int = Field(default=100, ge=1, le=10000)
     # C4 cross-configuration optional inputs (HTTP-only; 0 bytes impact on LLM tool schemas)
     release_altitude_m: float | None = Field(default=None, ge=100.0, le=10000.0)
-    rotor_diameter_m: float | None = Field(default=None, gt=0.5, le=50.0)
+    rotor_diameter_m: float | None = Field(default=None, gt=0.1, le=50.0)
+    n_rotors: int | None = Field(default=None, ge=1, le=32)
     rotor_solidity: float | None = Field(default=None, gt=0.005, le=0.35)
     rotor_tip_speed_m_s: float | None = Field(default=None, gt=50.0, le=300.0)
-    equiv_flat_plate_area_m2: float | None = Field(default=None, gt=0.02, le=20.0)
+    drivetrain_efficiency: float | None = Field(default=None, gt=0.3, le=1.0)
+    blade_cd0: float | None = Field(default=None, gt=0.003, le=0.06)
+    equiv_flat_plate_area_m2: float | None = Field(default=None, gt=0.01, le=20.0)
     hybrid_power_ratio: float | None = Field(default=None, ge=0.0, le=0.95)
     hybrid_battery_mass_kg: float | None = Field(default=None, ge=0.0, le=5e5)
     fineness_ratio: float | None = Field(default=None, ge=4.0, le=22.0)

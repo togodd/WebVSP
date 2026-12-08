@@ -45,6 +45,9 @@ include = ["app*"]
 testpaths = ["tests"]
 pythonpath = ["."]
 filterwarnings = ["error::DeprecationWarning"]
+markers = [
+    "native_vsp: Native 3D OpenVSP 3.55.0 + VSPAERO wind-tunnel polar V&V benchmarks (requires vsp-worker)",
+]
 
 [tool.ruff]
 target-version = "py311"
