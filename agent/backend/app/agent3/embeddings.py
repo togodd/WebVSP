@@ -15,7 +15,7 @@ import time
 
 import httpx
 
-from app.models.client import _proxy_for
+from app.models.proxy import proxy_for
 
 DEFAULT_BASE_URL = "http://127.0.0.1:11434"
 DEFAULT_MODEL = "bge-m3"
@@ -88,7 +88,7 @@ class OpenAICompatEmbedder(Embedder):
     def embed(self, texts: list[str]) -> list[list[float]]:
         vectors: list[list[float]] = []
         headers = {'Authorization': f'Bearer {self.api_key}'} if self.api_key else {}
-        with httpx.Client(timeout=60, trust_env=False, proxy=_proxy_for(httpx.URL(self.base_url).host), headers=headers) as client:
+        with httpx.Client(timeout=60, trust_env=False, proxy=proxy_for(httpx.URL(self.base_url).host), headers=headers) as client:
             for start in range(0, len(texts), 32):
                 batch = texts[start:start + 32]
                 response = client.post(f'{self.base_url}/embeddings', json={'model': self.model, 'input': batch})
@@ -132,7 +132,7 @@ def probe_ollama(base_url: str, model: str) -> tuple[int, float]:
 def probe_openai_compat(base_url: str, api_key: str, model: str) -> tuple[int, float]:
     started = time.monotonic()
     headers = {'Authorization': f'Bearer {api_key}'} if api_key else {}
-    with httpx.Client(timeout=60, trust_env=False, proxy=_proxy_for(httpx.URL(base_url).host), headers=headers) as client:
+    with httpx.Client(timeout=60, trust_env=False, proxy=proxy_for(httpx.URL(base_url).host), headers=headers) as client:
         response = client.post(f'{base_url.rstrip("/")}/embeddings', json={'model': model, 'input': ['dimension probe']})
         response.raise_for_status()
         data = response.json().get('data') or []

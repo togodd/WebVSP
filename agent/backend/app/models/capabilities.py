@@ -56,7 +56,7 @@ class VisionRouter:
     def extract(self, blocks):
         import httpx
         from app.engineering.domain.vision import ReferenceVisualSpec
-        from app.models.proxy import proxy_for as _proxy_for
+        from app.models.proxy import proxy_for
 
         if self.config is None:
             raise ValueError('VISION_UNSUPPORTED: configure WEBVSP_VISION_MODEL or WEBVSP_AGENT_VISION=1')
@@ -71,7 +71,7 @@ class VisionRouter:
         if self.transport is not None:
             client_kwargs['transport'] = self.transport
         else:
-            proxy = _proxy_for(httpx.URL(self.config.base_url).host)
+            proxy = proxy_for(httpx.URL(self.config.base_url).host)
             if proxy:
                 client_kwargs['proxy'] = proxy
         with httpx.Client(**client_kwargs) as client:

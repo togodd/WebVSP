@@ -15,11 +15,6 @@ def _raw_no_proxy_entries() -> list[str]:
     return out
 
 
-def no_proxy_hosts() -> set[str]:
-    """httpx chokes on bracketed IPv6 entries such as `[::1]`; strip them."""
-    return {entry.strip("[]") for entry in _raw_no_proxy_entries() if entry != "*"}
-
-
 def _matches_no_proxy(host: str) -> bool:
     h = host.strip().lower().strip("[]")
     if not h:

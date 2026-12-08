@@ -49,7 +49,7 @@ class AppState(ProjectEvidence):
         self.database.init()
         self.llm = ChatClient(load_llm_config(), recorder=self._record_model_call)
         self.a3store = AgentStore(settings.database_path)
-        from app.agent3.skills import ensure_builtin_skills
+        from app.agent3.skill_registry import ensure_builtin_skills
 
         ensure_builtin_skills(self.a3store)
         self.a3retry = "default"
@@ -91,7 +91,7 @@ class AppState(ProjectEvidence):
         self.a3runs.reap_interrupted()
         self.artifacts = ArtifactStore(settings.artifacts_dir)
         self.hosts = HostRegistry()
-        self.runner = TaskRunner(self.database, workers=workers, hosts=self.hosts)
+        self.runner = TaskRunner(self.database)
         self.runner.recover()
         self.housekeeper = Housekeeper(self)
 

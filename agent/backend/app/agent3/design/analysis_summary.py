@@ -430,18 +430,3 @@ def summarize_wave_drag(evidence: dict[str, Any], products: list[dict[str, Any]]
         )
     digest['wave_drag'] = wd_summary
     return _bound_digest(digest)
-
-
-_SUMMARIZERS = {
-    "vspaero_stability": summarize_stability,
-    "vspaero_sweep": summarize_sweep,
-    "comp_mass": summarize_comp_mass,
-    "parasite_drag": summarize_parasite_drag,
-    "wave_drag": summarize_wave_drag,
-}
-
-
-def analysis_digest(evidence: dict[str, Any], products: list[dict[str, Any]]) -> dict[str, Any]:
-    """Compatibility dispatcher delegating to the per-modality summarizer."""
-    fn = _SUMMARIZERS.get(str(evidence.get("analysis") or ""), summarize_generic)
-    return fn(evidence, products)

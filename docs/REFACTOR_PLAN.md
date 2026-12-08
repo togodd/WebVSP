@@ -26,7 +26,7 @@
 3. **CORS 端口配置过时**：[main.py:676-682](../agent/backend/app/api/main.py:676-682) 硬编码允许 `5191`/`4175`（遗留测试端口），缺少常规开发端口 `5173`/`4173`/`8090` 且不支持环境变量配置。
 4. **破坏性数据库重建逻辑**：[sqlite_store.py:213-224](../agent/backend/app/store/sqlite_store.py:213-224) 在 `PRAGMA user_version < SCHEMA_VERSION` 时直接 `DROP TABLE IF EXISTS` 全部 17 张表，后续一旦升级 Schema 将清空用户数据。
 5. **FastAPI 缺少停机生命周期回收**：[main.py:670-674](../agent/backend/app/api/main.py:670-674) 的 `lifespan` 没有任何关闭逻辑，`SqliteSaver` 连接（`checkpoints.db`）、`TaskRunner` 后台线程、`HostRegistry` WebSocket 均未优雅关闭。
-6. **内置技能目录磁盘泄漏**：[skills.py:74-99](../agent/backend/app/agent3/skills.py:74-99) 的 `ensure_builtin_skills()` 每次摘要变化都会 `copytree` 新目录到 `agent/.data/builtin-skills/<name>-<digest>`，从不清理旧目录（目前磁盘已堆积 30+ 份过期副本）。
+6. **内置技能目录磁盘泄漏**：[skill_registry.py](../agent/backend/app/agent3/skill_registry.py)（原 `skills.py:74-99`）的 `ensure_builtin_skills()` 每次摘要变化都会 `copytree` 新目录到 `agent/.data/builtin-skills/<name>-<digest>`，从不清理旧目录（目前磁盘已堆积 30+ 份过期副本）。
 7. **Docker Compose 环境变量优先级 Bug**：[compose.yaml:26-36](../compose.yaml:26-36) 在 `environment:` 中用 `${VAR:-default}` 为 `WEBVSP_AGENT_LLM_BASE_URL`、`WEBVSP_EMBED_BASE_URL`、`WEBVSP_AGENT_REASONING_EFFORT` 设了默认值；Docker Compose 中 `environment` **优先级高于 `env_file`**，导致用户在 `agent/.env` 里配置的模型地址和嵌入地址会被静默覆盖。
 8. **Linux 原生 Docker 缺少 `host.docker.internal` 映射**：[compose.yaml](../compose.yaml) 未配置 `extra_hosts: ["host.docker.internal:host-gateway"]`，仅在 Docker Desktop 凑巧可用，原生 Linux Docker 下访问宿主机 Ollama 会直接失败。
 9. **Docker 构建缓存失效严重**：
@@ -112,7 +112,7 @@ flowchart TD
 - **验收**：`git status` 干净；无多余 `*.log`、重复 `.venv` 或 `0600` 源码文件；前后端基线测试全绿。
 
 #### `WP-02` 修复 `builtin-skills` 磁盘目录泄漏
-- **目标**：修复 [skills.py:74-99](../agent/backend/app/agent3/skills.py:74-99) 每次版本更新只增不删导致 `agent/.data/builtin-skills/` 无限膨胀的问题。
+- **目标**：修复 [skill_registry.py](../agent/backend/app/agent3/skill_registry.py)（原 `skills.py:74-99`）每次版本更新只增不删导致 `agent/.data/builtin-skills/` 无限膨胀的问题。
 - **改动细则**：
   - `ensure_builtin_skills()` 发布新版本后，扫描 `target_root`，删除既非当前激活 digest、也未被任何未结束 run/历史启用记录引用的旧 `<name>-<digest>` 目录（保留安全兜底，不误删自定义路径）。
   - 新增单测覆盖：技能内容变更重启后旧目录被回收，当前启用目录保留。

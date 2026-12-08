@@ -13,31 +13,19 @@ from __future__ import annotations
 from math import pi, sqrt
 from typing import Any
 
-from .applicability import (
-    SUPPORTED_CLASSES as SUPPORTED_CLASSES,
-    SUPPORTED_PROPULSION as SUPPORTED_PROPULSION,
-    UNSUPPORTED_CLASS_REASONS as UNSUPPORTED_CLASS_REASONS,
-    classify_applicability as classify_applicability,
-)
-from .atmosphere import G0 as G0, RHO0 as RHO0, isa_atmosphere as isa_atmosphere
-from .cost_dapca import compute_dapca_iv as compute_dapca_iv
+from .applicability import classify_applicability as classify_applicability
+from .atmosphere import G0, RHO0, isa_atmosphere
+from .cost_dapca import compute_dapca_iv
 from .fidelity import fidelity_card
-from .performance_ext import (
-    GAMMA_AIR as GAMMA_AIR,
-    P0 as P0,
-    R_AIR as R_AIR,
-    T0 as T0,
-    analyze_glider_performance,
-    analyze_helicopter_performance,
-    analyze_hybrid_performance,
-    analyze_supersonic_performance,
-)
+from .performance_glider import analyze_glider_performance
+from .performance_helicopter import analyze_helicopter_performance
+from .performance_hybrid import analyze_hybrid_performance
+from .performance_supersonic import analyze_supersonic_performance
 from .performance_subsonic import (
-    _thrust_available as _thrust_available,
-    compute_climb_ceiling as compute_climb_ceiling,
-    compute_field_performance as compute_field_performance,
-    compute_flight_envelope as compute_flight_envelope,
-    compute_payload_range as compute_payload_range,
+    compute_climb_ceiling,
+    compute_field_performance,
+    compute_flight_envelope,
+    compute_payload_range,
 )
 from .units import convert
 

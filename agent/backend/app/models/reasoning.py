@@ -39,12 +39,6 @@ def configured_reasoning_effort() -> str | None:
     return normalize_reasoning_effort(configured, allow_empty=True)
 
 
-def phase_reasoning_effort(phase: str) -> str | None:
-    """Return an optional per-phase override without inheriting the global setting."""
-    value = os.environ.get(f"WEBVSP_AGENT_REASONING_{phase.upper()}")
-    return normalize_reasoning_effort(value, allow_empty=True) if value is not None else None
-
-
 def normalize_reasoning_effort(value: str | None, *, allow_empty: bool = False) -> str | None:
     """Normalize an effort and reject typos before a provider request is attempted."""
     if value is None:

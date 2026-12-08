@@ -1,14 +1,12 @@
 """Whether a WebVSP host (the page) is available to run API calls.
 
 The agent does not own an OpenVSP runtime: the page hosts the engine and its
-Python bridge. While the page is closed there is nowhere to execute, so work that
-needs the host waits instead of failing. This registry is that presence flag, and
-the task runner listens to it.
+Python bridge. This registry tracks connected browser sessions and their
+content-addressed snapshot handle caches.
 """
 from __future__ import annotations
 
 import threading
-from typing import Callable
 
 from app.compute.host import ComputeHost
 
@@ -19,8 +17,6 @@ class HostRegistry:
         self._sessions: dict[str, ComputeHost] = {}
         self._snapshot_handles: dict[str, set[str]] = {}
         self._lock = threading.Lock()
-        self._on_connect: list[Callable[[ComputeHost], None]] = []
-        self._on_disconnect: list[Callable[[], None]] = []
 
     @property
     def available(self) -> bool:
@@ -49,12 +45,9 @@ class HostRegistry:
                 # A reload reuses the tab id; old snapshot handles cannot be assumed
                 # to describe the model in the fresh page.
                 self._snapshot_handles[session_id] = set()
-        for callback in list(self._on_connect):
-            callback(host)
 
     def disconnect(self, host: ComputeHost | None = None) -> None:
         with self._lock:
-            was_connected = self._host is not None
             if host is None:
                 removed = set(self._sessions)
                 self._sessions.clear()
@@ -66,10 +59,6 @@ class HostRegistry:
                     self._host = next(reversed(self._sessions.values()), None)
             for session_id in removed:
                 self._snapshot_handles.pop(session_id, None)
-            disconnected = self._host is None and was_connected
-        if disconnected:
-            for callback in list(self._on_disconnect):
-                callback()
 
     def snapshot_handles(self, session_id: str | None) -> set[str]:
         """Snapshot hashes this live tab has already received from the page."""
@@ -88,9 +77,6 @@ class HostRegistry:
         with self._lock:
             self._snapshot_handles.pop(session_id, None)
 
-    def on_connect(self, callback: Callable[[ComputeHost], None]) -> None:
-        self._on_connect.append(callback)
-
     def close(self) -> None:
         with self._lock:
             hosts = list(self._sessions.values())
@@ -101,6 +87,3 @@ class HostRegistry:
             if close is not None:
                 close()
         self.disconnect()
-
-    def on_disconnect(self, callback: Callable[[], None]) -> None:
-        self._on_disconnect.append(callback)

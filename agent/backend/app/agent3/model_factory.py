@@ -114,11 +114,11 @@ def _to_langchain_model(state: Any, token: Any = None, run_id: str | None = None
     config = state.llm.config
     output_limit, output_field = configured_output_token_limit()
     # trust_env=False and an explicit proxy: a bracketed IPv6 in no_proxy makes httpx fail.
-    from app.models.client import _proxy_for
+    from app.models.proxy import proxy_for
 
     # A stopped run must not hang forever: the request deadline bounds it even when
     # closing the client cannot interrupt the stream immediately.
-    proxy = _proxy_for(httpx.URL(f"{config.base_url}/chat/completions").host)
+    proxy = proxy_for(httpx.URL(f"{config.base_url}/chat/completions").host)
     inner = httpx.HTTPTransport(proxy=proxy) if proxy else httpx.HTTPTransport()
     http_client = httpx.Client(
         timeout=httpx.Timeout(180.0, connect=10.0),

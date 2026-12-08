@@ -104,10 +104,10 @@ class Runtime:
 
     def _skills_block(self, thread: Thread) -> str:
         """Metadata-first skills: body/references load only through skill.load."""
-        from app.agent3 import skills as skills_module
+        from app.agent3 import skill_registry
 
         try:
-            items = [item for item in skills_module.list_skills(self.store, thread.project_id)
+            items = [item for item in skill_registry.list_skills(self.store, thread.project_id)
                      if item.get("enabled")]
         except Exception:  # noqa: BLE001 - skills are optional
             return ""

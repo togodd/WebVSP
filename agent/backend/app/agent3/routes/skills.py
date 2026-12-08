@@ -7,7 +7,7 @@ import shutil
 import tempfile
 import zipfile
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
-from app.agent3 import skills
+from app.agent3 import skill_custom, skill_parser, skill_registry
 from app.agent3.models import new_id
 
 from app.agent3.routes.schemas import (
@@ -25,7 +25,7 @@ MAX_SKILL_FILES = 500
 MAX_ASSET_BYTES = 128 * 1024 * 1024
 
 def _skill_http(error: Exception, *, fallback: int = 422) -> HTTPException:
-    if isinstance(error, skills.SkillPolicyError):
+    if isinstance(error, skill_parser.SkillPolicyError):
         return HTTPException(
             status_code=error.status_code,
             detail={"code": error.code, "message": str(error)},
@@ -38,7 +38,7 @@ def build_router() -> APIRouter:
     router = APIRouter(route_class=SafeSettingsRoute)
 
     def _installed_skill(store: Any, project_id: str, skill_id: str) -> dict[str, Any]:
-        for item in skills.list_skills(store, project_id, include_archived=True):
+        for item in skill_registry.list_skills(store, project_id, include_archived=True):
             if item["id"] == skill_id:
                 return item
         raise HTTPException(
@@ -49,7 +49,7 @@ def build_router() -> APIRouter:
     def _install_uploaded(
         store: Any, project_id: str, permanent: Path, auto_enable: bool
     ) -> dict[str, Any]:
-        result = skills.install(store, project_id, permanent, enable=False)
+        result = skill_registry.install(store, project_id, permanent, enable=False)
         if not auto_enable:
             return {**result, "builtin": False, "readonly": False, "source": "custom"}
         if result.get("scripts"):
@@ -60,7 +60,7 @@ def build_router() -> APIRouter:
                 "source": "custom",
                 "message": "包含脚本，仅支持纯方法文档；已保留为待校验状态。",
             }
-        trial = skills.trial(store, project_id, result["name"])
+        trial = skill_registry.trial(store, project_id, result["name"])
         if not trial.get("passed"):
             return {
                 **result,
@@ -69,7 +69,7 @@ def build_router() -> APIRouter:
                 "source": "custom",
                 "message": "包校验未通过，已保留为待校验状态。",
             }
-        skills.enable(store, project_id, result["name"])
+        skill_registry.enable(store, project_id, result["name"])
         return _installed_skill(store, project_id, result["id"])
 
     @router.post("/skills/upload")
@@ -102,17 +102,17 @@ def build_router() -> APIRouter:
                 if text.startswith("---"):
                     (permanent / "SKILL.md").write_text(text, encoding="utf-8")
                 else:
-                    name = skills._slug_name(file.filename or "skill.md")
-                    if not skills.NAME.match(name) or not 2 <= len(name) <= 64:
+                    name = skill_custom._slug_name(file.filename or "skill.md")
+                    if not skill_parser.NAME.match(name) or not 2 <= len(name) <= 64:
                         raise ValueError("文件名需能转换为 2–64 位小写 kebab-case 名称")
                     first = next((line.strip().lstrip("#").strip() for line in text.splitlines()
                                   if line.strip()), "")
                     description = (first or f"Methods imported from {Path(file.filename or 'skill.md').name}")[:300]
                     (permanent / "SKILL.md").write_text(
-                        skills.build_skill_document(name, description, text), encoding="utf-8"
+                        skill_parser.build_skill_document(name, description, text), encoding="utf-8"
                     )
                 result = _install_uploaded(store, project_id, permanent, auto_enable)
-            except skills.SkillPolicyError as error:
+            except skill_parser.SkillPolicyError as error:
                 shutil.rmtree(permanent, ignore_errors=True)
                 raise _skill_http(error, fallback=error.status_code) from error
             except (OSError, ValueError) as error:
@@ -168,7 +168,7 @@ def build_router() -> APIRouter:
             permanent.mkdir(parents=True, exist_ok=True)
             shutil.copytree(package, permanent, dirs_exist_ok=True)
             result = _install_uploaded(store, project_id, permanent, auto_enable)
-        except skills.SkillPolicyError as error:
+        except skill_parser.SkillPolicyError as error:
             shutil.rmtree(work, ignore_errors=True)
             shutil.rmtree(permanent, ignore_errors=True)
             raise _skill_http(error, fallback=error.status_code) from error
@@ -184,7 +184,7 @@ def build_router() -> APIRouter:
     def create_skill(body: SkillCreateIn, request: Request) -> dict[str, Any]:
         state, store = ctx(request)
         try:
-            return skills.create_inline_skill(
+            return skill_custom.create_inline_skill(
                 store,
                 _uploads_dir(state),
                 body.project_id,
@@ -193,7 +193,7 @@ def build_router() -> APIRouter:
                 body=body.body,
                 auto_enable=body.auto_enable,
             )
-        except skills.SkillPolicyError as error:
+        except skill_parser.SkillPolicyError as error:
             raise _skill_http(error, fallback=error.status_code) from error
         except (OSError, ValueError) as error:
             raise _skill_http(error) from error
@@ -202,10 +202,10 @@ def build_router() -> APIRouter:
     def install_skill(body: SkillInstallIn, request: Request) -> dict[str, Any]:
         _, store = ctx(request)
         try:
-            return skills.install(
+            return skill_registry.install(
                 store, body.project_id, store.resolve_contained_data_path(body.path), body.enable
             )
-        except skills.SkillPolicyError as error:
+        except skill_parser.SkillPolicyError as error:
             raise _skill_http(error, fallback=error.status_code) from error
         except (OSError, ValueError) as error:
             raise _skill_http(error) from error
@@ -214,8 +214,8 @@ def build_router() -> APIRouter:
     def trial_skill(body: SkillActionIn, request: Request) -> dict[str, Any]:
         _, store = ctx(request)
         try:
-            return skills.trial(store, body.project_id, body.name)
-        except skills.SkillPolicyError as error:
+            return skill_registry.trial(store, body.project_id, body.name)
+        except skill_parser.SkillPolicyError as error:
             raise _skill_http(error, fallback=error.status_code) from error
         except ValueError as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
@@ -224,7 +224,7 @@ def build_router() -> APIRouter:
     def diff_skill(body: SkillActionIn, request: Request) -> dict[str, Any]:
         _, store = ctx(request)
         try:
-            return skills.diff(store, body.project_id, body.name)
+            return skill_registry.diff(store, body.project_id, body.name)
         except ValueError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
 
@@ -232,8 +232,8 @@ def build_router() -> APIRouter:
     def enable_skill(body: SkillActionIn, request: Request) -> dict[str, Any]:
         _, store = ctx(request)
         try:
-            return skills.enable(store, body.project_id, body.name)
-        except skills.SkillPolicyError as error:
+            return skill_registry.enable(store, body.project_id, body.name)
+        except skill_parser.SkillPolicyError as error:
             raise _skill_http(error, fallback=error.status_code) from error
         except ValueError as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
@@ -242,8 +242,8 @@ def build_router() -> APIRouter:
     def revoke_skill(body: SkillActionIn, request: Request) -> dict[str, Any]:
         _, store = ctx(request)
         try:
-            return skills.revoke(store, body.project_id, body.name)
-        except skills.SkillPolicyError as error:
+            return skill_registry.revoke(store, body.project_id, body.name)
+        except skill_parser.SkillPolicyError as error:
             raise _skill_http(error, fallback=error.status_code) from error
         except ValueError as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
@@ -253,7 +253,7 @@ def build_router() -> APIRouter:
         project_id: str, request: Request, include_archived: bool = False
     ) -> list[dict[str, Any]]:
         _, store = ctx(request)
-        return skills.list_skills(store, project_id, include_archived=include_archived)
+        return skill_registry.list_skills(store, project_id, include_archived=include_archived)
 
     @router.get("/skills/{skill_id}/content")
     def skill_content(
@@ -261,8 +261,8 @@ def build_router() -> APIRouter:
     ) -> dict[str, Any]:
         _, store = ctx(request)
         try:
-            return skills.read_skill_content(store, project_id, skill_id)
-        except skills.SkillPolicyError as error:
+            return skill_custom.read_skill_content(store, project_id, skill_id)
+        except skill_parser.SkillPolicyError as error:
             raise _skill_http(error, fallback=error.status_code) from error
         except (OSError, ValueError) as error:
             raise _skill_http(error) from error
@@ -271,8 +271,8 @@ def build_router() -> APIRouter:
     def skill_reference(skill_id: str, project_id: str, path: str, request: Request) -> dict[str, Any]:
         _, store = ctx(request)
         try:
-            return skills.read_skill_reference(store, project_id, skill_id, path)
-        except skills.SkillPolicyError as error:
+            return skill_custom.read_skill_reference(store, project_id, skill_id, path)
+        except skill_parser.SkillPolicyError as error:
             raise _skill_http(error, fallback=error.status_code) from None
         except (OSError, ValueError) as error:
             raise _skill_http(error) from None
@@ -283,10 +283,10 @@ def build_router() -> APIRouter:
     ) -> dict[str, Any]:
         _, store = ctx(request)
         try:
-            return skills.set_custom_skill_enabled(
+            return skill_custom.set_custom_skill_enabled(
                 store, body.project_id, skill_id, body.enabled
             )
-        except skills.SkillPolicyError as error:
+        except skill_parser.SkillPolicyError as error:
             raise _skill_http(error, fallback=error.status_code) from error
         except (OSError, ValueError) as error:
             raise _skill_http(error) from error
@@ -297,8 +297,8 @@ def build_router() -> APIRouter:
     ) -> dict[str, Any]:
         _, store = ctx(request)
         try:
-            return skills.delete_custom_skill(store, project_id, skill_id)
-        except skills.SkillPolicyError as error:
+            return skill_custom.delete_custom_skill(store, project_id, skill_id)
+        except skill_parser.SkillPolicyError as error:
             raise _skill_http(error, fallback=error.status_code) from error
         except (OSError, ValueError) as error:
             raise _skill_http(error) from error

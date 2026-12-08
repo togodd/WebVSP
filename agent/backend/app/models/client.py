@@ -21,6 +21,7 @@ from typing import Any
 import httpx
 
 from app.models.provider_failure import ProviderFailure, classify, http_failure
+from app.models.proxy import proxy_for
 from app.models.reasoning import DEFAULT_REASONING_EFFORT, DEFAULT_TEMPERATURE, configured_reasoning_effort
 
 DEFAULT_BASE_URL = "https://api.deepseek.com"
@@ -73,9 +74,6 @@ def load_llm_config() -> LLMConfig:
     )
 
 
-from .proxy import proxy_for as _proxy_for
-
-
 class ChatClient:
     def __init__(self, config: LLMConfig, recorder=None, transport: httpx.BaseTransport | None = None):
         self.config = config
@@ -110,7 +108,7 @@ class ChatClient:
             chunks: list[bytes] = []
             # trust_env=False so a malformed no_proxy cannot break the request;
             # the proxy (when configured) is resolved here instead.
-            proxy = None if self.transport is not None else _proxy_for(httpx.URL(
+            proxy = None if self.transport is not None else proxy_for(httpx.URL(
                 f"{self.config.base_url}/chat/completions").host)
             with httpx.Client(timeout=self.config.timeout_s, transport=self.transport,
                               trust_env=False, proxy=proxy) as client:

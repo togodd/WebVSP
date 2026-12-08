@@ -14,8 +14,9 @@ from app.agent3.routes.schemas import (
     TestModelIn, _key_hint, endpoint_url,
 )
 from app.agent3.routes.context import ctx
-from app.models.client import ChatClient, _proxy_for
+from app.models.client import ChatClient
 from app.models.provider_failure import ProviderFailure, classify
+from app.models.proxy import proxy_for
 from app.models.reasoning import configured_reasoning_effort
 
 
@@ -163,7 +164,7 @@ def build_router() -> APIRouter:
             key = (body.api_key or "").strip() or _key_for(url, old_url, old_key)
         try:
             response = httpx.get(f"{url}/models", headers={"Authorization": f"Bearer {key}"} if key else {},
-                                 timeout=12, proxy=_proxy_for(httpx.URL(url).host), trust_env=False)
+                                 timeout=12, proxy=proxy_for(httpx.URL(url).host), trust_env=False)
             response.raise_for_status()
             data = response.json()
             ids = dict.fromkeys(item["id"] for item in data["data"] if isinstance(item, dict)
@@ -273,7 +274,7 @@ def build_router() -> APIRouter:
 
         import httpx
 
-        from app.models.client import ChatClient, LLMConfig, LLMError, _proxy_for
+        from app.models.client import ChatClient, LLMConfig, LLMError
         from app.models.provider_failure import ProviderFailure
 
         current = state.llm.config
@@ -316,7 +317,7 @@ def build_router() -> APIRouter:
         started = time.perf_counter()
         effort = body.reasoning_effort if body.reasoning_effort is not None else configured_reasoning_effort()
         try:
-            via_proxy = bool(_proxy_for(httpx.URL(base_url).host))
+            via_proxy = bool(proxy_for(httpx.URL(base_url).host))
             draft.chat(
                 [{"role": "user", "content": body.prompt}],
                 max_tokens=20 if effort == "none" else 512,

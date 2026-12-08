@@ -37,7 +37,7 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
         return ToolResult(call_id="", ok=True, summary=f"Found {len(documents)} knowledge passages", data=data)
 
     def skill_load(args: dict[str, Any]) -> ToolResult:
-            from app.agent3 import skills
+            from app.agent3 import skill_parser, skill_registry
 
             # Models often write `skill@1.2.3`; the version is metadata, not part of the name.
             name = str(args["name"]).split("@", 1)[0].strip()
@@ -46,7 +46,7 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
             if pins is not None and name not in pins:
                 raise RuntimeError("Skill is not available in the current run. "
                                    f"Available: {', '.join(sorted(pins)) or 'none'}")
-            loaded = skills.load(store, project_id, name, digest=(pins or {}).get(name, {}).get("digest"))
+            loaded = skill_registry.load(store, project_id, name, digest=(pins or {}).get(name, {}).get("digest"))
             if loaded is None:
                 raise RuntimeError("Skill does not exist or is not enabled")
             reference = args.get("reference")
@@ -67,7 +67,7 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                 if ref_norm.startswith("references/") or ref_stripped in known_refs:
                     reference = ref_stripped
                 try:
-                    selected = skills.load_reference(Path(loaded["path"]), str(reference))
+                    selected = skill_parser.load_reference(Path(loaded["path"]), str(reference))
                 except ValueError as error:
                     raise ToolError(str(error), code="SKILL_REFERENCE_INVALID") from error
                 return ToolResult(
@@ -86,7 +86,7 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
             available = {spec.name for spec in model_specs(registry)}
             missing = [tool for tool in loaded.get("allowed_tools") or [] if tool not in available]
             try:
-                index = skills.model_sections(loaded["body"], requested)
+                index = skill_parser.model_sections(loaded["body"], requested)
             except ValueError as error:
                 raise ToolError(str(error), code="SKILL_SECTION_INVALID") from error
             # Keep the directory bounded independently of how a package was authored.

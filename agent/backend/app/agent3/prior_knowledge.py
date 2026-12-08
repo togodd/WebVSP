@@ -99,18 +99,3 @@ def applicability_status(card: dict, query: str) -> str:
     if card['object_level'] == 'aircraft_class' and any(term in text for term in ('tailless', '无尾')):
         return 'out_of_domain'
     return 'conditions_required'
-
-
-def lookup_verified(store, card_id: str) -> dict | None:
-    """Adoption requires an exact trusted ID; lexical near matches cannot authorize it."""
-    from app.engineering.builtin_priors import Prior, Source
-
-    rows = search(store, card_id, 1)
-    if not rows or rows[0].id != card_id:
-        return None
-    metadata = rows[0].metadata
-    source = Source.model_validate(metadata['source'])
-    if source.status != 'verified_primary' or metadata.get('trust_level') != 'builtin_verified':
-        return None
-    Prior.model_validate({name: metadata[name] for name in Prior.model_fields})
-    return metadata
