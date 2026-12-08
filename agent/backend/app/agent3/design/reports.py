@@ -13,7 +13,14 @@ from app.agent3.evidence import read_verified_bytes, sweep_evidence
 from app.agent3.models import ToolResult
 from app.domain.schemas import Artifact
 
-from .common import _MAX_TEXT_BYTES, ScopeError, _case, _descriptor, _result, sweep_quality
+from .common import (
+    _MAX_TEXT_BYTES,
+    ScopeError,
+    _case,
+    _descriptor,
+    _result,
+    sweep_quality,
+)
 from .live_contracts import ArtifactGet, ArtifactRange, ReportBuild
 
 _JSON_PATH = re.compile(r"[A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*|\[\d+\])*$")
@@ -223,7 +230,7 @@ class ReportsTools:
                         "The range starts after the end of the artifact.",
                         "Use an offset between zero and the reported total character count.",
                         total_chars=len(target),
-                    )
+                    ) from None
                 end = min(start + length, len(target))
                 excerpt = target[start:end]
                 next_start = end if end < len(target) else None

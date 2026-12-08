@@ -20,8 +20,8 @@ def adv_links():
     return [
         {
             'name': name, 'index': index, 'code': vsp.GetAdvLinkCode(index),
-            'inputs': dict(zip(vsp.GetAdvLinkInputNames(index), vsp.GetAdvLinkInputParms(index))),
-            'outputs': dict(zip(vsp.GetAdvLinkOutputNames(index), vsp.GetAdvLinkOutputParms(index))),
+            'inputs': dict(zip(vsp.GetAdvLinkInputNames(index), vsp.GetAdvLinkInputParms(index), strict=False)),
+            'outputs': dict(zip(vsp.GetAdvLinkOutputNames(index), vsp.GetAdvLinkOutputParms(index), strict=False)),
         }
         for index, name in enumerate(vsp.GetAdvLinkNames())
     ]
@@ -155,7 +155,7 @@ def _mode(mode):
         'id': mode, 'name': vsp.GetModeName(mode),
         'geom_set': int(_value(vsp.FindParm(mode, 'NormalSet', 'Sets'))),
         'thin_geom_set': int(_value(vsp.FindParm(mode, 'DegenSet', 'Sets'))),
-        'settings': dict(zip(vsp.ModeGetAllGroups(mode), vsp.ModeGetAllSettings(mode))),
+        'settings': dict(zip(vsp.ModeGetAllGroups(mode), vsp.ModeGetAllSettings(mode), strict=False)),
     }
 
 

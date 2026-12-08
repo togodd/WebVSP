@@ -20,13 +20,13 @@ from .fidelity import fidelity_card
 from .performance_glider import analyze_glider_performance
 from .performance_helicopter import analyze_helicopter_performance
 from .performance_hybrid import analyze_hybrid_performance
-from .performance_supersonic import analyze_supersonic_performance
 from .performance_subsonic import (
     compute_climb_ceiling,
     compute_field_performance,
     compute_flight_envelope,
     compute_payload_range,
 )
+from .performance_supersonic import analyze_supersonic_performance
 from .units import convert
 
 

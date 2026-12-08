@@ -5,11 +5,12 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
-from typing import Any
 from tempfile import SpooledTemporaryFile
+from typing import Any
+
+from app.agent3.models import ToolResult
 
 from .common import ScopeError, _bind_model, _descriptor, _result
-from app.agent3.models import ToolResult
 from .limits import _BASE_TYPE, _CANDIDATE_TYPE, _MAX_BYTES
 from .operation_schemas import Snapshot
 from .receipt_schemas import BuiltSnapshot, NativeSnapshot, SnapshotChunk

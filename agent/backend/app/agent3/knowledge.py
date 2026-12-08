@@ -198,7 +198,7 @@ def _index_vectors(store: AgentStore, project_id: str, source_id: str) -> None:
             vectors = embed_many([row["text"] for row in rows])
         except Exception:  # noqa: BLE001 - keep the source searchable through FTS
             return
-        for row, vector in zip(rows, vectors):
+        for row, vector in zip(rows, vectors, strict=False):
             connection.execute(
                 "INSERT INTO vec_chunks (chunk_id, project_id, source_id, embedding)"
                 " VALUES (?, ?, ?, ?)",
@@ -241,7 +241,7 @@ def reindex(store: AgentStore, project_id: str | None = None) -> dict[str, int]:
             connection.executemany(
                 "INSERT INTO vec_chunks (chunk_id, project_id, source_id, embedding) VALUES (?, ?, ?, ?)",
                 [(row["id"], row["project_id"], row["source_id"], _vector_bytes(vector))
-                 for row, vector in zip(rows, vectors)],
+                 for row, vector in zip(rows, vectors, strict=False)],
             )
         store.vec_enabled = True
         store.vec_mismatch = None
@@ -265,7 +265,7 @@ def reindex(store: AgentStore, project_id: str | None = None) -> dict[str, int]:
         connection.executemany(
             "INSERT INTO vec_chunks (chunk_id, project_id, source_id, embedding) VALUES (?, ?, ?, ?)",
             [(row["id"], row["project_id"], row["source_id"], _vector_bytes(vector))
-             for row, vector in zip(rows, vectors)],
+             for row, vector in zip(rows, vectors, strict=False)],
         )
     return {"chunks": len(rows)}
 

@@ -451,7 +451,7 @@ async def execute(req: ExecuteRequest, request: Request) -> dict[str, Any]:
                         _kill_process_group_pid(proc.pid)
                     try:
                         await asyncio.wait_for(comm_task, timeout=5)
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         comm_task.cancel()
                         with contextlib.suppress(asyncio.CancelledError, Exception):
                             await comm_task
@@ -479,7 +479,7 @@ async def execute(req: ExecuteRequest, request: Request) -> dict[str, Any]:
                         _kill_process_group_pid(proc.pid)
                     try:
                         await asyncio.wait_for(comm_task, timeout=5)
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         comm_task.cancel()
                         with contextlib.suppress(asyncio.CancelledError, Exception):
                             await comm_task

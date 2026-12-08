@@ -5,14 +5,14 @@ Persisted historical events are data; retired tool spellings are not executable.
 """
 from __future__ import annotations
 
-from collections import Counter
-from copy import deepcopy
 import json
 import re
+from collections import Counter
+from copy import deepcopy
 
 from jsonschema import Draft202012Validator
-from pydantic import ValidationError
 from langchain.agents.middleware import AgentMiddleware
+from pydantic import ValidationError
 
 from app.agent3.models import HARD_STRIP_TOKENS, ToolCall, ToolSpec
 from app.agent3.tools import ToolError
@@ -378,7 +378,7 @@ def _typed_actions(registry, name, choices):
                for action, target in choices.items() if registry.get(target)}
     definitions = {}
     properties = {'action': {'type': 'string', 'enum': list(schemas)}}
-    for action, schema in schemas.items():
+    for schema in schemas.values():
         for key, value in schema.get('$defs', {}).items():
             if key in definitions and definitions[key] != value:
                 raise ValueError(f'Conflicting schema definition {name}.{key}')

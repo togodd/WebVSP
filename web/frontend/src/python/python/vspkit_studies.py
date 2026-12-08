@@ -1,7 +1,7 @@
 """Bounded parameter studies and trim for the live console and frozen candidates."""
+import math
 from collections.abc import Mapping
 from itertools import product
-import math
 
 from vspkit_configuration import apply_var_preset, var_presets
 from vspkit_core import vsp
@@ -63,8 +63,8 @@ def study(variables, evaluate, *, presets=None, max_evaluations=16, restore=True
     rows = []
     try:
         for sample in product(*axes):
-            values = dict(zip(variables, sample))
-            variants = dict(zip(selected, sample[len(variables):]))
+            values = dict(zip(variables, sample[:len(variables)], strict=True))
+            variants = dict(zip(selected, sample[len(variables):], strict=True))
             for group, setting in variants.items():
                 apply_var_preset(group, setting)
             _write(values)
@@ -110,7 +110,7 @@ def trim(variables, residuals, *, max_evaluations=16, tolerance=1e-4):
         if evaluations >= max_evaluations:
             raise ValueError("Trim exhausted max_evaluations before meeting tolerance")
         evaluations += 1
-        candidate = dict(zip(initial, map(float, values)))
+        candidate = dict(zip(initial, map(float, values), strict=False))
         _write(candidate)
         error = tuple(map(float, residuals()))
         if not error or not all(map(math.isfinite, error)):

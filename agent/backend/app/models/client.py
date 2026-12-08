@@ -22,7 +22,11 @@ import httpx
 from app.config import llm_env_values
 from app.models.provider_failure import ProviderFailure, classify, http_failure
 from app.models.proxy import proxy_for
-from app.models.reasoning import DEFAULT_REASONING_EFFORT, DEFAULT_TEMPERATURE, configured_reasoning_effort
+from app.models.reasoning import (
+    DEFAULT_REASONING_EFFORT,
+    DEFAULT_TEMPERATURE,
+    configured_reasoning_effort,
+)
 from app.primitives import Cancelled
 
 USER_AGENT = "webvsp-agent/0.1"

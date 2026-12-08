@@ -8,6 +8,7 @@ from app.engineering.atmosphere import isa_atmosphere
 from app.engineering.loads_weight import analyze_loads_weight
 from app.engineering.performance import analyze_performance
 from app.engineering.stability_dynamics import analyze_dynamics
+
 from .contracts_physics import (
     AirfoilActionInput,
     DynamicsActionInput,

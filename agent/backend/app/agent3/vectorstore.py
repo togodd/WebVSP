@@ -7,7 +7,8 @@ filters into a hosted service.
 """
 from __future__ import annotations
 
-from typing import Any, Iterable, List
+from collections.abc import Iterable
+from typing import Any
 
 from langchain_core.documents import Document
 from langchain_core.vectorstores import VectorStore
@@ -32,7 +33,7 @@ class WebVSPVectorStore(VectorStore):
         # adapter is useful to LangChain retrievers but avoids duplicating the index.
         return None
 
-    def similarity_search(self, query: str, k: int = 4, **kwargs: Any) -> List[Document]:
+    def similarity_search(self, query: str, k: int = 4, **kwargs: Any) -> list[Document]:
         chunks = knowledge.search(self.store, self.project_id, query, k, collection=self.collection)
         return [Document(
             id=chunk.id,
@@ -51,13 +52,13 @@ class WebVSPVectorStore(VectorStore):
         ) for chunk in chunks]
 
     @classmethod
-    def from_texts(cls, texts: List[str], embedding: Any, metadatas: List[dict] | None = None,
-                   **kwargs: Any) -> "WebVSPVectorStore":
+    def from_texts(cls, texts: list[str], embedding: Any, metadatas: list[dict] | None = None,
+                   **kwargs: Any) -> WebVSPVectorStore:
         raise NotImplementedError(
             "WebVSPVectorStore indexes through /api/agent3/knowledge/ingest; use Documents"
         )
 
-    def add_texts(self, texts: Iterable[str], metadatas: List[dict] | None = None, **kwargs: Any):
+    def add_texts(self, texts: Iterable[str], metadatas: list[dict] | None = None, **kwargs: Any):
         raise NotImplementedError(
             "Use the generation-aware knowledge ingestion API instead of bypassing citations"
         )

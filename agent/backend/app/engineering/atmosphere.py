@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from math import log
+
 from ambiance import Atmosphere
 
 G0 = 9.80665

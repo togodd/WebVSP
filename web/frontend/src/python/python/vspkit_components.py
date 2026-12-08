@@ -7,12 +7,18 @@ FUSELAGE/STACK. Audits cover explicit pairs at discrete poses, not swept motion.
 from __future__ import annotations
 
 import math
-from vspkit_core import vsp
 
-
-def _kit():
-    import vspkit
-    return vspkit
+from vspkit_aero import add_control_surface
+from vspkit_airfoil import _xyz_rows
+from vspkit_core import (
+    _get,
+    _new_geometry,
+    _set,
+    _symmetry_mask,
+    _write_parm,
+    vsp,
+)
+from vspkit_geometry import add_prop, add_wing_panels, configure_actuator_disk
 
 
 def _finite(value, label, positive=False):
@@ -23,13 +29,13 @@ def _finite(value, label, positive=False):
 
 def _near(actual, expected, label):
     if not math.isfinite(actual) or not math.isclose(actual, expected, rel_tol=1e-6, abs_tol=1e-8):
-        raise ValueError('%s native readback %s != %s' % (label, actual, expected))
+        raise ValueError(f'{label} native readback {actual} != {expected}')
     return actual
 
 
 def _new(kind, name, parent='', sym='none'):
-    _, symmetry = _kit()._symmetry_mask(sym)
-    return _kit()._new_geometry(kind, name, parent, symmetry)
+    _, symmetry = _symmetry_mask(sym)
+    return _new_geometry(kind, name, parent, symmetry)
 
 
 def _named(container, name):
@@ -37,12 +43,12 @@ def _named(container, name):
     ids = vsp.FindContainerParmIDs(container)
     found = [p for p in ids if vsp.GetParmName(p) == name]
     if len(found) != 1:
-        raise ValueError('Native parameter %s has %d matches; provide an unambiguous section/container' % (name, len(found)))
+        raise ValueError(f'Native parameter {name} has {len(found):d} matches; provide an unambiguous section/container')
     return found[0]
 
 
 def _write(container, name, value):
-    return _kit()._write_parm(_named(container, name), _finite(value, name))
+    return _write_parm(_named(container, name), _finite(value, name))
 
 
 def _parameters(container):
@@ -60,14 +66,14 @@ def geometry_readback(geom):
 
 
 def _xyz(vector):
-    return _kit()._xyz_rows([vector])[0]
+    return _xyz_rows([vector])[0]
 
 
 def _place(geom, xyz):
     if len(xyz) != 3:
         raise ValueError('position requires three coordinates')
-    for axis, value in zip('XYZ', xyz):
-        _kit()._set(geom, axis + '_Rel_Location', 'XForm', _finite(value, 'position'))
+    for axis, value in zip('XYZ', xyz, strict=False):
+        _set(geom, axis + '_Rel_Location', 'XForm', _finite(value, 'position'))
 
 
 def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='',
@@ -88,7 +94,7 @@ def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='
             raise ValueError('Native COBRA has no editable XSecSurf/Length; use parameters XradN/XlenA or a FUSELAGE/STACK loft')
         geom = _new(kind, name, parent, sym)
         for key, value in (parameters or {}).items():
-            _kit()._set(geom, key, 'Design', value)
+            _set(geom, key, 'Design', value)
         _place(geom, position)
         return geometry_readback(geom)
     length = _finite(length, 'length', True)
@@ -100,17 +106,16 @@ def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='
     for idx, row in enumerate(sections):
         if not isinstance(row, dict):
             raise TypeError(
-                'add_loft_body sections[%d] must be a dict like '
-                '{"x": 0.0, "width": 0.8, "height": 0.8, "shape": "ellipse"}, got %s: %r'
-                % (idx, type(row).__name__, row)
+                f'add_loft_body sections[{idx:d}] must be a dict like '
+                f'{{"x": 0.0, "width": 0.8, "height": 0.8, "shape": "ellipse"}}, got {type(row).__name__}: {row!r}'
             )
         if 'x' not in row:
-            raise ValueError('add_loft_body sections[%d] is missing required key "x" (keys: %s)' % (idx, sorted(row)))
+            raise ValueError(f'add_loft_body sections[{idx:d}] is missing required key "x" (keys: {sorted(row)})')
         shape = row.get('shape', 'ellipse')
         if isinstance(shape, int):
             shape = next((key for key, val in shapes.items() if val == shape), None)
         if shape not in shapes:
-            raise ValueError('Unsupported loft shape %r (allowed: %s)' % (shape, sorted(shapes)))
+            raise ValueError(f'Unsupported loft shape {shape!r} (allowed: {sorted(shapes)})')
         x = _finite(row['x'], 'station x')
         if not 0 <= x <= length:
             raise ValueError('station x outside length')
@@ -125,7 +130,7 @@ def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='
         raise ValueError('STACK loop must close to the first station')
     geom = _new(kind, name, parent, sym)
     if kind == 'FUSELAGE':
-        _kit()._set(geom, 'Length', 'Design', length)
+        _set(geom, 'Length', 'Design', length)
     surface = vsp.GetXSecSurf(geom, 0)
     while vsp.GetNumXSec(surface) > len(rows):
         vsp.CutXSec(geom, vsp.GetNumXSec(surface)-1)
@@ -154,16 +159,16 @@ def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='
             u, pts, weights = curve['u'], curve['points'], curve['w']
             if not 4 <= len(u) <= 128 or len(u) != len(pts) or len(u) != len(weights):
                 raise ValueError('Editable curve requires 4..128 matched u/points/w')
-            if u[0] != 0 or u[-1] != 1 or any(a >= b for a,b in zip(u,u[1:])) or pts[0] != pts[-1]:
+            if u[0] != 0 or u[-1] != 1 or any(a >= b for a,b in zip(u,u[1:],strict=False)) or pts[0] != pts[-1]:
                 raise ValueError('Editable curve must be closed with increasing normalized u')
             vsp.EditXSecConvertTo(section, vsp.LINEAR)
             vec_pts = [vsp.vec3d(float(p[0]), float(p[1]), float(p[2])) for p in pts]
             vsp.SetEditXSecPnts(section, u, vec_pts, weights)
-            actual = _kit()._xyz_rows(vsp.GetEditXSecCtrlVec(section, True))
+            actual = _xyz_rows(vsp.GetEditXSecCtrlVec(section, True))
             if len(actual) != len(pts):
                 raise ValueError('Native editable point count differs')
-            for a,b in zip(actual,pts):
-                for av,bv in zip(a,b): _near(av,bv,'editable point')
+            for a,b in zip(actual,pts, strict=False):
+                for av,bv in zip(a,b, strict=False): _near(av,bv,'editable point')
         if row['shape'] != 'point':
             vsp.SetXSecWidthHeight(section, row['width'], row['height'])
             vsp.Update()
@@ -174,8 +179,8 @@ def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='
                          'x': row['x']})
         previous = row['x']
     if kind == 'STACK':
-        _kit()._set(geom, 'OrderPolicy', 'Design', 1 if loop else 0)
-    for key, value in (parameters or {}).items(): _kit()._set(geom,key,'Design',value)
+        _set(geom, 'OrderPolicy', 'Design', 1 if loop else 0)
+    for key, value in (parameters or {}).items(): _set(geom,key,'Design',value)
     _place(geom, position)
     return {**geometry_readback(geom), 'stations': stations, 'loop': bool(loop)}
 
@@ -187,21 +192,21 @@ def add_multi_wing(name, panels, *, blends=None, controls=None, parent='', **pla
     `blends` maps station index to `{In/Out}{LE/TE}{Mode/Sweep/Dihedral/Strength}`.
     `controls` is a list of dicts matching `add_control_surface` kwargs.
     """
-    result = _kit().add_wing_panels(name, panels, parent=parent, **placement)
+    result = add_wing_panels(name, panels, parent=parent, **placement)
     geom = result['geom_id']
     for index, values in (blends or {}).items():
         if not 0 <= int(index) <= len(panels): raise ValueError('Blend station out of range')
         if not isinstance(values, dict):
-            raise TypeError('add_multi_wing blends[%r] must be a dict, got %s' % (index, type(values).__name__))
+            raise TypeError(f'add_multi_wing blends[{index!r}] must be a dict, got {type(values).__name__}')
         for key,value in values.items():
             if key not in {side+edge+suffix for side in ('In','Out') for edge in ('LE','TE') for suffix in ('Mode','Sweep','Dihedral','Strength')}:
                 raise ValueError('Unknown BlendWingSect parameter ' + key)
-            _kit()._set(geom, key, 'XSec_%d' % int(index), value)
+            _set(geom, key, f'XSec_{int(index):d}', value)
     bound = []
     for idx, row in enumerate(controls or []):
         if not isinstance(row, dict):
-            raise TypeError('add_multi_wing controls[%d] must be a dict of add_control_surface kwargs, got %s' % (idx, type(row).__name__))
-        bound.append(_kit().add_control_surface(geom, **row))
+            raise TypeError(f'add_multi_wing controls[{idx:d}] must be a dict of add_control_surface kwargs, got {type(row).__name__}')
+        bound.append(add_control_surface(geom, **row))
     return {**result, 'readback': geometry_readback(geom), 'controls': bound,
             'set_scope': 'one native WING geom_id; cannot split BlendWingSect into sets'}
 
@@ -228,7 +233,7 @@ def planar_slices(geom_ids, count=9, axis=(1,0,0), measure_duct=False):
             if list(vsp.GetIntAnalysisInput('PlanarSlice',key)) != values: raise ValueError('Native slice input differs')
         vsp.SetVec3dAnalysisInput('PlanarSlice','Norm',[vsp.vec3d(float(axis[0]), float(axis[1]), float(axis[2]))])
         actual_axis = _xyz(vsp.GetVec3dAnalysisInput('PlanarSlice','Norm')[0])
-        for a,b in zip(actual_axis,axis): _near(a,b,'slice axis')
+        for a,b in zip(actual_axis,axis, strict=False): _near(a,b,'slice axis')
         rid = vsp.ExecAnalysis('PlanarSlice')
         area = list(vsp.GetDoubleResults(rid,'Slice_Area'))
         positions = list(vsp.GetDoubleResults(rid,'Slice_Loc'))
@@ -250,7 +255,7 @@ def add_flow_duct(name, diameter=None, *, kind='BODYOFREVOLUTION', chord=1., thi
     if kind == 'STACK':
         result = add_loft_body(name,length,sections,kind='STACK',loop=loop,parent=parent,position=position,sym=sym)
         geom = result['geom_id']
-        for key,value in (engine or {}).items(): _kit()._set(geom,key,'EngineModel',value)
+        for key,value in (engine or {}).items(): _set(geom,key,'EngineModel',value)
         result['engine_stations'] = {vsp.GetParmName(p): vsp.GetParmVal(p) for p in vsp.GetGeomParmIDs(geom)
                                      if vsp.GetParmDisplayGroupName(p) == 'EngineModel'}
         if slice_count is not None: result['area_estimate'] = planar_slices([geom],slice_count,measure_duct=loop)
@@ -263,11 +268,11 @@ def add_flow_duct(name, diameter=None, *, kind='BODYOFREVOLUTION', chord=1., thi
     vsp.ChangeBORXSecShape(geom,vsp.XS_FOUR_SERIES)
     if vsp.GetBORXSecShape(geom) != vsp.XS_FOUR_SERIES: raise ValueError('BOR profile differs')
     for key,value in [('Mode',vsp.BOR_FLOWTHROUGH),('Diameter',diameter),('Angle',angle_deg)]:
-        _kit()._set(geom,key,'Design',value)
+        _set(geom,key,'Design',value)
     for key,value in [('Chord',chord),('ThickChord',thickness_ratio),('Camber',0)]: _write(geom,key,value)
     _place(geom,position)
     vsp.Update()
-    read = {key:_kit()._get(geom,key,'Design') for key in ('Diameter','Angle','Mode','A0','Amin','Ae','AminW')}
+    read = {key:_get(geom,key,'Design') for key in ('Diameter','Angle','Mode','A0','Amin','Ae','AminW')}
     if not all(math.isfinite(v) for v in read.values()) or min(read[k] for k in ('A0','Amin','Ae')) <= 0:
         raise ValueError('BOR flowthrough must have positive finite native passage areas')
     return {**geometry_readback(geom), **read, 'sigma_geom':read['Ae']/read['Amin'],
@@ -302,8 +307,8 @@ def add_ducted_rotor(name, duct, diameter, *, mode='blades', blades=3, axial_fra
                      clearance_bounds=(.005,.1), actuator_disk=None):
     geom = duct['geom_id'] if isinstance(duct,dict) else duct
     if vsp.GetGeomTypeName(geom).upper() != 'BODYOFREVOLUTION': raise ValueError('A native BOR duct is required')
-    if _kit()._get(geom,'Mode','Design') != vsp.BOR_FLOWTHROUGH: raise ValueError('Duct must be BOR_FLOWTHROUGH')
-    amin = _kit()._get(geom,'Amin','Design')
+    if _get(geom,'Mode','Design') != vsp.BOR_FLOWTHROUGH: raise ValueError('Duct must be BOR_FLOWTHROUGH')
+    amin = _get(geom,'Amin','Design')
     throat_diameter = 2*math.sqrt(amin/math.pi)
     diameter = _finite(diameter,'rotor diameter',True)
     if actuator_disk is not None and mode != 'disk': raise ValueError('ActuatorDisk requires mode=disk')
@@ -311,26 +316,26 @@ def add_ducted_rotor(name, duct, diameter, *, mode='blades', blades=3, axial_fra
         raise ValueError('Invalid rotor mode or radial tip clearance bounds')
     clearance = (throat_diameter-diameter)/2
     if not clearance_bounds[0] <= clearance <= clearance_bounds[1]:
-        raise ValueError('ROTOR_TIP_CLEARANCE: %s outside %s (native throat geometry)' % (clearance,clearance_bounds))
+        raise ValueError(f'ROTOR_TIP_CLEARANCE: {clearance} outside {clearance_bounds} (native throat geometry)')
     # Native BOR curve starts at the trailing edge. W*4 is native curve t.
-    w = _kit()._get(geom,'AminW','Design') if axial_fraction is None else _finite(axial_fraction,'axial fraction')
+    w = _get(geom,'AminW','Design') if axial_fraction is None else _finite(axial_fraction,'axial fraction')
     if not 0 <= w <= 1: raise ValueError('axial_fraction must be in [0,1]')
-    _near(w,_kit()._get(geom,'AminW','Design'),'rotor station must match native BOR throat AminW')
+    _near(w,_get(geom,'AminW','Design'),'rotor station must match native BOR throat AminW')
     point = _xyz(vsp.ComputeBORXSecPnt(geom,w))
     # ComputeBORXSecPnt returns the unshifted section in its local XY plane.
-    angle = math.radians(_kit()._get(geom,'Angle','Design'))
+    angle = math.radians(_get(geom,'Angle','Design'))
     axial = point[0]*math.cos(angle)-point[1]*math.sin(angle)
-    prop = _kit().add_prop(name,diameter,blades=blades)
+    prop = add_prop(name,diameter,blades=blades)
     rotor = prop['geom_id']
     vsp.SetGeomParent(rotor,geom)
     if vsp.GetGeomParent(rotor) != geom: raise ValueError('Rotor parent differs')
-    _kit()._set(rotor,'Trans_Attach_Flag','Attach',vsp.ATTACH_TRANS_COMP)
-    _kit()._set(rotor,'Rots_Attach_Flag','Attach',vsp.ATTACH_ROT_COMP)
+    _set(rotor,'Trans_Attach_Flag','Attach',vsp.ATTACH_TRANS_COMP)
+    _set(rotor,'Rots_Attach_Flag','Attach',vsp.ATTACH_ROT_COMP)
     _place(rotor,(axial,0,0))
-    _kit()._set(rotor,'PropMode','Design',vsp.PROP_DISK if mode == 'disk' else vsp.PROP_BLADES)
-    actual = _kit()._get(rotor,'Diameter','Design')
+    _set(rotor,'PropMode','Design',vsp.PROP_DISK if mode == 'disk' else vsp.PROP_BLADES)
+    actual = _get(rotor,'Diameter','Design')
     _near(actual,diameter,'rotor diameter')
-    disk = _kit().configure_actuator_disk(rotor,**actuator_disk) if actuator_disk is not None else None
+    disk = configure_actuator_disk(rotor,**actuator_disk) if actuator_disk is not None else None
     return {**geometry_readback(rotor),'throat_diameter':throat_diameter,'rotor_diameter':actual,
             'radial_tip_clearance':(throat_diameter-actual)/2,'clearance_bounds':list(clearance_bounds),
             'axial_location':axial,'actuator_disk':disk,'clearance_scope':'coaxial rotor in BOR throat; native model length units'}
@@ -342,14 +347,14 @@ def add_hinge(name, parent="", axis="y", angle_deg=0.0, x=0.0, y=0.0, z=0.0, sym
         raise ValueError('Hinge requires x/y/z and an angle within ±360 degrees')
     geom = _new('HINGE', name, parent, sym)
     direction = 'xyz'.index(axis)
-    _kit()._set(geom, 'SecondaryDir', 'Hinge', 2 if axis == 'y' else 1)
-    _kit()._set(geom, 'PrimaryDir', 'Hinge', direction)
+    _set(geom, 'SecondaryDir', 'Hinge', 2 if axis == 'y' else 1)
+    _set(geom, 'PrimaryDir', 'Hinge', direction)
     _place(geom, (x, y, z))
-    _kit()._set(geom, 'JointRotate', 'Hinge', angle_deg)
+    _set(geom, 'JointRotate', 'Hinge', angle_deg)
     vsp.Update()
     return {'geom_id': geom, 'id': geom, 'name': name, 'parent': vsp.GetGeomParent(geom),
-            'axis': 'xyz'[int(_near(_kit()._get(geom, 'PrimaryDir', 'Hinge'), direction, 'hinge axis'))],
-            'angle_deg': _near(_kit()._get(geom, 'JointRotate', 'Hinge'), angle_deg, 'hinge angle')}
+            'axis': 'xyz'[int(_near(_get(geom, 'PrimaryDir', 'Hinge'), direction, 'hinge axis'))],
+            'angle_deg': _near(_get(geom, 'JointRotate', 'Hinge'), angle_deg, 'hinge angle')}
 
 
 def add_joint(name, *, axis='y', poses_deg=None, parent='', position=(0,0,0), children=None, sym='none'):
@@ -362,8 +367,8 @@ def add_joint(name, *, axis='y', poses_deg=None, parent='', position=(0,0,0), ch
     for child in children or []:
         vsp.SetGeomParent(child,geom)
         if vsp.GetGeomParent(child) != geom: raise ValueError('Joint child parent differs')
-        _kit()._set(child,'Trans_Attach_Flag','Attach',vsp.ATTACH_TRANS_COMP)
-        _kit()._set(child,'Rots_Attach_Flag','Attach',vsp.ATTACH_ROT_COMP)
+        _set(child,'Trans_Attach_Flag','Attach',vsp.ATTACH_TRANS_COMP)
+        _set(child,'Rots_Attach_Flag','Attach',vsp.ATTACH_ROT_COMP)
     result = {'geom_id':geom,'axis':axis,'poses_deg':dict(poses_deg)}
     result['poses'] = {pose:pose_joint(result,pose) for pose in poses_deg}
     return {**geometry_readback(geom),**result}
@@ -371,8 +376,8 @@ def add_joint(name, *, axis='y', poses_deg=None, parent='', position=(0,0,0), ch
 
 def pose_joint(joint, pose):
     if pose not in joint['poses_deg']: raise ValueError('Unknown discrete joint pose')
-    _kit()._set(joint['geom_id'],'JointRotate','Hinge',joint['poses_deg'][pose])
-    return {'angle_deg':_kit()._get(joint['geom_id'],'JointRotate','Hinge'),
+    _set(joint['geom_id'],'JointRotate','Hinge',joint['poses_deg'][pose])
+    return {'angle_deg':_get(joint['geom_id'],'JointRotate','Hinge'),
             'children':[geometry_readback(child) for child in vsp.GetGeomChildren(joint['geom_id'])]}
 
 
@@ -392,18 +397,18 @@ def _conformal(name, parent, offset, u_range):
     if parent not in vsp.FindGeoms() or _finite(offset, 'offset') <= 0:
         raise ValueError('Conformal geometry requires an existing parent and a positive inward offset')
     geom = _new('CONFORMAL',name,parent)
-    _kit()._set(geom, 'Offset', 'Design', offset)
+    _set(geom, 'Offset', 'Design', offset)
     if u_range is not None:
         for key,value in [('UTrimMin',u_range[0]),('UTrimMax',u_range[1]),('UTrimFlag',1)]:
-            _kit()._set(geom,key,'Design',value)
+            _set(geom,key,'Design',value)
     readback = geometry_readback(geom)
     outer = geometry_readback(parent)['bounding_boxes']
     if not readback['bounding_boxes'] or len(readback['bounding_boxes']) != len(outer):
         raise ValueError('CONFORMAL_ENVELOPE: no matching native parent/bay surfaces')
-    for box, parent_box in zip(readback['bounding_boxes'], outer):
+    for box, parent_box in zip(readback['bounding_boxes'], outer, strict=False):
         if not all(parent_box['min'][i]-1e-7 <= box['min'][i] <= box['max'][i] <= parent_box['max'][i]+1e-7 for i in range(3)):
             raise ValueError('CONFORMAL_ENVELOPE: native reskin exceeds parent bounding box; adjust inset/trim or audit containment')
-    return {**readback,'offset':_kit()._get(geom,'Offset','Design'),
+    return {**readback,'offset':_get(geom,'Offset','Design'),
             'scope':'native inset CONFORMAL envelope; no usable-volume/structure claim'}
 
 
@@ -444,7 +449,7 @@ def audit_geometry(pairs=None, *, joints=None, sample_poses=None, slices=None, e
     for pair in pairs or []:
         if pair['part_a'] == pair['part_b'] or {pair['part_a'],pair['part_b']}-existing:
             raise ValueError('Audit requires two distinct native geometry IDs')
-    original = {j['geom_id']:_kit()._get(j['geom_id'],'JointRotate','Hinge') for j in joints}
+    original = {j['geom_id']:_get(j['geom_id'],'JointRotate','Hinge') for j in joints}
     cases = []
     try:
         for pose in poses:
@@ -470,12 +475,12 @@ def audit_geometry(pairs=None, *, joints=None, sample_poses=None, slices=None, e
             return [_xyz(vsp.CompPnt01(geom, surface, u, w)) for u,w in uv]
         for a,b in edge_pairs or []:
             a,b = endpoints(a),endpoints(b)
-            u,v = [[_finite(q-p,'edge coordinate') for p,q in zip(line[0],line[1])] for line in (a,b)]
+            u,v = [[_finite(q-p,'edge coordinate') for p,q in zip(line[0],line[1],strict=False)] for line in (a,b)]
             nu,nv = math.sqrt(sum(x*x for x in u)),math.sqrt(sum(x*x for x in v))
             if len(u) != 3 or len(v) != 3 or not nu or not nv: raise ValueError('Nonzero 3D feature edges required')
-            angles.append(math.degrees(math.acos(min(1,max(0,abs(sum(x*y for x,y in zip(u,v))/(nu*nv)))))))
+            angles.append(math.degrees(math.acos(min(1,max(0,abs(sum(x*y for x,y in zip(u,v, strict=False))/(nu*nv)))))))
         distributions = [planar_slices(**request) for request in (slices or [])]
         return {'sample_poses':list(poses),'pairs':cases,'area_distributions':distributions,
                 'edge_parallelism_deg':angles,'edge_scope':'native surface endpoint secants or supplied 3D segments; not full curved-edge coincidence','scope':'discrete poses and explicit pairs only; no continuous collision proof'}
     finally:
-        for geom,angle in original.items(): _kit()._set(geom,'JointRotate','Hinge',angle)
+        for geom,angle in original.items(): _set(geom,'JointRotate','Hinge',angle)

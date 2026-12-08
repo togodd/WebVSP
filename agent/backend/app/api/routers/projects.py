@@ -1,9 +1,12 @@
 """Projects endpoints."""
 
 from __future__ import annotations
+
 import shutil
 from typing import Any
+
 from fastapi import APIRouter, HTTPException, Query, Request
+
 from app.agent3.persistence.checkpoints import delete_thread_checkpoints
 from app.agent3.store import RunEnqueueConflict
 from app.api.deps import agent_state

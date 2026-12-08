@@ -1,15 +1,22 @@
 """Provider configuration, cancellable HTTP transport and streaming format adapters."""
 from __future__ import annotations
+
 from typing import Any
+
 import httpx
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk
 from langchain_openai import ChatOpenAI
+
 from app.agent3.malformed_calls import (
-    _STREAM_ARGUMENTS, complete_model_tool_calls,
+    _STREAM_ARGUMENTS,
+    complete_model_tool_calls,
 )
 from app.models.reasoning import (
-    DEFAULT_TEMPERATURE, OutputTokenField, configured_output_token_limit, configured_reasoning_effort,
+    DEFAULT_TEMPERATURE,
+    OutputTokenField,
+    configured_output_token_limit,
+    configured_reasoning_effort,
 )
 
 

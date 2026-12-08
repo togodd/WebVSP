@@ -149,7 +149,7 @@ def _sweep_consistency(cases: list[dict[str, Any]]) -> tuple[bool | None, list[s
         ordered = sorted(points)
         if len({point[0] for point in ordered}) != len(ordered):
             problems.append("repeated angles cannot establish a lift trend")
-        elif any(b[1] <= a[1] for a, b in zip(ordered, ordered[1:])):
+        elif any(b[1] <= a[1] for a, b in zip(ordered, ordered[1:], strict=False)):
             problems.append(
                 "lift does not rise with angle within the attached-flow sweep assumption"
             )

@@ -7,7 +7,7 @@ verified comparisons and coupled engineering require the standard gate.
 from __future__ import annotations
 
 import math
-from typing import Iterable
+from collections.abc import Iterable
 
 CONCEPT_MAX_LOG10_RESIDUAL = -0.05
 TIGHT_MAX_LOG10_RESIDUAL = -3.0

@@ -6,8 +6,20 @@ from pydantic import ValidationError
 from app.agent3.analysis.buildup import BuildupInput
 from app.agent3.models import ToolResult, ToolSpec
 from app.agent3.tools import Registry, ToolError
-from .contracts import ExternalCurveInput, LedgerBind, LedgerUpdate, ScreenInput, TradeoffInput
-from .contracts_physics import AirfoilActionInput, DynamicsActionInput, LoadsWeightActionInput, PerformanceActionInput
+
+from .contracts import (
+    ExternalCurveInput,
+    LedgerBind,
+    LedgerUpdate,
+    ScreenInput,
+    TradeoffInput,
+)
+from .contracts_physics import (
+    AirfoilActionInput,
+    DynamicsActionInput,
+    LoadsWeightActionInput,
+    PerformanceActionInput,
+)
 from .repo import SQLiteLedgerRepo
 from .service import LedgerService
 

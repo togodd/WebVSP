@@ -9,12 +9,11 @@ handling depends on the analysis policy, and a crash or out-of-memory in an
 analysis takes the page session with it.
 """
 import json
-import sys
 import struct
+import sys
 from collections import namedtuple
 
 from sync_bridge import request
-
 
 # A parse-scoped cache avoids stale ResultsMgr data across console commands or
 # GUI edits. Entries never outlive the synchronous parse that populated them.
@@ -56,7 +55,7 @@ class ErrorObj:
         return self._message
 
     def __repr__(self):
-        return 'ErrorObj(%d, %r)' % (self._code, self._message)
+        return f'ErrorObj({self._code:d}, {self._message!r})'
 
 
 def _error_code_for(message):
@@ -633,18 +632,18 @@ def _surface_query(operation, **arguments):
 
 def _point_list(points, name='points'):
     if not isinstance(points, (list, tuple)) or not points:
-        raise ValueError('%s must be a non-empty list of 3-element points' % name)
+        raise ValueError(f'{name} must be a non-empty list of 3-element points')
     packed = []
     for point in points:
         if not hasattr(point, '__len__') or len(point) != 3:
-            raise ValueError('%s must hold 3-element points' % name)
+            raise ValueError(f'{name} must hold 3-element points')
         packed.append([float(point[0]), float(point[1]), float(point[2])])
     return packed
 
 
 def _number_list(values, name):
     if not isinstance(values, (list, tuple)):
-        raise ValueError('%s must be a list of numbers' % name)
+        raise ValueError(f'{name} must be a list of numbers')
     return [float(v) for v in values]
 
 
@@ -880,7 +879,7 @@ def SetParmValUpdate(*args):
         geom_id, name, group, value = args
         parm_id = FindParm(geom_id, name, group)
         if not parm_id:
-            raise OpenVSPError('Parameter not found: %s/%s' % (group, name))
+            raise OpenVSPError(f'Parameter not found: {group}/{name}')
     else:
         raise TypeError('SetParmValUpdate expects (parm_id, value) or (geom_id, name, group, value)')
     try:
@@ -994,7 +993,7 @@ def SetEditXSecFixedUVec(xsec_id, fixed):
 def _points_text(points):
     out = []
     for point in points:
-        out.append('%r,%r,%r' % (float(point[0]), float(point[1]), float(point[2])))
+        out.append(f'{float(point[0])!r},{float(point[1])!r},{float(point[2])!r}')
     return '\n'.join(out)
 
 
@@ -1128,13 +1127,13 @@ def _attribute_payload(kind, value):
         return repr(float(value))
     if kind in ('string', 'parm'):
         if not isinstance(value, str) or not value:
-            raise ValueError('A %s attribute value is required' % kind)
+            raise ValueError(f'A {kind} attribute value is required')
         return value
     if kind == 'vec3d':
-        return '\n'.join('%r,%r,%r' % (float(p[0]), float(p[1]), float(p[2])) for p in value)
+        return '\n'.join(f'{float(p[0])!r},{float(p[1])!r},{float(p[2])!r}' for p in value)
     if kind in ('int_matrix', 'double_matrix'):
         return _matrix_text(value)
-    raise ValueError('Unknown attribute kind: %s' % kind)
+    raise ValueError(f'Unknown attribute kind: {kind}')
 
 
 def _add_attribute(kind, collection_id, name, value):
@@ -1577,7 +1576,7 @@ def _parm_id(geom_id, name, group):
         info = GetParmInfo(pid)
         if info['name'] == name and info['group'] == group:
             return pid
-    raise OpenVSPError('Parameter %s/%s not found on %s' % (group, name, geom_id))
+    raise OpenVSPError(f'Parameter {group}/{name} not found on {geom_id}')
 
 
 # ---------------------------------------------------------------- scripting shims
@@ -1633,10 +1632,10 @@ def PrintResults(result_id):
             elif kind == VEC3D_DATA:
                 value = [(v.x(), v.y(), v.z()) for v in GetVec3dResults(result_id, name, 0)]
             else:
-                value = '<type %d>' % kind
+                value = f'<type {kind:d}>'
         except OpenVSPError as exc:
-            value = '<error: %s>' % exc
-        Print('  %s: %s' % (name, value), True)
+            value = f'<error: {exc}>'
+        Print(f'  {name}: {value}', True)
 
 
 def GetNumTotalErrors():
@@ -1692,12 +1691,12 @@ def _api_wrappers():
 
         def wrapper(*args):
             if len(args) > len(types):
-                raise TypeError('%s expects at most %d argument(s), got %d' % (name, len(types), len(args)))
+                raise TypeError(f'{name} expects at most {len(types):d} argument(s), got {len(args):d}')
             filled = []
             for index in range(len(types)):
                 value, problem = resolved(index, args)
                 if problem:
-                    raise TypeError('%s is missing argument %d' % (name, index + 1))
+                    raise TypeError(f'{name} is missing argument {index + 1:d}')
                 filled.append(value)
             filled = list(filled)
             for index in file_args:
@@ -1706,28 +1705,28 @@ def _api_wrappers():
                 filled[index] = _resolve_path(filled[index])
             args = tuple(filled)
             values = []
-            for kind, value in zip(types, args):
+            for kind, value in zip(types, args, strict=False):
                 if kind == 'string':
                     if not isinstance(value, str):
-                        raise TypeError('%s expects a string argument' % name)
+                        raise TypeError(f'{name} expects a string argument')
                     values.append(value)
                 elif kind == 'int':
                     if type(value) is not int:
-                        raise TypeError('%s expects an integer argument' % name)
+                        raise TypeError(f'{name} expects an integer argument')
                     values.append(value)
                 elif kind == 'bool':
                     values.append(bool(value))
                 elif kind == 'vec3d':
                     if not hasattr(value, '__len__') or len(value) != 3:
-                        raise TypeError('%s expects a vec3d argument' % name)
-                    values.append('%r,%r,%r' % (float(value[0]), float(value[1]), float(value[2])))
+                        raise TypeError(f'{name} expects a vec3d argument')
+                    values.append(f'{float(value[0])!r},{float(value[1])!r},{float(value[2])!r}')
                 elif kind == 'vector<vec3d>':
-                    values.append('\n'.join('%r,%r,%r' % (p[0], p[1], p[2]) for p in value))
+                    values.append('\n'.join(f'{p[0]!r},{p[1]!r},{p[2]!r}' for p in value))
                 elif kind == 'vector<double>':
                     values.append('\n'.join(repr(float(v)) for v in value))
                 elif kind == 'vector<int>':
                     if any(type(v) is not int for v in value):
-                        raise TypeError('%s expects integer values' % name)
+                        raise TypeError(f'{name} expects integer values')
                     values.append('\n'.join(str(v) for v in value))
                 else:
                     values.append(float(value))
@@ -1744,7 +1743,7 @@ def _api_wrappers():
 
         wrapper.__name__ = name
         wrapper.__qualname__ = name
-        wrapper.__doc__ = 'Native OpenVSP API bridged by signature (%s).' % shape
+        wrapper.__doc__ = f'Native OpenVSP API bridged by signature ({shape}).'
         return wrapper
 
     return {name: make(name, shape) for name, shape in FUNCTIONS.items()}
@@ -1906,7 +1905,7 @@ def AutoGroupVSPAEROControlSurfaces():
 
 def _control_group_index(value):
     """Accept a zero-based index, a group ID, or an existing group name."""
-    groups = list(GetControlSurfaceGroupIDVec())
+    groups = list(globals()['GetControlSurfaceGroupIDVec']())
     if type(value) is int and 0 <= value < len(groups):
         return value
     if isinstance(value, str):
@@ -2165,7 +2164,7 @@ def _binary_results(result_id, data_name, index, wanted_kind):
         else:
             if offset == 0:
                 result.append([])
-            result[-1].extend(struct.unpack_from('<%d%s' % (count, fmt), data, 28))
+            result[-1].extend(struct.unpack_from(f'<{count:d}{fmt}', data, 28))
         offset += count
         row_length = length
         if offset == length:
@@ -2223,7 +2222,7 @@ def _decode_vro1(data):
             n = number(); size = struct.calcsize(fmt)
             if n > 32768 or n > (len(data) - pos) // size: raise ValueError('invalid vector size')
             add_items(n)
-            values = list(struct.unpack_from('<%d%s' % (n, fmt), data, pos)); pos += n * size; return values
+            values = list(struct.unpack_from(f'<{n:d}{fmt}', data, pos)); pos += n * size; return values
         name, count = text(), number()
         if count > 1024: raise ValueError('too many fields')
         entry = {'names': [], 'name': name, 'types': {}, 'values': {}}
@@ -2307,7 +2306,7 @@ def parse_results_object(res_id, vsp_instance=None):
 def _tree_result(result_id, parsed):
     item = parsed.get(result_id)
     if item is None:
-        raise OpenVSPError('Result tree object missing: %s' % result_id)
+        raise OpenVSPError(f'Result tree object missing: {result_id}')
     names = []
     fields = {}
     for field in item.get('fields', []):
@@ -2326,7 +2325,7 @@ def parse_results_object_fast(res_id, vsp_instance=None):
 def parse_surface_patches_fast(export_set, remove_degenerate=True, vsp_instance=None):
     """SurfacePatches helper using one recursive result-tree request."""
     import numpy as np
-    from surface_patches import SurfaceComponent, Surface, SurfacePatch
+    from surface_patches import Surface, SurfaceComponent, SurfacePatch
     SetIntAnalysisInput('SurfacePatches', 'Set', [export_set])
     root = ExecAnalysis('SurfacePatches')
     tree, objects = parse_results_tree(root)
@@ -2334,7 +2333,7 @@ def parse_surface_patches_fast(export_set, remove_degenerate=True, vsp_instance=
     def value(result_id, name):
         item = objects.get(result_id)
         if item is None:
-            raise OpenVSPError('Result tree object missing: %s' % result_id)
+            raise OpenVSPError(f'Result tree object missing: {result_id}')
         for field in item.get('fields', []):
             if field['name'] == name:
                 return field.get('value')
@@ -2376,7 +2375,7 @@ class _Vec3d:
     def to_list(self): return [self._xyz[0], self._xyz[1], self._xyz[2]]
 
     def __repr__(self):
-        return 'vec3d(%r, %r, %r)' % (self._xyz[0], self._xyz[1], self._xyz[2])
+        return f'vec3d({self._xyz[0]!r}, {self._xyz[1]!r}, {self._xyz[2]!r})'
 
 
 def GetVec3dResults(result_id, data_name, index=0):

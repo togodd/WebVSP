@@ -59,7 +59,7 @@ _WING_PANEL_NAMES = {
 def _verify_readback(operations: list[AtomicOperation], items: list[ReadOperation]) -> None:
     if len(operations) != len(items):
         raise _invalid_host()
-    for op, item in zip(operations, items):
+    for op, item in zip(operations, items, strict=False):
         if op.kind != item.kind:
             raise _invalid_host(detail=f"operation {op.kind} reported as {item.kind}")
         if op.kind == "add_parm_link":

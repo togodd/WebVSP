@@ -5,7 +5,6 @@ import math
 
 from vspkit_core import _api, _batch_active, vsp
 
-
 _AIRFOIL_PARAMETER_NAMES = {
     'ThickChord', 'Camber', 'CamberLoc', 'CamberInputFlag', 'IdealCl', 'Series',
     'A', 'TC', 'NoAlpha', 'Smoothing', 'Invert', 'Upper', 'Lower',
@@ -30,27 +29,27 @@ def _normalized_airfoil_sides(upper, lower):
             raise ValueError('Airfoil coordinates must be finite')
         rows = _collapse_consecutive_duplicates(raw)
         if not 3 <= len(rows) <= 2048:
-            raise ValueError('Airfoil %s surface needs 3..2048 coordinate pairs (got %d)' % (name, len(rows)))
+            raise ValueError(f'Airfoil {name} surface needs 3..2048 coordinate pairs (got {len(rows):d})')
         if any(x < -1e-7 or x > 1 + 1e-7 for x, _ in rows):
             bad_x = next(x for x, _ in rows if x < -1e-7 or x > 1 + 1e-7)
-            raise ValueError('Airfoil x coordinates must lie in 0..1 (found x=%.6g)' % bad_x)
+            raise ValueError(f'Airfoil x coordinates must lie in 0..1 (found x={bad_x:.6g})')
         if any(abs(z) > 2 for _, z in rows):
             bad_z = next(z for _, z in rows if abs(z) > 2)
-            raise ValueError('Airfoil ordinates are implausibly large for a normalized contour (found y=%.6g)' % bad_z)
+            raise ValueError(f'Airfoil ordinates are implausibly large for a normalized contour (found y={bad_z:.6g})')
         rows = [(min(1.0, max(0.0, x)), z) for x, z in rows]
         endpoint_tolerance = 1e-3
         if abs(rows[0][0]) > endpoint_tolerance or abs(rows[-1][0] - 1) > endpoint_tolerance:
             raise ValueError(
-                'Airfoil %s surface must run from leading edge (x=0) to trailing edge (x=1); '
-                'got x_start=%.6g, x_end=%.6g' % (name, rows[0][0], rows[-1][0])
+                f'Airfoil {name} surface must run from leading edge (x=0) to trailing edge (x=1); '
+                f'got x_start={rows[0][0]:.6g}, x_end={rows[-1][0]:.6g}'
             )
         rows[0] = (0.0, rows[0][1])
         rows[-1] = (1.0, rows[-1][1])
-        for index, (left, right) in enumerate(zip(rows, rows[1:])):
+        for index, (left, right) in enumerate(zip(rows, rows[1:], strict=False)):
             if left[0] >= right[0] - 1e-9:
                 raise ValueError(
-                    'Airfoil %s x coordinates must increase strictly from LE to TE '
-                    '(index %d->%d: x=%.6g -> %.6g)' % (name, index, index + 1, left[0], right[0])
+                    f'Airfoil {name} x coordinates must increase strictly from LE to TE '
+                    f'(index {index:d}->{index + 1:d}: x={left[0]:.6g} -> {right[0]:.6g})'
                 )
         return rows
 
@@ -61,13 +60,13 @@ def _normalized_airfoil_sides(upper, lower):
     if te_gap > tolerance:
         raise ValueError(
             'Airfoil upper/lower trailing edges do not form a closed contour '
-            '(y_upper=%.6g, y_lower=%.6g, gap=%.6g)' % (upper[-1][1], lower[-1][1], te_gap)
+            f'(y_upper={upper[-1][1]:.6g}, y_lower={lower[-1][1]:.6g}, gap={te_gap:.6g})'
         )
     le_gap = abs(upper[0][1] - lower[0][1])
     if le_gap > tolerance:
         raise ValueError(
             'Airfoil upper/lower leading edges do not share one point '
-            '(y_upper=%.6g, y_lower=%.6g, gap=%.6g)' % (upper[0][1], lower[0][1], le_gap)
+            f'(y_upper={upper[0][1]:.6g}, y_lower={lower[0][1]:.6g}, gap={le_gap:.6g})'
         )
     return (
         [vsp.vec3d(float(x), float(z), 0.0) for x, z in upper],
@@ -167,7 +166,7 @@ def _airfoil_station_indices(station, count):
     if any(type(index) is not int for index in indices):
         raise ValueError('airfoil station must contain integer indices')
     if any(index < 0 or index >= count for index in indices):
-        raise ValueError('airfoil station must be in 0..%d' % (count - 1))
+        raise ValueError(f'airfoil station must be in 0..{count - 1:d}')
     return indices
 
 
@@ -190,7 +189,7 @@ def _selected_airfoil_stations(stations, count):
         return [count - 1]
     if any(index < 0 or index >= count for index in selected):
         bad = next(index for index in selected if index < 0 or index >= count)
-        raise ValueError('airfoil station %s outside 0..%s' % (bad, count - 1))
+        raise ValueError(f'airfoil station {bad} outside 0..{count - 1}')
     return list(dict.fromkeys(selected))
 
 
@@ -212,10 +211,10 @@ def airfoil_profile(geom_id, station=None, include_points=False):
         parm_ids = list(_api('GetXSecParmIDs')(section))
         if _batch_active() and hasattr(vsp, '_batch_execute') and parm_ids:
             names = vsp._batch_execute([{'op': 'live_parm_name', 'parm_id': p} for p in parm_ids])
-            matched = [(n, p) for n, p in zip(names, parm_ids) if n in _AIRFOIL_PARAMETER_NAMES]
+            matched = [(n, p) for n, p in zip(names, parm_ids, strict=False) if n in _AIRFOIL_PARAMETER_NAMES]
             if matched:
                 vals = vsp._batch_execute([{'op': 'live_parm_value_by_id', 'parm_id': p} for _, p in matched])
-                for (n, _), val in zip(matched, vals):
+                for (n, _), val in zip(matched, vals, strict=False):
                     parameters[n] = val
         else:
             for parm in parm_ids:

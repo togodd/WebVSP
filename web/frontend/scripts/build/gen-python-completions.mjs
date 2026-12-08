@@ -88,6 +88,9 @@ for (const m of vspkitSrc.matchAll(importRe)) {
     }
   }
 }
+for (const name of extractPyDefs(vspkitSrc).keys()) {
+  vkExported.add(name)
+}
 
 const checkMode = process.argv.includes('--check')
 

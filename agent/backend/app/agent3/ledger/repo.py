@@ -1,6 +1,6 @@
 """Ledger persistence port and serialized SQLite adapter."""
-from collections.abc import Callable
 import json
+from collections.abc import Callable
 from typing import Protocol
 
 from app.agent3.models import utcnow

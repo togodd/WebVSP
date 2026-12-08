@@ -1,7 +1,9 @@
 """Build turn input from durable user context and project attachments."""
 from __future__ import annotations
+
 import json
 from typing import Any
+
 from langchain_core.messages import HumanMessage
 
 
@@ -14,7 +16,10 @@ class TurnMessages:
         ids = payload.get("attachment_ids") or []
         if not ids:
             return HumanMessage(content=text)
-        from app.agent3.media import build_attachment_content_blocks, get_thread_attachments
+        from app.agent3.media import (
+            build_attachment_content_blocks,
+            get_thread_attachments,
+        )
         blocks = build_attachment_content_blocks(self.store, thread.id, ids)
         from app.agent3.vision_tools import VisionRouter
         from app.models.capabilities import capabilities

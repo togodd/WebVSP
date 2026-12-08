@@ -6,21 +6,21 @@ describes what a design is.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from enum import Enum
+from datetime import UTC, datetime
+from enum import StrEnum
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
 
 def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 # --------------------------------------------------------------- quantities
 
 
-class Source(str, Enum):
+class Source(StrEnum):
     user = "user"
     knowledge_base = "knowledge_base"
     inference = "inference"
@@ -28,14 +28,14 @@ class Source(str, Enum):
     imported = "imported"
 
 
-class Confidence(str, Enum):
+class Confidence(StrEnum):
     confirmed = "confirmed"
     inferred = "inferred"
     estimated = "estimated"
     uncertain = "uncertain"
 
 
-class QuantityStatus(str, Enum):
+class QuantityStatus(StrEnum):
     hard_constraint = "hard_constraint"
     soft_constraint = "soft_constraint"
     target = "target"
@@ -65,7 +65,7 @@ class Quantity(BaseModel):
 # ------------------------------------------------------------------- stages
 
 
-class DesignStage(str, Enum):
+class DesignStage(StrEnum):
     requirements = "requirements"
     feasibility = "feasibility"
     concepts = "concepts"
@@ -80,7 +80,7 @@ class DesignStage(str, Enum):
     complete = "complete"
 
 
-class ProjectStatus(str, Enum):
+class ProjectStatus(StrEnum):
     active = "active"
     waiting_for_user = "waiting_for_user"
     paused = "paused"
@@ -89,14 +89,14 @@ class ProjectStatus(str, Enum):
     archived = "archived"
 
 
-class Layout(str, Enum):
+class Layout(StrEnum):
     conventional = "conventional"
     canard = "canard"
     tailless = "tailless"
     flying_wing = "flying_wing"
 
 
-class Propulsion(str, Enum):
+class Propulsion(StrEnum):
     electric = "electric"
     combustion = "combustion"
     unknown = "unknown"
@@ -165,7 +165,7 @@ class Requirements(BaseModel):
 # ------------------------------------------------------------ constraints
 
 
-class ConstraintCategory(str, Enum):
+class ConstraintCategory(StrEnum):
     mass = "mass"
     speed = "speed"
     endurance = "endurance"
@@ -281,7 +281,7 @@ class Artifact(BaseModel):
 # --------------------------------------------------------------------- tasks
 
 
-class TaskType(str, Enum):
+class TaskType(StrEnum):
     requirement_analysis = "requirement_analysis"
     concept_sizing = "concept_sizing"
     geometry_build = "geometry_build"
@@ -293,7 +293,7 @@ class TaskType(str, Enum):
     report = "report"
 
 
-class TaskStatus(str, Enum):
+class TaskStatus(StrEnum):
     queued = "queued"
     running = "running"
     waiting_for_approval = "waiting_for_approval"

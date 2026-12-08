@@ -8,7 +8,11 @@ from pydantic import Field, model_validator
 
 from app.primitives import CadExportFormat, NativeAnalysisName
 
-from .analysis_normalize import _PARASITE_ALIASES, normalize_blade_element, normalize_option_entry
+from .analysis_normalize import (
+    _PARASITE_ALIASES,
+    normalize_blade_element,
+    normalize_option_entry,
+)
 from .common import AlphaSweep, Identifier, Strict
 from .comp_mass import CompMassOptions
 

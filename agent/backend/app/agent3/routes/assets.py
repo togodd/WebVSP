@@ -1,14 +1,16 @@
 """Agent assets endpoints."""
 from __future__ import annotations
-from app.agent3.routes.context import ctx
+
 from pathlib import Path
 from typing import Any
-from fastapi import APIRouter, File, HTTPException, Request, UploadFile
-from app.agent3.models import new_id
 
+from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+
+from app.agent3.models import new_id
+from app.agent3.routes.context import ctx
 from app.agent3.routes.schemas import (
-    AssetIn,
     AssetFromProjectIn,
+    AssetIn,
     SafeSettingsRoute,
 )
 from app.agent3.routes.uploads import _upload_target

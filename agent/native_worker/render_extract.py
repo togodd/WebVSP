@@ -55,7 +55,7 @@ def _sample_control_patch(
 ) -> list[tuple[np.ndarray, np.ndarray]]:
     hinge_pts: list[np.ndarray] = []
     edge_pts: list[np.ndarray] = []
-    for u_val, w_h in zip(us, w_hinges):
+    for u_val, w_h in zip(us, w_hinges, strict=False):
         p_h = vsp.CompPnt01(gid, s_idx, u_val, w_h)
         p_e = vsp.CompPnt01(gid, s_idx, u_val, w_edge)
         vh = np.array([p_h.x(), p_h.y(), p_h.z()], dtype=np.float64)

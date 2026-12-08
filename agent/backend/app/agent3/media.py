@@ -14,8 +14,9 @@ import sqlite3
 import struct
 import unicodedata
 import zlib
+from collections.abc import Iterable
 from pathlib import PurePosixPath
-from typing import Any, Iterable
+from typing import Any
 
 from app.agent3 import knowledge
 from app.agent3.models import new_id

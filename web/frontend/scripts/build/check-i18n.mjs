@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 /**
  * E2 Global i18n Consolidation Gate:
- * - Verifies 100% EN/ZH key parity, placeholder parity, non-empty values, and zero duplicates
- *   across all 6 domain dictionaries under src/i18n/dicts/.
+ * - Auto-discovers all *En.ts / *Zh.ts domain dictionary pairs under src/i18n/dicts/.
+ * - Verifies 100% EN/ZH key parity, placeholder parity, non-empty values, and zero duplicates.
  * - Forbids legacy src/workspace/i18n.ts and direct imports of strings_en / strings_zh / dicts/*.
  * - Forbids stray CJK literals, ad-hoc zh ? ternaries, l(cn, en) helpers, and static {zh, en} / *Zh+*En tables
  *   anywhere in production src/ outside src/i18n/.
  * - Statically verifies literal keys & {placeholder} arguments passed to t / translate / tSearch / deferredMessage.
+ * - On full scans, fails if any EN/ZH dictionary key is unused across production src/.
  *
  * Optional CLI filter: pass one or more relative paths under web/frontend/src to inspect a subset of files.
  */
@@ -20,7 +21,6 @@ const FRONTEND_ROOT = path.resolve(__dirname, '../..')
 const SRC_ROOT = path.join(FRONTEND_ROOT, 'src')
 const DICTS_ROOT = path.join(SRC_ROOT, 'i18n', 'dicts')
 
-const DOMAINS = ['core', 'studio', 'outliner', 'copilot', 'deck', 'catalog']
 const CJK_RE = /[\u4e00-\u9fff]/
 const PLACEHOLDER_RE = /\{([A-Za-z0-9_]+)\}/g
 const TEMPLATE_DOLLAR_RE = /\$\{[^}]+\}/
@@ -33,6 +33,27 @@ function fail(file, line, rule, message) {
 
 function lineOf(sf, node) {
   return sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+}
+
+function discoverDomains() {
+  const enDomains = new Set()
+  const zhDomains = new Set()
+  for (const entry of fs.readdirSync(DICTS_ROOT, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith('.ts')) continue
+    const full = path.join(DICTS_ROOT, entry.name)
+    if (entry.name.endsWith('En.ts')) {
+      enDomains.add(entry.name.slice(0, -'En.ts'.length))
+    } else if (entry.name.endsWith('Zh.ts')) {
+      zhDomains.add(entry.name.slice(0, -'Zh.ts'.length))
+    } else {
+      fail(full, 0, 'dict-unexpected-file', `Unexpected file in src/i18n/dicts/: expected *En.ts or *Zh.ts`)
+    }
+  }
+  const domains = [...new Set([...enDomains, ...zhDomains])].sort()
+  if (domains.length === 0) {
+    fail(DICTS_ROOT, 0, 'dict-empty-dir', 'No *En.ts / *Zh.ts dictionary files discovered')
+  }
+  return domains
 }
 
 function extractStringDict(filePath) {
@@ -87,9 +108,11 @@ function placeholdersOf(text) {
   return set
 }
 
-// 1. Validate all 6 domain dictionary pairs
+// 1. Auto-discover and validate all domain dictionary pairs
+const DOMAINS = discoverDomains()
 const allEn = new Map()
 const keyOwner = new Map()
+const keyLocation = new Map()
 
 const EN_CJK_ALLOWLIST = new Set(['settings.lang.zh', 'menu.language', 'menu.langBadge'])
 
@@ -111,6 +134,7 @@ for (const domain of DOMAINS) {
       fail(enFile, info.line, 'dict-cross-dup', `Key "${key}" already defined in ${keyOwner.get(key)}`)
     } else {
       keyOwner.set(key, `${domain}En.ts`)
+      keyLocation.set(key, { file: enFile, line: info.line })
     }
     allEn.set(key, info.value)
 
@@ -213,6 +237,9 @@ function isLocaleCondition(expr) {
   return false
 }
 
+const usedKeys = new Set()
+const dynamicPrefixes = new Set()
+
 for (const filePath of files) {
   if (filePath.startsWith(path.join(SRC_ROOT, 'i18n') + path.sep)) continue
   const source = fs.readFileSync(filePath, 'utf8')
@@ -225,6 +252,11 @@ for (const filePath of files) {
   )
 
   function visit(node) {
+    // Track statically referenced dictionary keys (direct calls, labelKey/titleKey maps, etc.)
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+      if (allEn.has(node.text)) usedKeys.add(node.text)
+    }
+
     // Rule A: Forbidden imports
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
       const spec = node.moduleSpecifier.text
@@ -299,7 +331,9 @@ for (const filePath of files) {
       const fn = node.expression.text
       if ((fn === 't' || fn === 'translate' || fn === 'tSearch' || fn === 'deferredMessage') && node.arguments.length >= 1) {
         const first = node.arguments[0]
-        if (ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first)) {
+        if (ts.isTemplateExpression(first) && first.head.text.includes('.')) {
+          dynamicPrefixes.add(first.head.text)
+        } else if (ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first)) {
           const key = first.text
           if (!allEn.has(key)) {
             fail(filePath, lineOf(sf, first), 'unknown-i18n-key', `Unknown i18n key "${key}"`)
@@ -348,6 +382,17 @@ for (const filePath of files) {
   visit(sf)
 }
 
+// 4. On full scans, reject orphaned/unused i18n keys
+if (cliFilters.length === 0) {
+  const prefixList = [...dynamicPrefixes]
+  for (const key of allEn.keys()) {
+    if (usedKeys.has(key)) continue
+    if (prefixList.some((prefix) => key.startsWith(prefix))) continue
+    const loc = keyLocation.get(key)
+    fail(loc?.file ?? DICTS_ROOT, loc?.line ?? 0, 'unused-i18n-key', `Unused i18n key "${key}" has no production reference`)
+  }
+}
+
 if (violations.length > 0) {
   console.error(`check-i18n failed with ${violations.length} violation(s):`)
   for (const v of violations.slice(0, 120)) console.error(`  ${v}`)
@@ -355,4 +400,5 @@ if (violations.length > 0) {
   process.exit(1)
 }
 
-console.log(`check-i18n passed: ${allEn.size} EN/ZH keys across ${DOMAINS.length} domains; ${files.length} production files verified.`)
+const unusedSuffix = cliFilters.length === 0 ? ' (0 unused keys)' : ' (partial scan; unused-key check skipped)'
+console.log(`check-i18n passed: ${allEn.size} EN/ZH keys across ${DOMAINS.length} domains; ${files.length} production files verified${unusedSuffix}.`)

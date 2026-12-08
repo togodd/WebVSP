@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-
 from typing import Any
 
+from app.agent3.models import ToolResult
+from app.domain.schemas import Artifact
 
 from .common import _result
-from app.agent3.models import ToolResult
 from .evidence_comparison import compare_evidence
-from app.domain.schemas import Artifact
 from .limits import _CANDIDATE_TYPE
 from .receipt_schemas import InspectionReceipt
 from .request_schemas import CompareCandidates, ListCandidates

@@ -3,23 +3,19 @@
 from __future__ import annotations
 
 import base64
-
-
 import hashlib
-
-
 from typing import Any
-
 from uuid import uuid4
 
 from pydantic import BaseModel, ValidationError
 
-from .common import ScopeError
-from .live_contracts import BrowserModel
 from app.agent3.tools import ToolError
 from app.compute.host import Cancelled
 from app.domain.schemas import Artifact
+
+from .common import ScopeError
 from .limits import _BASE_TYPE, _CANDIDATE_TYPE, _MAX_BYTES, _SHA256
+from .live_contracts import BrowserModel
 from .validation import _invalid_host
 
 

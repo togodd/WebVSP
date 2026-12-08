@@ -9,6 +9,7 @@ from typing import Any
 
 from langchain.agents.middleware import AgentMiddleware
 from langsmith import Client, get_current_run_tree, trace, tracing_context
+
 from app.config import (
     agent_variant,
     embed_provider_label,

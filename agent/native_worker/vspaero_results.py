@@ -90,8 +90,8 @@ def extract_spanwise_loads(load_ids: list[str], sref: float, bref: float) -> lis
         if "Yavg" not in fields or "cl" not in fields:
             raise ValueError("Missing sectional load coordinates or lift")
 
-        def _sc(k: str) -> float | None:
-            v = fields.get(k)
+        def _sc(k: str, _fields: dict[str, Any] = fields) -> float | None:
+            v = _fields.get(k)
             return float(v[0]) if isinstance(v, list) and v and finite(v[0]) else None
 
         out.append({

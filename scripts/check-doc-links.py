@@ -4,10 +4,10 @@
 External URLs and heading fragments are excluded; source line suffixes are accepted.
 Run from any directory. No network access or generated dependency traversal.
 """
-from pathlib import Path
-from urllib.parse import unquote
 import re
 import subprocess
+from pathlib import Path
+from urllib.parse import unquote
 
 root = Path(__file__).resolve().parents[1]
 files = subprocess.check_output(['git', 'ls-files', '-co', '--exclude-standard', '-z'], cwd=root).decode().split('\0')

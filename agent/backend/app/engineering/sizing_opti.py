@@ -13,7 +13,11 @@ from .fidelity import fidelity_card
 from .sizing import G, _flight, _resolve_wave_drag, source_cards
 from .sizing_ad import (
     _build_ad_sizing_model as _build_ad_sizing_model,
+)
+from .sizing_ad import (
     _effective_tsfc_kg_n_hr as _effective_tsfc_kg_n_hr,
+)
+from .sizing_ad import (
     analytical_sensitivity as analytical_sensitivity,
 )
 

@@ -361,10 +361,10 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
     hist_by_key: list[dict[str, Any]] = []
     for hid in hist_ids:
         hnames = set(vsp.GetAllDataNames(hid))
-        def _hlast(col: str) -> float | None:
-            if col not in hnames:
+        def _hlast(col: str, _hid: str = hid, _hnames: set[str] = hnames) -> float | None:
+            if col not in _hnames:
                 return None
-            vals = list(vsp.GetDoubleResults(hid, col))
+            vals = list(vsp.GetDoubleResults(_hid, col))
             return float(vals[-1]) if vals and finite(vals[-1]) else None
         wake_iters = list(vsp.GetIntResults(hid, "WakeIter")) if "WakeIter" in hnames else []
         hist_by_key.append({
@@ -390,8 +390,8 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
     if polar_ids:
         for pid in polar_ids:
             pnames = set(vsp.GetAllDataNames(pid))
-            def _pvec(col: str) -> list[float]:
-                return [float(x) for x in vsp.GetDoubleResults(pid, col)] if col in pnames else []
+            def _pvec(col: str, _pid: str = pid, _pnames: set[str] = pnames) -> list[float]:
+                return [float(x) for x in vsp.GetDoubleResults(_pid, col)] if col in _pnames else []
             required_cols = ("Alpha", "CLtot", "CDtot")
             missing_cols = [c for c in required_cols if c not in pnames]
             if missing_cols:

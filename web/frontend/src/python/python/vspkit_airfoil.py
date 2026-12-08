@@ -4,8 +4,6 @@ from __future__ import annotations
 import math
 import re
 
-from vspkit_core import vsp
-
 from vspkit_airfoil_coords import (  # noqa: F401
     _AIRFOIL_PARAMETER_NAMES,
     AirfoilCoordinates,
@@ -18,7 +16,14 @@ from vspkit_airfoil_coords import (  # noqa: F401
     _xyz_rows,
     airfoil_profile,
 )
-from vspkit_core import _api, _batch_active, _unwrap_geom_id, _write_parm, _write_parms_many
+from vspkit_core import (
+    _api,
+    _batch_active,
+    _unwrap_geom_id,
+    _write_parm,
+    _write_parms_many,
+    vsp,
+)
 
 
 def _extract_cst_spec(spec):
@@ -121,7 +126,7 @@ def _parse_airfoil_spec(spec):
         return spec, kind, vsp.XS_FIVE_DIGIT_MOD, None, None, None
     if kind in ("one_six_series", "1_six_series") and isinstance(spec, dict):
         return spec, kind, vsp.XS_ONE_SIX_SERIES, None, None, None
-    raise ValueError("Unsupported airfoil profile %r; use a native family, VKT/CST definition, .dat file, or coordinate loading." % (spec,))
+    raise ValueError(f"Unsupported airfoil profile {spec!r}; use a native family, VKT/CST definition, .dat file, or coordinate loading.")
 
 
 def set_airfoil(geom_id, spec, stations=None):
@@ -136,10 +141,10 @@ def set_airfoil(geom_id, spec, stations=None):
         for side, target in (('upper', upper), ('lower', lower)):
             points = spec[side]
             if not isinstance(points, (list, tuple)):
-                raise ValueError('Airfoil %s coordinates must be a list' % side)
+                raise ValueError(f'Airfoil {side} coordinates must be a list')
             for point in points:
                 if not isinstance(point, (list, tuple)) or len(point) != 2:
-                    raise ValueError('Airfoil %s points need two finite values' % side)
+                    raise ValueError(f'Airfoil {side} points need two finite values')
                 target.append((point[0], point[1]))
         expected_sides = _normalized_airfoil_sides(upper, lower)
 
@@ -175,7 +180,7 @@ def set_airfoil(geom_id, spec, stations=None):
         nonzero = [(n, v) for n, v in values.items() if v is not None]
         if nonzero and _batch_active() and hasattr(vsp, '_batch_execute'):
             pids = vsp._batch_execute([{'op': 'live_xsec_parm', 'xsec_id': section, 'name': n} for n, _ in nonzero])
-            _write_parms_many([(p, v) for p, (_, v) in zip(pids, nonzero)], update=False, verify=True)
+            _write_parms_many([(p, v) for p, (_, v) in zip(pids, nonzero, strict=False)], update=False, verify=True)
         else:
             for n, v in nonzero:
                 _write_parm(_api("GetXSecParm")(section, n), v)
@@ -202,9 +207,9 @@ def set_airfoil(geom_id, spec, stations=None):
             vsp.Update()
             actual_up = [float(x) for x in vsp.GetUpperCSTCoefs(section)]
             actual_lo = [float(x) for x in vsp.GetLowerCSTCoefs(section)]
-            if len(actual_up) != len(up_w) or any(abs(a - b) > 1e-9 for a, b in zip(actual_up, up_w)):
+            if len(actual_up) != len(up_w) or any(abs(a - b) > 1e-9 for a, b in zip(actual_up, up_w, strict=False)):
                 raise ValueError('Native CST upper coefficient readback mismatch')
-            if len(actual_lo) != len(lo_w) or any(abs(a - b) > 1e-9 for a, b in zip(actual_lo, lo_w)):
+            if len(actual_lo) != len(lo_w) or any(abs(a - b) > 1e-9 for a, b in zip(actual_lo, lo_w, strict=False)):
                 raise ValueError('Native CST lower coefficient readback mismatch')
             summary['cst_coefficients'] = {'upper': actual_up, 'lower': actual_lo}
             summary['kulfan_parameters'] = {
@@ -214,7 +219,7 @@ def set_airfoil(geom_id, spec, stations=None):
             if le_weight is not None and abs(le_weight) > 1e-9:
                 summary['leading_edge_weight_note'] = (
                     'OpenVSP XS_CST_AIRFOIL uses pure Bernstein CST without the Kulfan LEM term; '
-                    'leading_edge_weight=%.6g was not applied natively.' % le_weight
+                    f'leading_edge_weight={le_weight:.6g} was not applied natively.'
                 )
         elif kind == 'dat_file':
             vsp.ReadFileAirfoil(section, str(spec['path']))
@@ -230,13 +235,13 @@ def set_airfoil(geom_id, spec, stations=None):
             actual_upper = _xyz_rows(vsp.GetAirfoilUpperPnts(section))
             actual_lower = _xyz_rows(vsp.GetAirfoilLowerPnts(section))
             if expected_sides is not None:
-                for expected, actual, name in zip(expected_sides, (actual_upper, actual_lower), ('upper', 'lower')):
+                for expected, actual, name in zip(expected_sides, (actual_upper, actual_lower), ('upper', 'lower'), strict=False):
                     if len(expected) != len(actual) or any(
                         abs(a - b) > 1e-6
-                        for ep, ap in zip(expected, actual)
-                        for a, b in zip(ep, ap)
+                        for ep, ap in zip(expected, actual, strict=False)
+                        for a, b in zip(ep, ap, strict=False)
                     ):
-                        raise ValueError('Native airfoil %s coordinate readback mismatch' % name)
+                        raise ValueError(f'Native airfoil {name} coordinate readback mismatch')
             if any(len(side) < 3 or any(not math.isfinite(v) for p in side for v in p) for side in (actual_upper, actual_lower)):
                 raise ValueError('Native file airfoil returned invalid coordinates')
             if max(p[1] for p in actual_upper) - min(p[1] for p in actual_lower) <= 0:

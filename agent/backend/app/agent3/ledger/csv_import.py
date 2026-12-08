@@ -9,6 +9,7 @@ from math import isclose, isfinite
 from pint.errors import PintError
 
 from app.engineering.units import convert
+
 from .contracts import ExternalCurveInput
 
 _MAX_ROWS = 2048

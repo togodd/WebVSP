@@ -6,15 +6,35 @@ from typing import Any
 
 from .review_charts import (
     collect_fidelity_cards as _collect_fidelity_cards,
+)
+from .review_charts import (
     fmt_num as _fmt,
+)
+from .review_charts import (
     svg_cg as _svg_cg,
+)
+from .review_charts import (
     svg_climb_ceiling as _svg_climb_ceiling,
+)
+from .review_charts import (
     svg_flight_envelope as _svg_flight_envelope,
+)
+from .review_charts import (
     svg_glider_polar as _svg_glider_polar,
+)
+from .review_charts import (
     svg_heli_power as _svg_heli_power,
+)
+from .review_charts import (
     svg_pareto as _svg_pareto,
+)
+from .review_charts import (
     svg_payload_range as _svg_payload_range,
+)
+from .review_charts import (
     svg_spanwise as _svg_spanwise,
+)
+from .review_charts import (
     svg_vn as _svg_vn,
 )
 
@@ -74,7 +94,7 @@ def render_markdown_report(
     if env:
         ws_list = env.get("wing_loading_pa") or []
         feas = env.get("feasible") or []
-        feas_ws = [ws for ws, ok in zip(ws_list, feas) if ok]
+        feas_ws = [ws for ws, ok in zip(ws_list, feas, strict=False) if ok]
         ws_span = f"`{min(feas_ws):.1f}..{max(feas_ws):.1f} Pa`" if feas_ws else "`none feasible`"
         lines.extend([
             "## 2.5 Constraint Screening Envelope (T/W – W/S)",

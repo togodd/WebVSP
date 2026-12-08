@@ -24,7 +24,13 @@ if str(_AGENT_DIR) not in sys.path:
     sys.path.insert(0, str(_AGENT_DIR))
 
 from native_worker.render_audit import compute_geometry_audit
-from native_worker.render_raster import camera_basis, clip_segment_2d, draw_overlays, load_font, rasterize_tile
+from native_worker.render_raster import (
+    camera_basis,
+    clip_segment_2d,
+    draw_overlays,
+    load_font,
+    rasterize_tile,
+)
 
 
 def test_agent_store_initializes_all_consolidated_tables_eagerly(tmp_path: Path) -> None:

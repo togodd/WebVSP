@@ -9,7 +9,9 @@ from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
-from app.engineering.domain import Digest as Digest, StableID as StableID, Strict as Record
+from app.engineering.domain import Digest as Digest
+from app.engineering.domain import StableID as StableID
+from app.engineering.domain import Strict as Record
 
 
 class Locator(Record):

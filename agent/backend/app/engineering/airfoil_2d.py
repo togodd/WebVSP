@@ -1,8 +1,8 @@
 """NeuralFoil 2D viscous/compressible airfoil analysis and Kulfan CST conversion."""
 from __future__ import annotations
 
-from math import cos, isfinite, radians
 import re
+from math import cos, isfinite, radians
 from typing import Any
 
 import aerosandbox as asb

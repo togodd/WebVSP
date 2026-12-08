@@ -18,7 +18,7 @@ from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import AIMessage, ToolMessage
 
 from app.agent3.models import new_id
-from app.agent3.observability import span, annotate
+from app.agent3.observability import annotate, span
 from app.compute.bridge_metrics import bridge_measurement
 
 _VERSION = 1

@@ -19,9 +19,9 @@ sys.path.insert(0, str(ROOT/'agent/backend'))
 
 from langchain_core.utils.function_calling import convert_to_openai_tool
 
-from app.agent3.tool_adapter import _tool_from_spec
 from app.agent3.model_tools import ACTIONS, model_specs, provider_tool_schema
 from app.agent3.store import AgentStore
+from app.agent3.tool_adapter import _tool_from_spec
 from app.agent3.tools_impl import build_registry
 from app.store.sqlite_store import Database
 
@@ -48,7 +48,7 @@ def measure():
                   'encoding': 'UTF-8 compact JSON, same separators as the HTTP request',
                   'default_separators_bytes': len(json.dumps(definitions, ensure_ascii=False).encode('utf-8')),
                   'tools': [{'name': spec.name, 'bytes': len(encode(definition))}
-                            for spec, definition in zip(specs, definitions)], 'unavailable_actions': missing}
+                            for spec, definition in zip(specs, definitions, strict=False)], 'unavailable_actions': missing}
         assert report['count'] <= MAX_TOOLS and not missing, report
         assert report['bytes'] <= MAX_SCHEMA_BYTES, report
         return report

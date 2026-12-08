@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+from app.agent3.models import ToolResult
 
 from .common import ScopeError, _bind_model, _result
-from app.agent3.models import ToolResult
 from .limits import _ANALYSIS_READBACK_KEYS, _BASE_TYPE, _CANDIDATE_TYPE
 from .receipt_schemas import ApplyReceipt, InspectionReceipt
 from .request_schemas import ApplyCandidate, InspectCandidate

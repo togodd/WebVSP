@@ -19,7 +19,12 @@ from PIL import Image
 from native_worker.common import encode_product
 from native_worker.render_audit import compute_geometry_audit
 from native_worker.render_extract import extract_parts
-from native_worker.render_raster import camera_basis, draw_overlays, load_font, rasterize_tile
+from native_worker.render_raster import (
+    camera_basis,
+    draw_overlays,
+    load_font,
+    rasterize_tile,
+)
 
 _ALL_VIEWS = (
     {"name": "TOP · X/Y · nose −X up", "dir": (0.0, 0.0, 1.0), "up": (-1.0, 0.0, 0.0)},

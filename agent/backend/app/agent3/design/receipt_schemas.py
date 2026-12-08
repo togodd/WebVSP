@@ -1,12 +1,19 @@
 """Design receipt schemas."""
 
 from __future__ import annotations
-from typing import Annotated, Literal
-from pydantic import Field, StringConstraints, field_validator
-from .common import Identifier, Number, Strict
-from .live_contracts import BrowserContext, BrowserIdentity, InspectionAirfoil, SemanticGeometry
 
-from .limits import _LocalRef, _MAX_OPERATIONS
+from typing import Annotated, Literal
+
+from pydantic import Field, StringConstraints, field_validator
+
+from .common import Identifier, Number, Strict
+from .limits import _MAX_OPERATIONS, _LocalRef
+from .live_contracts import (
+    BrowserContext,
+    BrowserIdentity,
+    InspectionAirfoil,
+    SemanticGeometry,
+)
 from .operation_schemas import Section
 
 

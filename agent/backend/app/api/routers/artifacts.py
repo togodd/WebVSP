@@ -1,8 +1,10 @@
 """Artifacts endpoints."""
 
 from __future__ import annotations
+
 import json
 from typing import Any
+
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 

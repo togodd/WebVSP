@@ -3,12 +3,22 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.config import Settings, load_env_file, load_settings
-from app.bootstrap import AppState
+
 from app.agent3.api import build_router as build_agent3_router
-from app.api.routers import health, host_ws, native_export, project_bundle, projects, artifacts, tasks
+from app.api.routers import (
+    artifacts,
+    health,
+    host_ws,
+    native_export,
+    project_bundle,
+    projects,
+    tasks,
+)
+from app.bootstrap import AppState
+from app.config import Settings, load_env_file, load_settings
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:

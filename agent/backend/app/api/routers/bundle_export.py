@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from app.agent3.persistence.schema import vision_round_scope
 from app.bootstrap import AppState
 from app.store.connection import connect as connect_sqlite
+
 from .bundle_codec import (
     A3_TABLES_BY_PROJECT,
     DOMAIN_TABLES_BY_PROJECT,
@@ -113,8 +114,9 @@ def export_backend_state(
     cp_path = state.settings.home / "checkpoints.db"
     thread_ids = [str(r["id"]) for r in a3_tables.get("a3_threads", [])]
     if thread_ids:
-        from app.agent3.persistence.checkpoints import get_checkpointer
         from langgraph.checkpoint.sqlite import SqliteSaver
+
+        from app.agent3.persistence.checkpoints import get_checkpointer
 
         def _cur_table_exists(cur: sqlite3.Cursor, table: str) -> bool:
             row = cur.execute(

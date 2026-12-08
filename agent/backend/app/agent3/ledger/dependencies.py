@@ -4,6 +4,7 @@ from math import isfinite
 from pint.errors import PintError
 
 from app.engineering.units import convert
+
 from .contracts import METRIC_UNITS
 
 DEPENDENCIES = {

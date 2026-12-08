@@ -4,8 +4,8 @@ from __future__ import annotations
 import hashlib
 import json
 
-from .common import ScopeError
 from .analysis_codecs import get_codec
+from .common import ScopeError
 
 
 def _load(owner, ref, snapshot):

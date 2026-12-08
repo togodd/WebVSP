@@ -10,7 +10,6 @@ from typing import Any
 
 from app.agent3.design.analysis_comparators import _sweep
 
-
 # Historical artifacts are read through this module; newer sweeps use native receipts.
 _LEGACY_SWEEP_TYPE = "aero_result"
 _MAX_EVIDENCE_BYTES = 2 * 1024 * 1024

@@ -41,7 +41,7 @@ def svg_spanwise(buildup: dict[str, Any] | None) -> str:
     y_max = max(max(vals), 0.1) * 1.15
     sx = lambda x: pad + ((x - x_min) / max(x_max - x_min, 1e-6)) * (w - 2 * pad)
     sy = lambda y: h - pad - (max(y, 0.0) / y_max) * (h - 2 * pad)
-    pts = [(sx(e), sy(v)) for e, v in zip(etas, vals)]
+    pts = [(sx(e), sy(v)) for e, v in zip(etas, vals, strict=False)]
     peak = max(vals)
     ellip = [(sx(e), sy(peak * math.sqrt(max(0.0, 1.0 - min(abs(e), 1.0) ** 2)))) for e in etas]
     return (
@@ -101,7 +101,7 @@ def svg_pareto(tradeoff: dict[str, Any] | None) -> str:
     dy = max(ymax - ymin, 1e-6)
     sx = lambda x: pad + ((x - xmin) / dx) * (w - 2 * pad)
     sy = lambda y: h - pad - ((y - ymin) / dy) * (h - 2 * pad)
-    pts = [(sx(x), sy(y)) for x, y in zip(xs, ys)]
+    pts = [(sx(x), sy(y)) for x, y in zip(xs, ys, strict=False)]
     dots = "".join(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3.5" fill="#16a34a"/>' for x, y in pts)
     prop = (tradeoff or {}).get("propulsion_type")
     ylabel = "Fuel (kg)" if prop in {"fuel", "hybrid"} else ("Sink (m/s)" if prop == "unpowered" else "Energy (Wh)")
@@ -158,12 +158,12 @@ def svg_payload_range(perf: dict[str, Any] | None) -> str:
     ymax = max(max(ys), 1.0) * 1.15
     sx = lambda x: 54 + (x / xmax) * 340
     sy = lambda y: 175 - (y / ymax) * 135
-    poly = " ".join(f"{sx(x):.1f},{sy(y):.1f}" for x, y in zip(xs, ys))
+    poly = " ".join(f"{sx(x):.1f},{sy(y):.1f}" for x, y in zip(xs, ys, strict=False))
     fill_poly = f"{sx(0):.1f},{sy(0):.1f} {poly} {sx(xs[-1]):.1f},{sy(0):.1f}"
     dots = "".join(
         f'<circle cx="{sx(x):.1f}" cy="{sy(y):.1f}" r="3.5" fill="#0f766e"/>'
         f'<text x="{sx(x) + 4:.1f}" y="{sy(y) - 5:.1f}" font-size="9" fill="#334155">{html.escape(str(p.get("id", "")))}</text>'
-        for p, x, y in zip(pts, xs, ys)
+        for p, x, y in zip(pts, xs, ys, strict=False)
     )
     return (
         '<svg viewBox="0 0 420 205" class="chart"><rect width="420" height="205" fill="#fff"/>'
@@ -189,7 +189,7 @@ def svg_glider_polar(perf: dict[str, Any] | None) -> str:
     smax = max(max(ss), 0.5) * 1.12
     sx = lambda v: pad + ((v - vmin) / max(vmax - vmin, 1e-6)) * (w - 2 * pad)
     sy = lambda s: pad + (s / smax) * (h - 2 * pad)
-    poly = [(sx(v), sy(s)) for v, s in zip(vs, ss)]
+    poly = [(sx(v), sy(s)) for v, s in zip(vs, ss, strict=False)]
     v_bg = float(gp.get("v_best_glide_m_s") or 0.0)
     s_bg = float(gp.get("sink_at_best_glide_m_s") or 0.0)
     v_ms = float(gp.get("v_min_sink_m_s") or 0.0)
@@ -232,9 +232,9 @@ def svg_heli_power(perf: dict[str, Any] | None) -> str:
         f'<line x1="{pad}" y1="{h-pad}" x2="{w-pad}" y2="{h-pad}" stroke="#64748b"/>'
         f'<line x1="{pad}" y1="{pad}" x2="{pad}" y2="{h-pad}" stroke="#64748b"/>'
         f'<line x1="{pad}" y1="{sy(p_av):.1f}" x2="{w-pad}" y2="{sy(p_av):.1f}" stroke="#ef4444" stroke-dasharray="4,3"/>'
-        f'{svg_polyline([(sx(v), sy(p)) for v, p in zip(vs, pind)], "#64748b", 1.3, "3,2")}'
-        f'{svg_polyline([(sx(v), sy(p)) for v, p in zip(vs, ppar)], "#f59e0b", 1.3, "3,2")}'
-        f'{svg_polyline([(sx(v), sy(p)) for v, p in zip(vs, ptot)], "#0284c7", 2.3)}'
+        f'{svg_polyline([(sx(v), sy(p)) for v, p in zip(vs, pind, strict=False)], "#64748b", 1.3, "3,2")}'
+        f'{svg_polyline([(sx(v), sy(p)) for v, p in zip(vs, ppar, strict=False)], "#f59e0b", 1.3, "3,2")}'
+        f'{svg_polyline([(sx(v), sy(p)) for v, p in zip(vs, ptot, strict=False)], "#0284c7", 2.3)}'
         f'<text x="{w-pad}" y="{h-12}" text-anchor="end" font-size="9" fill="#475569">Hover={_svg_num(hp.get("p_hover_oge_kw"), 4)} kW · Pmin={_svg_num(hp.get("p_min_kw"), 4)} kW · Vbr={_svg_num(hp.get("v_best_range_m_s"), 3)} m/s</text>'
         f'</svg>'
     )
@@ -266,7 +266,7 @@ def svg_climb_ceiling(perf: dict[str, Any] | None) -> str:
         f'<line x1="{pad}" y1="{h-pad}" x2="{w-pad}" y2="{h-pad}" stroke="#64748b"/>'
         f'<line x1="{pad}" y1="{pad}" x2="{pad}" y2="{h-pad}" stroke="#64748b"/>'
         f'{svc_line}'
-        f'{svg_polyline([(sx(r), sy(a)) for r, a in zip(rocs, alts)], "#10b981", 2.3)}'
+        f'{svg_polyline([(sx(r), sy(a)) for r, a in zip(rocs, alts, strict=False)], "#10b981", 2.3)}'
         f'<text x="{w-pad}" y="{h-12}" text-anchor="end" font-size="9" fill="#475569">SL ROC={_svg_num(cc.get("sea_level_roc_m_s"), 3)} m/s · Service Ceiling={_svg_num(svc, 4)} m</text>'
         f'</svg>'
     )

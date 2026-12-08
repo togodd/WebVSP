@@ -15,7 +15,6 @@ from vspkit_core import (
     vsp,
 )
 
-
 _VSPAERO_SETTINGS = (
     'Sref', 'bref', 'cref', 'Xcg', 'Ycg', 'Zcg', 'Vinf',
     'MachStart', 'BetaStart', 'ReCref', 'Rho', 'RefFlag', 'WakeNumIter',
@@ -75,7 +74,7 @@ def add_control_surface(geom_id, name, u_start=0.2, u_end=0.8, chord_frac=0.25,
         gains = []
         for copy in range(copies):
             gain = -1 if copy == 1 and role not in ('roll', 'antisymmetric') else 1
-            _write_parm(_parm(group, 'Surf_%s_%d_Gain' % (ss, copy), 'ControlSurfaceGroup'), gain)
+            _write_parm(_parm(group, f'Surf_{ss}_{copy:d}_Gain', 'ControlSurfaceGroup'), gain)
             gains.append(gain)
         groups.append({'group_id': group, 'group_name': group_label, 'role': role, 'gains': gains})
     _api("Update")()
@@ -149,20 +148,20 @@ def _reserve_vspaero_set(name, members, *, exact=True):
         if index is not None:
             return index
     index = next((index for index in range(first, len(names))
-                  if names[index] == 'Set_%d' % (index - first)
+                  if names[index] == f'Set_{index - first:d}'
                   and not vsp.GetGeomSetAtIndex(index)), None)
     if index is None:
         raise ValueError('No unused native user set slot for ' + name)
     if name in names:
         name = next(candidate for suffix in range(2, len(names) + 2)
-                    if (candidate := '%s_%d' % (name, suffix)) not in names)
+                    if (candidate := f'{name}_{suffix:d}') not in names)
     vsp.SetSetName(index, name)
     for geom_id in sorted(members):
         vsp.SetSetFlag(geom_id, index, True)
     vsp.Update()
     actual = set(vsp.GetGeomSetAtIndex(index))
     if vsp.GetSetName(index) != name or actual != members:
-        raise ValueError('Native geometry set %s did not read back exactly' % name)
+        raise ValueError(f'Native geometry set {name} did not read back exactly')
     return index
 
 
@@ -186,13 +185,13 @@ def configure_vspaero(mode=None, **values):
         requests.update(modes[selected])
     for key, value in values.items():
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-            raise ValueError('VSPAERO setting %s needs a finite numeric value' % key)
+            raise ValueError(f'VSPAERO setting {key} needs a finite numeric value')
         normalized = re.sub(r'[^a-z0-9]', '', str(key).lower())
         canonical = _VSPAERO_ALIASES.get(str(key).lower(), _VSPAERO_BY_NORMALIZED.get(normalized))
         if canonical is None:
-            raise ValueError('VSPAERO setting not found: %s. Available: %s' % (key, ', '.join(_VSPAERO_SETTINGS)))
+            raise ValueError('VSPAERO setting not found: {}. Available: {}'.format(key, ', '.join(_VSPAERO_SETTINGS)))
         if canonical in requests and canonical not in {'GeomSet', 'ThinGeomSet'} and not math.isclose(requests[canonical], float(value)):
-            raise ValueError('Conflicting VSPAERO values for %s' % canonical)
+            raise ValueError(f'Conflicting VSPAERO values for {canonical}')
         if canonical in {'GeomSet', 'ThinGeomSet'}:
             explicit_sets.add(canonical)
         requests[canonical] = float(value)
@@ -219,20 +218,20 @@ def configure_vspaero(mode=None, **values):
     if _batch_active() and hasattr(vsp, '_batch_execute'):
         req_names = list(requests.keys())
         pids = vsp._batch_execute([
-            {'op': 'live_parm_find', 'container_id': container, 'key': 'VSPAERO\x1f%s' % n}
+            {'op': 'live_parm_find', 'container_id': container, 'key': f'VSPAERO\x1f{n}'}
             for n in req_names
         ])
         parameters = {}
-        for n, pid in zip(req_names, pids):
+        for n, pid in zip(req_names, pids, strict=False):
             if not pid:
-                raise ValueError('native parameter not found: VSPAERO/%s' % n)
+                raise ValueError(f'native parameter not found: VSPAERO/{n}')
             parameters[n] = pid
         lims = vsp._batch_execute([{'op': 'live_parm_limits', 'parm_id': pid} for pid in pids])
-        for n, lim in zip(req_names, lims):
+        for n, lim in zip(req_names, lims, strict=False):
             lower, upper = lim['lower'], lim['upper']
             value = requests[n]
             if value < lower or value > upper:
-                raise ValueError('VSPAERO %s=%s is outside native limits %s..%s' % (n, value, lower, upper))
+                raise ValueError(f'VSPAERO {n}={value} is outside native limits {lower}..{upper}')
     else:
         parameters = {name: _parm(container, name, 'VSPAERO') for name in requests}
         for name, parm in parameters.items():
@@ -240,7 +239,7 @@ def configure_vspaero(mode=None, **values):
             upper = _api("GetParmUpperLimit")(parm)
             value = requests[name]
             if value < lower or value > upper:
-                raise ValueError('VSPAERO %s=%s is outside native limits %s..%s' % (name, value, lower, upper))
+                raise ValueError(f'VSPAERO {name}={value} is outside native limits {lower}..{upper}')
     set_keys = ('GeomSet', 'ThinGeomSet')
     if requests.keys() & set(set_keys):
         needed = tuple(k for k in set_keys if k not in requests and k not in automatic_sets)
@@ -252,15 +251,15 @@ def configure_vspaero(mode=None, **values):
                 continue
             index = requests[key] if key in requests else current[key]
             if index != int(index) or not vsp.SET_NONE <= index < vsp.GetNumSets():
-                raise ValueError('VSPAERO %s requires an existing native set index or SET_NONE' % key)
+                raise ValueError(f'VSPAERO {key} requires an existing native set index or SET_NONE')
             if index != vsp.SET_NONE:
                 members.update(vsp.GetGeomSetAtIndex(int(index)))
         disk_geoms = {vsp.GetActuatorDiskGeomID(disk) for disk in vsp.GetActuatorDiskIDVec()}
         excluded = disk_geoms - members
         if excluded:
             names = ', '.join(sorted(vsp.GetGeomName(geom) for geom in excluded))
-            raise ValueError('VSPAERO set selection would remove existing actuator disks: %s. '
-                             'Include their geometries in an explicit analysis set.' % names)
+            raise ValueError(f'VSPAERO set selection would remove existing actuator disks: {names}. '
+                             'Include their geometries in an explicit analysis set.')
     for key, (name, members) in automatic_sets.items():
         requests[key] = _reserve_vspaero_set(name, members)
     if automatic_sets:
@@ -273,7 +272,7 @@ def configure_vspaero(mode=None, **values):
             'thin': {'set': requests['ThinGeomSet'], 'geometries': thin},
         }
     actuals = _write_parms_many([(parm, requests[name]) for name, parm in parameters.items()])
-    written = dict(zip(parameters.keys(), actuals))
+    written = dict(zip(parameters.keys(), actuals, strict=False))
     if mode is not None:
         written['mode'] = selected
     if geometry_sets is not None:
@@ -288,11 +287,11 @@ def set_control_deflections(angles):
     for key, value in angles.items():
         matches = [g for g in groups if g == key or vsp.GetVSPAEROControlGroupNameByID(g) == key]
         if len(matches) != 1:
-            raise ValueError('Control group ID/name must resolve uniquely: %s' % key)
+            raise ValueError(f'Control group ID/name must resolve uniquely: {key}')
         if matches[0] in resolved:
             raise ValueError('Duplicate command for the same control group')
         resolved[matches[0]] = value
-    for group, value in resolved.items():
+    for value in resolved.values():
         if isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value) or abs(value) > 90:
             raise ValueError('Control command must be finite degrees within +/-90')
     pairs = [(_parm(group, 'DeflectionAngle', 'ControlSurfaceGroup'), value) for group, value in resolved.items()]

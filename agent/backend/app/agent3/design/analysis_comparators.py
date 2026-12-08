@@ -7,8 +7,6 @@ from app.agent3.convergence import standard_convergence
 from app.agent3.sweep_comparison import compare_sweeps, matching_manual_reference
 
 
-
-
 def _numeric(value):
     return type(value) in (float, int) and math.isfinite(value)
 
@@ -23,7 +21,7 @@ def _mass(record):
     values = dict(data.get('totals') or {})
     mass = data.get('mass_properties') or {}
     values['mass_kg'] = mass.get('mass_kg')
-    for axis, value in zip('xyz', mass.get('cg') or []):
+    for axis, value in zip('xyz', mass.get('cg') or [], strict=False):
         values['cg_' + axis] = value
     values.update(mass.get('inertia_kg_length2') or {})
     return values
@@ -93,7 +91,7 @@ def stability_comparison(a, b, args):
             ]
             effective = [
                 {**inputs, 'sweep': sweep} if 'sweep' in inputs else sweep
-                for inputs, sweep in zip(effective, normalized)
+                for inputs, sweep in zip(effective, normalized, strict=False)
             ]
     if (not a.get('solver_build') or a['solver_build'] != b.get('solver_build')
             or parsed[0][1] != parsed[1][1] or not effective[0] or effective[0] != effective[1]

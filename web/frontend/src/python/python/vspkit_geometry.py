@@ -4,8 +4,6 @@ from __future__ import annotations
 import math
 import re
 
-from vspkit_core import vsp
-
 from vspkit_airfoil import set_airfoil
 from vspkit_bodies import (  # noqa: F401
     _bbox_readback,
@@ -30,8 +28,8 @@ from vspkit_core import (
     _set_many,
     _symmetry_mask,
     _write_parm,
+    vsp,
 )
-
 
 _WING_PANEL_PARAMETER_NAMES = {
     'Span', 'ProjectedSpan', 'Area', 'Root_Chord', 'Tip_Chord', 'Avg_Chord',
@@ -151,11 +149,11 @@ def add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0,
     actual_area = reads[("WingGeom", "TotalArea")]
     actual_ar = reads[("WingGeom", "TotalAR")]
     if actual_span is None or abs(actual_span - span) > 1e-6 * max(1.0, span):
-        raise ValueError("wing span readback %s != requested %s" % (actual_span, span))
+        raise ValueError(f"wing span readback {actual_span} != requested {span}")
     if actual_area is None or abs(actual_area - area) > 1e-6 * max(1.0, area):
-        raise ValueError("wing area readback %s != requested %s" % (actual_area, area))
+        raise ValueError(f"wing area readback {actual_area} != requested {area}")
     if projected_span is not None and (actual_projection is None or not math.isclose(actual_projection, projected_span, rel_tol=1e-6)):
-        raise ValueError("wing projected span readback %s != requested %s" % (actual_projection, projected_span))
+        raise ValueError(f"wing projected span readback {actual_projection} != requested {projected_span}")
     tip_le, tip_te = _wing_tip_coords(
         x, y, z, rotate_x,
         [{'span': actual_span, 'sweep_le_deg': sweep_le_deg, 'dihedral_deg': dihedral_deg,
@@ -190,16 +188,15 @@ def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0, p
     for index, panel in enumerate(panels):
         if not isinstance(panel, dict):
             raise ValueError(
-                'panel %d must be a dict like {"span": 4.0, "root_chord": 1.0, "tip_chord": 0.6, '
-                '"sweep_le_deg": 0.0, "dihedral_deg": 0.0, "twist_deg": 0.0, "airfoil": "2412"}, got %s: %r'
-                % (index, type(panel).__name__, panel)
+                f'panel {index:d} must be a dict like {{"span": 4.0, "root_chord": 1.0, "tip_chord": 0.6, '
+                f'"sweep_le_deg": 0.0, "dihedral_deg": 0.0, "twist_deg": 0.0, "airfoil": "2412"}}, got {type(panel).__name__}: {panel!r}'
             )
         try:
             span, root, tip = (float(panel[key]) for key in ('span', 'root_chord', 'tip_chord'))
-        except (KeyError, TypeError, ValueError):
-            raise ValueError('panel %d needs numeric span, root_chord and tip_chord' % index)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError(f'panel {index:d} needs numeric span, root_chord and tip_chord') from exc
         if min(span, root, tip) <= 0 or not all(math.isfinite(v) for v in (span, root, tip)):
-            raise ValueError('panel %d dimensions must be finite and positive' % index)
+            raise ValueError(f'panel {index:d} dimensions must be finite and positive')
         values = {
             'span': span, 'root_chord': root, 'tip_chord': tip,
             'sweep_le_deg': float(panel.get('sweep_le_deg', 0.0)),
@@ -208,10 +205,9 @@ def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0, p
             'airfoil': panel.get('airfoil', '2412'),
         }
         if not all(math.isfinite(values[key]) for key in ('sweep_le_deg', 'dihedral_deg', 'twist_deg')):
-            raise ValueError('panel %d angles must be finite' % index)
+            raise ValueError(f'panel {index:d} angles must be finite')
         if rows and not math.isclose(rows[-1]['tip_chord'], root, rel_tol=1e-6, abs_tol=1e-8):
-            raise ValueError('panel %d root_chord %s does not match previous tip_chord %s'
-                             % (index, root, rows[-1]['tip_chord']))
+            raise ValueError(f'panel {index:d} root_chord {root} does not match previous tip_chord {rows[-1]["tip_chord"]}')
         rows.append(values)
     span = sum(row['span'] for row in rows)
     area = sum(row['span'] * (row['root_chord'] + row['tip_chord']) / 2.0 for row in rows)
@@ -225,7 +221,7 @@ def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0, p
                                vsp.ROOTC_WSECT_DRIVER, vsp.TIPC_WSECT_DRIVER)
     all_parms = []
     for index, row in enumerate(rows):
-        grp = 'XSec_%d' % (index + 1)
+        grp = f'XSec_{index + 1:d}'
         all_parms.extend([
             ('Span', grp, row['span'] / (2 if sym != 'none' else 1)),
             ('Root_Chord', grp, row['root_chord']),
@@ -249,9 +245,9 @@ def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0, p
     actual_area = reads[("WingGeom", "TotalArea")]
     actual_ar = reads[("WingGeom", "TotalAR")]
     if actual_span is None or abs(actual_span - span) > 1e-6 * max(1.0, span):
-        raise ValueError("multi-panel span readback %s != requested %s" % (actual_span, span))
+        raise ValueError(f"multi-panel span readback {actual_span} != requested {span}")
     if actual_area is None or abs(actual_area - area) > 1e-6 * max(1.0, area):
-        raise ValueError("multi-panel area readback %s != requested %s" % (actual_area, area))
+        raise ValueError(f"multi-panel area readback {actual_area} != requested {area}")
     tip_le, tip_te = _wing_tip_coords(x, y, z, rotate_x, rows, sym, geom_id=g)
     return {
         "geom_id": g, "id": g, "name": name,
@@ -272,24 +268,23 @@ def _fuselage_sections(length, sections):
     for index, section in enumerate(sections):
         if not isinstance(section, dict):
             raise ValueError(
-                'section %d must be a dict like {"x": 0.0, "width": 0.8, "height": 0.8, "shape": "ellipse"}, got %s: %r'
-                % (index, type(section).__name__, section)
+                f'section {index:d} must be a dict like {{"x": 0.0, "width": 0.8, "height": 0.8, "shape": "ellipse"}}, got {type(section).__name__}: {section!r}'
             )
         shape = aliases.get(str(section.get('shape', 'ellipse')).lower(), str(section.get('shape', 'ellipse')).lower())
         if shape not in shapes:
-            raise ValueError('Unknown fuselage section shape %r' % shape)
+            raise ValueError(f'Unknown fuselage section shape {shape!r}')
         try:
             x = float(section['x'])
             width = float(section.get('width', 0.0))
             height = float(section.get('height', 0.0))
             y_off = float(section.get('y', 0.0))
             z_off = float(section.get('z', 0.0))
-        except (KeyError, TypeError, ValueError):
-            raise ValueError('section %d needs numeric x and optional width/height/y/z' % index)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError(f'section {index:d} needs numeric x and optional width/height/y/z') from exc
         if not math.isfinite(x) or x < 0 or x > length or not math.isfinite(y_off) or not math.isfinite(z_off):
-            raise ValueError('section %d x must be within 0..length and y/z finite' % index)
+            raise ValueError(f'section {index:d} x must be within 0..length and y/z finite')
         if shape != 'point' and (width <= 0 or height <= 0 or not math.isfinite(width) or not math.isfinite(height)):
-            raise ValueError('section %d needs positive finite width and height' % index)
+            raise ValueError(f'section {index:d} needs positive finite width and height')
         if rows and x <= rows[-1]['x']:
             raise ValueError('fuselage sections must have increasing x')
         rows.append({'x': x, 'width': width, 'height': height, 'y': y_off, 'z': z_off, 'shape': shape})

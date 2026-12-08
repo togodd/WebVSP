@@ -13,7 +13,7 @@ _FIELDS = ("cl", "cd", "ld", "cmy", "residual")
 # Grid endpoints may differ; the actual cases establish the common flow.
 _CASE_SETTINGS = {"AlphaStart", "AlphaEnd", "AlphaNpts", "BetaStart", "BetaEnd", "BetaNpts",
                   "MachStart", "MachEnd", "MachNpts", "ReCref", "ReCrefEnd", "ReCrefNpts"}
-_REFERENCE_SETTINGS = dict(zip(_REFERENCE, ("Sref", "bref", "cref", "Xcg", "Ycg", "Zcg")))
+_REFERENCE_SETTINGS = dict(zip(_REFERENCE, ("Sref", "bref", "cref", "Xcg", "Ycg", "Zcg"), strict=False))
 _REFERENCE_IDS = {"WingID", "RefGeomID"}
 
 
@@ -85,7 +85,7 @@ def compare_sweeps(a: dict[str, Any], b: dict[str, Any], *, alpha: float | None,
     flow = [{key: _finite(rows[0].get(key)) for key in _FLOW} for rows in cases]
     if (any(value is None for row in flow for value in row.values()) or flow[0] != flow[1]
             or any(any(_finite(case.get(key)) != values[key] for key in _FLOW)
-                   for rows, values in zip(cases, flow) for case in rows)):
+                   for rows, values in zip(cases, flow, strict=False) for case in rows)):
         return None, "The recorded Mach, Reynolds number or sideslip differs or is missing."
     quality = [sweep_quality([_case(row) for row in rows], snapshot_bound=True) for rows in cases]
     if any(item["grade"] == "unusable" for item in quality):
@@ -118,7 +118,7 @@ def compare_sweeps(a: dict[str, Any], b: dict[str, Any], *, alpha: float | None,
         # Interpolate only between adjacent original samples, never over an
         # unconverged point or beyond either sweep's coverage.
         ordered = sorted({value for row in rows if (value := _finite(row.get(axis))) is not None})
-        for lo, hi in zip(ordered, ordered[1:]):
+        for lo, hi in zip(ordered, ordered[1:], strict=False):
             if lo < goal < hi and lo in grid and hi in grid:
                 fraction = (goal - lo) / (hi - lo)
                 result = {}
@@ -129,7 +129,7 @@ def compare_sweeps(a: dict[str, Any], b: dict[str, Any], *, alpha: float | None,
                 return result, [lo, hi]
         return None
 
-    samples = [sample(grid, rows) for grid, rows in zip(grids, cases)]
+    samples = [sample(grid, rows) for grid, rows in zip(grids, cases, strict=False)]
     if any(point is None for point in samples):
         return None, f"Requested {axis} is not sampled or bracketed by adjacent converged points in both sweeps."
     (left, range_a), (right, range_b) = samples

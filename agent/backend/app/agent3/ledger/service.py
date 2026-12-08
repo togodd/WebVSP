@@ -4,17 +4,27 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from app.agent3.analysis.buildup import BuildupInput, build as build_analysis
+from app.agent3.analysis.buildup import BuildupInput
+from app.agent3.analysis.buildup import build as build_analysis
 from app.engineering.loads_weight import analyze_loads_weight
 from app.engineering.sizing import (
     constraint_envelope as run_screening,
+)
+from app.engineering.sizing import (
     mission_closure as run_mission_closure,
 )
 from app.engineering.sizing_opti import pareto_tradeoff as run_pareto_tradeoff
 from app.engineering.stability_dynamics import analyze_dynamics
 from app.engineering.units import convert
+
 from .closure_checklist import build_closure_checklist, build_ledger_report
-from .contracts import ExternalCurveInput, HttpLedgerUpdate, LedgerBind, ScreenInput, TradeoffInput
+from .contracts import (
+    ExternalCurveInput,
+    HttpLedgerUpdate,
+    LedgerBind,
+    ScreenInput,
+    TradeoffInput,
+)
 from .contracts_physics import DynamicsSpec, LoadsWeightSpec
 from .csv_import import parse_external_csv
 from .dependencies import invalidate, validate_units
@@ -33,7 +43,10 @@ from .spec_evaluator import (
     refresh_derived_specs,
     resolve_cl_max,
 )
-from .tradeoff_verifier import reconcile_tradeoff_candidates, sync_verified_candidates_to_tree
+from .tradeoff_verifier import (
+    reconcile_tradeoff_candidates,
+    sync_verified_candidates_to_tree,
+)
 
 
 class LedgerService:

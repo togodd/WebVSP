@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-
 from typing import Annotated, Literal
 
 from fastapi import HTTPException
@@ -10,10 +9,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from httpx import URL, InvalidURL
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from pydantic import BaseModel, Field, ConfigDict, model_validator
 from app.models.reasoning import TurnReasoningEffort
-
 
 # A decision is acknowledged quickly; the graph turn continues on a worker.
 _APPROVAL_WAIT_SECONDS = 2.0

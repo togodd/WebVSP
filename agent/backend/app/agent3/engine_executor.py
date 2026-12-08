@@ -3,7 +3,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.agent3.browser_target import ISOLATED_BROWSER_CALLS, READ_ONLY_CALLS, call_browser
+from app.agent3.browser_target import (
+    ISOLATED_BROWSER_CALLS,
+    READ_ONLY_CALLS,
+    call_browser,
+)
 from app.agent3.observability import active_tool_call
 from app.agent3.ports import EngineExecutor as EngineExecutor
 from app.agent3.run_audit import audited_browser_call
@@ -160,14 +164,14 @@ class RoutingEngineExecutor:
                     effect_state=error.effect_state,
                     next_action=error.next_action,
                 ) from error
-            except NativeWorkerUnavailable:
+            except NativeWorkerUnavailable as error:
                 if self.mode == "native":
                     raise ToolError(
                         "Native OpenVSP sidecar is required (WEBVSP_ENGINE_EXECUTOR=native) but unreachable.",
                         code="HOST_OFFLINE",
                         effect_state="no_change",
                         next_action="Start the native-worker sidecar or switch WEBVSP_ENGINE_EXECUTOR=auto.",
-                    )
+                    ) from error
         return browser_call()
 
     def inspect(self, operation: str, args: dict[str, Any]) -> Any:

@@ -6,9 +6,16 @@ import time
 from types import SimpleNamespace
 
 from langchain.agents.middleware import AgentMiddleware
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage, get_buffer_string
+from langchain_core.messages import (
+    AIMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+    get_buffer_string,
+)
 
-from app.agent3.models import BREAKER_CODES as _BREAKER_CODES, ToolCall
+from app.agent3.models import BREAKER_CODES as _BREAKER_CODES
+from app.agent3.models import ToolCall
 from app.agent3.task_state import EngineeringTaskStore, UsageLimitError
 from app.agent3.tools import ToolError
 from app.config import render_context_keep_images

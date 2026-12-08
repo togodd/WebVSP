@@ -2,7 +2,11 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from .analysis_comparators import mass_comparison, stability_comparison, sweep_comparison
+from .analysis_comparators import (
+    mass_comparison,
+    stability_comparison,
+    sweep_comparison,
+)
 from .analysis_options import ANALYSES, NativeOptions, _normalize_native_options
 from .analysis_summary import (
     summarize_comp_mass,

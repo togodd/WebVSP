@@ -380,10 +380,17 @@ def close_hybrid_mission(
                 return {"status": "fail", "reason": "Required segment CL exceeds declared CLmax",
                         "required_cl": cl_req, "segment": seg["name"], "load_case": case["name"]}
 
-            def _thrust_for_mass(mass_val: float) -> tuple[float, float, float]:
-                cl_v = (mass_val * g * cos(gamma)) / (q * area)
-                cd_v = (cd0 + k_ind * cl_v * cl_v + float(cd_w)) if cd0 > 0 else drag
-                t_v = max(0.0, q * area * cd_v + mass_val * g * (climb_raw / v))
+            def _thrust_for_mass(
+                mass_val: float,
+                _gamma: float = gamma,
+                _q: float = q,
+                _cd_w: float = cd_w,
+                _climb_raw: float = climb_raw,
+                _v: float = v,
+            ) -> tuple[float, float, float]:
+                cl_v = (mass_val * g * cos(_gamma)) / (_q * area)
+                cd_v = (cd0 + k_ind * cl_v * cl_v + float(_cd_w)) if cd0 > 0 else drag
+                t_v = max(0.0, _q * area * cd_v + mass_val * g * (_climb_raw / _v))
                 return cl_v, cd_v, t_v
 
             _, cd_seg, t_start = _thrust_for_mass(m_cur)

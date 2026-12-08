@@ -12,7 +12,9 @@ import queue
 import threading
 import time
 import weakref
-from typing import Any, Callable
+from collections.abc import Callable
+from datetime import UTC
+from typing import Any
 
 from app.config import agent_workers
 
@@ -205,13 +207,14 @@ class RunService:
                 logging.getLogger(__name__).exception("Agent watchdog scan failed")
 
     def _reap_stale(self, now=None) -> None:
-        from datetime import datetime, timezone
+        from datetime import datetime
+
         from app.agent3.model_factory import cancel_run
 
-        now = now or datetime.now(timezone.utc)
+        now = now or datetime.now(UTC)
 
         def aware(value):
-            return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+            return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
         for run in self.store.list_runs_by_status("running"):
             thread = self.store.get_thread(run.thread_id)

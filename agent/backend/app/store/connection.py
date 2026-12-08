@@ -51,6 +51,18 @@ def connect(path: Path) -> Connection:
         raise
 
 
+def open_persistent(path: Path, *, check_same_thread: bool = False) -> sqlite3.Connection:
+    """Open a configured SQLite connection whose lifetime is explicitly managed by the caller."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(path, check_same_thread=check_same_thread, timeout=10.0)
+    try:
+        configure_sqlite(connection, path)
+        return connection
+    except Exception:
+        connection.close()
+        raise
+
+
 def incremental_vacuum(connection: sqlite3.Connection, pages: int) -> int:
     """Reclaim up to the requested free pages inside a short write transaction."""
     if pages <= 0 or connection.execute("PRAGMA auto_vacuum").fetchone()[0] != 2:

@@ -4,8 +4,10 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from app.agent3.analysis.buildup import BuildupInput, build as build_analysis
+from app.agent3.analysis.buildup import BuildupInput
+from app.agent3.analysis.buildup import build as build_analysis
 from app.engineering.units import convert
+
 from .lineage import upsert_tree_node
 from .loading import combine_cases, weight_balance
 from .snapshots import SNAPSHOT_TYPES, owned_artifact

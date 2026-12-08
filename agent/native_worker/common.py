@@ -291,8 +291,8 @@ def configuration_summary() -> dict[str, Any]:
     """Compact summary of native AdvLinks, VarPreset groups, and Modes for vehicle_summary."""
     adv_links = []
     for idx, name in enumerate(list(vsp.GetAdvLinkNames())[:32]):
-        in_map = dict(zip(vsp.GetAdvLinkInputNames(idx), vsp.GetAdvLinkInputParms(idx)))
-        out_map = dict(zip(vsp.GetAdvLinkOutputNames(idx), vsp.GetAdvLinkOutputParms(idx)))
+        in_map = dict(zip(vsp.GetAdvLinkInputNames(idx), vsp.GetAdvLinkInputParms(idx), strict=False))
+        out_map = dict(zip(vsp.GetAdvLinkOutputNames(idx), vsp.GetAdvLinkOutputParms(idx), strict=False))
         code = str(vsp.GetAdvLinkCode(idx) or "").strip()
         adv_links.append({"index": idx, "name": name, "inputs": in_map, "outputs": out_map, "code": code[:200]})
     var_presets = []
@@ -321,7 +321,7 @@ def adv_link_output_readback() -> tuple[list[dict[str, Any]], dict[str, int]]:
     names = list(vsp.GetAdvLinkNames())
     readback: list[dict[str, Any]] = []
     for idx, link_name in enumerate(names[:32]):
-        for var, pid in zip(vsp.GetAdvLinkOutputNames(idx), vsp.GetAdvLinkOutputParms(idx)):
+        for var, pid in zip(vsp.GetAdvLinkOutputNames(idx), vsp.GetAdvLinkOutputParms(idx), strict=False):
             if not vsp.ValidParm(pid):
                 continue
             cid = vsp.GetParmContainer(pid)

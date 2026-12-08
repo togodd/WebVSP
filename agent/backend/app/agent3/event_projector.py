@@ -1,15 +1,18 @@
 """Project graph streaming updates to durable and ephemeral thread events."""
 from __future__ import annotations
+
 import json
 import time
 from typing import Any
+
 from langchain_core.messages import AIMessageChunk
 from langgraph.types import Command
-from app.agent3.observability import traced_turn
-from app.agent3.models import ToolCall
-from app.agent3.model_tools import resolve_call
-from app.agent3.task_middleware import TaskBudgetExceeded, WaitingForBrowser
+
 from app.agent3.model_factory import _draft_parts
+from app.agent3.model_tools import resolve_call
+from app.agent3.models import ToolCall
+from app.agent3.observability import traced_turn
+from app.agent3.task_middleware import TaskBudgetExceeded, WaitingForBrowser
 
 
 class EventProjector:

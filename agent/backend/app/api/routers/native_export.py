@@ -23,7 +23,6 @@ from app.compute.native_executor import (
 from app.config import native_worker_config
 from app.primitives import CAD_EXPORT_FORMATS
 
-
 # HTTP /api/native/export supports set-based CAD formats; "bem" requires a native prop_id via design tools.
 _HTTP_EXPORT_FORMATS = CAD_EXPORT_FORMATS - {"bem"}
 

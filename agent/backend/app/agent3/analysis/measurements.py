@@ -1,7 +1,11 @@
 """Read native evidence metrics without assuming missing units or convergence."""
 from math import isclose, isfinite
 
-from app.agent3.convergence import acceptable_convergence, convergence_grade, standard_convergence
+from app.agent3.convergence import (
+    acceptable_convergence,
+    convergence_grade,
+    standard_convergence,
+)
 
 _REFERENCES = ("sref", "bref", "cref", "xcg", "ycg", "zcg")
 
@@ -165,7 +169,7 @@ def static_margin(record, reference, flow, aft_cg):
     if aft_cg is None:
         raise ValueError("Supply native mass and loading cases before binding stability")
     expected = {**reference, **{key: flow[key] for key in normalized.keys() & flow.keys()},
-                **dict(zip(("xcg", "ycg", "zcg"), aft_cg))}
+                **dict(zip(("xcg", "ycg", "zcg"), aft_cg, strict=False))}
     diffs = [
         f"{key} (stability={observed[key]!r} vs expected={expected[key]!r})"
         for key in normalized

@@ -1,14 +1,17 @@
 """Bridge typed tool registry calls to LangChain ToolNode."""
 from __future__ import annotations
+
 import json
 import threading
 from typing import Any
+
 from langchain_core.tools import StructuredTool
-from app.agent3.models import ToolCall
-from app.agent3.tools import exposed_name
+
 from app.agent3.model_tools import resolve_call
-from app.agent3.workspace_save_guard import SAVE_TOOL, WorkspaceSaveGuard
+from app.agent3.models import ToolCall
 from app.agent3.run_audit import result_markers, tool_event
+from app.agent3.tools import exposed_name
+from app.agent3.workspace_save_guard import SAVE_TOOL, WorkspaceSaveGuard
 
 _BLOCKED_BUDGET_FIELDS = {"solver_launches": 0, "solver_usage_verified": True, "effect_state": "no_change"}
 

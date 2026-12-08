@@ -2,8 +2,9 @@
 from typing import Any, Literal
 
 from pydantic import Field, field_validator, model_validator
-from .common import Identifier, Number, Strict, _descriptor, _result
+
 from .analysis_options import NativeProduct
+from .common import Identifier, Number, Strict, _descriptor, _result
 
 
 class Annotations(Strict):
@@ -40,13 +41,14 @@ class RenderReceipt(Strict):
     def valid_bounds(self):
         if set(self.bounds) != {'min', 'max'} or any(len(row) != 3 for row in self.bounds.values()):
             raise ValueError('Render bounds must have three min/max coordinates')
-        if any(a > b for a, b in zip(self.bounds['min'], self.bounds['max'])):
+        if any(a > b for a, b in zip(self.bounds['min'], self.bounds['max'], strict=False)):
             raise ValueError('Render bounds are reversed')
         return self
 
 
 def execute(tools, args: RenderInput):
     from app.agent3.media import _image_info
+
     from .validation import _invalid_host
     source = tools.project_snapshot(args.snapshot_ref)
     label = tools.snapshot_label(source)

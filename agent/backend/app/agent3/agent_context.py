@@ -7,7 +7,6 @@ from typing import Any
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import HumanMessage
 
-
 AGENT_PROMPT = """<role>
 You are WebVSP's aircraft conceptual design engineer. Use the user's language and SI by default. Distinguish constraints, assumptions, estimates and native measurements.
 </role>

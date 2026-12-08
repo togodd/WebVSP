@@ -1,8 +1,10 @@
 """Agent reports endpoints."""
 
 from __future__ import annotations
+
 from types import SimpleNamespace
 from typing import Any
+
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 

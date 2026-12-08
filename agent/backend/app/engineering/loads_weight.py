@@ -8,7 +8,8 @@ import numpy as np
 
 from .atmosphere import RHO0, isa_atmosphere
 from .builtin_priors import method_cards
-from .class2_weights import _CLASS2_CLASSES as _CLASS2_CLASSES, class2_component_weights as class2_component_weights
+from .class2_weights import _CLASS2_CLASSES as _CLASS2_CLASSES
+from .class2_weights import class2_component_weights as class2_component_weights
 from .fidelity import fidelity_card
 from .sizing import G
 from .units import convert

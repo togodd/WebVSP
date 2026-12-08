@@ -110,7 +110,7 @@ def visual_diff(reference: bytes, render: bytes, observation: ReferenceImageObse
     if measured['extent_m'] is not None:
         if render_extent_m is None or len(render_extent_m) != 2 or not all(math.isfinite(v) and v > 0 for v in render_extent_m):
             raise ValueError('VISION_RENDER_SCALE_REQUIRED: verified metric render extents required')
-        scale_error = max(abs(actual / expected - 1) for actual, expected in zip(render_extent_m, measured['extent_m']))
+        scale_error = max(abs(actual / expected - 1) for actual, expected in zip(render_extent_m, measured['extent_m'], strict=False))
     rgb = np.full((*a.shape, 3), 255, dtype='uint8')
     rgb[a & ~b] = [220, 40, 40]  # reference-only red
     rgb[b & ~a] = [40, 80, 220]  # candidate-only blue

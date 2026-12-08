@@ -699,7 +699,7 @@ def run_generic_analysis(snapshot_sha: str, options: dict[str, Any], workdir: Pa
             actual_vals = eff_inputs.get(name)
             if not isinstance(actual_vals, list) or len(actual_vals) != len(expected_vals):
                 raise ValueError(f"Native input did not read back: {native_name}.{name}")
-            for ev, av in zip(expected_vals, actual_vals):
+            for ev, av in zip(expected_vals, actual_vals, strict=False):
                 if isinstance(ev, (int, float)) and not isinstance(ev, bool) and isinstance(av, (int, float)):
                     if not math.isfinite(float(av)) or abs(float(av) - float(ev)) > 1e-8 * max(1.0, abs(float(av))):
                         raise ValueError(f"Native input did not read back: {native_name}.{name} ({ev} vs {av})")

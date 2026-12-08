@@ -1,15 +1,16 @@
 """Run frozen analyses (single or parallel multi-modality batch) and persist immutable evidence."""
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 import contextvars
 import hashlib
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
+
+from app.compute.export_verify import verify_export_product as _verify_export_product
 
 from .analysis_codecs import get_codec
 from .analysis_options import AnalyzeInput, NativeOptions, NativeReceipt
-from app.compute.export_verify import verify_export_product as _verify_export_product
 from .analysis_summary import _THIN_SWEEP_REPAIR
 from .common import ScopeError, _descriptor, _result
 from .limits import _CANDIDATE_TYPE
@@ -52,7 +53,7 @@ def _reconcile_stability_cg(digest: dict, mass_cg: list[float] | None) -> str | 
     if not all(isinstance(setup.get(k), (int, float)) for k in ("Xcg", "Ycg", "Zcg")):
         return None
     vsp_cg = [float(setup["Xcg"]), float(setup["Ycg"]), float(setup["Zcg"])]
-    mismatch = any(abs(a - b) > max(1e-4, 1e-3 * max(abs(a), abs(b))) for a, b in zip(mass_cg, vsp_cg))
+    mismatch = any(abs(a - b) > max(1e-4, 1e-3 * max(abs(a), abs(b))) for a, b in zip(mass_cg, vsp_cg, strict=False))
     rows = digest.get("rows") or []
     first = rows[0] if rows and isinstance(rows[0], dict) else {}
     xnp = first.get("X_np")
@@ -388,7 +389,7 @@ def execute(tools, args: AnalyzeInput):
         sweep_ref = (sweep_item.get("digest") or {}).get("reference") or {}
         if all(isinstance(sweep_ref.get(k), (int, float)) for k in ("xcg", "ycg", "zcg")):
             sweep_cg = [float(sweep_ref["xcg"]), float(sweep_ref["ycg"]), float(sweep_ref["zcg"])]
-            if any(abs(a - b) > max(1e-6, 1e-4 * max(abs(a), abs(b))) for a, b in zip(mass_cg, sweep_cg)):
+            if any(abs(a - b) > max(1e-6, 1e-4 * max(abs(a), abs(b))) for a, b in zip(mass_cg, sweep_cg, strict=False)):
                 cg_notes.append(
                     f"CG alignment check: vspaero_sweep moment center {sweep_cg} differs from native comp_mass CG "
                     f"[{mass_cg[0]:.6f}, {mass_cg[1]:.6f}, {mass_cg[2]:.6f}] (including Zcg). Before calling ledger buildup "

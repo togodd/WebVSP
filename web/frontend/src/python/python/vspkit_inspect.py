@@ -10,13 +10,6 @@ from vspkit_core import _api, _get, _get_many, _vspaero_settings_id, vsp
 from vspkit_geometry import _direct_children, _xform_readback
 
 
-_VSPKIT_MODULES = frozenset({
-    'vspkit', 'vspkit_core', 'vspkit_airfoil', 'vspkit_airfoil_coords', 'vspkit_geometry',
-    'vspkit_bodies', 'vspkit_aero', 'vspkit_inspect',
-    'vspkit_components', 'vspkit_configuration', 'vspkit_studies',
-})
-
-
 def model_summary():
     """Native geometry and key dimensions; no aerodynamic claims."""
     result = {"geometries": [], "wing": None, "wings": [], "control_surfaces": [], "vspaero": {}, 'warnings': []}
@@ -32,7 +25,7 @@ def model_summary():
             item["bbox"] = {"min": [float(value) for value in lo],
                             "max": [float(value) for value in hi], "scope": "main_surface_0"}
         except Exception as error:
-            result['warnings'].append('Bounding box unavailable for %s: %s' % (geom, error))
+            result['warnings'].append(f'Bounding box unavailable for {geom}: {error}')
         try:
             parent = str(_api('GetGeomParent')(geom) or '')
             if parent and parent != 'NONE':
@@ -75,7 +68,7 @@ def model_summary():
                 dimensions['airfoils'] = airfoil_profile(geom)['stations']
             except Exception as error:
                 dimensions['airfoils'] = None
-                result['warnings'].append('Airfoil profile unavailable for %s: %s' % (geom, error))
+                result['warnings'].append(f'Airfoil profile unavailable for {geom}: {error}')
             result['wings'].append(dimensions)
             if result['wing'] is None or (dimensions['area'] or 0) > (result['wing']['area'] or 0):
                 result['wing'] = dimensions
@@ -95,7 +88,7 @@ def model_summary():
                 parameters[name] = _api("GetParmVal")(parm)
         for sub, copies in surfaces:
             for copy in range(copies):
-                name = 'Surf_%s_%d_Gain' % (sub, copy)
+                name = f'Surf_{sub}_{copy:d}_Gain'
                 parm = _api("FindParm")(group, name, 'ControlSurfaceGroup')
                 if parm:
                     parameters[name] = _api("GetParmVal")(parm)
@@ -109,7 +102,7 @@ def model_summary():
             if parm:
                 result["vspaero"][key] = _api("GetParmVal")(parm)
     except Exception as error:
-        result['warnings'].append('VSPAERO settings unavailable: %s' % error)
+        result['warnings'].append(f'VSPAERO settings unavailable: {error}')
     result['actuator_disks'] = [
         {'id': disk, 'geom_id': vsp.GetActuatorDiskGeomID(disk),
          **{name: _get(disk, name, 'Rotor') for name in ('RotorRPM', 'RotorCT', 'RotorCP')}}
@@ -150,18 +143,6 @@ def api_hint(error):
     return 'Native API hints: ' + '; '.join(dict.fromkeys(hints)) if hints else ''
 
 
-def find_api(keyword=""):
-    import vspkit
-    text = str(keyword).lower()
-    native = {name for name in dir(vsp) if not name.startswith("_") and text in name.lower()}
-    helpers = {
-        'vk.' + name for name, value in vars(vspkit).items()
-        if callable(value) and not name.startswith('_')
-        and getattr(value, '__module__', '') in _VSPKIT_MODULES and text in name.lower()
-    }
-    return sorted(native | helpers)
-
-
 def find_parms(geom_id, keyword=""):
     text = str(keyword).lower()
     bulk = getattr(vsp, '_find_geom_parms', None)
@@ -180,24 +161,3 @@ def find_parms(geom_id, keyword=""):
                      "active": bool(_api("GetParmActiveFlag")(parm)),
                      "value": _api("GetParmVal")(parm)})
     return rows
-
-
-def help(name=None):
-    """Return actual helper signatures; use the modeling skill for worked examples."""
-    import vspkit
-    functions = {
-        key: value for key, value in vars(vspkit).items()
-        if callable(value) and not key.startswith('_')
-        and getattr(value, '__module__', '') in _VSPKIT_MODULES and key != 'help'
-    }
-    if name is not None:
-        key = str(name).removeprefix('vk.')
-        if key not in functions:
-            raise ValueError('Unknown helper; available: ' + ', '.join(sorted(functions)))
-        value = functions[key]
-        return {'signature': 'vk.' + key + str(inspect.signature(value)), 'description': inspect.getdoc(value)}
-    return {
-        'usage': 'Call vk.help("name") for one signature. The modeling skill recipes.md has the normal build template.',
-        'helpers': sorted(functions),
-        'count': len(functions),
-    }

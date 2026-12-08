@@ -1,26 +1,29 @@
 """Agent threads endpoints."""
 
 from __future__ import annotations
+
 import asyncio
 import json
 import re
-from typing import Any, AsyncIterator
+from collections.abc import AsyncIterator
+from typing import Any
+
 from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response, StreamingResponse
-from app.agent3.store import RunEnqueueConflict
 
-from app.agent3.routes.schemas import (
-    _APPROVAL_WAIT_SECONDS,
-    ThreadCreate,
-    BrowserTargetIn,
-    TurnIn,
-    TaskBudgetIn,
-    QuestionAnswerIn,
-    ApprovalIn,
-    ThreadUpdate,
-)
 from app.agent3.persistence.checkpoints import delete_thread_checkpoints
 from app.agent3.routes.context import ctx, service
+from app.agent3.routes.schemas import (
+    _APPROVAL_WAIT_SECONDS,
+    ApprovalIn,
+    BrowserTargetIn,
+    QuestionAnswerIn,
+    TaskBudgetIn,
+    ThreadCreate,
+    ThreadUpdate,
+    TurnIn,
+)
+from app.agent3.store import RunEnqueueConflict
 
 
 def build_router() -> APIRouter:
@@ -226,7 +229,7 @@ def build_router() -> APIRouter:
         _, store = ctx(request)
         attachment_error = None
         if body.attachment_ids:
-            from app.agent3.media import get_thread_attachments, AttachmentError
+            from app.agent3.media import AttachmentError, get_thread_attachments
 
             try:
                 get_thread_attachments(store, thread_id, body.attachment_ids)
@@ -502,9 +505,9 @@ def build_router() -> APIRouter:
         if thread is None:
             raise HTTPException(status_code=404, detail="thread not found")
         from app.agent3.media import (
-            ingest_thread_attachment,
-            build_attachment_content_blocks,
             AttachmentError,
+            build_attachment_content_blocks,
+            ingest_thread_attachment,
         )
 
         data = await file.read(20 * 1024 * 1024 + 1)

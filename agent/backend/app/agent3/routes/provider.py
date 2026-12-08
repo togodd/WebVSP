@@ -1,6 +1,7 @@
 """Agent provider endpoints."""
 
 from __future__ import annotations
+
 import json
 import re
 from dataclasses import replace
@@ -9,11 +10,17 @@ from typing import Any
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 
-from app.agent3.routes.schemas import (
-    FetchModelsIn, ModelSwitchIn, NamedProviderIn, ProviderIn, SafeSettingsRoute,
-    TestModelIn, _key_hint, endpoint_url,
-)
 from app.agent3.routes.context import ctx
+from app.agent3.routes.schemas import (
+    FetchModelsIn,
+    ModelSwitchIn,
+    NamedProviderIn,
+    ProviderIn,
+    SafeSettingsRoute,
+    TestModelIn,
+    _key_hint,
+    endpoint_url,
+)
 from app.models.client import ChatClient
 from app.models.provider_failure import ProviderFailure, classify
 from app.models.proxy import proxy_for

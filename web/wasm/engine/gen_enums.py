@@ -10,7 +10,6 @@ header instead of listing them by hand.
 
 Writes web/frontend/src/python/python/enum_table.py.
 """
-import json
 import re
 import sys
 from pathlib import Path

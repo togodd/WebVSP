@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
@@ -131,8 +132,10 @@ class DesignTools(
     def register_all(self):
         from .analysis_options import AnalyzeInput
         from .analysis_tool import execute as analyze_native
-        from .python_tool import PythonInput, execute as run_python
-        from .render_tool import RenderInput, execute as render_views
+        from .python_tool import PythonInput
+        from .python_tool import execute as run_python
+        from .render_tool import RenderInput
+        from .render_tool import execute as render_views
 
         self.register(
             "model_open", ModelOpen, self.open_model,

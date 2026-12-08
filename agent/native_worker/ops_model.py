@@ -48,6 +48,7 @@ def run_blank(workdir: Path) -> dict[str, Any]:
 
 def run_python(snapshot_path: Path, args: dict[str, Any], workdir: Path) -> dict[str, Any]:
     import sys
+
     import numpy as np
 
     if not hasattr(np, "trapz") and hasattr(np, "trapezoid"):
@@ -91,7 +92,7 @@ def run_python(snapshot_path: Path, args: dict[str, Any], workdir: Path) -> dict
         vsp_mod.ExecAnalysis = _guarded_exec
     if vsp_c is not None and orig_c_exec is not None:
         try:
-            setattr(vsp_c, "ExecAnalysis", _guarded_exec)
+            vsp_c.ExecAnalysis = _guarded_exec
         except (AttributeError, TypeError):
             pass
     try:
@@ -103,7 +104,7 @@ def run_python(snapshot_path: Path, args: dict[str, Any], workdir: Path) -> dict
             vsp_mod.ExecAnalysis = orig_mod_exec
         if vsp_c is not None and orig_c_exec is not None:
             try:
-                setattr(vsp_c, "ExecAnalysis", orig_c_exec)
+                vsp_c.ExecAnalysis = orig_c_exec
             except (AttributeError, TypeError):
                 pass
     vsp.Update()

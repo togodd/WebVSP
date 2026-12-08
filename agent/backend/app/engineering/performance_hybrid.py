@@ -8,13 +8,19 @@ from .atmosphere import (
     FUEL_LHV_WH_KG,
     G0,
     RHO0,
-    core_lapse as _core_lapse,
     electric_battery_range_km,
     fuel_breguet_range_km,
     isa_atmosphere,
 )
+from .atmosphere import (
+    core_lapse as _core_lapse,
+)
 from .fidelity import fidelity_card
-from .performance_solvers import maximize_bounded_1d, solve_climb_ceiling, solve_flight_envelope
+from .performance_solvers import (
+    maximize_bounded_1d,
+    solve_climb_ceiling,
+    solve_flight_envelope,
+)
 
 
 def analyze_hybrid_performance(

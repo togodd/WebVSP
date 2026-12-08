@@ -1,9 +1,11 @@
 """Bound renderer-independent projections of native evidence (per-modality codecs)."""
 from __future__ import annotations
+
 import json
 import math
 from typing import Any
-from app.agent3.convergence import standard_convergence, convergence_summary
+
+from app.agent3.convergence import convergence_summary, standard_convergence
 
 
 def _one(value):
@@ -216,8 +218,8 @@ def summarize_stability(evidence: dict[str, Any], products: list[dict[str, Any]]
         fields = item.get("fields") or {}
         derivs = item.get("derivatives") if isinstance(item.get("derivatives"), dict) else None
 
-        def value(key):
-            return _compact_scalar(fields.get(key))
+        def value(key: str, _fields: dict[str, Any] = fields) -> Any:
+            return _compact_scalar(_fields.get(key))
 
         cs_list = []
         if derivs and isinstance(derivs.get("control_surfaces"), list):

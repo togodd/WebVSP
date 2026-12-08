@@ -6,7 +6,7 @@ import io
 import json
 import re
 import zipfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
@@ -14,8 +14,11 @@ from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import agent_state, read_upload
+
 from .bundle_codec import (
     BUNDLE_SCHEMA_VERSION as BUNDLE_SCHEMA_VERSION,
+)
+from .bundle_codec import (
     MAX_BUNDLE_FILES,
     MAX_BUNDLE_UNCOMPRESSED_BYTES,
     MAX_BUNDLE_UPLOAD_BYTES,
@@ -73,7 +76,7 @@ def build_router() -> APIRouter:
         manifest = {
             "schema_version": BUNDLE_SCHEMA_VERSION,
             "bundle_type": "webvsp-project-bundle",
-            "exported_at": datetime.now(timezone.utc).isoformat(),
+            "exported_at": datetime.now(UTC).isoformat(),
             "source_project_id": project_id,
             "project_name": project_name,
             "has_backend": True,

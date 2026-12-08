@@ -1,12 +1,17 @@
 """Agent embedder endpoints."""
 from __future__ import annotations
-from app.agent3.routes.context import ctx
-from typing import Any
-from fastapi import APIRouter, HTTPException, Request
-from app.agent3 import embeddings
 
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request
+
+from app.agent3 import embeddings
+from app.agent3.routes.context import ctx
 from app.agent3.routes.schemas import (
-    EmbedderIn, SafeSettingsRoute, endpoint_url, _key_hint,
+    EmbedderIn,
+    SafeSettingsRoute,
+    _key_hint,
+    endpoint_url,
 )
 
 

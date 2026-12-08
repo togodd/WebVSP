@@ -6,25 +6,19 @@ native readback verification.
 """
 from __future__ import annotations
 
-import openvsp as vsp  # noqa: F401
+import inspect
 
-from vspkit_core import (  # noqa: F401
-    _api,
-    _batch_active,
-    _geometry_copies,
-    _get,
-    _get_many,
-    _new_geometry,
-    _parm,
-    _section,
-    _set,
-    _set_many,
-    _symmetry_mask,
-    _unwrap_geom_id,
-    _vspaero_settings_id,
-    _write_parm,
-    _write_parms_many,
-    batch,
+from vspkit_aero import (  # noqa: F401
+    _VSPAERO_ALIASES,
+    _VSPAERO_BY_NORMALIZED,
+    _VSPAERO_SETTINGS,
+    _classify_vspaero_geometry_types,
+    _reserve_vspaero_set,
+    add_control_surface,
+    configure_vspaero,
+    geometry_set,
+    set_control_deflections,
+    vspaero_settings,
 )
 from vspkit_airfoil import (  # noqa: F401
     _AIRFOIL_PARAMETER_NAMES,
@@ -38,43 +32,6 @@ from vspkit_airfoil import (  # noqa: F401
     _xyz_rows,
     airfoil_profile,
     set_airfoil,
-)
-from vspkit_geometry import (  # noqa: F401
-    _WING_PANEL_PARAMETER_NAMES,
-    _bbox_readback,
-    _descendants,
-    _direct_children,
-    _fuselage_sections,
-    _wing_panel_parameters,
-    _xform_readback,
-    add_boom,
-    add_fuselage,
-    add_pod,
-    add_prop,
-    add_wing,
-    add_wing_panels,
-    configure_actuator_disk,
-    set_mass_props,
-    translate_geometry,
-)
-from vspkit_aero import (  # noqa: F401
-    _VSPAERO_ALIASES,
-    _VSPAERO_BY_NORMALIZED,
-    _VSPAERO_SETTINGS,
-    _classify_vspaero_geometry_types,
-    _reserve_vspaero_set,
-    add_control_surface,
-    configure_vspaero,
-    geometry_set,
-    set_control_deflections,
-    vspaero_settings,
-)
-from vspkit_inspect import (  # noqa: F401
-    api_hint,
-    find_api,
-    find_parms,
-    help,
-    model_summary,
 )
 from vspkit_components import (  # noqa: F401
     add_conformal,
@@ -103,4 +60,93 @@ from vspkit_configuration import (  # noqa: F401
     var_presets,
     write_des,
 )
+from vspkit_core import (  # noqa: F401
+    _api,
+    _batch_active,
+    _geometry_copies,
+    _get,
+    _get_many,
+    _new_geometry,
+    _parm,
+    _section,
+    _set,
+    _set_many,
+    _symmetry_mask,
+    _unwrap_geom_id,
+    _vspaero_settings_id,
+    _write_parm,
+    _write_parms_many,
+    batch,
+)
+from vspkit_core import (
+    _openvsp as vsp,
+)
+from vspkit_geometry import (  # noqa: F401
+    _WING_PANEL_PARAMETER_NAMES,
+    _bbox_readback,
+    _descendants,
+    _direct_children,
+    _fuselage_sections,
+    _wing_panel_parameters,
+    _xform_readback,
+    add_boom,
+    add_fuselage,
+    add_pod,
+    add_prop,
+    add_wing,
+    add_wing_panels,
+    configure_actuator_disk,
+    set_mass_props,
+    translate_geometry,
+)
+from vspkit_inspect import (  # noqa: F401
+    api_hint,
+    find_parms,
+    model_summary,
+)
 from vspkit_studies import study, trim  # noqa: F401
+
+_VSPKIT_MODULES = frozenset({
+    'vspkit',
+    'vspkit_core',
+    'vspkit_airfoil',
+    'vspkit_airfoil_coords',
+    'vspkit_geometry',
+    'vspkit_bodies',
+    'vspkit_aero',
+    'vspkit_inspect',
+    'vspkit_components',
+    'vspkit_configuration',
+    'vspkit_studies',
+})
+
+
+def find_api(keyword=""):
+    text = str(keyword).lower()
+    native = {name for name in dir(vsp) if not name.startswith("_") and text in name.lower()}
+    helpers = {
+        'vk.' + name for name, value in globals().items()
+        if callable(value) and not name.startswith('_')
+        and getattr(value, '__module__', '') in _VSPKIT_MODULES and text in name.lower()
+    }
+    return sorted(native | helpers)
+
+
+def help(name=None):
+    """Return actual helper signatures; use the modeling skill for worked examples."""
+    functions = {
+        key: value for key, value in globals().items()
+        if callable(value) and not key.startswith('_')
+        and getattr(value, '__module__', '') in _VSPKIT_MODULES and key != 'help'
+    }
+    if name is not None:
+        key = str(name).removeprefix('vk.')
+        if key not in functions:
+            raise ValueError('Unknown helper; available: ' + ', '.join(sorted(functions)))
+        value = functions[key]
+        return {'signature': 'vk.' + key + str(inspect.signature(value)), 'description': inspect.getdoc(value)}
+    return {
+        'usage': 'Call vk.help("name") for one signature. The modeling skill recipes.md has the normal build template.',
+        'helpers': sorted(functions),
+        'count': len(functions),
+    }

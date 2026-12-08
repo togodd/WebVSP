@@ -93,7 +93,7 @@ def _linear_slope(xs: list[float], ys: list[float]) -> tuple[float, float]:
     n = len(xs)
     mx = sum(xs) / n
     my = sum(ys) / n
-    num = sum((x - mx) * (y - my) for x, y in zip(xs, ys))
+    num = sum((x - mx) * (y - my) for x, y in zip(xs, ys, strict=False))
     den = sum((x - mx) ** 2 for x in xs)
     if den <= 0.0:
         raise ValueError("Zero variance in x for linear fit")

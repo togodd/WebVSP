@@ -260,3 +260,40 @@ def test_native_worker_execute_no_pin_leak_on_to_thread_cancel(tmp_path, monkeyp
         assert server._INFLIGHT_SHAS == {}
 
     asyncio.run(_run())
+
+
+def test_vspkit_facade_no_proxy_recursion_and_monkeypatch_override(monkeypatch):
+    """Importing vspkit must expose openvsp directly without _VspProxy recursion while still honoring vspkit.vsp overrides."""
+    vspkit_dir = str(_AGENT_ROOT.parent / "web/frontend/src/python/python")
+    monkeypatch.syspath_prepend(vspkit_dir)
+
+    stub_vsp = types.ModuleType("openvsp")
+    stub_vsp.FindGeoms = lambda: ["G_BASE"]
+    stub_vsp.GetGeomName = lambda gid: f"name:{gid}"
+    monkeypatch.setitem(sys.modules, "openvsp", stub_vsp)
+
+    for mod_name in [m for m in list(sys.modules) if m == "vspkit" or m.startswith("vspkit_")]:
+        monkeypatch.delitem(sys.modules, mod_name, raising=False)
+
+    vk = importlib.import_module("vspkit")
+    vspkit_core = importlib.import_module("vspkit_core")
+
+    assert vk.vsp is stub_vsp
+    assert vk.vsp.FindGeoms() == ["G_BASE"]
+    assert vspkit_core.vsp.FindGeoms() == ["G_BASE"]
+    assert "FindGeoms" in vk.find_api("FindGeoms")
+    assert "vk.add_wing" in vk.find_api("add_wing")
+    help_all = vk.help()
+    assert help_all["count"] > 0 and "add_wing" in help_all["helpers"]
+    help_one = vk.help("add_wing")
+    assert help_one["signature"].startswith("vk.add_wing(")
+
+    # Monkeypatching vk.vsp must still propagate through vspkit_core.vsp without recursion.
+    custom_vsp = types.ModuleType("openvsp_override")
+    custom_vsp.FindGeoms = lambda: ["G_OVERRIDE"]
+    monkeypatch.setattr(vk, "vsp", custom_vsp)
+    assert vspkit_core.vsp.FindGeoms() == ["G_OVERRIDE"]
+
+    # Even if someone explicitly assigns vspkit_core.vsp back onto vk.vsp, _VspProxy guards against self-recursion.
+    monkeypatch.setattr(vk, "vsp", vspkit_core.vsp)
+    assert vspkit_core.vsp.FindGeoms() == ["G_BASE"]

@@ -14,7 +14,11 @@ from typing import Any
 import openvsp as vsp
 
 from native_worker.common import sanitize_json
-from native_worker.ops_analysis import GENERIC_ANALYSES, run_comp_mass, run_generic_analysis
+from native_worker.ops_analysis import (
+    GENERIC_ANALYSES,
+    run_comp_mass,
+    run_generic_analysis,
+)
 from native_worker.ops_inspect import run_inspect
 from native_worker.ops_model import run_blank, run_candidate_create, run_python
 from native_worker.ops_render import run_render_views

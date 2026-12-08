@@ -7,9 +7,11 @@ from typing import Any
 from .atmosphere import (
     G0,
     RHO0,
-    core_lapse as _core_lapse,
     fuel_breguet_range_km,
     isa_atmosphere,
+)
+from .atmosphere import (
+    core_lapse as _core_lapse,
 )
 from .fidelity import fidelity_card
 from .performance_solvers import (

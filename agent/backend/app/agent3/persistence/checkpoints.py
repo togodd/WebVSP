@@ -11,7 +11,7 @@ from langgraph.checkpoint import sqlite as checkpoint_sqlite
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.sqlite import SqliteSaver
 
-from app.store.connection import configure_sqlite, incremental_vacuum
+from app.store.connection import incremental_vacuum, open_persistent
 
 _LOG = logging.getLogger(__name__)
 _OPEN_LOCK = threading.Lock()
@@ -21,10 +21,8 @@ _WAL_TRUNCATE_BYTES = 8 * 1024 * 1024
 def open_checkpointer(directory: Path):
     conn = None
     try:
-        directory.mkdir(parents=True, exist_ok=True)
         path = directory / "checkpoints.db"
-        conn = sqlite3.connect(path, check_same_thread=False, timeout=10.0)
-        configure_sqlite(conn, path)
+        conn = open_persistent(path, check_same_thread=False)
         return checkpoint_sqlite.SqliteSaver(conn)
     except Exception:  # noqa: BLE001 - keep the existing in-memory startup fallback
         if conn is not None:

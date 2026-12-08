@@ -3,16 +3,12 @@
 from __future__ import annotations
 
 import json
-
 import sqlite3
-
+from collections.abc import Callable
 from contextlib import closing
-
-
-from typing import Any, Callable
+from typing import Any
 
 from app.agent3.models import Approval, Event, Run, Thread, utcnow
-
 
 from .schema import RunEnqueueConflict, _json, vision_round_scope
 

@@ -1,10 +1,11 @@
 """Design limits."""
 
 from __future__ import annotations
+
 import re
 from typing import Annotated
-from pydantic import StringConstraints
 
+from pydantic import StringConstraints
 
 _BASE_TYPE = "design_base_vsp3"
 

@@ -1,7 +1,9 @@
 """Tasks endpoints."""
 
 from __future__ import annotations
+
 from typing import Any
+
 from fastapi import APIRouter, HTTPException, Request
 
 from app.api.deps import agent_state

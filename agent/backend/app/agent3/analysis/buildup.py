@@ -5,7 +5,16 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.agent3.convergence import convergence_grade
-from .measurements import finite, mass, match, result_fields, scalar, static_margin, sweep
+
+from .measurements import (
+    finite,
+    mass,
+    match,
+    result_fields,
+    scalar,
+    static_margin,
+    sweep,
+)
 
 METHOD = "native-buildup/1"
 KINDS = ("comp_mass", "parasite_drag", "vspaero_sweep", "vspaero_stability", "wave_drag")
@@ -87,7 +96,7 @@ def build(
     reference, case, flow = sweep(records["vspaero_sweep"], request.alpha_deg, request.required_cl)
     if measured:
         candidates = [measured["cg"], *(valid_cgs or [])]
-        if not any(all(match(value, reference[key]) for key, value in zip(("xcg", "ycg", "zcg"), cg)) for cg in candidates):
+        if not any(all(match(value, reference[key]) for key, value in zip(("xcg", "ycg", "zcg"), cg, strict=False)) for cg in candidates):
             sweep_cg = [reference.get("xcg"), reference.get("ycg"), reference.get("zcg")]
             cg0 = measured["cg"]
             raise ValueError(

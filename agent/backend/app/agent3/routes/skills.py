@@ -1,21 +1,23 @@
 """Agent skills endpoints."""
 from __future__ import annotations
-from app.agent3.routes.context import ctx
-from pathlib import Path
-from typing import Any
+
 import shutil
 import tempfile
 import zipfile
+from pathlib import Path
+from typing import Any
+
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+
 from app.agent3 import skill_custom, skill_parser, skill_registry
 from app.agent3.models import new_id
-
+from app.agent3.routes.context import ctx
 from app.agent3.routes.schemas import (
-    SkillInstallIn,
+    SafeSettingsRoute,
     SkillActionIn,
     SkillCreateIn,
+    SkillInstallIn,
     SkillToggleIn,
-    SafeSettingsRoute,
 )
 from app.agent3.routes.uploads import _uploads_dir, safe_project_dir
 from app.api.deps import (

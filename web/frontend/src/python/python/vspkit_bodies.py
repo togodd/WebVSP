@@ -110,7 +110,7 @@ def set_mass_props(geom_id, mass_kg=None, density=None, mass_area=None, cg=None,
         shell = True
     for label, value in (('density', density), ('mass_area', mass_area)):
         if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0):
-            raise ValueError('%s must be a positive finite native value' % label)
+            raise ValueError(f'{label} must be a positive finite native value')
     requests = {}
     if mass_kg is not None:
         requests.update(PointMass=mass_kg / copies, Density=0.0, Mass_Area=0.0, Shell_Flag=0.0)
@@ -122,7 +122,7 @@ def set_mass_props(geom_id, mass_kg=None, density=None, mass_area=None, cg=None,
         vec = [cg.get(axis) for axis in ('x', 'y', 'z')] if isinstance(cg, dict) else cg
         if not isinstance(vec, (list, tuple)) or len(vec) != 3 or any(isinstance(i, bool) or not isinstance(i, (int, float)) or not math.isfinite(i) for i in vec):
             raise ValueError('cg needs three finite native values')
-        for axis, item in zip(('x', 'y', 'z'), vec):
+        for axis, item in zip(('x', 'y', 'z'), vec, strict=False):
             requests['CG' + axis] = float(item)
     if inertia is not None:
         names = ('Ixx', 'Iyy', 'Izz', 'Ixy', 'Ixz', 'Iyz')
@@ -131,14 +131,14 @@ def set_mass_props(geom_id, mass_kg=None, density=None, mass_area=None, cg=None,
         vals = [inertia[name] for name in names] if isinstance(inertia, dict) else inertia
         if not isinstance(vals, (list, tuple)) or len(vals) != 6 or any(isinstance(i, bool) or not isinstance(i, (int, float)) or not math.isfinite(i) for i in vals):
             raise ValueError('inertia needs Ixx,Iyy,Izz,Ixy,Ixz,Iyz')
-        requests.update(dict(zip(names, (float(item) for item in vals))))
+        requests.update(dict(zip(names, (float(item) for item in vals), strict=False)))
     if _batch_active():
         written = _set_many(geom_id, [(n, 'Mass_Props', v) for n, v in requests.items()])
         actual = {n: written[('Mass_Props', n)] for n in requests}
     else:
         parameters = {name: _parm(geom_id, name, 'Mass_Props') for name in requests}
         actuals = _write_parms_many([(parm, requests[name]) for name, parm in parameters.items()])
-        actual = dict(zip(parameters.keys(), actuals))
+        actual = dict(zip(parameters.keys(), actuals, strict=False))
     cg_local = [actual.get('CGx', 0.0), actual.get('CGy', 0.0), actual.get('CGz', 0.0)]
     warnings = []
     try:
@@ -202,7 +202,7 @@ def _descendants(geom_id):
     while pending:
         child = pending.pop(0)
         if child in seen:
-            raise ValueError('Native geometry hierarchy contains a cycle at %s' % child)
+            raise ValueError(f'Native geometry hierarchy contains a cycle at {child}')
         seen.add(child)
         result.append(child)
         pending.extend(_direct_children(child))
@@ -296,11 +296,11 @@ def translate_geometry(geom_id, dx=0.0, dy=0.0, dz=0.0, include_details=False):
         parameter = _parm(geom_id, name, 'XForm')
         current = _api('GetParmVal')(parameter)
         if not isinstance(current, (int, float)) or not math.isfinite(current):
-            raise ValueError('Native %s is not a finite translation' % name)
+            raise ValueError(f'Native {name} is not a finite translation')
         requested[name] = current + delta
         parameters[name] = parameter
     actuals = _write_parms_many([(p, requested[n]) for n, p in parameters.items()])
-    actual = dict(zip(parameters.keys(), actuals))
+    actual = dict(zip(parameters.keys(), actuals, strict=False))
     try:
         after_parent = str(_api('GetGeomParent')(geom_id) or '')
     except Exception:

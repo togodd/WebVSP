@@ -420,7 +420,7 @@ ARGUMENT_LISTS = {'v': '', 'b': 'bool a', 'iii': 'int a, int b, int c',
           'd': 'double a',
           'sv': 'const string &a, const vector<vec3d> &b',
           'sL': 'const string &a, int b, const vector<double> &c',
-          'sis': 'const string &a, int b, const string &c', 'sd': 'const string &a, double b'}
+          'sis': 'const string &a, int b, const string &c'}
 call = {'v': '', 'b': 'a', 'iii': 'a, b, c', 'ibi': 'a, b, c', 'ddd': 'a, b, c',
         'svv': 'a, b, c', 'siv': 'a, b, c', 'ssvi': 'a, b, c, d',
         'Evd': 'a, b', 'Evs': 'a, b', 'EvsI': 'a, b, c',
@@ -510,7 +510,7 @@ def write_py(rows):
     out.append('')
     out.append('# name -> per-parameter default: None (required), ("lit", value) or ("name", CONSTANT)')
     out.append('DEFAULTS = {')
-    for name, shape, defaults, _ in rows:
+    for name, _shape, defaults, _ in rows:
         if not any(default_value(d) for d in defaults):
             continue
         rendered = ', '.join(repr(default_value(d)) for d in defaults)

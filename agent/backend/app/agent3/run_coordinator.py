@@ -1,16 +1,18 @@
 """Run lifecycle and terminal state transitions."""
 from __future__ import annotations
+
 from contextlib import contextmanager
 from typing import Any
-from app.agent3.runtime import Runtime
-from app.agent3.persistence.checkpoints import prune_thread_checkpoints
-from app.agent3.task_state import EngineeringTaskStore
-from app.agent3.task_middleware import TaskBudgetExceeded, WaitingForBrowser
+
 from app.agent3.event_projector import EventProjector
-from app.agent3.interrupts import RunInterrupts
-from app.agent3.turn_messages import TurnMessages
 from app.agent3.graph_factory import build_agent
+from app.agent3.interrupts import RunInterrupts
 from app.agent3.model_factory import cancel_run
+from app.agent3.persistence.checkpoints import prune_thread_checkpoints
+from app.agent3.runtime import Runtime
+from app.agent3.task_middleware import TaskBudgetExceeded, WaitingForBrowser
+from app.agent3.task_state import EngineeringTaskStore
+from app.agent3.turn_messages import TurnMessages
 
 
 class RunCoordinator(EventProjector, RunInterrupts, TurnMessages, Runtime):

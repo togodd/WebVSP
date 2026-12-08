@@ -1,7 +1,7 @@
 """Knowledge services and composition of the typed platform action handlers."""
 from __future__ import annotations
-import json
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -18,8 +18,8 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
     state, store = runtime.state, runtime.store
 
     def kb_search(args: dict[str, Any]) -> ToolResult:
-        from app.agent3.vectorstore import WebVSPVectorStore
         from app.agent3.prior_knowledge import COLLECTION, NEXT_ACTION, NO_MATCH
+        from app.agent3.vectorstore import WebVSPVectorStore
 
         documents = WebVSPVectorStore(store, project_id, collection=args.get("collection")).similarity_search(
             str(args["query"]), int(args.get("limit", 5)))
@@ -170,9 +170,9 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
     register_ledger(registry, runtime, project_id)
     register_task_tools(registry, runtime, project_id)
     if getattr(runtime, "_browser_binding", False):
-        from app.agent3.workspace_tools import register_workspace_tools
-        from app.agent3.design.limits import CANDIDATE_TYPE, _BASE_TYPE
+        from app.agent3.design.limits import _BASE_TYPE, CANDIDATE_TYPE
         from app.agent3.design.tools import register_design_tools
+        from app.agent3.workspace_tools import register_workspace_tools
 
         def read_candidate(ref: str) -> dict[str, Any] | None:
             """Read one immutable design snapshot scoped to this project."""

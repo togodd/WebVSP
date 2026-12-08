@@ -3,16 +3,11 @@
 from __future__ import annotations
 
 import json
-
 import sqlite3
-
 from contextlib import closing
-
-
 from typing import Any
 
 from app.agent3.models import Event, utcnow
-
 
 from .schema import _json
 
@@ -31,7 +26,7 @@ class AuditRepo:
         time; reading `last_seq` outside a write transaction lets both pick the same
         number and one insert dies. BEGIN IMMEDIATE serialises them.
         """
-        for attempt in range(5):
+        for _attempt in range(5):
             connection = self._connect(load_vec=False)
             try:
                 connection.execute("BEGIN IMMEDIATE")

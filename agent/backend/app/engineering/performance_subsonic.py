@@ -12,7 +12,11 @@ from .atmosphere import (
     isa_atmosphere,
     propulsion_lapse,
 )
-from .performance_solvers import maximize_bounded_1d, solve_climb_ceiling, solve_flight_envelope
+from .performance_solvers import (
+    maximize_bounded_1d,
+    solve_climb_ceiling,
+    solve_flight_envelope,
+)
 
 
 def compute_payload_range(

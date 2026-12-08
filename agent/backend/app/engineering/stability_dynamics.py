@@ -10,14 +10,32 @@ from .builtin_priors import method_cards
 from .fidelity import fidelity_card
 from .modal_rating import (
     compute_trim_envelope as _compute_trim_envelope,
+)
+from .modal_rating import (
     group_eigenvalues as _group_eigenvalues,
+)
+from .modal_rating import (
     is_finite_num as _finite,
+)
+from .modal_rating import (
     mode_metrics as _mode_metrics,
+)
+from .modal_rating import (
     rate_dutch_roll as _rate_dutch_roll,
+)
+from .modal_rating import (
     rate_phugoid as _rate_phugoid,
+)
+from .modal_rating import (
     rate_roll as _rate_roll,
+)
+from .modal_rating import (
     rate_short_period as _rate_short_period,
+)
+from .modal_rating import (
     rate_spiral as _rate_spiral,
+)
+from .modal_rating import (
     real_pair_metrics as _real_pair_metrics,
 )
 from .sizing import G

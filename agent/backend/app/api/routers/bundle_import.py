@@ -16,6 +16,7 @@ from app.agent3.persistence.schema import vision_round_scope
 from app.bootstrap import AppState
 from app.store.connection import connect as connect_sqlite
 from app.tasks.runner import new_id
+
 from .bundle_codec import (
     DOMAIN_TABLES_BY_PROJECT,
     insert_row,
@@ -282,8 +283,9 @@ def import_backend_state(
         raise
 
     if checkpoints_data.get("checkpoints") or checkpoints_data.get("writes"):
-        from app.agent3.persistence.checkpoints import get_checkpointer
         from langgraph.checkpoint.sqlite import SqliteSaver
+
+        from app.agent3.persistence.checkpoints import get_checkpointer
 
         saver = get_checkpointer(state, state.settings.home)
         if isinstance(saver, SqliteSaver):

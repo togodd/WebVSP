@@ -1,6 +1,18 @@
 """Compose the Agent HTTP surface from resource-owned routers."""
 from fastapi import APIRouter
-from app.agent3.routes import assets, embedder, knowledge, ledger, memory, permissions, provider, reports, skills, threads
+
+from app.agent3.routes import (
+    assets,
+    embedder,
+    knowledge,
+    ledger,
+    memory,
+    permissions,
+    provider,
+    reports,
+    skills,
+    threads,
+)
 
 
 def build_router() -> APIRouter:

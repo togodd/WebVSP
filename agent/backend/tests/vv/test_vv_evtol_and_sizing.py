@@ -134,7 +134,7 @@ def test_vv_constraint_screening_and_ipopt_pareto() -> None:
     front = trade["pareto_front"]
     assert len(front) >= 3
     # Strict Pareto tradeoff monotonicity: as energy increases, span strictly decreases
-    for a, b in zip(front, front[1:]):
+    for a, b in zip(front, front[1:], strict=False):
         assert b["energy_wh"] >= a["energy_wh"]
         assert b["span_m"] < a["span_m"]
     # Sensitivity ranking must report finite elasticities with CD0 / empty weight / battery energy

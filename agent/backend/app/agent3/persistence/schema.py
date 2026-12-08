@@ -11,7 +11,6 @@ import hashlib
 import json
 from typing import Any
 
-
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS a3_threads (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL, title TEXT NOT NULL,

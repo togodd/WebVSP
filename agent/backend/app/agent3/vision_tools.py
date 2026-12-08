@@ -8,7 +8,11 @@ from app.agent3.media import read_image_attachment
 from app.agent3.models import ToolResult
 from app.agent3.persistence.schema import vision_round_scope
 from app.engineering.domain import Strict
-from app.engineering.domain.vision import ReferenceImageObservation, ReferenceVisualSpec, VisualDiffReport
+from app.engineering.domain.vision import (
+    ReferenceImageObservation,
+    ReferenceVisualSpec,
+    VisualDiffReport,
+)
 from app.engineering.vision import reference_extract, visual_diff
 
 
@@ -39,12 +43,12 @@ class VisionTools:
                         else 'confirmed_metric' if states == {'confirmed_metric'} else 'assumed_metric')
         spec = ReferenceVisualSpec(images=observations, scale_status=scale_status,
             normalized_geometry={f"{obs.attachment_id}.{key}": value
-                for obs, measured in zip(observations, measured_views)
+                for obs, measured in zip(observations, measured_views, strict=False)
                 for key, value in measured['spec']['normalized_geometry'].items()},
             unobservable_items=['aerodynamics', 'propulsion', 'structure', 'radar_cross_section'])
         measured = {**(measured_views[0] if len(observations) == 1 else {}),
                     'spec': spec.model_dump(mode='json'),
-                    'per_image_measurements': {obs.attachment_id: item for obs, item in zip(observations, measured_views)}}
+                    'per_image_measurements': {obs.attachment_id: item for obs, item in zip(observations, measured_views, strict=False)}}
         artifact = self.design.save('reference_visual_spec_json', json.dumps(measured, allow_nan=False).encode(),
             {'thread_id': self.runtime._thread_id}, None)
         return ToolResult(call_id='', ok=True, summary='Measured reference silhouettes; appearance only',
@@ -81,7 +85,7 @@ class VisionTools:
             if metadata.get('snapshot_sha256') != source.content_hash or metadata.get('view_type') != image.view_type:
                 raise ValueError('VISION_RENDER_SOURCE: frozen hash/projection differs')
             bounds = metadata['bounds']
-            xyz = [hi - lo for lo, hi in zip(bounds['min'], bounds['max'])]
+            xyz = [hi - lo for lo, hi in zip(bounds['min'], bounds['max'], strict=False)]
             indices = {'top_ortho': [1, 0], 'side_ortho': [0, 2], 'front_ortho': [1, 2]}[image.view_type]
             unit = metadata['length_unit']
             extent = [xyz[i] * (0.3048 if unit == 'ft' else 1) for i in indices] if unit != 'native' else None
@@ -138,6 +142,7 @@ class VisionRouter:
 
     def extract(self, blocks):
         import httpx
+
         from app.models.proxy import proxy_for
 
         if self.config is None:

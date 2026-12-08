@@ -9,11 +9,11 @@ from pathlib import Path
 from typing import Any
 
 from .event_bus import ThreadEventBus
+from .persistence.audit_repo import AuditRepo
+from .persistence.resources_repo import ResourcesRepo
 from .persistence.schema import SCHEMA, _vec_dim
 from .persistence.schema import RunEnqueueConflict as RunEnqueueConflict
 from .persistence.threads_repo import ThreadsRepo
-from .persistence.resources_repo import ResourcesRepo
-from .persistence.audit_repo import AuditRepo
 
 
 class AgentStore(ThreadsRepo, ResourcesRepo, AuditRepo):

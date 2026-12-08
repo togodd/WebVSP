@@ -1,39 +1,54 @@
 """Compose the graph with approval, tool dispatch and budget middleware."""
 from __future__ import annotations
+
 import threading
 from typing import Any
+
 import httpx
 from langchain.agents import create_agent
-from langchain.agents.middleware import HumanInTheLoopMiddleware, SummarizationMiddleware
-from langchain.agents.middleware import ToolRetryMiddleware, ToolErrorMiddleware, ModelRetryMiddleware
-from app.config import context_edit_tokens, context_keep_messages, context_tokens, trace_audit_enabled
+from langchain.agents.middleware import (
+    HumanInTheLoopMiddleware,
+    ModelRetryMiddleware,
+    SummarizationMiddleware,
+    ToolErrorMiddleware,
+    ToolRetryMiddleware,
+)
+
+from app.agent3.agent_context import AgentContextMiddleware
 from app.agent3.malformed_calls import (
     MalformedToolCallsMiddleware,
 )
-from app.agent3.observability import TraceMiddleware
-from app.agent3.agent_context import AgentContextMiddleware
-from app.agent3.models import ToolCall
-from app.agent3.permissions import decision_for
-from app.agent3.trace import TraceStepMiddleware
-from app.agent3.persistence.checkpoints import get_checkpointer
-from app.agent3.tools import exposed_name
+from app.agent3.model_factory import _to_langchain_model
 from app.agent3.model_tools import (
     ACTIONS,
     CONTEXT_PRESERVE_TOOLS,
     DEFAULT_RETRY_TOOLS,
     model_specs,
     resolve_call,
+)
+from app.agent3.model_tools import (
     needs_approval as action_needs_approval,
 )
-from app.agent3.task_state import EngineeringTaskStore, QuestionArgs
-from app.agent3.task_middleware import TaskBudgetMiddleware
-from app.agent3.workspace_save_guard import SAVE_TOOL, WorkspaceSaveGuard
+from app.agent3.models import ToolCall
+from app.agent3.observability import TraceMiddleware
+from app.agent3.permissions import decision_for
+from app.agent3.persistence.checkpoints import get_checkpointer
 from app.agent3.run_audit import AuditMiddleware, RunAudit
+from app.agent3.task_middleware import TaskBudgetMiddleware
+from app.agent3.task_state import EngineeringTaskStore, QuestionArgs
+from app.agent3.tool_adapter import BreakerState, _tool_from_spec
+from app.agent3.tools import exposed_name
+from app.agent3.trace import TraceStepMiddleware
+from app.agent3.workspace_save_guard import SAVE_TOOL, WorkspaceSaveGuard
+from app.config import (
+    context_edit_tokens,
+    context_keep_messages,
+    context_tokens,
+    trace_audit_enabled,
+)
 from app.models.reasoning import (
     configured_reasoning_effort,
 )
-from app.agent3.model_factory import _to_langchain_model
-from app.agent3.tool_adapter import BreakerState, _tool_from_spec
 
 
 def build_agent(self, thread: Any, project_id: str, token: Any = None) -> tuple[Any, Any]:
@@ -167,7 +182,7 @@ def build_agent(self, thread: Any, project_id: str, token: Any = None) -> tuple[
     # ledger closure; compacting at 60k erased completed analysis/save state.
     trigger_tokens = context_tokens()
     keep_messages = context_keep_messages()
-    from langchain.agents.middleware import ContextEditingMiddleware, ClearToolUsesEdit
+    from langchain.agents.middleware import ClearToolUsesEdit, ContextEditingMiddleware
     middleware.append(ContextEditingMiddleware(edits=[ClearToolUsesEdit(
         trigger=context_edit_tokens(),
         keep=10, clear_tool_inputs=False,

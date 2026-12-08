@@ -1,16 +1,18 @@
 """Agent knowledge endpoints."""
 from __future__ import annotations
-from app.agent3.routes.context import ctx
+
 from codecs import getincrementaldecoder
 from pathlib import Path
 from typing import Any
-from fastapi import APIRouter, File, HTTPException, Request, UploadFile
-from app.agent3 import knowledge
 
+from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+
+from app.agent3 import knowledge
+from app.agent3.routes.context import ctx
 from app.agent3.routes.schemas import (
     IngestIn,
-    SearchIn,
     SafeSettingsRoute,
+    SearchIn,
 )
 from app.agent3.routes.uploads import _upload_target
 from app.api.deps import MAX_KNOWLEDGE_BYTES, read_upload
@@ -58,7 +60,7 @@ def build_router() -> APIRouter:
             raise HTTPException(
                 status_code=422,
                 detail={"code": "INGEST_FAILED", "message": str(error)[:300]},
-            )
+            ) from error
         return result
 
     @router.post("/knowledge/reindex")

@@ -8,11 +8,12 @@ from typing import Literal
 
 from pydantic import Field
 
-from .common import ScopeError, Strict
 from app.agent3.convergence import standard_convergence
 
+from .common import ScopeError, Strict
+
 _REFERENCE = dict(zip(('Sref', 'Bref', 'Cref', 'X_cg', 'Y_cg', 'Z_cg'),
-                      ('sref', 'bref', 'cref', 'xcg', 'ycg', 'zcg')))
+                      ('sref', 'bref', 'cref', 'xcg', 'ycg', 'zcg'), strict=False))
 _FLOW = {'Mach': 'mach', 'Beta': 'beta_deg', 'AoA': 'alpha_deg', 'ReCref': 'reynolds'}
 _COEFFICIENTS = {'CLtot': 'cl', 'CDi': 'cdi', 'CDtot': 'cd', 'CMytot': 'cmy'}
 _LIMITS = {'mach': (0, 5), 'beta_deg': (-180, 180), 'alpha_deg': (-180, 180), 'reynolds': (1, 1e12)}

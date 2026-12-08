@@ -1,10 +1,10 @@
 """Core native OpenVSP helpers, readback primitives, and batch execution context."""
 from __future__ import annotations
 
-from contextlib import nullcontext
 import difflib
 import math
 import sys
+from contextlib import nullcontext
 
 import openvsp as _openvsp
 
@@ -12,7 +12,8 @@ import openvsp as _openvsp
 class _VspProxy:
     def _target(self):
         facade = sys.modules.get("vspkit")
-        return getattr(facade, "vsp", _openvsp) if facade is not None else _openvsp
+        override = getattr(facade, "vsp", None) if facade is not None else None
+        return _openvsp if override is None or override is self else override
 
     def __getattr__(self, name):
         return getattr(self._target(), name)
@@ -29,7 +30,7 @@ def _api(name):
     if fn is None:
         matches = difflib.get_close_matches(name, dir(vsp), n=5, cutoff=0.55)
         hint = (" Did you mean: " + ", ".join(matches)) if matches else ""
-        raise AttributeError("openvsp has no %s.%s" % (name, hint))
+        raise AttributeError(f"openvsp has no {name}.{hint}")
     return fn
 
 
@@ -96,11 +97,11 @@ def _set(geom_id, name, group, value):
         return _set_many(geom_id, [(name, group, val)], update=True, verify=True)[(group, name)]
     parm = _api("FindParm")(geom_id, name, group)
     if not parm:
-        raise ValueError("native parameter not found: %s/%s" % (group, name))
+        raise ValueError(f"native parameter not found: {group}/{name}")
     _api("SetParmValUpdate")(parm, val)
     actual = _api("GetParmVal")(parm)
     if not isinstance(actual, (int, float)) or abs(actual - val) > 1e-6 * max(1.0, abs(val)):
-        raise ValueError("native readback mismatch for %s/%s: requested %s, got %s" % (group, name, val, actual))
+        raise ValueError(f"native readback mismatch for {group}/{name}: requested {val}, got {actual}")
     return actual
 
 
@@ -109,22 +110,22 @@ def _set_many(geom_id, items, *, update=True, verify=True):
     validated = []
     for name, group, value in items:
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-            raise ValueError('A finite numeric parameter value is required for %s/%s' % (group, name))
+            raise ValueError(f'A finite numeric parameter value is required for {group}/{name}')
         validated.append((name, group, float(value)))
     if not validated:
         return {}
     if _batch_active() and hasattr(vsp, "_batch_execute"):
         pids = vsp._batch_execute([
-            {'op': 'live_parm_find', 'container_id': geom_id, 'key': '%s\x1f%s' % (group, name)}
+            {'op': 'live_parm_find', 'container_id': geom_id, 'key': f'{group}\x1f{name}'}
             for name, group, _ in validated
         ])
-        for (name, group, _), pid in zip(validated, pids):
+        for (name, group, _), pid in zip(validated, pids, strict=False):
             if not pid:
-                raise ValueError("native parameter not found: %s/%s" % (group, name))
+                raise ValueError(f"native parameter not found: {group}/{name}")
         set_op = 'live_parm_set_update' if update else 'live_parm_set_by_id'
         calls = [
             {'op': set_op, 'parm_id': pid, 'value': val}
-            for pid, (_, _, val) in zip(pids, validated)
+            for pid, (_, _, val) in zip(pids, validated, strict=False)
         ]
         read_offset = len(calls)
         if verify:
@@ -134,7 +135,7 @@ def _set_many(geom_id, items, *, update=True, verify=True):
         for i, (name, group, val) in enumerate(validated):
             actual = res[read_offset + i] if verify else res[i]
             if verify and (not isinstance(actual, (int, float)) or abs(actual - val) > 1e-6 * max(1.0, abs(val))):
-                raise ValueError("native readback mismatch for %s/%s: requested %s, got %s" % (group, name, val, actual))
+                raise ValueError(f"native readback mismatch for {group}/{name}: requested {val}, got {actual}")
             out[(group, name)] = actual
         return out
     out = {}
@@ -155,7 +156,7 @@ def _get_many(geom_id, items):
         return {}
     if _batch_active() and hasattr(vsp, "_batch_execute"):
         find_calls = [
-            {'op': 'live_parm_find', 'container_id': geom_id, 'key': '%s\x1f%s' % (group, name)}
+            {'op': 'live_parm_find', 'container_id': geom_id, 'key': f'{group}\x1f{name}'}
             for name, group in pairs
         ]
         parm_ids = vsp._batch_execute(find_calls)
@@ -164,7 +165,7 @@ def _get_many(geom_id, items):
         if present:
             read_calls = [{'op': 'live_parm_value_by_id', 'parm_id': pid} for _, pid in present]
             read_vals = vsp._batch_execute(read_calls)
-            for (idx, _), val in zip(present, read_vals):
+            for (idx, _), val in zip(present, read_vals, strict=False):
                 values[idx] = val
         return {(group, name): values.get(i) for i, (name, group) in enumerate(pairs)}
     return {(group, name): _get(geom_id, name, group) for name, group in pairs}
@@ -173,7 +174,7 @@ def _get_many(geom_id, items):
 def _parm(container, name, group):
     parm = _api("FindParm")(container, name, group)
     if not parm:
-        raise ValueError("native parameter not found: %s/%s" % (group, name))
+        raise ValueError(f"native parameter not found: {group}/{name}")
     return parm
 
 
@@ -184,7 +185,7 @@ def _write_parm(parm, value):
     vsp.SetParmValUpdate(parm, val)
     actual = vsp.GetParmVal(parm)
     if not math.isclose(actual, val, rel_tol=1e-6, abs_tol=1e-8):
-        raise ValueError('Native parameter readback differs: %s != %s' % (actual, val))
+        raise ValueError(f'Native parameter readback differs: {actual} != {val}')
     return actual
 
 
@@ -210,9 +211,9 @@ def _write_parms_many(pairs, *, update=True, verify=True):
         res = vsp._batch_execute(calls)
         actuals = res[read_offset:] if verify else res[:len(validated)]
         if verify:
-            for (_, val), actual in zip(validated, actuals):
+            for (_, val), actual in zip(validated, actuals, strict=False):
                 if not math.isclose(actual, val, rel_tol=1e-6, abs_tol=1e-8):
-                    raise ValueError('Native parameter readback differs: %s != %s' % (actual, val))
+                    raise ValueError(f'Native parameter readback differs: {actual} != {val}')
         return actuals
     actuals = []
     for parm, val in validated:
@@ -222,7 +223,7 @@ def _write_parms_many(pairs, *, update=True, verify=True):
     for parm, val in validated:
         actual = vsp.GetParmVal(parm)
         if verify and not math.isclose(actual, val, rel_tol=1e-6, abs_tol=1e-8):
-            raise ValueError('Native parameter readback differs: %s != %s' % (actual, val))
+            raise ValueError(f'Native parameter readback differs: {actual} != {val}')
         actuals.append(actual)
     return actuals
 
@@ -243,7 +244,7 @@ def _new_geometry(kind, name, parent="", symmetry=0):
     try:
         actual = vsp.GetGeomParent(geom)
         if actual != parent and (parent or actual not in ('', 'NONE')):
-            raise ValueError('Native geometry parent differs: %s != %s' % (actual, parent))
+            raise ValueError(f'Native geometry parent differs: {actual} != {parent}')
         vsp.SetGeomName(geom, name)
         if vsp.GetGeomName(geom) != name:
             raise ValueError('Native geometry name differs')

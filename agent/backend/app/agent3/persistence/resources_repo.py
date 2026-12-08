@@ -3,15 +3,10 @@
 from __future__ import annotations
 
 import json
-
-
 from contextlib import closing
-
-
 from typing import Any
 
 from app.agent3.models import Approval, MemoryItem, utcnow
-
 
 from .schema import _json
 

@@ -3,7 +3,8 @@ from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
-from . import Digest as SHA, Nonnegative, Positive, Strict
+from . import Digest as SHA
+from . import Nonnegative, Positive, Strict
 
 UV = Annotated[list[Annotated[float, Field(ge=0, le=1)]], Field(min_length=2, max_length=2)]
 OrthoView = Literal['top_ortho', 'side_ortho', 'front_ortho']
