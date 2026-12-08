@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import shutil
 import sqlite3
@@ -12,7 +13,9 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from app.agent3.persistence.schema import vision_round_scope
 from app.bootstrap import AppState
+from app.store.connection import connect as connect_sqlite
 from app.tasks.runner import new_id
 from .bundle_codec import (
     DOMAIN_TABLES_BY_PROJECT,
@@ -23,6 +26,35 @@ from .bundle_codec import (
     table_columns,
     table_exists,
 )
+
+logger = logging.getLogger(__name__)
+
+
+def _remap_json_column(
+    row: dict[str, Any],
+    table: str,
+    col: str,
+    id_map: dict[str, str],
+    rewrite_upload_path: Any,
+    *,
+    dict_overrides: dict[str, Any] | None = None,
+) -> None:
+    raw = row.get(col)
+    if not isinstance(raw, str):
+        return
+    try:
+        parsed = json.loads(raw)
+    except (json.JSONDecodeError, TypeError) as exc:
+        logger.warning("Skipping JSON reference remapping for %s.%s: %s", table, col, exc)
+        return
+    if dict_overrides is not None:
+        if not isinstance(parsed, dict):
+            return
+        remapped = remap_json_refs(parsed, id_map, rewrite_upload_path)
+        remapped.update(dict_overrides)
+        row[col] = json.dumps(remapped, ensure_ascii=False)
+        return
+    row[col] = json.dumps(remap_json_refs(parsed, id_map, rewrite_upload_path), ensure_ascii=False)
 
 
 def import_backend_state(
@@ -60,6 +92,13 @@ def import_backend_state(
         "a3_thread_attachments", "a3_engineering_tasks", "a3_task_questions",
     ):
         map_table_ids(a3_tables, t)
+
+    vision_scope_map: dict[str, str] = {}
+    for art in domain_tables.get("artifacts", []):
+        sha = art.get("content_hash")
+        if art.get("type") == "reference_visual_spec_json" and isinstance(sha, str) and sha:
+            old_scope = vision_round_scope(source_project_id, sha)
+            vision_scope_map[old_scope] = vision_round_scope(new_project_id, sha)
 
     created_artifacts: list[Path] = []
     upload_root = state.settings.home / "uploads" / new_project_id
@@ -143,37 +182,30 @@ def import_backend_state(
                                 new_art_path = str(state.artifacts.path_for(sha)) if sha else row.get("path", "")
                                 if sha:
                                     row["path"] = new_art_path
-                                if isinstance(row.get("payload"), str):
-                                    try:
-                                        pl = json.loads(row["payload"])
-                                        if isinstance(pl, dict):
-                                            pl = remap_json_refs(pl, id_map, rewrite_upload_path)
-                                            pl["id"] = row["id"]
-                                            pl["project_id"] = new_project_id
-                                            if sha:
-                                                pl["path"] = new_art_path
-                                            row["payload"] = json.dumps(pl, ensure_ascii=False)
-                                    except Exception:
-                                        pass
-                            elif table in {"tasks", "approvals"} and isinstance(row.get("payload"), str):
-                                try:
-                                    pl = json.loads(row["payload"])
-                                    if isinstance(pl, dict):
-                                        pl = remap_json_refs(pl, id_map, rewrite_upload_path)
-                                        pl["id"] = row["id"]
-                                        pl["project_id"] = new_project_id
-                                        row["payload"] = json.dumps(pl, ensure_ascii=False)
-                                except Exception:
-                                    pass
-                            elif table == "design_ledgers" and isinstance(row.get("payload"), str):
-                                try:
-                                    pl = json.loads(row["payload"])
-                                    if isinstance(pl, dict):
-                                        pl = remap_json_refs(pl, id_map, rewrite_upload_path)
-                                        pl["project_id"] = new_project_id
-                                        row["payload"] = json.dumps(pl, ensure_ascii=False)
-                                except Exception:
-                                    pass
+                                overrides: dict[str, Any] = {"id": row["id"], "project_id": new_project_id}
+                                if sha:
+                                    overrides["path"] = new_art_path
+                                _remap_json_column(
+                                    row, table, "payload", id_map, rewrite_upload_path, dict_overrides=overrides
+                                )
+                            elif table in {"tasks", "approvals"}:
+                                _remap_json_column(
+                                    row,
+                                    table,
+                                    "payload",
+                                    id_map,
+                                    rewrite_upload_path,
+                                    dict_overrides={"id": row["id"], "project_id": new_project_id},
+                                )
+                            elif table == "design_ledgers":
+                                _remap_json_column(
+                                    row,
+                                    table,
+                                    "payload",
+                                    id_map,
+                                    rewrite_upload_path,
+                                    dict_overrides={"project_id": new_project_id},
+                                )
                         insert_row(conn, table, row, cols)
 
                 ordered_a3 = (
@@ -181,7 +213,7 @@ def import_backend_state(
                     "a3_grants", "a3_memory", "a3_assets", "a3_skills",
                     "a3_knowledge_sources", "a3_knowledge_chunks", "a3_permission_policy",
                     "a3_thread_attachments", "a3_engineering_tasks", "a3_task_usage",
-                    "a3_task_receipts", "a3_task_questions",
+                    "a3_task_receipts", "a3_task_questions", "a3_vision_rounds",
                 )
                 autoincrement_seq_tables = {"a3_run_audit", "a3_engineering_tasks", "a3_task_questions"}
                 for table in ordered_a3:
@@ -193,6 +225,15 @@ def import_backend_state(
                         row = dict(orig)
                         if table in autoincrement_seq_tables:
                             row.pop("seq", None)
+                        if table == "a3_vision_rounds":
+                            raw_scope = row.get("scope")
+                            if not isinstance(raw_scope, str) or raw_scope not in vision_scope_map:
+                                logger.warning("Skipping unmapped a3_vision_rounds scope %r during bundle import", raw_scope)
+                                continue
+                            row["scope"] = vision_scope_map[raw_scope]
+                            _remap_json_column(row, table, "report", id_map, rewrite_upload_path)
+                            insert_row(conn, table, row, cols)
+                            continue
                         if "project_id" in row and row["project_id"] is not None:
                             row["project_id"] = new_project_id
                         if "id" in row and isinstance(row["id"], str):
@@ -216,12 +257,7 @@ def import_backend_state(
                                 row["artifact_id"] = remap_str(aid, id_map)
                         if table in {"a3_engineering_tasks", "a3_events", "a3_approvals", "a3_task_questions", "a3_run_audit"}:
                             for jcol in ("data", "payload", "metadata"):
-                                if isinstance(row.get(jcol), str):
-                                    try:
-                                        parsed = json.loads(row[jcol])
-                                        row[jcol] = json.dumps(remap_json_refs(parsed, id_map, rewrite_upload_path), ensure_ascii=False)
-                                    except Exception:
-                                        pass
+                                _remap_json_column(row, table, jcol, id_map, rewrite_upload_path)
                         insert_row(conn, table, row, cols)
 
                 if a3_tables.get("a3_knowledge_chunks") and table_exists(conn, "a3_knowledge_fts"):
@@ -268,7 +304,7 @@ def import_backend_state(
         else:
             cp_path = state.settings.home / "checkpoints.db"
             if cp_path.is_file():
-                with closing(sqlite3.connect(cp_path)) as cp_conn, cp_conn:
+                with connect_sqlite(cp_path) as cp_conn:
                     for table in ("checkpoints", "writes"):
                         rows = checkpoints_data.get(table)
                         if not rows or not table_exists(cp_conn, table):
@@ -281,7 +317,8 @@ def import_backend_state(
                             insert_row(cp_conn, table, row, cols)
 
     project = state.database.get_project(new_project_id)
-    assert project is not None
+    if project is None:
+        raise RuntimeError(f"Imported project {new_project_id} missing after commit")
     stats = {
         "threads": len(a3_tables.get("a3_threads", [])),
         "events": len(a3_tables.get("a3_events", [])),

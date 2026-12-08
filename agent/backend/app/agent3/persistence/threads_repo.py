@@ -14,7 +14,70 @@ from typing import Any, Callable
 from app.agent3.models import Approval, Event, Run, Thread, utcnow
 
 
-from .schema import _json, RunEnqueueConflict
+from .schema import RunEnqueueConflict, _json, vision_round_scope
+
+
+def _is_missing_table(exc: sqlite3.OperationalError) -> bool:
+    return "no such table" in str(exc).lower()
+
+
+def _delete_vision_rounds(
+    connection: sqlite3.Connection, project_id: str, thread_id: str | None = None
+) -> None:
+    try:
+        if thread_id is not None:
+            rows = connection.execute(
+                "SELECT DISTINCT a.content_hash"
+                " FROM artifacts a"
+                " WHERE a.project_id = ?"
+                " AND a.type = 'reference_visual_spec_json'"
+                " AND json_extract(a.payload, '$.metadata.thread_id') = ?"
+                " AND NOT EXISTS ("
+                "   SELECT 1 FROM artifacts other"
+                "   WHERE other.project_id = a.project_id"
+                "   AND other.type = 'reference_visual_spec_json'"
+                "   AND other.content_hash = a.content_hash"
+                "   AND ("
+                "     json_extract(other.payload, '$.metadata.thread_id') IS NULL"
+                "     OR ("
+                "       json_extract(other.payload, '$.metadata.thread_id') != ?"
+                "       AND EXISTS ("
+                "         SELECT 1 FROM a3_threads t"
+                "         WHERE t.id = json_extract(other.payload, '$.metadata.thread_id')"
+                "         AND t.project_id = a.project_id"
+                "       )"
+                "     )"
+                "   )"
+                " )",
+                (project_id, thread_id, thread_id),
+            ).fetchall()
+        else:
+            rows = connection.execute(
+                "SELECT DISTINCT content_hash FROM artifacts"
+                " WHERE project_id = ? AND type = 'reference_visual_spec_json'",
+                (project_id,),
+            ).fetchall()
+    except sqlite3.OperationalError as exc:
+        if not _is_missing_table(exc):
+            raise
+        return
+    scopes = sorted(
+        {
+            vision_round_scope(project_id, str(row["content_hash"]))
+            for row in rows
+            if row["content_hash"]
+        }
+    )
+    if not scopes:
+        return
+    placeholders = ",".join("?" for _ in scopes)
+    try:
+        connection.execute(
+            f"DELETE FROM a3_vision_rounds WHERE scope IN ({placeholders})", scopes
+        )
+    except sqlite3.OperationalError as exc:
+        if not _is_missing_table(exc):
+            raise
 
 
 class ThreadsRepo:
@@ -73,7 +136,8 @@ class ThreadsRepo:
         with closing(self._connect(load_vec=False)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
-                "SELECT t.status AS phase, r.status AS owner FROM a3_threads t LEFT JOIN a3_runs r"
+                "SELECT t.project_id AS project_id, t.status AS phase, r.status AS owner"
+                " FROM a3_threads t LEFT JOIN a3_runs r"
                 " ON t.active_run_id=r.id WHERE t.id=?",
                 (thread_id,),
             ).fetchone()
@@ -88,6 +152,7 @@ class ThreadsRepo:
                 raise RunEnqueueConflict(
                     "THREAD_RUNNING", "会话仍有活跃任务；先停止再删除"
                 )
+            _delete_vision_rounds(connection, str(row["project_id"]), thread_id=thread_id)
             connection.execute(
                 "DELETE FROM a3_events WHERE thread_id = ?", (thread_id,)
             )
@@ -107,8 +172,9 @@ class ThreadsRepo:
             ):
                 try:
                     connection.execute(stmt, (thread_id,))
-                except sqlite3.OperationalError:
-                    pass  # Lazy table has never been created in this store.
+                except sqlite3.OperationalError as exc:
+                    if not _is_missing_table(exc):
+                        raise
             connection.execute("DELETE FROM a3_runs WHERE thread_id = ?", (thread_id,))
             connection.execute(
                 "DELETE FROM a3_approvals WHERE thread_id = ?", (thread_id,)
@@ -139,6 +205,7 @@ class ThreadsRepo:
                     raise RunEnqueueConflict(
                         "PROJECT_RUNNING", "项目下仍有运行中的会话；请先停止后再删除"
                     )
+            _delete_vision_rounds(connection, project_id)
             thread_ids = [str(row["id"]) for row in rows]
             for tid in thread_ids:
                 connection.execute("DELETE FROM a3_events WHERE thread_id = ?", (tid,))
@@ -156,8 +223,9 @@ class ThreadsRepo:
                 ):
                     try:
                         connection.execute(stmt, (tid,))
-                    except sqlite3.OperationalError:
-                        pass
+                    except sqlite3.OperationalError as exc:
+                        if not _is_missing_table(exc):
+                            raise
                 connection.execute("DELETE FROM a3_runs WHERE thread_id = ?", (tid,))
                 connection.execute("DELETE FROM a3_approvals WHERE thread_id = ?", (tid,))
                 connection.execute("DELETE FROM a3_threads WHERE id = ?", (tid,))
@@ -168,16 +236,18 @@ class ThreadsRepo:
                         "DELETE FROM a3_knowledge_fts WHERE project_id = ?",
                         (project_id,),
                     )
-                except sqlite3.OperationalError:
-                    pass
+                except sqlite3.OperationalError as exc:
+                    if not _is_missing_table(exc):
+                        raise
                 if load_vec:
                     try:
                         connection.execute(
                             "DELETE FROM vec_chunks WHERE project_id = ?",
                             (project_id,),
                         )
-                    except sqlite3.OperationalError:
-                        pass
+                    except sqlite3.OperationalError as exc:
+                        if not _is_missing_table(exc):
+                            raise
                 for table in (
                     "a3_knowledge_chunks",
                     "a3_knowledge_sources",
@@ -189,8 +259,9 @@ class ThreadsRepo:
                 ):
                     try:
                         connection.execute(f"DELETE FROM {table} WHERE project_id = ?", (project_id,))
-                    except sqlite3.OperationalError:
-                        pass
+                    except sqlite3.OperationalError as exc:
+                        if not _is_missing_table(exc):
+                            raise
             return thread_ids
 
     def set_thread_status(self, thread_id: str, status: str) -> None:

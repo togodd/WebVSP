@@ -1,12 +1,12 @@
 """Vision capabilities behind the existing knowledge tool, with project-owned artifacts."""
 from __future__ import annotations
 
-import hashlib
 import json
 
 from app.agent3.design.tools import DesignTools
 from app.agent3.media import read_image_attachment
 from app.agent3.models import ToolResult
+from app.agent3.persistence.schema import vision_round_scope
 from app.engineering.domain import Strict
 from app.engineering.domain.vision import ReferenceImageObservation, ReferenceVisualSpec, VisualDiffReport
 from app.engineering.vision import reference_extract, visual_diff
@@ -61,12 +61,9 @@ class VisionTools:
             raise ValueError('VISION_VIEW_COVERAGE: exactly one render per reference image is required')
         source = self.design.project_snapshot(args.snapshot_ref)
         # One scope per immutable reference. BEGIN IMMEDIATE reserves a round across concurrent runs.
-        scope = hashlib.sha256((self.project_id + ':' + spec_artifact.content_hash).encode()).hexdigest()
+        scope = vision_round_scope(self.project_id, spec_artifact.content_hash)
         store = self.runtime.store
         with store._connect() as connection:
-            connection.execute('CREATE TABLE IF NOT EXISTS a3_vision_rounds ('
-                               'scope TEXT, iteration INTEGER, report TEXT, PRIMARY KEY(scope, iteration))')
-            connection.commit()
             connection.execute('BEGIN IMMEDIATE')
             rows = connection.execute('SELECT iteration, report FROM a3_vision_rounds WHERE scope=? ORDER BY iteration', (scope,)).fetchall()
             if any(row['report'] is None for row in rows):

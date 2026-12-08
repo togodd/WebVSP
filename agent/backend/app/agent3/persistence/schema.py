@@ -7,6 +7,7 @@ and neither rewrites history.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from typing import Any
 
@@ -101,7 +102,16 @@ CREATE TABLE IF NOT EXISTS a3_permission_policy (
     isolated_modeling TEXT NOT NULL DEFAULT 'allow', workspace_write TEXT NOT NULL DEFAULT 'ask',
     live_model_edit TEXT NOT NULL DEFAULT 'ask', updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS a3_vision_rounds (
+    scope TEXT NOT NULL, iteration INTEGER NOT NULL, report TEXT,
+    PRIMARY KEY(scope, iteration)
+);
 """
+
+
+def vision_round_scope(project_id: str, spec_content_hash: str) -> str:
+    """Deterministic key tying visual-diff rounds to a project and frozen reference spec."""
+    return hashlib.sha256(f"{project_id}:{spec_content_hash}".encode()).hexdigest()
 
 
 def _vec_dim(table_sql: str) -> int | None:

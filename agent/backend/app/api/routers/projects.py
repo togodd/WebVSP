@@ -85,7 +85,7 @@ def build_router() -> APIRouter:
         acquired = []
         try:
             for th in threads:
-                lock = current.a3service.graph_lock(th.id)
+                lock = current.a3runs.graph_lock(th.id)
                 if not lock.acquire(blocking=False):
                     raise HTTPException(
                         status_code=409,

@@ -7,7 +7,9 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from app.agent3.persistence.schema import vision_round_scope
 from app.bootstrap import AppState
+from app.store.connection import connect as connect_sqlite
 from .bundle_codec import (
     A3_TABLES_BY_PROJECT,
     DOMAIN_TABLES_BY_PROJECT,
@@ -92,6 +94,21 @@ def export_backend_state(
                 rows = conn.execute(f"SELECT * FROM a3_task_questions WHERE run_id IN ({qr})", run_ids).fetchall()
                 a3_tables["a3_task_questions"] = [serialize_row(r) for r in rows]
 
+        vision_scopes = sorted(
+            {
+                vision_round_scope(project_id, str(art["content_hash"]))
+                for art in domain_tables.get("artifacts", [])
+                if art.get("type") == "reference_visual_spec_json" and art.get("content_hash")
+            }
+        )
+        if vision_scopes and table_exists(conn, "a3_vision_rounds"):
+            qv = ",".join("?" for _ in vision_scopes)
+            rows = conn.execute(
+                f"SELECT * FROM a3_vision_rounds WHERE scope IN ({qv}) ORDER BY scope, iteration",
+                vision_scopes,
+            ).fetchall()
+            a3_tables["a3_vision_rounds"] = [serialize_row(r) for r in rows]
+
     checkpoints_data: dict[str, list[dict[str, Any]]] = {"checkpoints": [], "writes": []}
     cp_path = state.settings.home / "checkpoints.db"
     thread_ids = [str(r["id"]) for r in a3_tables.get("a3_threads", [])]
@@ -137,7 +154,7 @@ def export_backend_state(
                     _read_cp_tables(saver.conn)
             elif cp_path.is_file():
                 try:
-                    with closing(sqlite3.connect(cp_path, timeout=10.0)) as cp_conn:
+                    with connect_sqlite(cp_path) as cp_conn:
                         _read_cp_tables(cp_conn)
                 except sqlite3.Error:
                     checkpoints_data = {"checkpoints": [], "writes": []}

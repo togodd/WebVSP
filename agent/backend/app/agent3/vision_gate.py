@@ -1,8 +1,8 @@
 """Stage 2 appearance/scale gate, independent of design tool assembly."""
-import hashlib
 import json
 
 from app.agent3.design.common import ScopeError
+from app.agent3.persistence.schema import vision_round_scope
 from app.engineering.domain.vision import ReferenceVisualSpec
 
 
@@ -17,10 +17,9 @@ def require_visual_ready(runtime, project_id, snapshot_sha256):
     if spec.scale_status != 'confirmed_metric':
         raise ScopeError('VISION_SCALE_UNCONFIRMED', 'Metric scale requires human confirmation before physics.',
                          'Confirm reference dimensions; unscaled shapes may be delivered as L1 only.')
-    scope = hashlib.sha256((project_id + ':' + reference.content_hash).encode()).hexdigest()
+    scope = vision_round_scope(project_id, reference.content_hash)
     with runtime.store._connect() as connection:
-        exists = connection.execute("SELECT 1 FROM sqlite_master WHERE name='a3_vision_rounds'").fetchone()
-        rows = connection.execute('SELECT report FROM a3_vision_rounds WHERE scope=? ORDER BY iteration', (scope,)).fetchall() if exists else []
+        rows = connection.execute('SELECT report FROM a3_vision_rounds WHERE scope=? ORDER BY iteration', (scope,)).fetchall()
     history = [json.loads(row['report']) for row in rows if row['report']]
     if not history or (not history[-1]['report']['converged'] and len(rows) < 3):
         raise ScopeError('VISION_ALIGNMENT_PENDING', 'Complete the bounded visual loop before expensive analysis.',
