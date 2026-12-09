@@ -60,6 +60,7 @@ export const COPILOT_EN = {
   'copilot.deliverable.hintCandidate': 'Preview candidate in 3D',
   'copilot.deliverable.hintAdb': 'Load ΔCp field overlay',
   'copilot.deliverable.hintScript': 'Open in Python console',
+  'copilot.deliverable.hintImage': 'Preview rendered view',
   'copilot.deliverable.hintFile': 'Download deliverable',
 
   // Inline context strip
@@ -75,9 +76,7 @@ export const COPILOT_EN = {
   'copilot.md.code': 'code',
   'copilot.md.openInConsole': 'Open in Console',
 
-  // Pinned parameter picker & prompt prefix
-  'pin.promptSep': '; ',
-  'pin.promptPrefix': '[Pinned parameters — do not modify: {entries}]',
+  // Pinned parameter picker
   'pin.pickerTitleGeom': 'Pin {name} parameter (prevent AI edits)',
   'pin.selectComponentFirst': 'Select a component first',
   'pin.pinParamAria': 'Pin parameter',
@@ -136,6 +135,10 @@ export const COPILOT_EN = {
   'card.approval.reasonPlaceholder': 'Optional: redirect reason if rejecting…',
   'card.approval.reject': 'Reject',
   'card.approval.approve': 'Approve',
+  'card.approval.pinnedTitle': 'Locked parameter change requested',
+  'card.approval.pinnedColParm': 'Parameter',
+  'card.approval.pinnedColLocked': 'Locked',
+  'card.approval.pinnedColProposed': 'Proposed',
   'card.question.title': 'Clarification needed',
   'card.question.recommended': 'Recommended',
   'card.question.customPlaceholder': 'Or enter custom value…',
@@ -213,6 +216,7 @@ export const COPILOT_EN = {
   'turn.tool.ledger_buildup': 'Compute drag buildup',
   'turn.tool.ledger_screen': 'Run constraint screening',
   'turn.tool.ledger_tradeoff': 'Run Pareto tradeoff study',
+  'turn.tool.ledger_sweep': 'Run 2D carpet sweep',
   'turn.tool.ledger_airfoil': 'Fit airfoil polars',
   'turn.tool.ledger_loads_weight': 'Compute loads & weight',
   'turn.tool.ledger_dynamics': 'Analyze flight dynamics',
@@ -252,7 +256,15 @@ export const COPILOT_EN = {
   'turn.cat.drag': 'Drag',
   'turn.cat.screen': 'Screen',
   'turn.cat.tradeoff': 'Tradeoff',
+  'turn.cat.sweep': 'Carpet Sweep',
   'turn.cat.airfoil': 'Airfoil',
+  'turn.render.zoom': 'Click to inspect full 4-view render',
+  'turn.render.download': 'Download PNG',
+  'turn.render.close': 'Close',
+  'turn.render.auditOk': '0 detached · sym OK',
+  'turn.render.detached': '{count} detached',
+  'turn.render.asym': '{count} asymmetric',
+  'turn.render.overhang': '{count} overhang',
   'turn.cat.loads': 'Loads',
   'turn.cat.dynamics': 'Dynamics',
   'turn.cat.ledgerBind': 'Ledger',

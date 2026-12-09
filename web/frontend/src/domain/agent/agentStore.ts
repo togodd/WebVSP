@@ -24,15 +24,14 @@ import {
   type ReasoningEffort,
 } from '../../agent/workbench/reasoning'
 import type { StreamingDraft } from '../../agent/workbench/streaming'
-import { t, useLocale } from '../../i18n'
+import { t } from '../../i18n'
 import { asRecord } from '../../lib/records'
 import { cancelPendingCandidatePreview } from '../../kernel/transport/candidateArtifacts'
 import {
   classifyRuntimeErrorCode,
   decideApprovalWithReason,
-  formatPinnedPromptPrefix,
 } from '../../kernel/transport/contractAdapter'
-import { syncManualBaseline, useRelayStore } from '../relay/relayStore'
+import { syncManualBaseline } from '../relay/relayStore'
 import {
   buildDraftCapturePatch,
   fetchHydratedTelemetry,
@@ -467,9 +466,8 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
         }
         if (!threadId) return false
 
-        const locale = useLocale.getState().locale
-        const pinnedList = Object.values(useRelayStore.getState().pinned)
-        const finalText = `${formatPinnedPromptPrefix(pinnedList, locale)}${trimmed}`
+        // Pinned parameters travel in structured `ui_context.pinned_parms` and are enforced by PinnedParamGuardMiddleware.
+        const finalText = trimmed
         const attachmentIds = get().attachments.map((a) => a.attachment_id)
         const clientMessageId =
           typeof crypto !== 'undefined' && 'randomUUID' in crypto

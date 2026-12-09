@@ -18,10 +18,11 @@ import {
 import { triggerBlobDownload } from '../../lib/download'
 import { asRecord } from '../../lib/records'
 import { useLayoutStore } from '../../shell/layoutStore'
+import { RenderImageLightbox } from './RenderImageLightbox'
 
 interface DeliverableItem {
   key: string
-  kind: 'candidate' | 'adb' | 'file' | 'script'
+  kind: 'candidate' | 'adb' | 'file' | 'script' | 'image'
   label: string
   ref?: string
   casesRef?: string
@@ -35,6 +36,7 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
   const projectId = useAgent((s) => s.projectId)
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const [previewImg, setPreviewImg] = useState<{ ref: string; label: string } | null>(null)
 
   const items = useMemo(() => {
     const out: DeliverableItem[] = []
@@ -87,6 +89,12 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
         if (!ref) continue
         if (kindStr === 'design_candidate_vsp3') {
           push({ key: `cand:${ref}`, kind: 'candidate', label: name, ref })
+        } else if (
+          kindStr === 'engineering_views_png' ||
+          kindStr === 'visual_diff_overlay_png' ||
+          /\.png$/i.test(name)
+        ) {
+          push({ key: `img:${ref}`, kind: 'image', label: name, ref })
         } else if (/\.adb$/i.test(name) || kindStr.includes('adb')) {
           push({ key: `adb:${ref}`, kind: 'adb', label: name, ref })
         } else {
@@ -163,8 +171,24 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
           for (const item of batchItems) if (hasOwnPolar(item)) pushProductsAdb(item)
           for (const item of batchItems) if (!hasOwnPolar(item)) pushProductsAdb(item)
         }
+        const viewImg = asRecord(data.view_image)
+        const viewImgRef = typeof viewImg.artifact_ref === 'string' ? viewImg.artifact_ref : ''
+        if (viewImgRef) {
+          const ident = asRecord(data.model_identity)
+          const imgLabel =
+            typeof ident.label === 'string' && ident.label
+              ? `${ident.label} (4-view)`
+              : typeof viewImg.name === 'string' && viewImg.name
+                ? viewImg.name
+                : '4-view.png'
+          push({ key: `img:${viewImgRef}`, kind: 'image', label: imgLabel, ref: viewImgRef })
+        }
+        const overlayRef = typeof data.overlay_artifact_ref === 'string' ? data.overlay_artifact_ref : ''
+        if (overlayRef) {
+          push({ key: `img:${overlayRef}`, kind: 'image', label: 'visual_diff.png', ref: overlayRef })
+        }
         const artRef = typeof data.artifact_ref === 'string' ? data.artifact_ref : ''
-        if (artRef && !candRef && !adbRef) {
+        if (artRef && !candRef && !adbRef && !viewImgRef) {
           const name = String(data.name ?? data.path ?? tool)
           push({ key: `file:${artRef}`, kind: 'file', label: name.split('/').pop() || name, ref: artRef })
         }
@@ -210,6 +234,10 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
       useLayoutStore.getState().setDeckOpen(true, 'python')
       return
     }
+    if (item.kind === 'image' && item.ref) {
+      setPreviewImg({ ref: item.ref, label: item.label })
+      return
+    }
     setBusyKey(item.key)
     try {
       if (item.kind === 'file' && item.ref) {
@@ -238,15 +266,25 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
     <div className="deliverable-strip" data-testid="deliverable-strip">
       {items.map((item) => {
         const glyph =
-          item.kind === 'candidate' ? '◇' : item.kind === 'adb' ? '◈' : item.kind === 'script' ? '◧' : '↓'
+          item.kind === 'candidate'
+            ? '◇'
+            : item.kind === 'adb'
+              ? '◈'
+              : item.kind === 'image'
+                ? '▣'
+                : item.kind === 'script'
+                  ? '◧'
+                  : '↓'
         const hint =
           item.kind === 'candidate'
             ? t('copilot.deliverable.hintCandidate')
             : item.kind === 'adb'
               ? t('copilot.deliverable.hintAdb')
-              : item.kind === 'script'
-                ? t('copilot.deliverable.hintScript')
-                : t('copilot.deliverable.hintFile')
+              : item.kind === 'image'
+                ? t('copilot.deliverable.hintImage')
+                : item.kind === 'script'
+                  ? t('copilot.deliverable.hintScript')
+                  : t('copilot.deliverable.hintFile')
         return (
           <button
             key={item.key}
@@ -265,6 +303,14 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
         <span className="deliverable-error" role="alert" style={{ fontSize: 11, color: 'var(--danger)' }}>
           {errorMsg}
         </span>
+      )}
+      {previewImg && (
+        <RenderImageLightbox
+          projectId={projectId}
+          artifactRef={previewImg.ref}
+          label={previewImg.label}
+          onClose={() => setPreviewImg(null)}
+        />
       )}
     </div>
   )

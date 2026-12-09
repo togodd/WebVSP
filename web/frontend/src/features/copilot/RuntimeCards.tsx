@@ -123,44 +123,78 @@ export function RuntimeCards({ snapshot }: { snapshot: StudioSnapshot }) {
       )}
 
       {/* 4. Approval card (Contract B: optional reason, both Approve & Reject resume into running) */}
-      {approval && (
-        <div className="rt-card tone-warning" data-testid="card-approval">
-          <div className="rt-card-head">
-            <span className="rt-card-title">{t('card.approval.title')}</span>
-            <span className="rt-card-meta">{approval.tool}</span>
+      {approval && (() => {
+        const rawConflicts = Array.isArray(approval.args?.pinned_conflicts)
+          ? (approval.args.pinned_conflicts as Record<string, unknown>[])
+          : []
+        const isPinned = rawConflicts.length > 0
+        return (
+          <div className="rt-card tone-warning" data-testid="card-approval">
+            <div className="rt-card-head">
+              <span className="rt-card-title">
+                {isPinned ? t('card.approval.pinnedTitle') : t('card.approval.title')}
+              </span>
+              <span className="rt-card-meta">{approval.tool}</span>
+            </div>
+            {approval.reason && <div className="rt-card-body">{approval.reason}</div>}
+            {isPinned && (
+              <table className="rt-pin-table" data-testid="card-approval-pinned-table">
+                <thead>
+                  <tr>
+                    <th>{t('card.approval.pinnedColParm')}</th>
+                    <th>{t('card.approval.pinnedColLocked')}</th>
+                    <th>{t('card.approval.pinnedColProposed')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rawConflicts.slice(0, 8).map((c, idx) => {
+                    const gName = String(c.geom_name ?? c.geom_id ?? '')
+                    const grp = c.group ? `.${String(c.group)}` : ''
+                    const parm = String(c.parm ?? '')
+                    const unit = c.unit ? ` ${String(c.unit)}` : ''
+                    return (
+                      <tr key={`${gName}:${grp}:${parm}:${idx}`}>
+                        <td>{`${gName}${grp}.${parm}`}</td>
+                        <td>{`${String(c.locked_value ?? '')}${unit}`}</td>
+                        <td className="is-proposed">{`${String(c.proposed_value ?? '')}${unit}`}</td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            )}
+            <input
+              className="rt-card-input"
+              value={rejectReason}
+              onChange={(e) => setRejectReason(e.target.value)}
+              placeholder={t('card.approval.reasonPlaceholder')}
+            />
+            <div className="rt-card-actions">
+              <Button
+                variant="soft-danger"
+                size="xs"
+                onClick={() => {
+                  const r = rejectReason
+                  setRejectReason('')
+                  void decideApproval(approval.id, false, 'once', r)
+                }}
+              >
+                {t('card.approval.reject')}
+              </Button>
+              <Button
+                variant="primary"
+                size="xs"
+                onClick={() => {
+                  setRejectReason('')
+                  void decideApproval(approval.id, true, 'once')
+                }}
+              >
+                {t('card.approval.approve')}
+              </Button>
+            </div>
           </div>
-          {approval.reason && <div className="rt-card-body">{approval.reason}</div>}
-          <input
-            className="rt-card-input"
-            value={rejectReason}
-            onChange={(e) => setRejectReason(e.target.value)}
-            placeholder={t('card.approval.reasonPlaceholder')}
-          />
-          <div className="rt-card-actions">
-            <Button
-              variant="soft-danger"
-              size="xs"
-              onClick={() => {
-                const r = rejectReason
-                setRejectReason('')
-                void decideApproval(approval.id, false, 'once', r)
-              }}
-            >
-              {t('card.approval.reject')}
-            </Button>
-            <Button
-              variant="primary"
-              size="xs"
-              onClick={() => {
-                setRejectReason('')
-                void decideApproval(approval.id, true, 'once')
-              }}
-            >
-              {t('card.approval.approve')}
-            </Button>
-          </div>
-        </div>
-      )}
+        )
+      })()}
 
       {/* 5. Active Clarification Question card (turns into inline prose record once submitted) */}
       {question && (

@@ -209,6 +209,7 @@ class ResourcesRepo:
                 {
                     "approval_id": approval.id,
                     "tool": approval.call.name,
+                    "reason": approval.reason,
                     "args": approval.call.arguments,
                     "call_id": approval.call.id,
                     "framework": "langchain",

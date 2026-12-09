@@ -120,7 +120,7 @@ export function inspectEventSideEffects(ev: A3Event, projectId: string | null, r
   if (
     refreshLedger &&
     projectId &&
-    /(ledger|candidate|vspaero|compgeom|massprop|spec|evaluat|polar|analysis|study|vsp_analyze)/i.test(tool)
+    /(ledger|candidate|vspaero|compgeom|massprop|spec|evaluat|polar|analysis|study|vsp_analyze|vsp_edit|vsp_python)/i.test(tool)
   ) {
     if (ledgerRefreshTimer !== null) window.clearTimeout(ledgerRefreshTimer)
     ledgerRefreshTimer = window.setTimeout(() => {

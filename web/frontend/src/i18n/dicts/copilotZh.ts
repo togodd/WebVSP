@@ -62,6 +62,7 @@ export const COPILOT_ZH: Record<keyof typeof COPILOT_EN, string> = {
   'copilot.deliverable.hintCandidate': '在 3D 视口预览候选',
   'copilot.deliverable.hintAdb': '叠加气动压力场 (ΔCp)',
   'copilot.deliverable.hintScript': '送入 Python 控制台',
+  'copilot.deliverable.hintImage': '预览工程四视图渲染',
   'copilot.deliverable.hintFile': '下载交付产物',
 
   // Inline context strip
@@ -77,9 +78,7 @@ export const COPILOT_ZH: Record<keyof typeof COPILOT_EN, string> = {
   'copilot.md.code': '代码',
   'copilot.md.openInConsole': '送入 Python 控制台',
 
-  // Pinned parameter picker & prompt prefix
-  'pin.promptSep': '；',
-  'pin.promptPrefix': '[用户锁定参数，禁止修改：{entries}]',
+  // Pinned parameter picker
   'pin.pickerTitleGeom': '锁定 {name} 参数（禁止 AI 修改）',
   'pin.selectComponentFirst': '请先在左侧选择部件',
   'pin.pinParamAria': '锁定参数',
@@ -136,6 +135,10 @@ export const COPILOT_ZH: Record<keyof typeof COPILOT_EN, string> = {
   'card.approval.reasonPlaceholder': '可选：填写拒绝理由或改向约束（如“仅改翼梢，保持翼根弦长”）',
   'card.approval.reject': '拒绝并改向',
   'card.approval.approve': '批准执行',
+  'card.approval.pinnedTitle': '请求修改用户已锁定参数',
+  'card.approval.pinnedColParm': '锁定参数',
+  'card.approval.pinnedColLocked': '当前锁定值',
+  'card.approval.pinnedColProposed': '提议新值',
   'card.question.title': '需确认设计边界',
   'card.question.recommended': '推荐',
   'card.question.customPlaceholder': '或输入自定义数值/要求…',
@@ -213,6 +216,7 @@ export const COPILOT_ZH: Record<keyof typeof COPILOT_EN, string> = {
   'turn.tool.ledger_buildup': '计算气动阻力分解',
   'turn.tool.ledger_screen': '执行设计空间约束筛选',
   'turn.tool.ledger_tradeoff': '执行多候选帕累托权衡',
+  'turn.tool.ledger_sweep': '执行二维地毯图参数扫描',
   'turn.tool.ledger_airfoil': '拟合翼型气动特性',
   'turn.tool.ledger_loads_weight': '计算载荷包线与重量配平',
   'turn.tool.ledger_dynamics': '分析飞行动力学模态',
@@ -252,7 +256,15 @@ export const COPILOT_ZH: Record<keyof typeof COPILOT_EN, string> = {
   'turn.cat.drag': '阻力分解',
   'turn.cat.screen': '约束筛选',
   'turn.cat.tradeoff': '权衡优化',
+  'turn.cat.sweep': '地毯图扫描',
   'turn.cat.airfoil': '翼型分析',
+  'turn.render.zoom': '点击查看大图',
+  'turn.render.download': '下载 PNG',
+  'turn.render.close': '关闭',
+  'turn.render.auditOk': '0 悬空 · 对称正常',
+  'turn.render.detached': '{count} 悬空件',
+  'turn.render.asym': '{count} 不对称',
+  'turn.render.overhang': '{count} 越界',
   'turn.cat.loads': '载荷重量',
   'turn.cat.dynamics': '动态模态',
   'turn.cat.ledgerBind': '账本绑定',

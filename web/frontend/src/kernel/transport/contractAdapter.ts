@@ -58,7 +58,9 @@ export interface WirePinnedParm {
   geom_name: string
   group: string
   parm: string
+  parm_id?: string
   value: number
+  unit?: string
 }
 
 export function serializePinnedParmsForWire(pinned: readonly PinnedParm[]): WirePinnedParm[] {
@@ -70,23 +72,10 @@ export function serializePinnedParmsForWire(pinned: readonly PinnedParm[]): Wire
       geom_name: clampStr(p.geom_name || p.geom_id, 64),
       group: clampStr(p.group || '', 48),
       parm: clampStr(p.parm, 64),
+      ...(p.parm_id ? { parm_id: clampStr(p.parm_id, 64) } : {}),
       value: p.value,
+      ...(p.unit ? { unit: clampStr(p.unit, 24) } : {}),
     }))
-}
-
-export function formatPinnedPromptPrefix(
-  pinned: readonly PinnedParm[],
-  locale?: Locale | boolean,
-): string {
-  if (!pinned.length) return ''
-  const resolved = resolveLocale(locale)
-  const entries = pinned.map((p) => {
-    const num = Number(p.value.toPrecision(5))
-    const qual = p.group ? `${p.group}.` : ''
-    return `${p.geom_name}.${qual}${p.parm}=${num}${p.unit ?? ''}`
-  })
-  const sep = translate('pin.promptSep', undefined, resolved)
-  return `${translate('pin.promptPrefix', { entries: entries.join(sep) }, resolved)}\n`
 }
 
 /**

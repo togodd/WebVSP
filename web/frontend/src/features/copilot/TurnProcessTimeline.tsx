@@ -6,11 +6,14 @@
  * - Manual toggle per turn is preserved; 1Hz elapsed ticker is isolated in <ElapsedTimer />.
  */
 import { memo, useEffect, useState } from 'react'
+import { useAgent } from '../../agent/store'
 import { solverProgressText } from '../../agent/workbench/solverProgress'
 import { useConsole } from '../../domain/console/consoleStore'
 import type { ConversationTurn, ProcessStep } from '../../domain/projection/projectConversationTurns'
 import { useT, type Locale } from '../../i18n'
+import { artifactRawPath } from '../../kernel/transport/candidateArtifacts'
 import { useLayoutStore } from '../../shell/layoutStore'
+import { RenderImageLightbox } from './RenderImageLightbox'
 
 function formatDurationCompact(ms: number | null | undefined): string {
   if (typeof ms !== 'number' || !Number.isFinite(ms) || ms <= 0) return ''
@@ -41,11 +44,15 @@ function ToolStepRow({
   locale: Locale
   defaultExpanded: boolean
 }) {
-  const [open, setOpen] = useState(defaultExpanded)
+  const [open, setOpen] = useState(defaultExpanded || Boolean(step.imageRef))
   const [copied, setCopied] = useState(false)
+  const [lightboxOpen, setLightboxOpen] = useState(false)
+  const projectId = useAgent((s) => s.projectId)
   const t = useT()
 
-  const hasDetail = Boolean(step.code || step.summary || step.error || Object.keys(step.args).length > 0)
+  const hasDetail = Boolean(
+    step.code || step.summary || step.error || step.imageRef || Object.keys(step.args).length > 0,
+  )
   const solverLine = step.progress?.solver ? solverProgressText(step.progress.solver, locale) : ''
   const solverPct =
     step.progress?.solver?.caseIndex && step.progress?.solver?.caseCount
@@ -140,10 +147,66 @@ function ToolStepRow({
             </div>
           )}
 
+          {step.imageRef && projectId && (
+            <div className="proc-render-card" data-testid="proc-render-card">
+              <button
+                type="button"
+                className="proc-render-thumb-btn"
+                title={t('turn.render.zoom')}
+                onClick={() => setLightboxOpen(true)}
+              >
+                <img
+                  className="proc-render-img"
+                  src={artifactRawPath(projectId, step.imageRef)}
+                  alt={step.imageLabel || '4-view render'}
+                  loading="lazy"
+                />
+              </button>
+              <div className="proc-render-meta">
+                <span className="proc-render-label">{step.imageLabel || '4-view render'}</span>
+                {step.auditSummary && (
+                  <span className="proc-audit-badges">
+                    {step.auditSummary.detached === 0 &&
+                    step.auditSummary.asymmetric === 0 &&
+                    step.auditSummary.overhangs === 0 ? (
+                      <span className="proc-audit-pill is-ok">{t('turn.render.auditOk')}</span>
+                    ) : (
+                      <>
+                        {step.auditSummary.detached > 0 && (
+                          <span className="proc-audit-pill is-warn">
+                            {t('turn.render.detached', { count: step.auditSummary.detached })}
+                          </span>
+                        )}
+                        {step.auditSummary.asymmetric > 0 && (
+                          <span className="proc-audit-pill is-warn">
+                            {t('turn.render.asym', { count: step.auditSummary.asymmetric })}
+                          </span>
+                        )}
+                        {step.auditSummary.overhangs > 0 && (
+                          <span className="proc-audit-pill is-warn">
+                            {t('turn.render.overhang', { count: step.auditSummary.overhangs })}
+                          </span>
+                        )}
+                      </>
+                    )}
+                  </span>
+                )}
+              </div>
+              {lightboxOpen && (
+                <RenderImageLightbox
+                  projectId={projectId}
+                  artifactRef={step.imageRef}
+                  label={step.imageLabel || '4-view render'}
+                  onClose={() => setLightboxOpen(false)}
+                />
+              )}
+            </div>
+          )}
+
           {step.error && <div className="proc-err">{step.error}</div>}
           {!step.error && step.summary && <div className="proc-summary">{step.summary}</div>}
 
-          {!step.code && !step.summary && !step.error && Object.keys(step.args).length > 0 && (
+          {!step.code && !step.summary && !step.error && !step.imageRef && Object.keys(step.args).length > 0 && (
             <pre className="proc-args">{JSON.stringify(step.args, null, 2).slice(0, 600)}</pre>
           )}
         </div>

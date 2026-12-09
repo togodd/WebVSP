@@ -68,6 +68,7 @@ const TOOL_KEYS: Record<string, { titleKey: I18nKey; categoryKey: I18nKey }> = {
   ledger_buildup: { titleKey: 'turn.tool.ledger_buildup', categoryKey: 'turn.cat.drag' },
   ledger_screen: { titleKey: 'turn.tool.ledger_screen', categoryKey: 'turn.cat.screen' },
   ledger_tradeoff: { titleKey: 'turn.tool.ledger_tradeoff', categoryKey: 'turn.cat.tradeoff' },
+  ledger_sweep: { titleKey: 'turn.tool.ledger_sweep', categoryKey: 'turn.cat.sweep' },
   ledger_airfoil: { titleKey: 'turn.tool.ledger_airfoil', categoryKey: 'turn.cat.airfoil' },
   ledger_loads_weight: { titleKey: 'turn.tool.ledger_loads_weight', categoryKey: 'turn.cat.loads' },
   ledger_dynamics: { titleKey: 'turn.tool.ledger_dynamics', categoryKey: 'turn.cat.dynamics' },
@@ -135,6 +136,9 @@ export type ProcessStep =
       summary?: string
       error?: string
       progress?: ToolProgressEntry
+      imageRef?: string
+      imageLabel?: string
+      auditSummary?: { detached: number; asymmetric: number; overhangs: number }
     }
   | {
       kind: 'narration'
@@ -341,11 +345,37 @@ export function projectConversationTurns(input: {
         const durationMs = typeof p.duration_ms === 'number' ? p.duration_ms : null
         const summary = typeof p.summary === 'string' && p.summary.trim() ? p.summary.trim() : undefined
         const error = !ok && !cancelled ? String(p.error ?? data.message ?? summary ?? 'Tool failed') : undefined
+        const viewImg = asRecord(data.view_image)
+        const imageRef = ok
+          ? (typeof viewImg.artifact_ref === 'string' && viewImg.artifact_ref
+              ? viewImg.artifact_ref
+              : typeof data.overlay_artifact_ref === 'string' && data.overlay_artifact_ref
+                ? data.overlay_artifact_ref
+                : undefined)
+          : undefined
+        const modelIdent = asRecord(data.model_identity)
+        const imageLabel = imageRef
+          ? String(modelIdent.label ?? viewImg.name ?? (data.overlay_artifact_ref ? 'visual_diff.png' : '4-view render'))
+          : undefined
+        const geomAudit = asRecord(data.geometry_audit)
+        const auditSummary =
+          imageRef && Object.keys(geomAudit).length > 0
+            ? {
+                detached: Array.isArray(geomAudit.detached_parts) ? geomAudit.detached_parts.length : 0,
+                asymmetric: Array.isArray(geomAudit.asymmetry_warnings) ? geomAudit.asymmetry_warnings.length : 0,
+                overhangs: Array.isArray(geomAudit.envelope_overhangs) ? geomAudit.envelope_overhangs.length : 0,
+              }
+            : undefined
         if (step) {
           step.status = status
           step.durationMs = durationMs
           step.summary = summary
           step.error = error
+          if (imageRef) {
+            step.imageRef = imageRef
+            step.imageLabel = imageLabel
+            step.auditSummary = auditSummary
+          }
         } else {
           const { title, category } = describeTool(tool || 'tool', locale)
           processSteps.push({
@@ -363,6 +393,9 @@ export function projectConversationTurns(input: {
             durationMs,
             summary,
             error,
+            imageRef,
+            imageLabel,
+            auditSummary,
           })
         }
       } else if (ev.type === 'question_requested') {

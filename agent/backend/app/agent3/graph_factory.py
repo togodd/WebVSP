@@ -33,6 +33,7 @@ from app.agent3.models import ToolCall
 from app.agent3.observability import TraceMiddleware
 from app.agent3.permissions import decision_for
 from app.agent3.persistence.checkpoints import get_checkpointer
+from app.agent3.pinned_guard import PinnedParamGuardMiddleware
 from app.agent3.run_audit import AuditMiddleware, RunAudit
 from app.agent3.task_middleware import TaskBudgetMiddleware
 from app.agent3.task_state import EngineeringTaskStore, QuestionArgs
@@ -139,10 +140,12 @@ def build_agent(self, thread: Any, project_id: str, token: Any = None) -> tuple[
         if hasattr(self.store, "latest_thread_pinned_parms")
         else None
     )
+    ui_ctx = payload.get("ui_context")
+    active_pinned = (ui_ctx.get("pinned_parms") if isinstance(ui_ctx, dict) else None) or fallback_pinned
     context = AgentContextMiddleware(
         self,
         thread,
-        payload.get("ui_context"),
+        ui_ctx,
         fallback_pinned_parms=fallback_pinned,
         vision_enabled=vision,
         image_block=image_fn,
@@ -151,6 +154,8 @@ def build_agent(self, thread: Any, project_id: str, token: Any = None) -> tuple[
                              self._workspace_save_guard, context]
     if gated:
         middleware.append(HumanInTheLoopMiddleware(interrupt_on=gated, interrupt_mode="per_call"))
+    if active_pinned:
+        middleware.append(PinnedParamGuardMiddleware(self, active_pinned))
     budget = TaskBudgetMiddleware(self, audit)
     middleware.append(budget)
     from openai import (

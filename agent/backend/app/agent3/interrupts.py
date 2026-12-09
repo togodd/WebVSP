@@ -96,9 +96,16 @@ class RunInterrupts:
             resolved = resolve_call(self.registry, ToolCall(name=tool,arguments=args))
             tool,args = resolved.name,resolved.arguments
         native_call_id = value.get("tool_call_id") if isinstance(value, dict) else None
+        if isinstance(value, dict) and value.get("pinned_conflicts") and "pinned_conflicts" not in args:
+            args = {**args, "pinned_conflicts": value["pinned_conflicts"]}
+        reason = (
+            str(value["reason"]).strip()
+            if isinstance(value, dict) and isinstance(value.get("reason"), str) and value["reason"].strip()
+            else f"{tool} 需要确认（LangChain 中断）"
+        )
         call = ToolCall(id=native_call_id, name=tool, arguments=args) if isinstance(native_call_id, str) else ToolCall(name=tool, arguments=args)
         approval = approval_for(run.id, thread.id, call,
-                                f"{tool} 需要确认（LangChain 中断）",
+                                reason,
                                 project_id=thread.project_id)
         approval.interrupt_id = interrupt_id
         self.store.publish_approval(approval)
