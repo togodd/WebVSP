@@ -49,7 +49,7 @@ _END_CAP_OPTIONS = {
 _END_CAP_FORCED_STRENGTH = {2: 1.0, 3: 0.0, 6: 1.0, 7: 1.0, 8: 1.0, 9: 1.0}
 
 
-def _resolve_end_cap(cap, label, *, max_code=9):
+def _resolve_end_cap(cap, label, *, max_code=9, kind='WING'):
     if isinstance(cap, int) and not isinstance(cap, bool):
         code = cap
     else:
@@ -58,20 +58,28 @@ def _resolve_end_cap(cap, label, *, max_code=9):
             raise ValueError(f"{label} must be one of {sorted(_END_CAP_OPTIONS)} (got {cap!r})")
         code = int(_END_CAP_OPTIONS[key]())
     if not 0 <= code <= max_code:
-        raise ValueError(f"{label} cap code {code} exceeds native limit 0..{max_code}")
+        if max_code == 4:
+            raise ValueError(
+                f"{label} cap code {code} ({cap!r}) exceeds native {kind} limit 0..4 "
+                f"(allowed: 'none'=0, 'flat'=1, 'round'=2, 'edge'=3, 'sharp'=4; "
+                f"for a pointed nose/tail use station shape='point' and omit {label} or set {label}='none')"
+            )
+        raise ValueError(f"{label} cap code {code} ({cap!r}) exceeds native limit 0..{max_code}")
     return code
 
 
 def _end_cap_parms(cap_min=None, cap_max=None, *, kind='WING', cap_tess=None):
     """Build native EndCap (name, group, value) tuples honoring Geom::UpdateEndCaps rules."""
-    max_code = 9 if str(kind).upper() == 'WING' else 4
+    kind_u = str(kind).upper()
+    max_code = 9 if kind_u == 'WING' else 4
+    labels = ('cap_root', 'cap_tip') if kind_u == 'WING' else ('cap_min', 'cap_max')
     items = []
     tess_val = cap_tess
-    for prefix, spec, label in (('CapUMin', cap_min, 'cap_root'), ('CapUMax', cap_max, 'cap_tip')):
+    for prefix, spec, label in (('CapUMin', cap_min, labels[0]), ('CapUMax', cap_max, labels[1])):
         if spec is None:
             continue
         if isinstance(spec, dict):
-            code = _resolve_end_cap(spec.get('type', 'flat'), label, max_code=max_code)
+            code = _resolve_end_cap(spec.get('type', 'flat'), label, max_code=max_code, kind=kind_u)
             items.append((f'{prefix}Option', 'EndCap', code))
             if spec.get('tess') is not None:
                 tess_val = spec['tess']
@@ -97,7 +105,7 @@ def _end_cap_parms(cap_min=None, cap_max=None, *, kind='WING', cap_tess=None):
                 if forced is None:
                     items.append((f'{prefix}Strength', 'EndCap', val))
         else:
-            items.append((f'{prefix}Option', 'EndCap', _resolve_end_cap(spec, label, max_code=max_code)))
+            items.append((f'{prefix}Option', 'EndCap', _resolve_end_cap(spec, label, max_code=max_code, kind=kind_u)))
     if tess_val is not None:
         if isinstance(tess_val, bool) or not isinstance(tess_val, int) or not 2 <= tess_val <= 51:
             raise ValueError('cap_tess (shared CapUMinTess) must be an integer in 2..51')

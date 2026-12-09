@@ -786,9 +786,10 @@ def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='
     `[{"x": 0.0, "width": 0.0, "height": 0.0, "shape": "point"}, {"x": 2.0, "width": 1.2, "height": 1.2, "z": -0.05, "shape": "ellipse"}, {"x": 10.0, "width": 0.0, "height": 0.0, "shape": "point"}]`.
     Supported shapes: point, circle, ellipse, super_ellipse, rounded_rect, general_fuse, edit_curve, file_fuse.
     Optional per-station keys: y/z (FUSELAGE), y_delta/z_delta (STACK), rx/ry/rz (deg),
-    cluster=(fwd, aft) (index >= 1), sect_tess_u (index >= 1), skinning={continuity, curve_basis, angles, strengths, slews, left, right},
-    parameters={native_name: value}, edit_curve={u, points, corner_radii?, r_vec?, sym?:'none'|'rl', curve_type?:'linear'|'pchip'|'cedit'},
+    cluster=(fwd, aft) (index >= 1), sect_tess_u (index >= 1), skinning={continuity: 0|1|2|'C0'|'C1'|'C2', curve_basis, angles, strengths, slews, left, right},
+    parameters={native_name: value} (e.g. super_ellipse uses Super_M, Super_N), edit_curve={u, points, corner_radii?, r_vec?, sym?:'none'|'rl', curve_type?:'linear'|'pchip'|'cedit'},
     file_points=[[x, y, z], ...] (clockwise Right->Bottom->Left->Top->Right for shape='file_fuse').
+    End caps cap_min/cap_max on FUSELAGE/STACK accept 'none'|'flat'|'round'|'edge'|'sharp' (0..4); omit when station 0/last is shape='point'.
     """
     kind = str(kind).upper()
     if kind not in {'FUSELAGE', 'STACK', 'COBRA'}:
@@ -1009,7 +1010,7 @@ def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='
     if cap_items:
         _set_many(geom, cap_items)
     if tess_w is not None:
-        # OpenVSP quantizes Fuselage/Stack Tess_W to 4*k+1 (e.g. 48 -> 49); accept snapped readback cleanly.
+        # OpenVSP quantizes Fuselage/Stack Tess_W to 4*k+1 or 8*k+1 (e.g. 36 -> 41, 48 -> 49); accept snapped readback cleanly.
         req_tw = max(5, int(round(_finite(tess_w, 'tess_w', True))))
         pid_tw = vsp.GetParm(geom, 'Tess_W', 'Shape')
         if not pid_tw:
@@ -1017,7 +1018,7 @@ def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='
         vsp.SetParmVal(pid_tw, float(req_tw))
         vsp.Update()
         got_tw = vsp.GetParmVal(pid_tw)
-        if not math.isfinite(got_tw) or abs(got_tw - req_tw) > 4.0:
+        if not math.isfinite(got_tw) or got_tw < 5.0 or abs(got_tw - req_tw) > 8.0:
             raise ValueError(f'native readback mismatch for Shape/Tess_W: requested {req_tw}, got {got_tw}')
     for key, value in (parameters or {}).items():
         _set(geom, key, 'Design', value)
@@ -1147,6 +1148,13 @@ def add_flow_duct(name, diameter=None, *, kind='BODYOFREVOLUTION', chord=1., thi
                   loop=False, engine=None, engine_xsecs=None, chevron=None,
                   order_policy=None, cap_min=None, cap_max=None, cap_tess=None, tess_w=None,
                   slice_count=None, parent='', position=(0,0,0), rotation=None, sym='none'):
+    """Create a flow-through BODYOFREVOLUTION shroud or multi-station STACK inlet/nozzle duct.
+
+    For kind='STACK', pass `sections=[{"x": 0.0, "shape": "circle"|"ellipse"|"rounded_rect", "width": ..., "height": ...}, ...]`
+    (optional `length` inferred from sections), `loop=True` for closed annular nacelles, `engine_xsecs={inlet_face|inlet_lip|outlet_face|outlet_lip: idx}`,
+    and optional `chevron={"count": 8, "peak": 0.08, "valley": -0.02}` for serrated stealth/acoustic nozzles.
+    For kind='BODYOFREVOLUTION', pass `diameter`, `chord`, `thickness_ratio`, and optional NACA/CST `airfoil`.
+    """
     kind = kind.upper()
     if kind == 'STACK':
         eff_length = length
