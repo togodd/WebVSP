@@ -179,11 +179,36 @@ def import_backend_state(
                                     row[fk] = remap_str(row[fk], id_map)
                             if table == "artifacts":
                                 sha = str(row.get("content_hash") or "")
+                                overrides: dict[str, Any] = {"id": row["id"], "project_id": new_project_id}
+                                # Remap views[*].artifact_id inside blueprint_calibration_json blobs so
+                                # imported calibrated blueprints resolve to the newly imported image UUIDs.
+                                if row.get("type") == "blueprint_calibration_json" and sha in artifact_blobs:
+                                    try:
+                                        cal_blob = json.loads(artifact_blobs[sha].decode("utf-8"))
+                                    except (UnicodeDecodeError, json.JSONDecodeError):
+                                        cal_blob = None
+                                    if isinstance(cal_blob, dict) and isinstance(cal_blob.get("views"), dict):
+                                        remapped_views: dict[str, Any] = {}
+                                        for vk, vc in cal_blob["views"].items():
+                                            if isinstance(vc, dict) and isinstance(vc.get("artifact_id"), str):
+                                                vc = {**vc, "artifact_id": remap_str(vc["artifact_id"], id_map)}
+                                            remapped_views[vk] = vc
+                                        cal_blob["views"] = remapped_views
+                                        new_raw = json.dumps(cal_blob, allow_nan=False).encode("utf-8")
+                                        new_sha = hashlib.sha256(new_raw).hexdigest()
+                                        dst = state.artifacts.path_for(new_sha)
+                                        dst.parent.mkdir(parents=True, exist_ok=True)
+                                        if not dst.is_file():
+                                            dst.write_bytes(new_raw)
+                                            created_artifacts.append(dst)
+                                        sha = new_sha
+                                        row["content_hash"] = new_sha
+                                        row["size_bytes"] = len(new_raw)
+                                        overrides["content_hash"] = new_sha
+                                        overrides["size_bytes"] = len(new_raw)
                                 new_art_path = str(state.artifacts.path_for(sha)) if sha else row.get("path", "")
                                 if sha:
                                     row["path"] = new_art_path
-                                overrides: dict[str, Any] = {"id": row["id"], "project_id": new_project_id}
-                                if sha:
                                     overrides["path"] = new_art_path
                                 _remap_json_column(
                                     row, table, "payload", id_map, rewrite_upload_path, dict_overrides=overrides

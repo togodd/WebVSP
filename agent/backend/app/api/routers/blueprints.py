@@ -98,18 +98,18 @@ def build_router() -> APIRouter:
         images = _project_blueprint_images(current, project_id)
         try:
             loaded = load_project_blueprint(current.database, current.artifacts, project_id)
+            if loaded is None:
+                return {
+                    "active": False,
+                    "artifact_id": None,
+                    "calibration": None,
+                    "derived": None,
+                    "images": images,
+                }
+            cal_art, calibration, view_bytes = loaded
+            derived = derive_calibration_metrics(calibration, view_bytes)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        if loaded is None:
-            return {
-                "active": False,
-                "artifact_id": None,
-                "calibration": None,
-                "derived": None,
-                "images": images,
-            }
-        cal_art, calibration, view_bytes = loaded
-        derived = derive_calibration_metrics(calibration, view_bytes)
         return {
             "active": True,
             "artifact_id": cal_art.id,

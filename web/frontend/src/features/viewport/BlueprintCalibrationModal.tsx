@@ -14,6 +14,8 @@ import {
 } from '../../agent/transport/blueprintClient'
 import { clearManagedBlueprintBackground3Ds, syncBlueprintBackground3Ds } from '../../api/wasmEngine'
 import { Button, StatusPill } from '../../design-system/primitives'
+import { useLedgerStore } from '../../domain/ledger/ledgerStore'
+import { useUnitStore } from '../../domain/units/unitSystem'
 import { useT } from '../../i18n'
 import { useStore } from '../../store'
 
@@ -69,10 +71,18 @@ export function BlueprintCalibrationModal({ open, onClose }: { open: boolean; on
 function BlueprintCalibrationModalBody({ onClose }: { onClose: () => void }) {
   const t = useT()
   const projectId = useAgent((s) => s.projectId)
+  const unitSystem = useUnitStore((s) => s.system)
+  const baselineLenUnit = useLedgerStore((s) => s.ledger?.baseline?.length_unit ?? null)
+  const modelLengthUnit: BlueprintLengthUnit =
+    baselineLenUnit === 'ft' || baselineLenUnit === 'm' || baselineLenUnit === 'native'
+      ? baselineLenUnit
+      : unitSystem === 'imperial'
+        ? 'ft'
+        : 'm'
   const setShowBlueprints = useStore((s) => s.setShowBlueprints)
 
   const [activeTab, setActiveTab] = useState<BlueprintViewKey>('top_ortho')
-  const [lengthUnit, setLengthUnit] = useState<BlueprintLengthUnit>('m')
+  const [lengthUnit, setLengthUnit] = useState<BlueprintLengthUnit>(modelLengthUnit)
   const [images, setImages] = useState<BlueprintImageMeta[]>([])
   const [drafts, setDrafts] = useState<Record<BlueprintViewKey, ViewDraft>>(defaultDrafts)
   const [serverResp, setServerResp] = useState<ProjectBlueprintsResponse | null>(null)
@@ -127,6 +137,8 @@ function BlueprintCalibrationModalBody({ onClose }: { onClose: () => void }) {
             }
           }
           setDrafts(next)
+        } else {
+          setDrafts(defaultDrafts())
         }
       })
       .catch((err) => {
@@ -157,7 +169,10 @@ function BlueprintCalibrationModalBody({ onClose }: { onClose: () => void }) {
       if (!cancelled) setLoadedPair({ id: targetId, img })
     }
     img.onerror = () => {
-      if (!cancelled) setLoadedPair(null)
+      if (!cancelled) {
+        setLoadedPair(null)
+        setError(`Failed to load blueprint preview: ${selectedImgMeta.name}`)
+      }
     }
     img.src = blueprintImageUrl(selectedImgMeta.raw_url)
     return () => {
@@ -314,7 +329,7 @@ function BlueprintCalibrationModalBody({ onClose }: { onClose: () => void }) {
       })
       setServerResp(saved)
       setImages(saved.images)
-      const planes = await buildBlueprintSyncPlanes(projectId, saved)
+      const planes = await buildBlueprintSyncPlanes(projectId, saved, modelLengthUnit)
       await syncBlueprintBackground3Ds(planes)
       setShowBlueprints(true)
       setNotice(t('bp.savedApplied', { count: planes.length }))
@@ -332,7 +347,7 @@ function BlueprintCalibrationModalBody({ onClose }: { onClose: () => void }) {
     setNotice(null)
     try {
       await blueprintClient.clear(projectId)
-      await clearManagedBlueprintBackground3Ds()
+      await clearManagedBlueprintBackground3Ds(projectId)
       setServerResp(null)
       setDrafts(defaultDrafts())
       setNotice(t('bp.clearedNotice'))
@@ -565,9 +580,12 @@ function BlueprintCalibrationModalBody({ onClose }: { onClose: () => void }) {
                     step={0.02}
                     min={0}
                     max={1}
-                    value={draft.crop[idx]}
-                    onChange={(e) => {
-                      const val = Math.max(0, Math.min(1, Number(e.target.value) || 0))
+                    defaultValue={draft.crop[idx]}
+                    key={`${activeTab}-crop-${idx}-${draft.crop[idx]}`}
+                    onBlur={(e) => {
+                      const raw = Number(e.target.value)
+                      if (!Number.isFinite(raw)) return
+                      const val = Math.max(0, Math.min(1, raw))
                       const next = [...draft.crop] as [number, number, number, number]
                       next[idx] = val
                       if (next[0] < next[2] && next[1] < next[3]) updateDraft({ crop: next })
@@ -617,8 +635,9 @@ function BlueprintCalibrationModalBody({ onClose }: { onClose: () => void }) {
                   type="number"
                   step={0.1}
                   min={0.01}
-                  value={draft.anchor_distance}
-                  onChange={(e) => {
+                  defaultValue={draft.anchor_distance}
+                  key={`${activeTab}-dist-${draft.anchor_distance}`}
+                  onBlur={(e) => {
                     const v = Number(e.target.value)
                     if (Number.isFinite(v) && v > 0) updateDraft({ anchor_distance: v })
                   }}

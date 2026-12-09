@@ -153,8 +153,8 @@ export function renderOrientedBlueprintCanvas(
   const y0 = Math.max(0, Math.min(srcH - 1, Math.round(ct * srcH)))
   const x1 = Math.max(x0 + 1, Math.min(srcW, Math.round(cr * srcW)))
   const y1 = Math.max(y0 + 1, Math.min(srcH, Math.round(cb * srcH)))
-  const cropW = Math.max(4, x1 - x0)
-  const cropH = Math.max(4, y1 - y0)
+  const cropW = Math.min(srcW - x0, Math.max(1, x1 - x0))
+  const cropH = Math.min(srcH - y0, Math.max(1, y1 - y0))
 
   const rotDeg = ((view.rotation_deg % 360) + 360) % 360
   const rad = (rotDeg * Math.PI) / 180
@@ -179,12 +179,22 @@ export function renderOrientedBlueprintCanvas(
   return canvas
 }
 
-/** Build native Background3D sync payloads for all calibrated views in a project response. */
+const M_PER_FT = 0.3048
+
+export function blueprintUnitScaleFactor(srcUnit: BlueprintLengthUnit, dstUnit: BlueprintLengthUnit): number {
+  if (srcUnit === dstUnit || srcUnit === 'native' || dstUnit === 'native') return 1
+  return srcUnit === 'ft' && dstUnit === 'm' ? M_PER_FT : 1 / M_PER_FT
+}
+
+/** Build native Background3D sync payloads scaled explicitly into `modelLengthUnit`. */
 export async function buildBlueprintSyncPlanes(
   projectId: string,
   response: ProjectBlueprintsResponse,
+  modelLengthUnit?: BlueprintLengthUnit,
 ): Promise<BlueprintPlaneSync[]> {
   if (!response.active || !response.calibration || !response.derived) return []
+  const srcUnit = response.calibration.length_unit
+  const unitFactor = blueprintUnitScaleFactor(srcUnit, modelLengthUnit ?? srcUnit)
   const byArtId = new Map(response.images.map((im) => [im.artifact_id, im]))
   const imgCache = new Map<string, HTMLImageElement>()
   const planes: BlueprintPlaneSync[] = []
@@ -213,9 +223,13 @@ export async function buildBlueprintSyncPlanes(
       pngBytes: bytes,
       orientedWidth: canvas.width,
       orientedHeight: canvas.height,
-      widthWorld: vder.width_world,
+      widthWorld: vder.width_world * unitFactor,
       datumPx: [vcal.datum_uv[0] * canvas.width, vcal.datum_uv[1] * canvas.height],
-      datumWorld: vder.datum_world,
+      datumWorld: [
+        vder.datum_world[0] * unitFactor,
+        vder.datum_world[1] * unitFactor,
+        vder.datum_world[2] * unitFactor,
+      ],
     })
   }
   return planes

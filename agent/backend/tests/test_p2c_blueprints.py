@@ -20,13 +20,18 @@ from app.engineering.blueprint import (
     BlueprintViewCalibration,
     composite_blueprint_overlay,
     derive_calibration_metrics,
+    orient_blueprint_image,
 )
 from app.engineering.domain.vision import (
     ReferenceImageObservation,
     ScaleAnchor,
     VisualDiffReport,
 )
-from app.engineering.vision import extract_blueprint_mask, visual_diff
+from app.engineering.vision import (
+    compute_aligned_mask_metrics,
+    extract_blueprint_mask,
+    visual_diff,
+)
 
 
 def _png_bytes(img: Image.Image) -> bytes:
@@ -388,3 +393,277 @@ def test_vision_budget_ceiling_lifted_and_low_confidence_non_blocking(tmp_path) 
         with state.a3store._connect() as conn:
             conn.execute("INSERT INTO a3_vision_rounds VALUES (?, ?, ?)", (scope, 1, json.dumps(entry)))
         require_visual_ready(runtime, pid, "b" * 64)
+
+
+def test_tightly_cropped_and_highres_lineart_and_disabled_low_conf_iou() -> None:
+    # 1) Tightly cropped line-art aircraft touching top border (y=1) + corner text label -> MUST keep aircraft!
+    img = Image.new("RGB", (400, 400), (255, 255, 255))
+    d = ImageDraw.Draw(img)
+    pts = [(200, 1), (222, 60), (360, 210), (360, 250), (220, 250), (212, 395),
+           (188, 395), (180, 250), (40, 250), (40, 210), (178, 60)]
+    d.polygon(pts, outline=(15, 15, 15), width=2)
+    # Corner text cluster
+    for tx in range(20, 74, 8):
+        d.rectangle([(tx, 20), (tx + 5, 29)], fill=(20, 20, 20))
+    ext = extract_blueprint_mask(_png_bytes(img), image_kind="auto")
+    assert ext["image_kind_used"] == "line_art"
+    assert ext["contour_confidence"] == "high"
+    bx0, by0, bx1, by1 = ext["bbox"]
+    assert bx0 <= 50 and bx1 >= 350 and by0 <= 10 and by1 >= 385
+
+    # 2) High-res 3000x3000 blueprint with 1-2px vector stroke MUST survive block min-pooling!
+    hi_img = Image.new("RGB", (3000, 3000), (255, 255, 255))
+    hd = ImageDraw.Draw(hi_img)
+    hd.polygon(
+        [(1500, 400), (1650, 1100), (2600, 1600), (2600, 1850), (1620, 1820), (1580, 2600),
+         (1420, 2600), (1380, 1820), (400, 1850), (400, 1600), (1350, 1100)],
+        outline=(10, 10, 10),
+        width=2,
+    )
+    ext_hi = extract_blueprint_mask(_png_bytes(hi_img), image_kind="auto")
+    assert ext_hi["image_kind_used"] == "line_art"
+    assert ext_hi["contour_confidence"] == "high"
+    assert ext_hi["mask"].shape == (3000, 3000)
+
+    # 3) Open-contour leak guard disables meaningless numeric datum_aligned_iou (returns None)!
+    open_img = _make_lineart_planform(400, 400, open_gap=True)
+    ext_open = extract_blueprint_mask(open_img, image_kind="line_art")
+    assert ext_open["contour_confidence"] == "low"
+    m_low = compute_aligned_mask_metrics(ext_open["mask"], ext_open["mask"], contour_confidence="low")
+    assert m_low["datum_aligned_iou"] is None
+
+
+def test_cross_project_isolation_and_bundle_export_import_blueprints(tmp_path) -> None:
+    app = create_app(Settings(home=tmp_path))
+    with TestClient(app) as client:
+        pid_a = client.post("/api/projects", json={"name": "Proj A", "unit_system": "si"}).json()["id"]
+        pid_b = client.post("/api/projects", json={"name": "Proj B", "unit_system": "si"}).json()["id"]
+        top_png = _make_lineart_planform(400, 400)
+        img_a = client.post(
+            f"/api/projects/{pid_a}/blueprints/upload",
+            files={"file": ("top.png", top_png, "image/png")},
+        ).json()
+
+        cal_payload = {
+            "active": True,
+            "length_unit": "m",
+            "uv_space": "oriented_crop",
+            "views": {
+                "top_ortho": {
+                    "artifact_id": img_a["artifact_id"],
+                    "crop": [0.0, 0.0, 1.0, 1.0],
+                    "rotation_deg": 0.0,
+                    "flip_x": False,
+                    "flip_y": False,
+                    "anchor_a_uv": [0.5, 0.2],
+                    "anchor_b_uv": [0.5, 0.8],
+                    "anchor_distance": 12.0,
+                    "datum_uv": [0.5, 0.2],
+                    "datum_world": [0.0, 0.0, 0.0],
+                    "image_kind": "auto",
+                    "confirmed_by_human": True,
+                },
+            },
+        }
+        # Cross-project artifact ID theft MUST fail with 422!
+        theft = client.put(f"/api/projects/{pid_b}/blueprints", json=cal_payload)
+        assert theft.status_code == 422
+
+        # Save on Project A, export bundle .zip, re-import into a new project -> GET /blueprints works seamlessly!
+        assert client.put(f"/api/projects/{pid_a}/blueprints", json=cal_payload).status_code == 200
+        exp = client.post(f"/api/projects/{pid_a}/bundle/export")
+        assert exp.status_code == 200 and len(exp.content) > 100
+        imp = client.post(
+            "/api/projects/bundle/import",
+            files={"file": ("proj_a.zip", exp.content, "application/zip")},
+        )
+        assert imp.status_code == 200, imp.text
+        new_pid = imp.json()["project"]["id"]
+        assert new_pid != pid_a
+        bp_new = client.get(f"/api/projects/{new_pid}/blueprints")
+        assert bp_new.status_code == 200, bp_new.text
+        bp_json = bp_new.json()
+        assert bp_json["active"] is True
+        new_img_id = bp_json["calibration"]["views"]["top_ortho"]["artifact_id"]
+        assert new_img_id != img_a["artifact_id"]
+        assert bp_json["derived"]["views"]["top_ortho"]["oriented_size"] == [400, 400]
+
+
+def test_orientation_transforms_side_front_overlay_render_tool_and_vision_diff(tmp_path) -> None:
+    # 1) Verify orient_blueprint_image Crop -> Rotate CW -> Flip X -> Flip Y on an asymmetric marker image
+    src = Image.new("RGB", (200, 100), (255, 255, 255))
+    sd = ImageDraw.Draw(src)
+    # Place red square in top-left of the right half (crop=[0.5, 0, 1.0, 1.0] -> 100x100 square with dot near (15, 15))
+    sd.rectangle([(110, 10), (124, 24)], fill=(255, 0, 0))
+    vcal_rot = BlueprintViewCalibration(
+        artifact_id="a1", crop=[0.5, 0.0, 1.0, 1.0], rotation_deg=90.0, flip_x=True, flip_y=False,
+        anchor_a_uv=[0.1, 0.5], anchor_b_uv=[0.9, 0.5], anchor_distance=10.0, datum_uv=[0.5, 0.5],
+    )
+    ori = orient_blueprint_image(_png_bytes(src), vcal_rot)
+    assert ori.size == (100, 100)
+    # (17, 17) -> rotate 90 CW -> (83, 17) -> flip_x -> (17, 17) (stays top-left!)
+    arr = np.asarray(ori)
+    assert arr[17, 17, 0] > 200 and arr[17, 17, 1] < 50
+
+    # 2) Verify side_ortho (VIEW_LEFT: +X right, +Z up) and front_ortho (VIEW_FRONT: -Y right, +Z up) exact alignment!
+    # Box X=[0..10], Y=[-4..4], Z=[-1..3] (length 10, span 8, height 4)
+    box = _make_box_part("Airframe", (0.0, -4.0, -1.0), (10.0, 4.0, 3.0))
+    # Side view: 0.05 m/px, datum=(0,0,0) at (100, 200) -> X=[0..10] => x=[100..300], Z=[-1..3] => y=[140..220]
+    side_img = Image.new("RGB", (400, 300), (255, 255, 255))
+    ImageDraw.Draw(side_img).rectangle([(100, 140), (300, 220)], outline=(10, 10, 10), width=3)
+    side_png = _png_bytes(side_img)
+    # Front view: 0.05 m/px, datum=(0,0,0) at (200, 200) -> -Y right: Y=[-4..4] => x=[120..280], Z=[-1..3] => y=[140..220]
+    front_img = Image.new("RGB", (400, 300), (255, 255, 255))
+    ImageDraw.Draw(front_img).rectangle([(120, 140), (280, 220)], outline=(10, 10, 10), width=3)
+    front_png = _png_bytes(front_img)
+
+    cal_sf = BlueprintCalibration(
+        active=True, length_unit="m", uv_space="oriented_crop",
+        views={
+            "side_ortho": BlueprintViewCalibration(
+                artifact_id="s1", anchor_a_uv=[0.25, 0.6667], anchor_b_uv=[0.75, 0.6667],
+                anchor_distance=10.0, datum_uv=[0.25, 200.0 / 300.0], datum_world=[0.0, 0.0, 0.0],
+                image_kind="line_art",
+            ),
+            "front_ortho": BlueprintViewCalibration(
+                artifact_id="f1", anchor_a_uv=[0.3, 0.6667], anchor_b_uv=[0.7, 0.6667],
+                anchor_distance=8.0, datum_uv=[0.5, 200.0 / 300.0], datum_world=[0.0, 0.0, 0.0],
+                image_kind="line_art",
+            ),
+        },
+    )
+    center = np.array([5.0, 0.0, 1.0], dtype=np.float64)
+    half = 10.0
+    tile = 256
+    xa_s, ya_s, za_s = camera_basis((0.0, -1.0, 0.0), (0.0, 0.0, 1.0))
+    xa_f, ya_f, za_f = camera_basis((-1.0, 0.0, 0.0), (0.0, 0.0, 1.0))
+    sheet = Image.new("RGBA", (tile * 2, tile), (0, 0, 0, 0))
+    sheet.paste(rasterize_tile([box], center, half, xa_s, ya_s, za_s, tile, False, style="shaded", alpha_bg=True), (0, 0))
+    sheet.paste(rasterize_tile([box], center, half, xa_f, ya_f, za_f, tile, False, style="shaded", alpha_bg=True), (tile, 0))
+    frames = [
+        {"view_type": "side_ortho", "tx": 0, "ty": 0, "tile_px": tile, "center": center.tolist(), "half": half, "x_axis": xa_s.tolist(), "y_axis": ya_s.tolist()},
+        {"view_type": "front_ortho", "tx": tile, "ty": 0, "tile_px": tile, "center": center.tolist(), "half": half, "x_axis": xa_f.tolist(), "y_axis": ya_f.tolist()},
+    ]
+    _, sf_diff, sf_warns = composite_blueprint_overlay(
+        _png_bytes(sheet), frames, cal_sf, {"side_ortho": side_png, "front_ortho": front_png}, "m",
+    )
+    assert not sf_warns
+    assert sf_diff["views"]["side_ortho"]["datum_aligned_iou"] >= 0.96, sf_diff
+    assert sf_diff["views"]["front_ortho"]["datum_aligned_iou"] >= 0.96, sf_diff
+
+    # 3) End-to-end render_tool.execute(blueprint_overlay) + VisionTools.diff on blueprint:side_ortho!
+    import base64
+    import hashlib
+
+    from app.agent3.design.common import ScopeError
+    from app.agent3.design.render_tool import Annotations, RenderInput, RenderReceipt
+    from app.agent3.design.render_tool import execute as render_execute
+
+    app = create_app(Settings(home=tmp_path))
+    with TestClient(app) as client:
+        state = app.state.agent
+        pid = client.post("/api/projects", json={"name": "Render BP", "unit_system": "si"}).json()["id"]
+        vsp_bytes = b"fake-vsp3-snapshot"
+        snap_art = state.artifacts.create(
+            artifact_id="snap_1", project_id=pid, artifact_type="design_candidate_vsp3",
+            data=vsp_bytes, metadata={"label": "Model1"},
+        )
+        state.database.save_artifact(snap_art)
+
+        # Fake DesignTools harness exercising real render_tool.execute
+        sheet_bytes = _png_bytes(sheet)
+        sheet_sha = hashlib.sha256(sheet_bytes).hexdigest()
+
+        class _FakeTools:
+            project_id = pid
+            def __init__(self):
+                self.state = state
+                self.last_req = None
+            def project_snapshot(self, ref):
+                return snap_art
+            def snapshot_label(self, item):
+                return "Model1"
+            def payload(self, item, api=None):
+                return {"snapshot_sha256": item.content_hash}
+            def browser(self, api, req, schema):
+                self.last_req = req
+                return RenderReceipt.model_validate({
+                    "snapshot_sha256": snap_art.content_hash,
+                    "width": tile * 2,
+                    "height": tile,
+                    "bounds": {"min": [0.0, -4.0, -1.0], "max": [10.0, 4.0, 3.0]},
+                    "grid_spacing": 2.0,
+                    "length_unit": "m",
+                    "view_frames": frames,
+                    "image": {
+                        "name": "engineering-views.png",
+                        "snapshot_sha256": sheet_sha,
+                        "snapshot_base64": base64.b64encode(sheet_bytes).decode(),
+                        "snapshot_size": len(sheet_bytes),
+                    },
+                })
+            def _snapshot_bytes(self, prod):
+                return base64.b64decode(prod.snapshot_base64)
+            def save(self, kind, data, meta, parent=None):
+                art = state.artifacts.create(
+                    artifact_id=f"art_{hashlib.sha256(data).hexdigest()[:12]}",
+                    project_id=pid, artifact_type=kind, data=data, metadata=meta, parent_artifact_id=parent,
+                )
+                return state.database.save_artifact(art)
+
+        tools = _FakeTools()
+        # Uncalibrated project raises BLUEPRINT_NOT_CALIBRATED
+        try:
+            render_execute(tools, RenderInput(snapshot_ref="snap_1", annotations=Annotations(length_unit="m", view_preset="blueprint_overlay")))
+            raise AssertionError("Expected BLUEPRINT_NOT_CALIBRATED")
+        except ScopeError as exc:
+            assert exc.code == "BLUEPRINT_NOT_CALIBRATED"
+
+        # Upload & calibrate side_ortho, then run render_tool.execute(blueprint_overlay)
+        up_s = client.post(f"/api/projects/{pid}/blueprints/upload", files={"file": ("side.png", side_png, "image/png")}).json()
+        client.put(f"/api/projects/{pid}/blueprints", json={
+            "active": True, "length_unit": "m", "uv_space": "oriented_crop",
+            "views": {
+                "side_ortho": {
+                    "artifact_id": up_s["artifact_id"],
+                    "crop": [0.0, 0.0, 1.0, 1.0], "rotation_deg": 0.0, "flip_x": False, "flip_y": False,
+                    "anchor_a_uv": [0.25, 200.0 / 300.0], "anchor_b_uv": [0.75, 200.0 / 300.0],
+                    "anchor_distance": 10.0, "datum_uv": [0.25, 200.0 / 300.0], "datum_world": [0.0, 0.0, 0.0],
+                    "image_kind": "line_art", "confirmed_by_human": True,
+                },
+            },
+        })
+        res = render_execute(tools, RenderInput(snapshot_ref="snap_1", annotations=Annotations(length_unit="m", view_preset="blueprint_overlay")))
+        assert res.ok is True
+        assert tools.last_req["alpha_bg"] is True
+        assert tools.last_req["frame_bounds"]["mode"] == "union"
+        assert tools.last_req["annotations"]["style"] == "shaded_wireframe"
+        assert res.data["blueprint_diff"]["views"]["side_ortho"]["datum_aligned_iou"] >= 0.96
+
+        # End-to-end VisionTools.extract + VisionTools.diff on blueprint:side_ortho!
+        sil_side = rasterize_tile([box], center, half, xa_s, ya_s, za_s, tile, True, style="silhouette")
+        sil_bytes = _png_bytes(sil_side)
+        sil_art = state.artifacts.create(
+            artifact_id="ren_side_1", project_id=pid, artifact_type="engineering_views_png",
+            data=sil_bytes,
+            metadata={
+                "snapshot_sha256": snap_art.content_hash,
+                "view_type": "side_ortho",
+                "bounds": {"min": [0.0, -4.0, -1.0], "max": [10.0, 4.0, 3.0]},
+                "length_unit": "m",
+            },
+        )
+        state.database.save_artifact(sil_art)
+        runtime = SimpleNamespace(state=state, store=state.a3store, _thread_id="thr_diff")
+        vt = VisionTools(runtime, pid)
+        ext_res = vt.extract({"blueprint_ref": "active"})
+        diff_res = vt.diff({
+            "spec_ref": ext_res.data["spec_ref"],
+            "snapshot_ref": "snap_1",
+            "render_refs": {"blueprint:side_ortho": "ren_side_1"},
+        })
+        assert diff_res.ok is True
+        assert diff_res.data["converged"] is True
+        assert diff_res.data["views"][0]["image_kind_used"] == "line_art"
+        assert diff_res.data["views"][0]["chamfer_p90_norm"] <= 0.025
+

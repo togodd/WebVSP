@@ -54,8 +54,17 @@ def _disk_struct(radius: int) -> np.ndarray:
     return (xx * xx + yy * yy) <= (r * r)
 
 
+def _min_pool_downsample(gray: np.ndarray, target_h: int, target_w: int) -> np.ndarray:
+    """Block min-pool grayscale image to (target_h, target_w) so 1-2px dark vector strokes stay unbroken."""
+    h, w = gray.shape
+    r_idx = np.clip(np.linspace(0, h, target_h + 1, dtype=np.int32)[:-1], 0, h - 1)
+    c_idx = np.clip(np.linspace(0, w, target_w + 1, dtype=np.int32)[:-1], 0, w - 1)
+    pooled_rows = np.minimum.reduceat(gray, r_idx, axis=0)
+    return np.minimum.reduceat(pooled_rows, c_idx, axis=1)
+
+
 def _strip_border_frames(raw_dark: np.ndarray) -> np.ndarray:
-    """Remove drawing borders, title-block frames, and edge rules touching/hugging crop borders."""
+    """Remove drawing borders, title-block frames, and edge rules without erasing tightly-cropped aircraft."""
     h, w = raw_dark.shape
     if h < 8 or w < 8:
         return raw_dark
@@ -64,6 +73,7 @@ def _strip_border_frames(raw_dark: np.ndarray) -> np.ndarray:
     comp, n_comp = label(cleaned, structure=struct8)
     if n_comp <= 0:
         return cleaned
+    band = 3
     for cid in range(1, n_comp + 1):
         m = comp == cid
         ys, xs = np.nonzero(m)
@@ -73,15 +83,23 @@ def _strip_border_frames(raw_dark: np.ndarray) -> np.ndarray:
         y0, y1 = int(ys.min()), int(ys.max())
         bw = x1 - x0 + 1
         bh = y1 - y0 + 1
-        touches_border = (x0 <= 2) or (y0 <= 2) or (x1 >= w - 3) or (y1 >= h - 3)
+        touch_l = x0 <= band
+        touch_r = x1 >= w - 1 - band
+        touch_t = y0 <= band
+        touch_b = y1 >= h - 1 - band
+        n_edges = int(touch_l) + int(touch_r) + int(touch_t) + int(touch_b)
+        if n_edges == 0:
+            continue
+        in_border_band = (xs <= band) | (xs >= w - 1 - band) | (ys <= band) | (ys >= h - 1 - band)
+        border_frac = float(np.count_nonzero(in_border_band)) / float(xs.size)
         fill_density = float(xs.size) / max(float(bw * bh), 1.0)
-        # Outer drawing border / title block box: touches crop edge, spans >60% of frame, hollow interior.
-        if touches_border and (bw >= 0.60 * w or bh >= 0.60 * h) and fill_density < 0.22:
+        # Outer drawing border / title-block box: hugs >=2 edges with >=45% of its pixels inside border band.
+        if n_edges >= 2 and border_frac >= 0.45 and (bw >= 0.55 * w or bh >= 0.55 * h) and fill_density < 0.25:
             cleaned[m] = False
             continue
-        # Long thin straight horizontal/vertical rule near any edge.
-        aspect = max(bw / max(bh, 1), bh / max(bw, 1))
-        if touches_border and aspect >= 14.0 and (bw >= 0.45 * w or bh >= 0.45 * h):
+        # Thin straight axis-aligned edge rule / frame divider near any border.
+        thin_limit = max(6, int(0.06 * min(w, h)))
+        if border_frac >= 0.60 and min(bw, bh) <= thin_limit and (bw >= 0.40 * w or bh >= 0.40 * h):
             cleaned[m] = False
     return cleaned
 
@@ -130,18 +148,25 @@ def extract_blueprint_mask(
         raise ValueError('VISION_EMPTY_FOREGROUND: image dimensions too small')
 
     # Handle classic dark-background cyanotypes transparently.
-    work_arr = gray_orig
-    if float(np.median(work_arr)) < 96.0:
-        work_arr = (255 - work_arr).astype(np.uint8)
+    base_arr = gray_orig
+    if float(np.median(base_arr)) < 96.0:
+        base_arr = (255 - base_arr).astype(np.uint8)
 
-    # Normalize working resolution to max 512px so 2-4px closing radius is scale-invariant.
+    # Normalize working resolution to max 512px:
+    # - For line_art/auto, block min-pool preserves 1-2px dark strokes on 2000-4000px blueprints;
+    # - For explicit silhouette, NEAREST preserves crisp silhouette boundaries with zero dilation.
     scale_factor = 1.0
+    nw, nh = orig_w, orig_h
+    work_arr = base_arr
     if max(orig_h, orig_w) > _WORK_MAX_DIM:
         scale_factor = _WORK_MAX_DIM / float(max(orig_h, orig_w))
         nw = max(4, int(round(orig_w * scale_factor)))
         nh = max(4, int(round(orig_h * scale_factor)))
-        work_img = Image.fromarray(work_arr, mode='L').resize((nw, nh), Image.Resampling.BILINEAR)
-        work_arr = np.asarray(work_img, dtype=np.uint8)
+        if image_kind == 'silhouette':
+            work_img = Image.fromarray(base_arr, mode='L').resize((nw, nh), Image.Resampling.NEAREST)
+            work_arr = np.asarray(work_img, dtype=np.uint8)
+        else:
+            work_arr = _min_pool_downsample(base_arr, nh, nw)
 
     wh, ww = work_arr.shape
     if int(work_arr.max()) - int(work_arr.min()) < 16:
@@ -168,6 +193,14 @@ def extract_blueprint_mask(
 
     contour_confidence: Literal['high', 'medium', 'low'] = 'high'
     if eff_kind == 'silhouette':
+        # If auto-detected silhouette on a high-res image, re-sample with NEAREST so min-pool adds 0px dilation.
+        if scale_factor < 1.0 and image_kind == 'auto':
+            near_arr = np.asarray(
+                Image.fromarray(base_arr, mode='L').resize((nw, nh), Image.Resampling.NEAREST),
+                dtype=np.uint8,
+            )
+            near_t = min(224, max(128, _otsu_threshold(near_arr)))
+            raw_dark = near_arr < near_t
         work_mask = binary_fill_holes(raw_dark)
         ys, xs = np.nonzero(work_mask)
         if xs.size < 4:
@@ -278,10 +311,14 @@ def _station_profile_deltas(mask_ref: np.ndarray, mask_cad: np.ndarray, n_statio
     for frac in np.linspace(0.05, 0.95, n_stations):
         col = min(mask_ref.shape[1] - 1, x0 + int(frac * (span_x - 1)))
         rr = np.flatnonzero(mask_ref[:, col])
-        rc = np.flatnonzero(mask_cad[:, col])
-        if rr.size == 0 or rc.size == 0:
+        if rr.size == 0:
             continue
         ref_h = float(rr[-1] - rr[0] + 1) / span_y
+        rc = np.flatnonzero(mask_cad[:, col])
+        if rc.size == 0:
+            # Blueprint present at this station while CAD has no coverage -> full span miss.
+            w_deltas.append(ref_h)
+            continue
         cad_h = float(rc[-1] - rc[0] + 1) / span_y
         w_deltas.append(abs(cad_h - ref_h))
         le_deltas.append(abs(float(rc[0] - rr[0])) / span_y)
@@ -292,8 +329,8 @@ def _station_profile_deltas(mask_ref: np.ndarray, mask_cad: np.ndarray, n_statio
         'stations_evaluated': float(len(w_deltas)),
         'max_station_span_delta': round(max(w_deltas), 4),
         'mean_station_span_delta': round(float(np.mean(w_deltas)), 4),
-        'max_le_delta': round(max(le_deltas), 4),
-        'max_te_delta': round(max(te_deltas), 4),
+        **({'max_le_delta': round(max(le_deltas), 4)} if le_deltas else {}),
+        **({'max_te_delta': round(max(te_deltas), 4)} if te_deltas else {}),
     }
 
 
@@ -302,8 +339,13 @@ def compute_aligned_mask_metrics(
     mask_cad: np.ndarray,
     *,
     contour_confidence: Literal['high', 'medium', 'low'] = 'high',
+    world_aligned: bool = True,
 ) -> dict[str, Any]:
-    """Compute world-datum-aligned IoU, symmetric outer-contour Chamfer, scale error, and 17-station deltas."""
+    """Compute world-datum-aligned IoU, symmetric outer-contour Chamfer, scale error, and 17-station deltas.
+
+    When ``contour_confidence == 'low'`` (open-contour leak guard), ``datum_aligned_iou`` is explicitly
+    disabled (``None``) so distorted leaked fill masks never mislead the LLM or vision gate.
+    """
     if mask_ref.shape != mask_cad.shape:
         raise ValueError('Aligned masks must share identical (H, W) dimensions')
     union = int(np.count_nonzero(mask_ref | mask_cad))
@@ -335,7 +377,9 @@ def compute_aligned_mask_metrics(
 
     station_deltas = _station_profile_deltas(mask_ref, mask_cad)
     return {
-        'datum_aligned_iou': round(datum_iou, 4),
+        'datum_aligned_iou': (
+            None if (contour_confidence == 'low' or not world_aligned) else round(datum_iou, 4)
+        ),
         'chamfer_median_norm': chamfer_med,
         'chamfer_p90_norm': chamfer_p90,
         'scale_error_frac': scale_error_frac,
@@ -349,10 +393,13 @@ def reference_extract(
     observation: ReferenceImageObservation,
     *,
     image_kind: ImageKind = 'auto',
+    _preextracted: dict[str, Any] | None = None,
 ) -> dict:
     if observation.view_type not in {'top_ortho', 'side_ortho', 'front_ortho', 'sketch'}:
         raise ValueError('VISION_PROJECTION_REQUIRED: split sheets or calibrate perspective first')
-    extracted = extract_blueprint_mask(data, image_kind=image_kind, observation=observation)
+    extracted = _preextracted if _preextracted is not None else extract_blueprint_mask(
+        data, image_kind=image_kind, observation=observation
+    )
     mask = extracted['mask']
     x0, y0, x1, y1 = extracted['bbox']
     full = extracted['full_size']
@@ -411,14 +458,16 @@ def visual_diff(
     render_extent_m: list[float] | None = None,
     image_kind: ImageKind = 'auto',
 ) -> tuple[dict, bytes]:
-    measured = reference_extract(reference, observation, image_kind=image_kind)
     ext_a = extract_blueprint_mask(reference, image_kind=image_kind, observation=observation)
+    measured = reference_extract(reference, observation, image_kind=image_kind, _preextracted=ext_a)
     ext_b = extract_blueprint_mask(render, image_kind='silhouette')
     a_raw, abox = ext_a['mask'], ext_a['bbox']
     b_raw, bbox = ext_b['mask'], ext_b['bbox']
     a, b = _normalized(a_raw, abox), _normalized(b_raw, bbox)
     iou = float(np.count_nonzero(a & b) / max(int(np.count_nonzero(a | b)), 1))
-    aligned = compute_aligned_mask_metrics(a, b, contour_confidence=ext_a['contour_confidence'])
+    aligned = compute_aligned_mask_metrics(
+        a, b, contour_confidence=ext_a['contour_confidence'], world_aligned=False,
+    )
     scale_error = None
     if measured['extent_m'] is not None:
         if render_extent_m is None or len(render_extent_m) != 2 or not all(math.isfinite(v) and v > 0 for v in render_extent_m):

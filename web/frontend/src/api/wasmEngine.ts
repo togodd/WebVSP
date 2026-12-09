@@ -713,13 +713,37 @@ async function deleteManagedBlueprintBg3ds(): Promise<number> {
 }
 
 /** Remove all WebVSP-managed calibrated blueprint Background3D planes from the active model. */
-export async function clearManagedBlueprintBackground3Ds(): Promise<number> {
-  await load()
+export async function clearManagedBlueprintBackground3Ds(projectId?: string): Promise<number> {
+  const vsp = await load()
   await readyPromise
+  assertWorkspaceWritable()
   const removed = await deleteManagedBlueprintBg3ds()
+  // Prune orphaned /work/.blueprints/ files (either for the specified project or unreferenced ones).
+  let pruned = false
+  try {
+    if (vsp.FS.analyzePath(BLUEPRINT_DIR).exists) {
+      const safePid = projectId ? projectId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) : ''
+      const prefix = safePid ? `${safePid}_` : ''
+      for (const name of vsp.FS.readdir(BLUEPRINT_DIR)) {
+        if (name === '.' || name === '..') continue
+        if (prefix && !name.startsWith(prefix)) continue
+        try {
+          vsp.FS.unlink(`${BLUEPRINT_DIR}/${name}`)
+          pruned = true
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+  } catch {
+    /* ignore */
+  }
   if (removed > 0) {
     await call('liveUpdate')
+  }
+  if (removed > 0 || pruned) {
     markWorkspaceDirty()
+    await persistWorkspaceMutation()
   }
   return removed
 }
@@ -735,7 +759,8 @@ export async function syncBlueprintBackground3Ds(planes: BlueprintPlaneSync[]): 
   assertWorkspaceWritable()
 
   if (!vsp.FS.analyzePath(BLUEPRINT_DIR).exists) {
-    await engineMakeDir(BLUEPRINT_DIR)
+    const dirPath = checkedWorkspacePath(vsp.FS, BLUEPRINT_DIR, { missingLeaf: true })
+    vsp.FS.mkdir(dirPath)
   }
 
   const keptPaths = new Set<string>()
@@ -744,8 +769,8 @@ export async function syncBlueprintBackground3Ds(planes: BlueprintPlaneSync[]): 
     const safePid = plane.projectId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'proj'
     const safeSha = plane.sha8.replace(/[^a-fA-F0-9]/g, '').slice(0, 8) || '00000000'
     const targetPath = `${BLUEPRINT_DIR}/${safePid}_${plane.view}_${safeSha}.png`
-    const absPath = checkedWorkspacePath(vsp.FS, targetPath)
-    await engineWriteFile(absPath, plane.pngBytes)
+    const absPath = checkedWorkspacePath(vsp.FS, targetPath, { missingLeaf: true })
+    vsp.FS.writeFile(absPath, plane.pngBytes)
     keptPaths.add(absPath)
     written.push({ plane, absPath })
   }
@@ -799,6 +824,7 @@ export async function syncBlueprintBackground3Ds(planes: BlueprintPlaneSync[]): 
 
   await call('liveUpdate')
   markWorkspaceDirty()
+  // Single batched IndexedDB checkpoint instead of per-file persists.
   await persistWorkspaceMutation()
   return createdIds
 }
