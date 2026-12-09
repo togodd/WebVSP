@@ -239,6 +239,20 @@ def _atomic_write_verified(
 ) -> ToolResult:
     """Atomically write bytes into server project workspace with fsync + SHA-256 readback verification."""
     target, rel_norm = _resolve_server_path(root, path)
+    if not target.exists() and expected_file_version is not None:
+        return ToolResult(
+            call_id="",
+            ok=False,
+            error=f"File '{rel_norm}' does not exist on disk (expected version {expected_file_version[:12]}).",
+            data={
+                "ok": False,
+                "code": "STALE_FILE",
+                "effect_state": "no_change",
+                "path": rel_norm,
+                "expected_sha256": sha256,
+                "file_version": None,
+            },
+        )
     if target.exists():
         if target.is_dir():
             return ToolResult(
@@ -276,7 +290,23 @@ def _atomic_write_verified(
                     "file_version": current_sha,
                 },
             )
-    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        message = f"Cannot create parent directory for '{rel_norm}': {error}"
+        return ToolResult(
+            call_id="",
+            ok=False,
+            error=message,
+            data={
+                "ok": False,
+                "code": "INVALID_PATH",
+                "effect_state": "no_change",
+                "path": rel_norm,
+                "expected_sha256": sha256,
+                "message": message,
+            },
+        )
     tmp_path: FsPath | None = None
     try:
         fd, tmp_name = tempfile.mkstemp(prefix=".webvsp_tmp_", dir=str(target.parent))
@@ -285,8 +315,31 @@ def _atomic_write_verified(
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(tmp_path, target)
-        tmp_path = None
+        if overwrite:
+            os.replace(tmp_path, target)
+            tmp_path = None
+        else:
+            try:
+                os.link(tmp_path, target)
+            except FileExistsError:
+                tmp_path.unlink(missing_ok=True)
+                tmp_path = None
+                existing_sha = hashlib.sha256(target.read_bytes()).hexdigest() if target.is_file() else None
+                return ToolResult(
+                    call_id="",
+                    ok=False,
+                    error=f"File '{rel_norm}' already exists; pass overwrite=true to replace it.",
+                    data={
+                        "ok": False,
+                        "code": "FILE_EXISTS",
+                        "effect_state": "no_change",
+                        "path": rel_norm,
+                        "expected_sha256": sha256,
+                        "file_version": existing_sha,
+                    },
+                )
+            tmp_path.unlink(missing_ok=True)
+            tmp_path = None
         readback = target.read_bytes()
     except OSError as error:
         if tmp_path is not None:
@@ -427,7 +480,10 @@ def register_workspace_tools(
         parsed = MakeDir.model_validate(args)
         root = _server_root()
         target, rel_norm = _resolve_server_path(root, parsed.path)
-        target.mkdir(parents=True, exist_ok=True)
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            raise ToolError(f"Cannot create folder '{rel_norm}': {error}", code="INVALID_PATH", effect_state="no_change") from error
         return ToolResult(
             call_id="",
             ok=True,
@@ -497,25 +553,25 @@ def register_workspace_tools(
                 overwrite=parsed["overwrite"],
                 expected_file_version=parsed.get("expected_file_version"),
             )
-            if result.ok and state is not None and project_id and getattr(state, "artifacts", None) is not None and getattr(state, "database", None) is not None:
-                try:
-                    saved_art = state.artifacts.create(
-                        artifact_id="ws_" + uuid4().hex,
-                        project_id=project_id,
-                        artifact_type="workspace_saved_vsp3",
-                        data=artifact["bytes"],
-                        metadata={
-                            "path": result.data.get("path") or parsed["path"],
-                            "candidate_ref": parsed["candidate_ref"],
-                            "storage_scope": "server_project",
-                            "label": (artifact.get("metadata") or {}).get("label"),
-                        },
-                        parent_artifact_id=parsed["candidate_ref"],
-                    )
-                    state.database.save_artifact(saved_art)
-                    result.data = {**result.data, "artifact_id": saved_art.id}
-                except Exception:
-                    pass
+        if result.ok and state is not None and project_id and getattr(state, "artifacts", None) is not None and getattr(state, "database", None) is not None:
+            try:
+                saved_art = state.artifacts.create(
+                    artifact_id="ws_" + uuid4().hex,
+                    project_id=project_id,
+                    artifact_type="workspace_saved_vsp3",
+                    data=artifact["bytes"],
+                    metadata={
+                        "path": result.data.get("path") or parsed["path"],
+                        "candidate_ref": parsed["candidate_ref"],
+                        "storage_scope": "browser_workspace" if has_live_browser else "server_project",
+                        "label": (artifact.get("metadata") or {}).get("label"),
+                    },
+                    parent_artifact_id=parsed["candidate_ref"],
+                )
+                state.database.save_artifact(saved_art)
+                result.data = {**result.data, "artifact_id": saved_art.id}
+            except Exception:
+                pass
         metadata = artifact.get("metadata") or {}
         result.data = {**result.data, "candidate_ref": parsed["candidate_ref"],
                        **({"candidate": metadata} if metadata else {})}

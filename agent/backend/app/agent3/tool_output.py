@@ -7,10 +7,12 @@ from typing import Any
 MAX_TOOL_MESSAGE_BYTES = 12_000
 MAX_DOC_TOOL_MESSAGE_BYTES = 512_000
 def is_document_response(tool: str, arguments: dict) -> bool:
-    """Classify resolved tools and equivalent public audit call names."""
-    if tool == 'skill.load':
+    """Classify full-document/catalogue responses exempt from the 12 KB general truncation cap."""
+    if tool in {'skill.load', 'python_api'}:
         return True
-    return tool == 'knowledge' and arguments.get('action') == 'skill_load'
+    if tool == 'knowledge' and arguments.get('action') == 'skill_load':
+        return True
+    return tool == 'vsp_inspect' and arguments.get('action') == 'python_api'
 
 # Identifiers, evidence status and small scalars are never replaced by malformed JSON.
 _PROTECTED = {'ok','summary','code','effect_state','durability_status','candidate_ref','base_ref','run_id',

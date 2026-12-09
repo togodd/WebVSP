@@ -300,7 +300,7 @@ class VisionTools:
 
     def require_ready_for_analysis(self, snapshot_sha256):
         from app.agent3.vision_gate import require_visual_ready
-        require_visual_ready(self.runtime, self.project_id, snapshot_sha256)
+        return require_visual_ready(self.runtime, self.project_id, snapshot_sha256)
 
     @staticmethod
     def _result(history):

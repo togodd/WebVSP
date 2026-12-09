@@ -35,11 +35,11 @@ class ContextTools:
             not getattr(self.runtime, "_browser_session", None)
             or not getattr(self.runtime, "_browser_run", None)
         ):
-            if getattr(executor, "mode", None) == "native":
+            if getattr(executor, "native", None) is not None and getattr(executor, "mode", None) in {"native", "auto"}:
                 raise ScopeError(
                     "NATIVE_WORKER_UNAVAILABLE",
                     "Native OpenVSP sidecar is unreachable or does not support this operation.",
-                    "Check the native-worker sidecar health or switch WEBVSP_ENGINE_EXECUTOR=auto.",
+                    "Check the native-worker sidecar health or connect a live WebVSP browser tab.",
                 )
             raise ScopeError(
                 "BROWSER_UNAVAILABLE",

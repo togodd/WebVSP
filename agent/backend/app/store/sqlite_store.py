@@ -402,6 +402,14 @@ class Database:
             ).fetchall()
         return [Artifact.model_validate(json.loads(row["payload"])) for row in rows]
 
+    def list_recent_artifacts(self, project_id: str, limit: int = 40) -> list[Artifact]:
+        with self.transaction() as connection:
+            rows = connection.execute(
+                "SELECT payload FROM artifacts WHERE project_id = ? ORDER BY created_at DESC LIMIT ?",
+                (project_id, max(1, int(limit))),
+            ).fetchall()
+        return [Artifact.model_validate(json.loads(row["payload"])) for row in rows]
+
     # ---------------------------------------------------------------- tasks
 
     def save_task(self, task: Task) -> Task:

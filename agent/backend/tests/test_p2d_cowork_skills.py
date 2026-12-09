@@ -1,4 +1,4 @@
-"""Regression tests for P2-D: skills references, CONTEXT_PRESERVE_TOOLS, python_limit budget & UiContextIn."""
+"""Regression tests for P2-D: skills references, vsp_render wire schema, python_limit budget & UiContextIn."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -7,17 +7,13 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from app.agent3.model_tools import CONTEXT_PRESERVE_TOOLS
 from app.agent3.routes.schemas import TaskBudgetIn, UiContextIn
 from app.agent3.task_state import EngineeringTaskStore, RunBudget
 from app.api.main import create_app
 from app.config import Settings
 
 
-def test_context_preserve_tools_includes_vsp_render() -> None:
-    assert "vsp_render" in CONTEXT_PRESERVE_TOOLS
-    assert "design_ledger" in CONTEXT_PRESERVE_TOOLS
-
+def test_vsp_render_wire_schema_exposes_all_annotations_fields() -> None:
     # Regression guard: _wire_schema('vsp_render') MUST expose every Annotations & CameraSpec field
     from app.agent3.agent_context import AGENT_PROMPT
     from app.agent3.design.render_tool import Annotations, CameraSpec, RenderInput

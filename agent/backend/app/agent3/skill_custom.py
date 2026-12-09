@@ -173,11 +173,15 @@ def _readable_skill(store: AgentStore, project_id: str, skill_id: str):
 
 
 def read_skill_reference(store: AgentStore, project_id: str, skill_id: str, relative: str) -> dict[str, Any]:
+    from app.agent3.skill_parser import MAX_SKILL_FILE_BYTES
+
     _, directory = _readable_skill(store, project_id, skill_id)
-    return load_reference(directory, relative, max_bytes=32 * 1024)
+    return load_reference(directory, relative, max_bytes=MAX_SKILL_FILE_BYTES)
 
 
 def read_skill_content(store: AgentStore, project_id: str, skill_id: str) -> dict[str, Any]:
+    from app.agent3.skill_parser import MAX_SKILL_FILE_BYTES
+
     row, directory = _readable_skill(store, project_id, skill_id)
     raw = (directory / "SKILL.md").read_text(encoding="utf-8")
     manifest = parse_skill(directory / "SKILL.md", allow_retired=True)
@@ -189,7 +193,7 @@ def read_skill_content(store: AgentStore, project_id: str, skill_id: str) -> dic
         "builtin": builtin,
         "readonly": builtin,
         "description": manifest["description"],
-        "body": manifest["body"][:32_000],
+        "body": manifest["body"][:MAX_SKILL_FILE_BYTES],
         "references": list_references(directory),
         "raw_bytes": len(raw.encode("utf-8")),
     }

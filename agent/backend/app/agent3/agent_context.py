@@ -263,24 +263,28 @@ def ledger_brief(state: Any, project_id: str) -> str:
 
 
 def working_set_brief(state: Any, project_id: str) -> str:
-    """Compact deterministic working set (~<=2.2 KB) injected in trailing runtime context."""
+    """Compact deterministic working set (<=2.1 KB) injected in trailing runtime context."""
     database = getattr(state, "database", None)
     if database is None or not project_id:
         return ""
     try:
-        artifacts = database.list_artifacts(project_id)
+        if hasattr(database, "list_recent_artifacts"):
+            artifacts = database.list_recent_artifacts(project_id, limit=48)
+        else:
+            artifacts = list(reversed(database.list_artifacts(project_id)))[:48]
     except Exception:
         return ""
     if not artifacts:
         return ""
 
-    candidates = []
+    candidates: list[dict[str, Any]] = []
+    seen_latest_candidate = False
     latest_geoms: dict[str, str] = {}
     latest_script_ref: str | None = None
     verified_evidence: dict[str, Any] = {}
     saved_files: list[str] = []
 
-    for item in reversed(artifacts):
+    for item in artifacts:
         atype = str(getattr(item, "type", "") or "")
         meta = getattr(item, "metadata", None) or {}
         if atype in {"design_candidate_vsp3", "design_base_vsp3"}:
@@ -291,19 +295,25 @@ def working_set_brief(state: Any, project_id: str) -> str:
                     **({"from": meta["derived_from"]} if meta.get("derived_from") else {}),
                     **({"geoms": meta["geometry_count"]} if isinstance(meta.get("geometry_count"), int) else {}),
                 })
-            if not latest_geoms and isinstance(meta.get("geometries"), list):
-                for row in meta["geometries"][:40]:
-                    if isinstance(row, dict) and row.get("id"):
-                        gname = str(row.get("name") or row["id"])[:48]
-                        latest_geoms[gname] = str(row["id"])
+            if not seen_latest_candidate:
+                seen_latest_candidate = True
+                if isinstance(meta.get("geometries"), list):
+                    for row in meta["geometries"][:40]:
+                        if isinstance(row, dict) and row.get("id"):
+                            gid = str(row["id"])
+                            base_name = str(row.get("name") or gid)[:44]
+                            key = base_name
+                            if key in latest_geoms:
+                                key = f"{base_name}#{gid[:6]}"
+                            latest_geoms[key] = gid
         elif atype in {"python_script_draft", "native_python_json"} and latest_script_ref is None:
             latest_script_ref = item.id
         elif atype == "workspace_saved_vsp3" and len(saved_files) < 6:
-            spath = str(meta.get("path") or "")
+            spath = str(meta.get("path") or "")[:120]
             if spath and spath not in saved_files:
                 saved_files.append(spath)
         elif atype.startswith("native_") and atype.endswith("_json") and atype != "native_python_json":
-            analysis_key = str(meta.get("analysis") or atype.removeprefix("native_").removesuffix("_json"))
+            analysis_key = str(meta.get("analysis") or atype.removeprefix("native_").removesuffix("_json"))[:40]
             if analysis_key not in verified_evidence and len(verified_evidence) < 8:
                 snap = str(meta.get("source_ref") or getattr(item, "parent_artifact_id", None) or "")
                 verified_evidence[analysis_key] = (
@@ -327,14 +337,29 @@ def working_set_brief(state: Any, project_id: str) -> str:
     def _encode(obj: dict[str, Any]) -> str:
         return json.dumps(obj, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
 
+    max_bytes = 2100
     encoded = _encode(payload)
-    if len(encoded.encode("utf-8")) > 2100 and "active_geometries" in payload:
-        # Trim oldest geometry entries first if an unusually large model exceeds 2.1 KB.
-        trimmed = dict(list(payload["active_geometries"].items())[:24])
-        payload["active_geometries"] = trimmed
-        encoded = _encode(payload)
-    if len(encoded.encode("utf-8")) > 2100 and "latest_candidates" in payload:
-        payload["latest_candidates"] = payload["latest_candidates"][:3]
+    # Enforce hard <= 2100 UTF-8 bytes ceiling across sections.
+    while len(encoded.encode("utf-8")) > max_bytes:
+        if "active_geometries" in payload and len(payload["active_geometries"]) > 8:
+            items = list(payload["active_geometries"].items())
+            payload["active_geometries"] = dict(items[: max(8, len(items) // 2)])
+        elif "saved_workspace_files" in payload and len(payload["saved_workspace_files"]) > 1:
+            payload["saved_workspace_files"].pop()
+        elif "verified_evidence" in payload and len(payload["verified_evidence"]) > 2:
+            keys = list(payload["verified_evidence"])
+            payload["verified_evidence"].pop(keys[-1])
+        elif "latest_candidates" in payload and len(payload["latest_candidates"]) > 1:
+            payload["latest_candidates"].pop()
+        elif "active_geometries" in payload and payload["active_geometries"]:
+            keys = list(payload["active_geometries"])
+            payload["active_geometries"].pop(keys[-1])
+        elif "saved_workspace_files" in payload:
+            payload.pop("saved_workspace_files", None)
+        elif "verified_evidence" in payload:
+            payload.pop("verified_evidence", None)
+        else:
+            break
         encoded = _encode(payload)
     return f"<working_set>\n{encoded}\n</working_set>"
 

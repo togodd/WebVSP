@@ -50,6 +50,14 @@ def test_turn_based_blocked_streak_does_not_kill_single_parallel_batch() -> None
         )
     assert _trailing_blocked_tool_streak(four_turns) == 4
 
+    # Successful ToolMessage merely quoting "TASK_BUDGET" must NOT be miscounted as blocked!
+    ok_mention = [
+        HumanMessage(content="inspect"),
+        AIMessage(content="", tool_calls=[{"id": "c_ok", "name": "workspace", "args": {}}]),
+        ToolMessage(content='{"ok":true,"data":{"text":"TASK_BUDGET docs"}}', tool_call_id="c_ok", name="workspace"),
+    ]
+    assert _trailing_blocked_tool_streak(ok_mention) == 0
+
 
 def test_tool_adapter_idempotent_cache_and_identical_failure_only() -> None:
     reg = Registry()
@@ -112,10 +120,20 @@ def test_skill_load_and_references_have_no_artificial_16kb_or_12kb_cap() -> None
     assert truncated is False
     assert json.loads(rendered)["data"]["body"] == skill_text
 
-    # python_api exposes all vspkit helpers (previously truncated at 32 of 54).
+    # python_api exposes all vspkit helpers (previously truncated at 32 of 54) and survives project_output intact!
+    from app.agent3.tool_output import is_document_response
+
     api_res = inspect_python_api({"module": "vspkit", "query": ""})
     assert api_res["total"] > 32
     assert len(api_res["matches"]) == api_res["total"]
+    assert is_document_response("python_api", {}) is True
+    assert is_document_response("vsp_inspect", {"action": "python_api"}) is True
+    api_rendered, api_trunc = project_output(
+        {"ok": True, "summary": "Read API", "data": api_res},
+        limit=MAX_DOC_TOOL_MESSAGE_BYTES,
+    )
+    assert api_trunc is False
+    assert len(json.loads(api_rendered)["data"]["matches"]) == api_res["total"]
 
 
 def test_headless_registry_omits_live_tools_and_saves_to_server_workspace_and_bundle(tmp_path) -> None:
@@ -178,12 +196,23 @@ def test_headless_registry_omits_live_tools_and_saves_to_server_workspace_and_bu
         assert "G_FUSE" in ws_block
         assert "models/cca.vsp3" in ws_block
 
-        # Exported project .zip bundle includes server-saved workspace/models/cca.vsp3
+        # Exported project .zip bundle includes server-saved workspace/models/cca.vsp3,
+        # and importing that bundle persists it into the imported project's server workspace!
         export_resp = client.post(f"/api/projects/{pid}/bundle/export")
         assert export_resp.status_code == 200
         with zipfile.ZipFile(io.BytesIO(export_resp.content), "r") as zf:
             assert "workspace/models/cca.vsp3" in zf.namelist()
             assert zf.read("workspace/models/cca.vsp3") == vsp3_bytes
+
+        import_resp = client.post(
+            "/api/projects/bundle/import",
+            files={"file": ("bundle.zip", export_resp.content, "application/zip")},
+        )
+        assert import_resp.status_code == 200, import_resp.text
+        imported_pid = import_resp.json()["project"]["id"]
+        persisted_path = state.settings.project_workspace_dir(imported_pid) / "models" / "cca.vsp3"
+        assert persisted_path.is_file()
+        assert persisted_path.read_bytes() == vsp3_bytes
 
 
 def test_vision_gate_keeps_unconfirmed_scale_hard_and_downgrades_alignment_to_warning(tmp_path) -> None:
@@ -251,3 +280,18 @@ def test_register_workspace_tools_headless_list_read_write_mkdir(tmp_path) -> No
 
     ls = reg.execute(ToolCall(name="workspace_list", arguments={"recursive": True}), "th_1")
     assert ls.ok is True and any(e["path"] == "notes/log.txt" for e in ls.data["entries"])
+
+    # Overwriting a non-existent file with expected_file_version must fail with STALE_FILE
+    stale = reg.execute(
+        ToolCall(
+            name="workspace_write_text",
+            arguments={
+                "path": "/work/notes/missing.txt",
+                "text": "x",
+                "mode": "overwrite",
+                "expected_file_version": "a" * 64,
+            },
+        ),
+        "th_1",
+    )
+    assert stale.ok is False and stale.data["code"] == "STALE_FILE"

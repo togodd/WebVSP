@@ -140,6 +140,28 @@ def _attach_budget_telemetry(result: ToolMessage, call_name: str, budget: dict |
     return result.model_copy(update={'content': json.dumps(parsed, ensure_ascii=False, separators=(',', ':'))})
 
 
+def _is_blocked_tool_message(tm: ToolMessage) -> bool:
+    """Return True only when a ToolMessage actually failed with a circuit-breaker code."""
+    artifact = getattr(tm, 'artifact', None)
+    if isinstance(artifact, dict) and artifact.get('ok') is True and getattr(tm, 'status', None) != 'error':
+        return False
+    text = tm.content if isinstance(tm.content, str) else str(tm.content)
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return getattr(tm, 'status', None) == 'error' and any(code in text for code in _BREAKER_CODES)
+    if not isinstance(parsed, dict):
+        return False
+    if parsed.get('ok') is not False and getattr(tm, 'status', None) != 'error':
+        return False
+    data = parsed.get('data') if isinstance(parsed.get('data'), dict) else {}
+    code = data.get('code')
+    if isinstance(code, str) and code in _BREAKER_CODES:
+        return True
+    err_text = str(parsed.get('warnings') or parsed.get('summary') or '')
+    return any(tok in err_text for tok in _BREAKER_CODES)
+
+
 def _trailing_blocked_tool_streak(messages) -> int:
     """Count consecutive trailing model turns where EVERY ToolMessage was blocked by a breaker."""
     streak = 0
@@ -154,28 +176,14 @@ def _trailing_blocked_tool_streak(messages) -> int:
         elif isinstance(msg, AIMessage):
             if not turn_tool_msgs:
                 continue
-            all_blocked = all(
-                any(
-                    code in (tm.content if isinstance(tm.content, str) else str(tm.content))
-                    for code in _BREAKER_CODES
-                )
-                for tm in turn_tool_msgs
-            )
+            all_blocked = all(_is_blocked_tool_message(tm) for tm in turn_tool_msgs)
             turn_tool_msgs = []
             if all_blocked:
                 streak += 1
             else:
                 break
-    if turn_tool_msgs:
-        all_blocked = all(
-            any(
-                code in (tm.content if isinstance(tm.content, str) else str(tm.content))
-                for code in _BREAKER_CODES
-            )
-            for tm in turn_tool_msgs
-        )
-        if all_blocked:
-            streak += 1
+    if turn_tool_msgs and all(_is_blocked_tool_message(tm) for tm in turn_tool_msgs):
+        streak += 1
     return streak
 
 

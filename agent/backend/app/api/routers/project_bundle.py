@@ -135,6 +135,7 @@ def build_router() -> APIRouter:
             raise HTTPException(status_code=400, detail="Empty project bundle")
 
         workspace_files: list[dict[str, str]] = []
+        workspace_raw: list[tuple[str, bytes]] = []
         live_model: dict[str, str] | None = None
         manifest: dict[str, Any] | None = None
         domain_tables: dict[str, list[dict[str, Any]]] | None = None
@@ -173,8 +174,10 @@ def build_router() -> APIRouter:
                     elif safe.startswith("backend/uploads/"):
                         upload_blobs[safe[len("backend/uploads/"):]] = data
                     elif safe.startswith("workspace/"):
+                        rel_ws = safe[len("workspace/"):]
+                        workspace_raw.append((rel_ws, data))
                         workspace_files.append({
-                            "path": f"/work/{safe[len('workspace/'):]}",
+                            "path": f"/work/{rel_ws}",
                             "base64": base64.b64encode(data).decode("ascii"),
                         })
                     elif safe.startswith("live_model/"):
@@ -206,6 +209,34 @@ def build_router() -> APIRouter:
                 artifact_blobs,
                 upload_blobs,
             )
+            if imported_project is not None and workspace_raw:
+                import hashlib
+                import shutil
+
+                from app.agent3.workspace_tools import _atomic_write_verified
+
+                def _persist_server_workspace(pid: str, items: list[tuple[str, bytes]]) -> None:
+                    root = state.settings.project_workspace_dir(pid)
+                    try:
+                        for rel_ws, raw_bytes in items:
+                            sha = hashlib.sha256(raw_bytes).hexdigest()
+                            res = _atomic_write_verified(
+                                root,
+                                path=rel_ws,
+                                data=raw_bytes,
+                                sha256=sha,
+                                overwrite=True,
+                            )
+                            if not res.ok:
+                                raise ValueError(res.error or f"Failed to persist workspace/{rel_ws}")
+                    except Exception:
+                        shutil.rmtree(root, ignore_errors=True)
+                        raise
+
+                try:
+                    await run_in_threadpool(_persist_server_workspace, imported_project["id"], workspace_raw)
+                except Exception as exc:
+                    raise HTTPException(status_code=400, detail=f"Invalid workspace file in bundle: {exc}") from exc
 
         stats["workspace_files"] = len(workspace_files)
         return {

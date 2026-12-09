@@ -167,6 +167,7 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                     "cache_hit": True,
                     "candidate_ref": prior_cand,
                     "snapshot_changed": prior_changed,
+                    "snapshot_unchanged": not prior_changed,
                     **({"stdout": prior_stdout} if prior_stdout else {}),
                     **({"evidence_artifact_ref": prior_ev_ref} if prior_ev_ref else {}),
                     "next_action": (
