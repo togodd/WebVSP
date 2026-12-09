@@ -20,9 +20,10 @@ from vspkit_bodies import (  # noqa: F401
 )
 from vspkit_core import (
     _api,
-    _container_parm,
+    _container_parm_map,
     _get,
     _get_many,
+    _lookup_container_parm,
     _new_geometry,
     _parm,
     _parse_symmetry,
@@ -139,54 +140,85 @@ def set_airfoil_modifiers(geom_id, *, stations=None, te_close=None, te_trim=None
     written = {}
     for idx in idxs:
         xs = _api('GetXSec')(surf, idx)
+        prows = _container_parm_map(xs)
         pairs = []
         for edge, spec in (('TE', te_close), ('LE', le_close)):
             if not spec:
                 continue
             if not isinstance(spec, dict):
                 raise TypeError(f'{edge.lower()}_close must be a dict')
-            ctype = close_map.get(str(spec.get('type', 'skew_both')).strip().lower()) if isinstance(spec.get('type', 'skew_both'), str) else int(spec['type'])
+            raw_ct = spec.get('type', 'skew_both')
+            if isinstance(raw_ct, bool):
+                raise ValueError(f'{edge}_Close type cannot be bool')
+            ctype = close_map.get(str(raw_ct).strip().lower()) if isinstance(raw_ct, str) else int(raw_ct)
             if ctype is None or not 0 <= ctype <= 4:
-                raise ValueError(f'Unknown {edge}_Close type: {spec.get("type")!r} (allowed: {sorted(close_map)})')
-            pairs.append((_container_parm(xs, f'{edge}_Close_Type', 'Close'), float(ctype)))
+                raise ValueError(f'Unknown {edge}_Close type: {raw_ct!r} (allowed: {sorted(close_map)})')
+            if ctype == 0 and ('thick_chord' in spec or 'thick' in spec):
+                raise ValueError(f'{edge}_Close thick/thick_chord is ignored when type="none"')
+            pairs.append((_lookup_container_parm(prows, f'{edge}_Close_Type', 'Close', xs), float(ctype)))
             if 'thick_chord' in spec:
-                pairs.append((_container_parm(xs, f'{edge}_Close_AbsRel', 'Close'), float(getattr(vsp, 'REL', 1))))
-                pairs.append((_container_parm(xs, f'{edge}_Close_Thick_Chord', 'Close'), float(spec['thick_chord'])))
+                pairs.append((_lookup_container_parm(prows, f'{edge}_Close_AbsRel', 'Close', xs), float(getattr(vsp, 'REL', 1))))
+                pairs.append((_lookup_container_parm(prows, f'{edge}_Close_Thick_Chord', 'Close', xs), float(spec['thick_chord'])))
             elif 'thick' in spec:
-                pairs.append((_container_parm(xs, f'{edge}_Close_AbsRel', 'Close'), float(getattr(vsp, 'ABS', 0))))
-                pairs.append((_container_parm(xs, f'{edge}_Close_Thick', 'Close'), float(spec['thick'])))
+                pairs.append((_lookup_container_parm(prows, f'{edge}_Close_AbsRel', 'Close', xs), float(getattr(vsp, 'ABS', 0))))
+                pairs.append((_lookup_container_parm(prows, f'{edge}_Close_Thick', 'Close', xs), float(spec['thick'])))
         for edge, spec in (('TE', te_trim), ('LE', le_trim)):
             if not spec:
                 continue
             if not isinstance(spec, dict):
                 raise TypeError(f'{edge.lower()}_trim must be a dict')
-            ttype = trim_map.get(str(spec.get('type', 'x')).strip().lower()) if isinstance(spec.get('type', 'x'), str) else int(spec['type'])
+            has_x = 'x_chord' in spec or 'x' in spec
+            has_t = 'thick_chord' in spec or 'thick' in spec
+            default_tt = 'thick' if (has_t and not has_x) else 'x'
+            raw_tt = spec.get('type', default_tt)
+            if isinstance(raw_tt, bool):
+                raise ValueError(f'{edge}_Trim type cannot be bool')
+            ttype = trim_map.get(str(raw_tt).strip().lower()) if isinstance(raw_tt, str) else int(raw_tt)
             if ttype is None or not 0 <= ttype <= 2:
-                raise ValueError(f'Unknown {edge}_Trim type: {spec.get("type")!r} (allowed: {sorted(trim_map)})')
-            pairs.append((_container_parm(xs, f'{edge}_Trim_Type', 'Trim'), float(ttype)))
+                raise ValueError(f'Unknown {edge}_Trim type: {raw_tt!r} (allowed: {sorted(trim_map)})')
+            if ttype == 0 and (has_x or has_t):
+                raise ValueError(f'{edge}_Trim x/thick parameters are ignored when type="none"')
+            if ttype == 1 and has_t:
+                raise ValueError(f'{edge}_Trim type="x" does not accept thick/thick_chord (use type="thick")')
+            if ttype == 2 and has_x:
+                raise ValueError(f'{edge}_Trim type="thick" does not accept x/x_chord (use type="x")')
+            pairs.append((_lookup_container_parm(prows, f'{edge}_Trim_Type', 'Trim', xs), float(ttype)))
             if 'x_chord' in spec:
-                pairs.append((_container_parm(xs, f'{edge}_Trim_AbsRel', 'Trim'), float(getattr(vsp, 'REL', 1))))
-                pairs.append((_container_parm(xs, f'{edge}_Trim_X_Chord', 'Trim'), float(spec['x_chord'])))
+                pairs.append((_lookup_container_parm(prows, f'{edge}_Trim_AbsRel', 'Trim', xs), float(getattr(vsp, 'REL', 1))))
+                pairs.append((_lookup_container_parm(prows, f'{edge}_Trim_X_Chord', 'Trim', xs), float(spec['x_chord'])))
             elif 'x' in spec:
-                pairs.append((_container_parm(xs, f'{edge}_Trim_AbsRel', 'Trim'), float(getattr(vsp, 'ABS', 0))))
-                pairs.append((_container_parm(xs, f'{edge}_Trim_X', 'Trim'), float(spec['x'])))
+                pairs.append((_lookup_container_parm(prows, f'{edge}_Trim_AbsRel', 'Trim', xs), float(getattr(vsp, 'ABS', 0))))
+                pairs.append((_lookup_container_parm(prows, f'{edge}_Trim_X', 'Trim', xs), float(spec['x'])))
             if 'thick_chord' in spec:
-                pairs.append((_container_parm(xs, f'{edge}_Trim_AbsRel', 'Trim'), float(getattr(vsp, 'REL', 1))))
-                pairs.append((_container_parm(xs, f'{edge}_Trim_Thick_Chord', 'Trim'), float(spec['thick_chord'])))
+                pairs.append((_lookup_container_parm(prows, f'{edge}_Trim_AbsRel', 'Trim', xs), float(getattr(vsp, 'REL', 1))))
+                pairs.append((_lookup_container_parm(prows, f'{edge}_Trim_Thick_Chord', 'Trim', xs), float(spec['thick_chord'])))
             elif 'thick' in spec:
-                pairs.append((_container_parm(xs, f'{edge}_Trim_AbsRel', 'Trim'), float(getattr(vsp, 'ABS', 0))))
-                pairs.append((_container_parm(xs, f'{edge}_Trim_Thick', 'Trim'), float(spec['thick'])))
+                pairs.append((_lookup_container_parm(prows, f'{edge}_Trim_AbsRel', 'Trim', xs), float(getattr(vsp, 'ABS', 0))))
+                pairs.append((_lookup_container_parm(prows, f'{edge}_Trim_Thick', 'Trim', xs), float(spec['thick'])))
         for edge, spec in (('TE', te_cap), ('LE', le_cap)):
             if not spec:
                 continue
             sdict = spec if isinstance(spec, dict) else {'type': spec}
-            cap_code = _resolve_end_cap(sdict.get('type', 'flat'), f'{edge.lower()}_cap', max_code=9)
+            # VspCurve::Modify only implements FLAT(1), ROUND(2), EDGE(3), SHARP(4).
+            cap_code = _resolve_end_cap(sdict.get('type', 'flat'), f'{edge.lower()}_cap', max_code=4)
             if cap_code == 0:
-                raise ValueError(f'{edge}_Cap_Type requires FLAT..ROUND_EXT (1..9)')
-            pairs.append((_container_parm(xs, f'{edge}_Cap_Type', 'Cap'), float(cap_code)))
+                raise ValueError(f'{edge}_Cap_Type requires flat, round, edge, or sharp (1..4)')
+            if cap_code == 1:
+                for bad in ('length', 'offset', 'strength'):
+                    if sdict.get(bad) is not None:
+                        raise ValueError(f'{edge.lower()}_cap.{bad} is overwritten by OpenVSP for type="flat"')
+            elif sdict.get('strength') is not None:
+                forced = _END_CAP_FORCED_STRENGTH.get(cap_code)
+                sval = float(sdict['strength'])
+                if forced is not None and not math.isclose(sval, forced, abs_tol=1e-6):
+                    raise ValueError(
+                        f'{edge.lower()}_cap.strength={sval} is overwritten to {forced} by OpenVSP for cap code {cap_code}; '
+                        'use type="sharp" for custom strength'
+                    )
+            pairs.append((_lookup_container_parm(prows, f'{edge}_Cap_Type', 'Cap', xs), float(cap_code)))
             for k, pname in (('length', f'{edge}_Cap_Length'), ('offset', f'{edge}_Cap_Offset'), ('strength', f'{edge}_Cap_Strength')):
-                if sdict.get(k) is not None:
-                    pairs.append((_container_parm(xs, pname, 'Cap'), float(sdict[k])))
+                if sdict.get(k) is not None and not (k == 'strength' and cap_code in _END_CAP_FORCED_STRENGTH):
+                    pairs.append((_lookup_container_parm(prows, pname, 'Cap', xs), float(sdict[k])))
         if pairs:
             for pid, val in pairs:
                 _write_parm(pid, val)
@@ -437,6 +469,13 @@ def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0, p
     for index in range(len(rows)):
         _api("SetDriverGroup")(g, index + 1, vsp.SPAN_WSECT_DRIVER,
                                vsp.ROOTC_WSECT_DRIVER, vsp.TIPC_WSECT_DRIVER)
+    if any(row['rotate_match_dihedral'] is False for row in rows):
+        if rotate_match_dihedral is True:
+            raise ValueError(
+                'Conflicting rotate_match_dihedral: wing-level True overrides per-panel False in OpenVSP'
+            )
+        if rotate_match_dihedral is None:
+            rotate_match_dihedral = False
     all_parms = []
     if relative_dihedral is not None:
         all_parms.append(('RelativeDihedralFlag', 'WingGeom', 1.0 if relative_dihedral else 0.0))

@@ -152,22 +152,25 @@ def _classify_vspaero_geometry_types(types, *, negative_ids=None):
 
 def _all_negative_geom_ids(geom_ids):
     """Return IDs of geometries whose main surfaces are all CFD_NEGATIVE."""
-    cfd_neg = getattr(vsp, 'CFD_NEGATIVE', 2)
+    cfd_neg = getattr(vsp, 'CFD_NEGATIVE', 1)
     get_cfd = getattr(vsp, 'GetGeomVSPSurfCfdType', None)
     get_n = getattr(vsp, 'GetNumMainSurfs', None)
     out = set()
     for gid in geom_ids:
+        used_cfd_query = False
         if callable(get_cfd) and callable(get_n):
             try:
                 n_main = int(get_n(gid))
-                if n_main > 0 and all(int(get_cfd(gid, s)) == cfd_neg for s in range(n_main)):
-                    out.add(gid)
-                    continue
+                if n_main > 0:
+                    used_cfd_query = True
+                    if all(int(get_cfd(gid, s)) == cfd_neg for s in range(n_main)):
+                        out.add(gid)
             except Exception:
-                pass
-        flag = _api("FindParm")(gid, "Negative_Volume_Flag", "Negative_Volume_Props")
-        if flag and _api("GetParmVal")(flag) > 0.5:
-            out.add(gid)
+                used_cfd_query = False
+        if not used_cfd_query:
+            flag = _api("FindParm")(gid, "Negative_Volume_Flag", "Negative_Volume_Props")
+            if flag and _api("GetParmVal")(flag) > 0.5:
+                out.add(gid)
     return out
 
 

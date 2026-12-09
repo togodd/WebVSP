@@ -203,6 +203,30 @@ def _parm(container, name, group):
     return parm
 
 
+def _container_parm_map(container):
+    """Build a single-scan lookup of (display_group, name) -> parm_id for a container and its sub-containers."""
+    rows = []
+    for pid in _api("FindContainerParmIDs")(container):
+        rows.append((_api("GetParmDisplayGroupName")(pid) or "", _api("GetParmName")(pid), pid))
+    return rows
+
+
+def _lookup_container_parm(parm_rows, name, group_prefix=None, container_label=""):
+    """Resolve a unique Parm ID from a pre-scanned `_container_parm_map` list."""
+    matches = [
+        pid for dg, pname, pid in parm_rows
+        if pname == name and (
+            group_prefix is None or dg == group_prefix or dg.startswith(group_prefix + "_")
+        )
+    ]
+    if len(matches) != 1:
+        raise ValueError(
+            f"native parameter {group_prefix or '*'}/{name} in container {container_label} "
+            f"has {len(matches):d} matches"
+        )
+    return matches[0]
+
+
 def _container_parm(container, name, group_prefix=None):
     """Find a unique native Parm ID inside a container and its sub-containers by name and group prefix.
 
@@ -210,21 +234,7 @@ def _container_parm(container, name, group_prefix=None):
     expose indexed display groups via FindContainerParmIDs where FindParm(xsec, name, group)
     cannot traverse sub-container boundaries.
     """
-    matches = []
-    for pid in _api("FindContainerParmIDs")(container):
-        if _api("GetParmName")(pid) != name:
-            continue
-        if group_prefix is not None:
-            dg = _api("GetParmDisplayGroupName")(pid) or ""
-            if dg != group_prefix and not dg.startswith(group_prefix + "_"):
-                continue
-        matches.append(pid)
-    if len(matches) != 1:
-        raise ValueError(
-            f"native parameter {group_prefix or '*'}/{name} in container {container} "
-            f"has {len(matches):d} matches"
-        )
-    return matches[0]
+    return _lookup_container_parm(_container_parm_map(container), name, group_prefix, str(container))
 
 
 def _write_parm(parm, value):
