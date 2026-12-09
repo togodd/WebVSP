@@ -106,7 +106,11 @@ def context_tokens() -> int:
 
 
 def context_edit_tokens() -> int:
-    return _int_env("WEBVSP_CONTEXT_EDIT_TOKENS", 85000, minimum=1000)
+    return _int_env("WEBVSP_CONTEXT_EDIT_TOKENS", 40000, minimum=1000)
+
+
+def task_prompt_token_limit() -> int:
+    return _int_env("WEBVSP_TASK_PROMPT_TOKEN_LIMIT", 2_000_000, minimum=10_000)
 
 
 def context_keep_messages() -> int:

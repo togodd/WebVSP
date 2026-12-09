@@ -16,6 +16,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.agent3.models import utcnow
+from app.config import task_prompt_token_limit
 
 TaskStatus = Literal["active", "waiting_question", "waiting_browser", "paused", "stopped", "completed", "blocked"]
 UsageKind = Literal["analysis", "model", "tool", "python", "solver"]
@@ -42,6 +43,8 @@ class RunBudget(Schema):
     python_used: int = Field(default=0, ge=0)
     solver_limit: int = Field(default=160, ge=0)
     solver_used: int = Field(default=0, ge=0)
+    prompt_token_limit: int = Field(default_factory=task_prompt_token_limit, ge=0)
+    prompt_tokens_used: int = Field(default=0, ge=0)
 
 
 Budget = RunBudget  # Historical JSON/API name remains readable.
@@ -218,6 +221,11 @@ class EngineeringTaskStore:
             if previous:
                 return {"acquired": False, "call_key": call_key, "status": previous["status"], "task": task}
             budget = task["budget"]
+            if kind == "model":
+                tok_lim = budget.get("prompt_token_limit")
+                tok_used = budget.get("prompt_tokens_used", 0)
+                if type(tok_lim) is int and tok_lim > 0 and type(tok_used) is int and tok_used >= tok_lim:
+                    raise UsageLimitError(f"prompt token limit reached ({tok_used}/{tok_lim})")
             maximum = budget[kind + "_limit"]
             if limit is not None:
                 maximum = min(maximum, limit)
@@ -275,6 +283,16 @@ class EngineeringTaskStore:
                 updated=connection.execute("UPDATE a3_task_usage SET status=? WHERE task_id=? AND kind=? AND call_key=? AND status='reserved'",('reused' if refund else outcome,task_id,kind,key))
                 if refund and updated.rowcount:task['budget'][kind+'_used']-=1
             self._save_task(connection,task)
+
+    def record_prompt_tokens(self, task_id: str, prompt_tokens: int) -> None:
+        if type(prompt_tokens) is not int or prompt_tokens <= 0:
+            return
+        with self._connection(write=True) as connection:
+            task = self._task(connection, task_id)
+            budget = task["budget"]
+            budget["prompt_tokens_used"] = int(budget.get("prompt_tokens_used") or 0) + prompt_tokens
+            task.update(updated_at=utcnow().isoformat())
+            self._save_task(connection, task)
 
     def finalize_usage(self, task_id: str, kind: UsageKind, call_key: str, outcome: Outcome) -> dict:
         """Persist an attempt's terminal outcome without refunding/retrying it."""

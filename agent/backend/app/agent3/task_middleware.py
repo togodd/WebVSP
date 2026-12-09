@@ -14,11 +14,12 @@ from langchain_core.messages import (
     get_buffer_string,
 )
 
+from app.agent3.agent_context import append_runtime_context
 from app.agent3.models import BREAKER_CODES as _BREAKER_CODES
 from app.agent3.models import ToolCall
 from app.agent3.task_state import EngineeringTaskStore, UsageLimitError
 from app.agent3.tools import ToolError
-from app.config import render_context_keep_images
+from app.agent3.trace import usage_for as trace_usage_for
 
 
 class TaskBudgetExceeded(RuntimeError):
@@ -175,75 +176,6 @@ def _is_image_block(block) -> bool:
     return isinstance(block, dict) and block.get('type') in {'image', 'image_url'}
 
 
-def _render_provenance_stub(msg: ToolMessage, keep_last_k: int) -> str:
-    label, snap_ref, short_sha, art_ref = 'unknown', 'unknown', '', ''
-    art = getattr(msg, 'artifact', None)
-    data = art.get('data') if isinstance(art, dict) else None
-    if isinstance(data, dict):
-        ident = data.get('model_identity') if isinstance(data.get('model_identity'), dict) else {}
-        label = str(ident.get('label') or label)
-        snap_ref = str(ident.get('snapshot_ref') or data.get('snapshot_ref') or snap_ref)
-        short_sha = str(ident.get('short_sha') or str(data.get('snapshot_sha256') or '')[:8])
-        vi = data.get('view_image') if isinstance(data.get('view_image'), dict) else {}
-        art_ref = str(vi.get('artifact_ref') or '')
-    elif isinstance(msg.content, list):
-        for block in msg.content:
-            if isinstance(block, dict) and block.get('type') == 'text' and isinstance(block.get('text'), str):
-                try:
-                    parsed = json.loads(block['text'])
-                    pdata = parsed.get('data') if isinstance(parsed, dict) else None
-                    if isinstance(pdata, dict):
-                        ident = pdata.get('model_identity') if isinstance(pdata.get('model_identity'), dict) else {}
-                        label = str(ident.get('label') or label)
-                        snap_ref = str(ident.get('snapshot_ref') or pdata.get('snapshot_ref') or snap_ref)
-                        short_sha = str(ident.get('short_sha') or str(pdata.get('snapshot_sha256') or '')[:8])
-                        vi = pdata.get('view_image') if isinstance(pdata.get('view_image'), dict) else {}
-                        art_ref = str(vi.get('artifact_ref') or '')
-                        break
-                except ValueError:
-                    pass
-    tail = (
-        "No render images are attached in this turn (keep_last_k=0)."
-        if keep_last_k <= 0
-        else "Only the latest active vsp_render image below is attached."
-        if keep_last_k == 1
-        else f"Only the latest {keep_last_k} active vsp_render images below are attached."
-    )
-    return (
-        f"[Superseded render image omitted (keep_last_k={keep_last_k}): "
-        f"model='{label}', snapshot_ref='{snap_ref}', sha256='{short_sha}', artifact_ref='{art_ref}'. "
-        f"{tail}]"
-    )
-
-
-def _prune_older_render_images(messages, keep_last_k: int):
-    """Keep image blocks only on the latest K render ToolMessages (view-only; preserves receipts & prefix cache)."""
-    render_indices = [
-        idx for idx, msg in enumerate(messages or ())
-        if isinstance(msg, ToolMessage)
-        and getattr(msg, 'name', None) in {'vsp_render', 'vsp_inspect'}
-        and isinstance(msg.content, list)
-        and any(_is_image_block(b) for b in msg.content)
-    ]
-    if len(render_indices) <= keep_last_k:
-        return messages, False
-    drop_set = set(render_indices[:-keep_last_k] if keep_last_k > 0 else render_indices)
-    out = []
-    for idx, msg in enumerate(messages):
-        if idx in drop_set:
-            stub = _render_provenance_stub(msg, keep_last_k)
-            new_blocks = [
-                b for b in msg.content
-                if not _is_image_block(b)
-                and not (isinstance(b, dict) and b.get('type') == 'text' and str(b.get('text') or '').startswith('[ATTACHED 4-VIEW RENDER IMAGE'))
-            ]
-            new_blocks.append({'type': 'text', 'text': stub})
-            out.append(msg.model_copy(update={'content': new_blocks}))
-        else:
-            out.append(msg)
-    return out, True
-
-
 def _strip_image_blocks(messages):
     """Strip binary/base64 image blocks before serializing conversation history for summarization."""
     cleaned = []
@@ -291,30 +223,32 @@ class TaskBudgetMiddleware(AgentMiddleware):
         else:
             self.tasks.finalize_usage(task['id'], 'model', reservation['call_key'], 'succeeded')
             usage = usage_for(result) or {}
+            prompt_toks = usage.get('prompt_tokens') or usage.get('input_tokens') or 0
+            if isinstance(prompt_toks, int) and prompt_toks > 0:
+                self.tasks.record_prompt_tokens(task['id'], prompt_toks)
             return result
         finally:
             database = getattr(self.owner.state, 'database', None)
             if database is not None:
                 database.save_model_call(self.owner._project_id, {
                     'kind': kind, 'model': getattr(model, 'model_name', 'override'),
-                    'prompt_tokens': usage.get('input_tokens'), 'completion_tokens': usage.get('output_tokens'),
+                    'prompt_tokens': usage.get('prompt_tokens') or usage.get('input_tokens'),
+                    'completion_tokens': usage.get('completion_tokens') or usage.get('output_tokens'),
+                    'cached_tokens': usage.get('cached_tokens'),
+                    'reasoning_tokens': usage.get('reasoning_tokens'),
                     'latency_ms': round((time.perf_counter() - started) * 1000, 1),
                     'ok': failure is None, 'error': str(failure)[:300] if failure else None,
                 })
 
     def wrap_model_call(self, request, handler):
         messages = getattr(request, 'messages', None) or []
-        messages, pruned = _prune_older_render_images(messages, render_context_keep_images())
-        if pruned:
-            request = request.override(messages=messages)
         streak = _trailing_blocked_tool_streak(messages)
         dup_py_streak = _trailing_code_streak(messages, 'DUPLICATE_PYTHON_SCRIPT')
         task = self._task()
         exhausted = _exhausted_tool_names(task.get('budget'))
         forced_no_tools = False
         if streak >= 4:
-            # Break deterministic temperature=0 blocked-tool repetition loops by
-            # removing tools and injecting a non-persisted turn directive.
+            # Terminal circuit-breaker stop: remove tools on the final summary turn only.
             forced_no_tools = True
             directive = (
                 'Runtime guardrail: Tool calls are disabled for this turn because the last '
@@ -322,45 +256,49 @@ class TaskBudgetMiddleware(AgentMiddleware):
                 'calls; write a concise, honest status report with the verified results already '
                 'in your context and explicitly list any incomplete or unverified items.'
             )
-            request = request.override(tools=[], messages=[*messages, HumanMessage(content=directive)])
+            request = append_runtime_context(request.override(tools=[]), directive)
         elif dup_py_streak >= 2 and getattr(request, 'tools', None):
-            # Pivot a temperature=0 model out of repeating an identical Python script without aborting the task.
+            # Keep request.tools byte-identical for KV prefix cache; steer via trailing context.
             remaining_tools = [t for t in request.tools if _tool_name(t) not in exhausted and _tool_name(t) != 'vsp_python']
             if remaining_tools:
                 avail = [n for n in ('vsp_analyze', 'vsp_render', 'vsp_edit', 'workspace') if any(_tool_name(t) == n for t in remaining_tools)]
                 avail_str = ', '.join(avail) if avail else 'the remaining tools'
                 note = (
-                    'Runtime guardrail: vsp_python is temporarily omitted for this turn because the '
-                    'last script was identical to an already-built candidate. Proceed immediately with '
-                    f'that candidate_ref using {avail_str} (or write an honest final report).'
+                    'Runtime guardrail: Do NOT call vsp_python with the same script again; it was already '
+                    'built and cached. Proceed immediately with that candidate_ref using '
+                    f'{avail_str} (or write an honest final report).'
                 )
-                request = request.override(tools=remaining_tools, messages=[*messages, HumanMessage(content=note)])
+                request = append_runtime_context(request, note)
             else:
                 forced_no_tools = True
                 note = (
                     'Runtime guardrail: vsp_python is paused after repeated duplicate scripts and no other '
                     'tools remain. Write an honest final status report with verified results and open gaps.'
                 )
-                request = request.override(tools=[], messages=[*messages, HumanMessage(content=note)])
+                request = append_runtime_context(request.override(tools=[]), note)
         elif exhausted and getattr(request, 'tools', None):
             remaining_tools = [t for t in request.tools if _tool_name(t) not in exhausted]
             names = ', '.join(sorted(exhausted))
             if remaining_tools:
                 note = (
-                    f'Budget notice: {names} reached its per-task limit and has been disabled for '
-                    'this task. Do NOT call it again; continue with the remaining tools '
+                    f'Budget notice: {names} reached its per-task limit and will be refused if called. '
+                    'Do NOT call it again; continue with the remaining tools '
                     '(e.g., vsp_edit, design_ledger, workspace) or write an honest final report.'
                 )
-                request = request.override(tools=remaining_tools, messages=[*messages, HumanMessage(content=note)])
+                request = append_runtime_context(request, note)
             else:
                 forced_no_tools = True
                 note = (
                     f'Budget notice: {names} reached its per-task limit and no tools remain. '
                     'Write an honest final status report with verified results and open gaps.'
                 )
-                request = request.override(tools=[], messages=[*messages, HumanMessage(content=note)])
-        response = self._model_call(request.model, lambda: handler(request), 'agent',
-                                    lambda result: getattr(result.result[-1], 'usage_metadata', None) if result.result else None)
+                request = append_runtime_context(request.override(tools=[]), note)
+        response = self._model_call(
+            request.model,
+            lambda: handler(request),
+            'agent',
+            lambda result: trace_usage_for(result.result[-1]) if getattr(result, 'result', None) else {},
+        )
         if forced_no_tools and getattr(response, 'result', None):
             cleaned = []
             for msg in response.result:

@@ -93,9 +93,10 @@ def build_agent(self, thread: Any, project_id: str, token: Any = None) -> tuple[
         return decision
 
     breaker = BreakerState()
+    image_fn = lambda descriptor: engineering_image_block(self.state, project_id, descriptor)  # noqa: E731
     tools = [_tool_from_spec(spec, self.registry, thread.id, self._mutation_lock, active,
                              self._workspace_save_guard,
-                             lambda descriptor: engineering_image_block(self.state, project_id, descriptor),
+                             image_fn,
                              vision_enabled=vision, permission=permission, breaker=breaker) for spec in specs]
     # Events and receipts keep the readable registry spelling.
     self._display_names = {exposed_name(spec.name): spec.name for spec in specs}
@@ -138,15 +139,45 @@ def build_agent(self, thread: Any, project_id: str, token: Any = None) -> tuple[
         if hasattr(self.store, "latest_thread_pinned_parms")
         else None
     )
-    context = AgentContextMiddleware(self, thread, payload.get("ui_context"), fallback_pinned_parms=fallback_pinned)
+    context = AgentContextMiddleware(
+        self,
+        thread,
+        payload.get("ui_context"),
+        fallback_pinned_parms=fallback_pinned,
+        vision_enabled=vision,
+        image_block=image_fn,
+    )
     middleware: list[Any] = [MalformedToolCallsMiddleware(), ProviderSchemaMiddleware(),
                              self._workspace_save_guard, context]
     if gated:
         middleware.append(HumanInTheLoopMiddleware(interrupt_on=gated, interrupt_mode="per_call"))
-    from openai import APIConnectionError, APITimeoutError
-    middleware.append(ModelRetryMiddleware(max_retries=1, retry_on=lambda error: isinstance(error, (httpx.TimeoutException, httpx.NetworkError, APIConnectionError, APITimeoutError)), on_failure="error", initial_delay=1))
     budget = TaskBudgetMiddleware(self, audit)
     middleware.append(budget)
+    from openai import (
+        APIConnectionError,
+        APIStatusError,
+        APITimeoutError,
+        InternalServerError,
+        RateLimitError,
+    )
+
+    def _retryable_model_error(error: BaseException) -> bool:
+        if isinstance(
+            error,
+            (httpx.TimeoutException, httpx.NetworkError, APIConnectionError, APITimeoutError, RateLimitError, InternalServerError),
+        ):
+            return True
+        if isinstance(error, APIStatusError):
+            return getattr(error, "status_code", None) in {429, 500, 502, 503, 504}
+        return False
+
+    middleware.append(ModelRetryMiddleware(
+        max_retries=2,
+        retry_on=_retryable_model_error,
+        on_failure="error",
+        initial_delay=1.0,
+        backoff_factor=2.0,
+    ))
     # Let LangChain handle transient tool errors and call budgets. The internal
     # registry still classifies STALE_BASE/UNKNOWN_EFFECT and those exceptions are
     # never retried by the selected tool list.
@@ -185,7 +216,7 @@ def build_agent(self, thread: Any, project_id: str, token: Any = None) -> tuple[
     from langchain.agents.middleware import ClearToolUsesEdit, ContextEditingMiddleware
     middleware.append(ContextEditingMiddleware(edits=[ClearToolUsesEdit(
         trigger=context_edit_tokens(),
-        keep=10, clear_tool_inputs=False,
+        keep=8, clear_tool_inputs=False,
         # Preserve the design/evidence ledger; only bulky observations may
         # be replaced, and their arguments remain available for a re-read.
         exclude_tools=list(CONTEXT_PRESERVE_TOOLS),

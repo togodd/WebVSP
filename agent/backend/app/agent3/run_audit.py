@@ -59,9 +59,16 @@ def result_markers(data: Any) -> dict[str, Any]:
 def response_meta(message: Any) -> dict[str, Any]:
     metadata = getattr(message, "response_metadata", None) or {}
     usage = getattr(message, "usage_metadata", None) or {}
+    raw = metadata.get("token_usage") or metadata.get("usage") or {}
+    cached = (
+        (usage.get("input_token_details") or {}).get("cache_read")
+        or (raw.get("prompt_tokens_details") or {}).get("cached_tokens")
+        or raw.get("prompt_cache_hit_tokens")
+    )
     return {"finish_reason": safe_id(metadata.get("finish_reason")),
             "input_tokens": count(usage.get("input_tokens")), "output_tokens": count(usage.get("output_tokens")),
             "total_tokens": count(usage.get("total_tokens")),
+            "cached_tokens": count(cached),
             "reasoning_tokens": count((usage.get("output_token_details") or {}).get("reasoning"))}
 
 

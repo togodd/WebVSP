@@ -67,6 +67,22 @@ class _CompatStreamingModel(ChatOpenAI):
         payload = super()._get_request_payload(input_, stop=stop, **kwargs)
         if self.output_token_field == "max_tokens" and "max_completion_tokens" in payload:
             payload["max_tokens"] = payload.pop("max_completion_tokens")
+        # Preserve reasoning_content on assistant tool-call turns (required by DeepSeek thinking-mode endpoints).
+        messages = input_.to_messages() if hasattr(input_, "to_messages") else (input_ if isinstance(input_, list) else [])
+        ai_reasonings = [
+            msg.additional_kwargs.get("reasoning_content")
+            for msg in messages
+            if isinstance(msg, AIMessage)
+        ]
+        if any(isinstance(r, str) and r for r in ai_reasonings) and isinstance(payload.get("messages"), list):
+            ai_idx = 0
+            for wire_msg in payload["messages"]:
+                if isinstance(wire_msg, dict) and wire_msg.get("role") == "assistant":
+                    if ai_idx < len(ai_reasonings):
+                        rc = ai_reasonings[ai_idx]
+                        if isinstance(rc, str) and rc and wire_msg.get("tool_calls") and "reasoning_content" not in wire_msg:
+                            wire_msg["reasoning_content"] = rc
+                    ai_idx += 1
         return payload
 
     def _generate_with_cache(self, *args, **kwargs):
@@ -134,27 +150,34 @@ def _to_langchain_model(state: Any, token: Any = None, run_id: str | None = None
     )
     _register_client(state, http_client, run_id)
     effort = reasoning_effort if reasoning_effort is not None else configured_reasoning_effort()
-    return _CompatStreamingModel(
-        model=config.model,
-        base_url=config.base_url,
-        api_key=config.api_key,
-        http_client=http_client,
-        timeout=180.0,
-        # A single slow response must not end a long design run; one retry is cheap
-        # next to losing the whole task.
-        max_retries=0,
-        default_headers={"x-opencode-session": config.session, "user-agent": "webvsp-agent/0.1"},
-        temperature=DEFAULT_TEMPERATURE,
-        max_completion_tokens=output_limit,
-        output_token_field=output_field,
-        streaming=True,
-        stream_usage=True,
-        reasoning_effort=effort,
+    model_lower = str(config.model or "").strip().lower()
+    omit_temperature = (
+        model_lower.startswith(("o1", "o3", "o4"))
+        or (model_lower.startswith("gpt-5") and effort not in (None, "none"))
+    )
+    model_kwargs: dict[str, Any] = {
+        "model": config.model,
+        "base_url": config.base_url,
+        "api_key": config.api_key,
+        "http_client": http_client,
+        "timeout": 180.0,
+        # A single slow response must not end a long design run; ModelRetryMiddleware handles retries.
+        "max_retries": 0,
+        "default_headers": {"x-opencode-session": config.session, "user-agent": "webvsp-agent/0.1"},
+        "max_completion_tokens": output_limit,
+        "output_token_field": output_field,
+        "streaming": True,
+        "stream_usage": True,
         # Do not let langchain-openai replace our httpx transport just to apply
         # socket options; it disables proxy auto-detection and breaks OpenCode Go
         # deployments behind an HTTP proxy.
-        http_socket_options=(),
-    )
+        "http_socket_options": (),
+    }
+    if not omit_temperature:
+        model_kwargs["temperature"] = DEFAULT_TEMPERATURE
+    if effort is not None:
+        model_kwargs["reasoning_effort"] = effort
+    return _CompatStreamingModel(**model_kwargs)
 
 
 def _register_client(state: Any, client: Any, run_id: str | None) -> None:

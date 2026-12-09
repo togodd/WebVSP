@@ -22,7 +22,7 @@ class BreakerState:
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self.repeat_failures: dict[str, tuple[int, str]] = {}
-        self.python_code_runs: dict[tuple[str, str], tuple[str, int]] = {}
+        self.python_code_runs: dict[tuple[str, str], tuple[str, int, bool, str]] = {}
         self.python_evidence_refs: dict[tuple[str, str], str] = {}
         self.noop_edit_runs: dict[str, int] = {}
         self.noop_edit_by_cand: dict[str, int] = {}
@@ -392,31 +392,64 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                 data={**_BLOCKED_BUDGET_FIELDS, "code": "DUPLICATE_NOOP_EDIT_BLOCKED"},
             )
         elif py_prior is not None and py_prior[1] >= 1:
-            prior_cand, prior_hits = py_prior
+            prior_cand, prior_hits, prior_changed, prior_stdout = py_prior
             with repeat_lock:
-                python_code_runs[py_key] = (prior_cand, prior_hits + 1)
+                python_code_runs[py_key] = (prior_cand, prior_hits + 1, prior_changed, prior_stdout)
                 prior_ev_ref = st.python_evidence_refs.get(py_key, "")
             stdout_hint = (
-                f" To inspect its full stdout, call vsp_inspect(action='artifact', artifact_ref='{prior_ev_ref}', query='stdout', range={{'start': 0, 'length': 4000}})."
+                f" Full stdout artifact: vsp_inspect(action='artifact', artifact_ref='{prior_ev_ref}', query='stdout', range={{'start': 0, 'length': 4000}})."
                 if prior_ev_ref
                 else ""
             )
-            result = ToolResult(
-                call_id=call.id,
-                ok=False,
-                error=(
-                    f"DUPLICATE_PYTHON_SCRIPT (attempt #{prior_hits + 1}): This exact Python code already ran "
-                    f"on this snapshot and produced candidate_ref='{prior_cand}' (unchanged model bytes). STOP re-running the "
-                    f"same script with a new label; use candidate_ref='{prior_cand}' with "
-                    f"workspace(action='save_candidate') and vsp_analyze now.{stdout_hint}"
-                ),
-                data={
-                    **_BLOCKED_BUDGET_FIELDS,
-                    "code": "DUPLICATE_PYTHON_SCRIPT",
-                    "candidate_ref": prior_cand,
-                    **({"evidence_artifact_ref": prior_ev_ref} if prior_ev_ref else {}),
-                },
+            state_note = (
+                "created a modified model candidate"
+                if prior_changed
+                else "kept the model bytes unchanged"
             )
+            if prior_hits == 1:
+                result = ToolResult(
+                    call_id=call.id,
+                    ok=True,
+                    summary=(
+                        f"Reused existing vsp_python candidate_ref='{prior_cand}' "
+                        f"(identical script already ran on this snapshot and {state_note})."
+                    ),
+                    data={
+                        **_BLOCKED_BUDGET_FIELDS,
+                        "python_executions": 0,
+                        "python_usage_verified": True,
+                        "reused": True,
+                        "cache_hit": True,
+                        "candidate_ref": prior_cand,
+                        "snapshot_changed": prior_changed,
+                        **({"stdout": prior_stdout} if prior_stdout else {}),
+                        **({"evidence_artifact_ref": prior_ev_ref} if prior_ev_ref else {}),
+                        "next_action": (
+                            f"Proceed directly with candidate_ref='{prior_cand}' using vsp_render, vsp_analyze, "
+                            f"vsp_edit, or workspace(action='save_candidate') without re-running the identical script.{stdout_hint}"
+                        ),
+                    },
+                )
+            else:
+                result = ToolResult(
+                    call_id=call.id,
+                    ok=False,
+                    error=(
+                        f"DUPLICATE_PYTHON_SCRIPT (attempt #{prior_hits + 1}): This exact Python code already ran "
+                        f"on this snapshot ({state_note}) and produced candidate_ref='{prior_cand}'. STOP re-running "
+                        f"identical code; change the script or use candidate_ref='{prior_cand}' with "
+                        f"vsp_render, vsp_analyze, or workspace(action='save_candidate') now.{stdout_hint}"
+                    ),
+                    data={
+                        **_BLOCKED_BUDGET_FIELDS,
+                        "python_executions": 0,
+                        "python_usage_verified": True,
+                        "code": "DUPLICATE_PYTHON_SCRIPT",
+                        "candidate_ref": prior_cand,
+                        "snapshot_changed": prior_changed,
+                        **({"evidence_artifact_ref": prior_ev_ref} if prior_ev_ref else {}),
+                    },
+                )
         elif prior_count >= 2:
             new_count = prior_count + 1
             with repeat_lock:
@@ -460,7 +493,14 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                     elif is_immutable_inspect:
                         inspect_successes[sig] = inspect_successes.get(sig, 0) + 1
                     if py_key and isinstance(result.data, dict) and result.data.get("candidate_ref"):
-                        python_code_runs[py_key] = (str(result.data["candidate_ref"]), 1)
+                        cand_ref = str(result.data["candidate_ref"])
+                        snap_changed = (
+                            result.data.get("changed") is not False
+                            and result.data.get("effect_state") != "no_change"
+                            and cand_ref != str(canon_args.get("snapshot_ref") or "")
+                        )
+                        stdout_snip = str(result.data.get("stdout") or "")[:400]
+                        python_code_runs[py_key] = (cand_ref, 1, snap_changed, stdout_snip)
                         ev_desc = result.data.get("python_evidence")
                         if isinstance(ev_desc, dict) and ev_desc.get("artifact_ref"):
                             st.python_evidence_refs[py_key] = str(ev_desc["artifact_ref"])
@@ -553,21 +593,9 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
         artifact = {"tool": call.name, "call_id": call.id, "data": result.data,
                     "duration_ms": result.duration_ms, "evidence_id": result.evidence_id, "ok": result.ok,
                     "model_output_truncated": truncated}
-        if call.name == "vsp_render" and result.ok and image_block is not None and vision_enabled:
-            # Vision remains opt-in; the authorized text model continues to get
-            # attributable metadata when no vision capability was configured.
-            data = result.data or {}
-            image = image_block(data["view_image"])
-            ident = data.get("model_identity") if isinstance(data.get("model_identity"), dict) else {}
-            label = ident.get("label") or "unknown"
-            snap_ref = ident.get("snapshot_ref") or data.get("snapshot_ref") or "unknown"
-            short_sha = ident.get("short_sha") or str(data.get("snapshot_sha256") or "")[:8]
-            art_ref = (data.get("view_image") or {}).get("artifact_ref") or ""
-            provenance_tag = (
-                f"[ATTACHED 4-VIEW RENDER IMAGE -> model='{label}', snapshot_ref='{snap_ref}', "
-                f"sha256='{short_sha}', artifact_ref='{art_ref}'. Only this image matches snapshot_ref='{snap_ref}'.]"
-            )
-            return [{"type": "text", "text": content}, {"type": "text", "text": provenance_tag}, image], artifact
+        # Vision images are injected by AgentContextMiddleware on the trailing non-persisted
+        # HumanMessage so historical ToolMessages remain immutable plain text (preserving KV
+        # prefix cache and strict OpenAI Chat Completions role='tool' compatibility).
         return content, artifact
 
     return StructuredTool.from_function(

@@ -5,7 +5,9 @@ import json
 from typing import Any
 
 from langchain.agents.middleware import AgentMiddleware
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import HumanMessage, ToolMessage
+
+from app.config import render_context_keep_images
 
 AGENT_PROMPT = """<role>
 You are WebVSP's aircraft conceptual design engineer. Use the user's language and SI by default. Distinguish constraints, assumptions, estimates and native measurements.
@@ -29,11 +31,82 @@ For a requested model file, obtain the durable workspace(save_candidate) receipt
 </delivery_contract>"""
 
 
-def append_runtime_context(request, text: str):
-    """Add a provider-visible suffix without persisting it in LangGraph history."""
-    return request.override(
-        messages=[*request.messages, HumanMessage(content=text, additional_kwargs={"webvsp_runtime_context": True})]
+def append_runtime_context(request, text: str, *, extra_blocks: list[dict[str, Any]] | tuple[dict[str, Any], ...] = ()):
+    """Add or merge a provider-visible suffix without persisting it in LangGraph history."""
+    msgs = list(getattr(request, "messages", None) or ())
+    if msgs and isinstance(msgs[-1], HumanMessage) and (msgs[-1].additional_kwargs or {}).get("webvsp_runtime_context"):
+        prev = msgs[-1]
+        prev_content = prev.content
+        if isinstance(prev_content, list):
+            merged: list[Any] = list(prev_content)
+            if text:
+                merged.append({"type": "text", "text": text})
+            merged.extend(extra_blocks)
+        elif extra_blocks:
+            merged = []
+            if prev_content:
+                merged.append({"type": "text", "text": str(prev_content)})
+            if text:
+                merged.append({"type": "text", "text": text})
+            merged.extend(extra_blocks)
+        else:
+            merged = f"{prev_content}\n{text}" if prev_content else text
+        msgs[-1] = prev.model_copy(update={"content": merged})
+        return request.override(messages=msgs)
+    content: Any = (
+        [{"type": "text", "text": text}, *extra_blocks]
+        if extra_blocks
+        else text
     )
+    return request.override(
+        messages=[*msgs, HumanMessage(content=content, additional_kwargs={"webvsp_runtime_context": True})]
+    )
+
+
+def _latest_render_image_blocks(messages: Any, image_block: Any, keep_last_k: int) -> list[dict[str, Any]]:
+    """Build multimodal image blocks for only the latest K vsp_render calls without mutating history."""
+    if not image_block or keep_last_k <= 0:
+        return []
+    descriptors: list[tuple[dict[str, Any], str]] = []
+    for msg in messages or ():
+        if not isinstance(msg, ToolMessage) or getattr(msg, "name", None) != "vsp_render":
+            continue
+        art = getattr(msg, "artifact", None)
+        data = art.get("data") if isinstance(art, dict) and art.get("ok") is not False else None
+        if not isinstance(data, dict):
+            if isinstance(msg.content, str):
+                try:
+                    parsed = json.loads(msg.content)
+                    if isinstance(parsed, dict) and parsed.get("ok") is not False and isinstance(parsed.get("data"), dict):
+                        data = parsed["data"]
+                except ValueError:
+                    data = None
+        if not isinstance(data, dict):
+            continue
+        view_img = data.get("view_image")
+        if not isinstance(view_img, dict) or not view_img.get("artifact_ref"):
+            continue
+        ident = data.get("model_identity") if isinstance(data.get("model_identity"), dict) else {}
+        label = ident.get("label") or "unknown"
+        snap_ref = ident.get("snapshot_ref") or data.get("snapshot_ref") or "unknown"
+        short_sha = ident.get("short_sha") or str(data.get("snapshot_sha256") or "")[:8]
+        art_ref = str(view_img.get("artifact_ref") or "")
+        tag = (
+            f"[ATTACHED 4-VIEW RENDER IMAGE -> model='{label}', snapshot_ref='{snap_ref}', "
+            f"sha256='{short_sha}', artifact_ref='{art_ref}'. Only this image matches snapshot_ref='{snap_ref}'.]"
+        )
+        descriptors.append((view_img, tag))
+    if not descriptors:
+        return []
+    blocks: list[dict[str, Any]] = []
+    for view_img, tag in descriptors[-keep_last_k:]:
+        try:
+            img = image_block(view_img)
+        except Exception:
+            continue
+        blocks.append({"type": "text", "text": tag})
+        blocks.append(img)
+    return blocks
 
 
 def task_brief(task: dict[str, Any] | None) -> str:
@@ -78,8 +151,19 @@ def ledger_brief(state: Any, project_id: str) -> str:
 class AgentContextMiddleware(AgentMiddleware):
     """Preserve native middleware blocks and append only bounded per-turn data."""
 
-    def __init__(self, owner, thread, ui_context=None, *, fallback_pinned_parms=None):
+    def __init__(
+        self,
+        owner,
+        thread,
+        ui_context=None,
+        *,
+        fallback_pinned_parms=None,
+        vision_enabled: bool = False,
+        image_block: Any = None,
+    ):
         self.owner, self.thread = owner, thread
+        self.vision_enabled = bool(vision_enabled)
+        self.image_block = image_block
         self.ui_selection = ""
         self.manual_edits = ""
         self._manual_edits_sent = False
@@ -134,4 +218,19 @@ class AgentContextMiddleware(AgentMiddleware):
             manual_block,
             self.ui_selection,
         ]))
-        return handler(append_runtime_context(request, "<runtime_data>\n" + context + "\n</runtime_data>"))
+        vision_blocks = (
+            _latest_render_image_blocks(
+                getattr(request, "messages", None),
+                self.image_block,
+                render_context_keep_images(),
+            )
+            if self.vision_enabled
+            else []
+        )
+        return handler(
+            append_runtime_context(
+                request,
+                "<runtime_data>\n" + context + "\n</runtime_data>",
+                extra_blocks=vision_blocks,
+            )
+        )

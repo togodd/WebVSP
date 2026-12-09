@@ -37,7 +37,7 @@ ACTIONS = {
 }
 DIRECT = ('vsp_edit', 'vsp_python', 'vsp_analyze', 'vsp_render', 'ask_user')
 DEFAULT_RETRY_TOOLS = ('vsp_inspect', 'vsp_compare')
-CONTEXT_PRESERVE_TOOLS = ('design_ledger', 'ask_user', 'vsp_edit', 'vsp_analyze', 'vsp_inspect', 'workspace')
+CONTEXT_PRESERVE_TOOLS = ('design_ledger', 'ask_user', 'vsp_edit')
 
 
 def provider_tool_schema(tool):
@@ -62,6 +62,8 @@ _HARD_STRIP_TOOLS = {'vsp_python', 'vsp_edit', 'vsp_analyze'}
 
 
 class ProviderSchemaMiddleware(AgentMiddleware):
+    """Keep provider tool schemas byte-identical across turns to preserve KV prefix cache."""
+
     def wrap_model_call(self, request, handler):
         tools = [provider_tool_schema(tool) for tool in request.tools]
         blocked = set()
@@ -72,11 +74,17 @@ class ProviderSchemaMiddleware(AgentMiddleware):
                 tname = getattr(msg, 'name', None)
                 if tname in _HARD_STRIP_TOOLS and any(tok in text for tok in HARD_STRIP_TOKENS):
                     blocked.add(tname)
+        updated = request.override(tools=tools)
         if blocked:
-            filtered = [t for t in tools if (t.get('function') or {}).get('name') not in blocked]
-            if filtered:
-                tools = filtered
-        return handler(request.override(tools=tools))
+            from app.agent3.agent_context import append_runtime_context
+
+            names = ', '.join(sorted(blocked))
+            updated = append_runtime_context(
+                updated,
+                f'Runtime circuit-breaker notice: {names} hit a repeated-failure or churn guard. '
+                'Do NOT call it with identical arguments; inspect diagnostics, pivot to another tool, or report verified results.',
+            )
+        return handler(updated)
 
 DESCRIPTIONS = {
     'vsp_inspect': 'Inspect models, parms, python_api, contracts, artifacts.',
