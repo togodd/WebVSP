@@ -41,13 +41,23 @@ _VSPAERO_ALIASES = {
 
 
 def add_control_surface(geom_id, name, u_start=0.2, u_end=0.8, chord_frac=0.25,
-                        mode="pitch", group_name=None, cs_group=None, *, gains=None):
+                        mode="pitch", group_name=None, cs_group=None, *, gains=None,
+                        span_start=None, span_end=None, eta_start=None, eta_end=None):
     """Create a control SubSurf and bind it to one or two VSPAERO groups.
 
     Modes: 'pitch'/'elevator'/'flap', 'roll'/'aileron', 'yaw'/'rudder',
     'elevon'/'flaperon' (pitch+roll), 'ruddervator' (V-tail pitch+yaw).
+    Accepts `u_start`/`u_end` (or aliases `span_start`/`span_end` or `eta_start`/`eta_end`).
     For multi-copy axial geometries (copies > 2, e.g. V-BAT cruciform vanes), pass explicit `gains=[...]` of length `copies`.
     """
+    if span_start is not None:
+        u_start = span_start
+    elif eta_start is not None:
+        u_start = eta_start
+    if span_end is not None:
+        u_end = span_end
+    elif eta_end is not None:
+        u_end = eta_end
     if not 0 <= u_start < u_end <= 1 or not 0 < chord_frac < 1:
         raise ValueError('Invalid control surface bounds')
     geom_id = _unwrap_geom_id(geom_id)

@@ -75,6 +75,7 @@ class ContextTools:
                 effect=state,
                 retryable=state == "no_change"
                 and code in {"HOST_OFFLINE", "HOST_TIMEOUT"},
+                **({"diagnostic": data["diagnostic"]} if isinstance(data.get("diagnostic"), dict) else {}),
             ) from error
         except Exception as error:
             detail = (

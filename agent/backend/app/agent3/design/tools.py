@@ -179,7 +179,7 @@ class DesignTools(
         )
         self.register(
             "vsp_python", PythonInput, lambda a: run_python(self, a),
-            "Run openvsp/vspkit/numpy/scipy on a frozen snapshot in isolation.",
+            "Run openvsp/vspkit/numpy/scipy on a frozen snapshot in isolation; supports incremental script_ref + edits patching.",
             host="page", effect="artifact", approval="auto", timeout_s=300,
         )
         if include_live_browser:

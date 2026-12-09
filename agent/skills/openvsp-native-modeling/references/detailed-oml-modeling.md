@@ -89,20 +89,20 @@ Build the entire initial Stage 1–3 model inside **one** `vsp_python` call (`wi
 ```python
 import openvsp as vsp, vspkit as vk
 with vk.batch():
-    # Stage 1: Internal hard packaging (NOTE: add_pod uses max_width & x/y/z, NOT diameter/position!)
-    radar = vk.add_pod("Pkg_Radar", length=0.55, max_width=0.45, x=0.80, y=0.0, z=0.0)["geom_id"]
+    # Stage 1: Internal hard packaging (add_pod supports diameter/max_width and position or x/y/z)
+    radar = vk.add_pod("Pkg_Radar", length=0.55, max_width=0.45, position=(0.80, 0.0, 0.0))["geom_id"]
     bay = vk.add_loft_body("Pkg_Bay", length=2.1, kind="FUSELAGE", position=(2.6, 0.0, -0.05), sections=[
         {"x": 0.0, "shape": "rounded_rect", "width": 0.55, "height": 0.35},
         {"x": 2.1, "shape": "rounded_rect", "width": 0.55, "height": 0.35},
     ])["geom_id"]
     pkg_set = vk.geometry_set("Packaging", [radar, bay])
-    # Stage 2: Chined/smooth external fuselage + blended wing (add_multi_wing uses x/y/z, NOT position!)
+    # Stage 2: Chined/smooth external fuselage + blended wing
     fuse = vk.add_loft_body("Fuselage", length=8.6, kind="FUSELAGE", tess_w=49, sections=[
         {"x": 0.0, "shape": "point", "skinning": {"angles": [16, 16, 16, 16], "strengths": [0.5]*4}},
         {"x": 4.0, "shape": "super_ellipse", "width": 1.4, "height": 0.9, "skinning": {"continuity": 1, "curve_basis": True}},
         {"x": 8.6, "shape": "ellipse", "width": 0.65, "height": 0.55},
     ])["geom_id"]
-    wing = vk.add_multi_wing("Wing", x=3.2, y=0.0, z=-0.05, sym="xz", cap_tip="round_ext_none", panels=[
+    wing = vk.add_multi_wing("Wing", position=(3.2, 0.0, -0.05), sym="xz", cap_tip="round_ext_none", panels=[
         {"span": 1.6, "root_chord": 2.8, "tip_chord": 1.8, "sweep_le_deg": 45, "dihedral_deg": 0, "airfoil": "64A008"},
         {"span": 3.0, "root_chord": 1.8, "tip_chord": 0.6, "sweep_le_deg": 32, "dihedral_deg": 2, "airfoil": "64A206"},
     ], blends={1: {"InLEMode": "angles", "InLESweep": 42, "InLEStrength": 0.6, "OutLEMode": "match_in_angles", "OutLEStrength": 0.6}})["geom_id"]
@@ -110,7 +110,7 @@ with vk.batch():
     nozzle = vk.add_flow_duct("Nozzle", kind="STACK", length=0.9, position=(7.7, 0.0, 0.05), sections=[
         {"x": 0.0, "shape": "circle", "width": 0.62, "height": 0.62},
         {"x": 0.9, "shape": "circle", "width": 0.54, "height": 0.54},
-    ], chevron={"count": 8, "peak": 0.08, "valley": -0.02})["geom_id"]
+    ], chevron={"number": 8, "amplitude": 0.05})["geom_id"]
     oml_set = vk.geometry_set("External_OML", [fuse, wing, nozzle])
     vk.add_adv_link("Link_WingX", {"L": vsp.GetParm(fuse, "Length", "Design")},
                     {"Xw": vsp.GetParm(wing, "X_Rel_Location", "XForm")}, "Xw = 0.37 * L;")

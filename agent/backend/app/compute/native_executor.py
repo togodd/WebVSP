@@ -51,10 +51,12 @@ class NativeExecError(HostError):
         code: str = "NATIVE_EXEC_ERROR",
         effect_state: str = "no_change",
         next_action: str | None = None,
+        diagnostic: dict[str, Any] | None = None,
     ):
         super().__init__(message, code=code, possibly_dispatched=effect_state != "no_change")
         self.effect_state = effect_state
         self.next_action = next_action
+        self.diagnostic = diagnostic
 
 
 def invalidate_native_worker_health(base_url: str) -> None:
@@ -187,11 +189,30 @@ def post_native_execute(
             f"Native OpenVSP sidecar HTTP {resp.status_code}: {raw_err or resp.reason_phrase}"
         )
     if resp.status_code >= 400:
-        raw_err = (resp.text or "")[:600]
+        err_code = "NATIVE_EXEC_ERROR"
+        err_next: str | None = None
+        err_diag: dict[str, Any] | None = None
+        err_msg = ""
+        try:
+            body_json = resp.json()
+        except ValueError:
+            body_json = None
+        if isinstance(body_json, dict):
+            if isinstance(body_json.get("code"), str) and body_json["code"].strip():
+                err_code = body_json["code"].strip()[:64]
+            if isinstance(body_json.get("message"), str) and body_json["message"].strip():
+                err_msg = body_json["message"].strip()[:1200]
+            if isinstance(body_json.get("next_action"), str) and body_json["next_action"].strip():
+                err_next = body_json["next_action"].strip()[:600]
+            if isinstance(body_json.get("diagnostic"), dict):
+                err_diag = body_json["diagnostic"]
+        raw_err = err_msg or (resp.text or "")[:600]
         raise NativeExecError(
             f"Native OpenVSP worker rejected {operation} (HTTP {resp.status_code}): {raw_err or resp.reason_phrase}",
-            code="NATIVE_EXEC_ERROR",
+            code=err_code,
             effect_state="no_change",
+            next_action=err_next,
+            diagnostic=err_diag,
         )
     try:
         decoded = resp.json()

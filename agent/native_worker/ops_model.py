@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import difflib
 import io
 import traceback
+import types
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +50,75 @@ def run_blank(workdir: Path) -> dict[str, Any]:
     }
 
 
+_MULTI_ID_RECEIPT_KEYS = frozenset({"subsurface_id", "group_id", "disk_id", "xsec_id", "result_id"})
+
+
+def _is_pure_geom_dict(val: Any) -> bool:
+    return (
+        isinstance(val, dict)
+        and isinstance(val.get("geom_id"), str)
+        and bool(val["geom_id"])
+        and not any(k in val for k in _MULTI_ID_RECEIPT_KEYS)
+    )
+
+
+def _unwrap_vsp_arg(val: Any) -> Any:
+    if _is_pure_geom_dict(val):
+        return val["geom_id"]
+    if isinstance(val, list) and val and all(_is_pure_geom_dict(x) for x in val):
+        return [x["geom_id"] for x in val]
+    if isinstance(val, tuple) and val and all(_is_pure_geom_dict(x) for x in val):
+        return tuple(x["geom_id"] for x in val)
+    return val
+
+
+class _SafeVspModule(types.ModuleType):
+    """ModuleType wrapper over native openvsp that unwraps pure geometry receipt dicts and enriches errors."""
+
+    def __init__(self, raw_module: Any):
+        super().__init__(getattr(raw_module, "__name__", "openvsp"))
+        object.__setattr__(self, "_raw", raw_module)
+        object.__setattr__(self, "_wrapped_cache", {})
+
+    def __dir__(self) -> list[str]:
+        return dir(object.__getattribute__(self, "_raw"))
+
+    def __getattr__(self, name: str) -> Any:
+        raw = object.__getattribute__(self, "_raw")
+        if not hasattr(raw, name):
+            matches = difflib.get_close_matches(name, dir(raw), n=5, cutoff=0.55)
+            hint = f" Did you mean: {', '.join(matches)}?" if matches else ""
+            raise AttributeError(f"module 'openvsp' has no attribute {name!r}.{hint}")
+        attr = getattr(raw, name)
+        if isinstance(attr, type) or not callable(attr) or name.startswith("_"):
+            return attr
+        cache = object.__getattribute__(self, "_wrapped_cache")
+        wrapped = cache.get(name)
+        if wrapped is not None:
+            return wrapped
+
+        def _safe_call(*call_args: Any, **call_kwargs: Any) -> Any:
+            clean_args = tuple(_unwrap_vsp_arg(a) for a in call_args)
+            clean_kwargs = {k: _unwrap_vsp_arg(v) for k, v in call_kwargs.items()}
+            try:
+                return attr(*clean_args, **clean_kwargs)
+            except TypeError as exc:
+                arg_desc = []
+                for idx, a in enumerate(call_args):
+                    if isinstance(a, dict):
+                        arg_desc.append(f"arg#{idx + 1}=dict(keys={sorted(a.keys())[:8]})")
+                    else:
+                        arg_desc.append(f"arg#{idx + 1}={type(a).__name__}")
+                detail = f" [called vsp.{name}({', '.join(arg_desc)})]" if arg_desc else ""
+                raise TypeError(f"{exc}{detail}") from exc
+
+        _safe_call.__name__ = name
+        _safe_call.__qualname__ = f"openvsp.{name}"
+        _safe_call.__doc__ = getattr(attr, "__doc__", None)
+        cache[name] = _safe_call
+        return _safe_call
+
+
 def run_python(snapshot_path: Path, args: dict[str, Any], workdir: Path) -> dict[str, Any]:
     import sys
 
@@ -67,11 +138,6 @@ def run_python(snapshot_path: Path, args: dict[str, Any], workdir: Path) -> dict
     code = str(args.get("code") or "")
 
     import vspkit as vk
-
-    sys.modules.setdefault("vsp", vsp)
-    sys.modules.setdefault("vk", vk)
-    # Match Browser Pyodide pre-injected globals (vsp/openvsp, vk/vspkit; scripts import numpy explicitly).
-    ns: dict[str, Any] = {"__name__": "__main__", "__file__": "/work/candidate.py", "vsp": vsp, "openvsp": vsp, "vk": vk, "vspkit": vk}
 
     solver_launches = 0
     orig_exec = vsp.ExecAnalysis
@@ -100,6 +166,22 @@ def run_python(snapshot_path: Path, args: dict[str, Any], workdir: Path) -> dict
             vsp_c.ExecAnalysis = _guarded_exec
         except (AttributeError, TypeError):
             pass
+
+    safe_vsp = _SafeVspModule(vsp)
+    orig_sys_vsp = sys.modules.get("vsp")
+    orig_sys_openvsp = sys.modules.get("openvsp")
+    sys.modules["vsp"] = safe_vsp
+    sys.modules["openvsp"] = safe_vsp
+    sys.modules.setdefault("vk", vk)
+    # Match Browser Pyodide pre-injected globals (vsp/openvsp, vk/vspkit; scripts import numpy explicitly).
+    ns: dict[str, Any] = {
+        "__name__": "__main__",
+        "__file__": "/work/candidate.py",
+        "vsp": safe_vsp,
+        "openvsp": safe_vsp,
+        "vk": vk,
+        "vspkit": vk,
+    }
     try:
         with contextlib.redirect_stdout(stdout_buf):
             exec(compile(code, "<vsp_python>", "exec"), ns, ns)
@@ -116,26 +198,45 @@ def run_python(snapshot_path: Path, args: dict[str, Any], workdir: Path) -> dict
             if isinstance(line_no, int) and 1 <= line_no <= len(code_lines)
             else ""
         )
-        tb_short = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__, limit=-6))[-900:]
+        context_lines = (
+            code_lines[max(0, line_no - 2) : min(len(code_lines), line_no + 1)]
+            if isinstance(line_no, int) and 1 <= line_no <= len(code_lines)
+            else []
+        )
+        hint_text = ""
+        try:
+            hint_text = vk.api_hint(exc)
+        except Exception:
+            pass
+        tb_short = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__, limit=-6))[-1200:]
         loc_suffix = f" (at <vsp_python> line {line_no}: {code_line})" if line_no else ""
+        hint_suffix = f" | {hint_text}" if hint_text else ""
         raise WorkerDiagnosticError(
-            f"{type(exc).__name__}: {raw_msg}{loc_suffix}",
+            f"{type(exc).__name__}: {raw_msg}{loc_suffix}{hint_suffix}",
             code="PYTHON_EXEC_ERROR",
             diagnostic={
                 "stage": "python_exec",
                 "exception_type": type(exc).__name__,
                 "line": line_no,
                 "code_line": code_line,
-                "stdout_tail": stdout_buf.getvalue()[-600:],
+                "context_lines": context_lines,
+                "api_hint": hint_text or None,
+                "stdout_tail": stdout_buf.getvalue()[-800:],
                 "traceback": tb_short,
             },
             next_action=(
-                f"Fix {type(exc).__name__} at line {line_no} ({code_line}) in your vsp_python script before resubmitting."
+                f"Patch line {line_no} ({code_line}) using script_ref + edits to fix {type(exc).__name__}."
                 if line_no
-                else f"Fix {type(exc).__name__} in your vsp_python script using the traceback before resubmitting."
+                else f"Fix {type(exc).__name__} in your vsp_python script using the diagnostic/traceback."
             ),
         ) from exc
     finally:
+        if orig_sys_vsp is None:
+            sys.modules.pop("vsp", None)
+        else:
+            sys.modules["vsp"] = orig_sys_vsp
+        if orig_sys_openvsp is not None:
+            sys.modules["openvsp"] = orig_sys_openvsp
         vsp.ExecAnalysis = orig_exec
         if vsp_mod is not None and orig_mod_exec is not None:
             vsp_mod.ExecAnalysis = orig_mod_exec

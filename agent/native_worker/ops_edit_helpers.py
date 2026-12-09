@@ -110,6 +110,13 @@ def apply_set_parameter(
         raise ValueError(f"{p['name']} needs a finite number")
     if (p["lower"] is not None and target_val < p["lower"]) or (p["upper"] is not None and target_val > p["upper"]):
         raise ValueError(f"{p['name']} = {target_val} is outside native limits {p['lower']}..{p['upper']}")
+    if p["name"] == "Sym_Planar_Flag" and int(round(target_val)) == 1:
+        cur_sym = int(round(float(p["value"])))
+        if gtype == "WING" or cur_sym == 2:
+            raise ValueError(
+                "Sym_Planar_Flag=1 is SYM_XY (vertical Z mirror), NOT left-right aircraft symmetry! "
+                "Use Sym_Planar_Flag=2 (SYM_XZ) for left-right symmetry or 0 (SYM_NONE) for a single surface."
+            )
 
     co_adjusted = None
     if p["name"] in ("Sweep_Location", "Sec_Sweep_Location"):

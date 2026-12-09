@@ -262,7 +262,24 @@ def batch():
     return _BatchContext()
 
 
+_MULTI_ID_RECEIPT_KEYS = frozenset({'subsurface_id', 'group_id', 'disk_id', 'xsec_id', 'result_id'})
+
+
+def _unwrap_geom_dict(value):
+    """Safely unwrap a pure geometry receipt dict ({'geom_id': ...}) to its native geom_id string."""
+    if isinstance(value, dict):
+        gid = value.get('geom_id')
+        if isinstance(gid, str) and gid and not any(k in value for k in _MULTI_ID_RECEIPT_KEYS):
+            return gid
+    return value
+
+
 def _call(operation, **arguments):
+    for key in ('geom_id', 'parent', 'parent_id', 'container_id'):
+        if key in arguments:
+            arguments[key] = _unwrap_geom_dict(arguments[key])
+    if 'geom_ids' in arguments and isinstance(arguments['geom_ids'], (list, tuple)):
+        arguments['geom_ids'] = [_unwrap_geom_dict(item) for item in arguments['geom_ids']]
     void_write = bool(arguments.pop('_batch_void', False))
     if _BATCH_DEPTH > 0:
         if operation in _BATCH_BUFFERED_OPS or (operation == 'live_api_write' and void_write):
@@ -426,21 +443,23 @@ def CloneGeomVec(geom_ids, name_suffix='_Clone'):
     """Copy several geometries; returns the new IDs in input order."""
     if not isinstance(geom_ids, (list, tuple)) or not geom_ids:
         raise ValueError('A non-empty list of geometry IDs is required')
-    for geom_id in geom_ids:
+    resolved = [_unwrap_geom_dict(geom_id) for geom_id in geom_ids]
+    for geom_id in resolved:
         if not isinstance(geom_id, str) or not geom_id:
             raise ValueError('Geometry IDs must be non-empty strings')
     if not isinstance(name_suffix, str):
         raise ValueError('A clone name suffix is required')
-    return _call('live_clone_geom_vec', geom_ids=list(geom_ids), name_suffix=name_suffix)
+    return _call('live_clone_geom_vec', geom_ids=resolved, name_suffix=name_suffix)
 
 
 def DeleteGeomVec(geom_ids, clone_delete=CLONE_DELETE_LEAVE_EMPTY):
     if not isinstance(geom_ids, (list, tuple)) or not geom_ids:
         raise ValueError('A non-empty list of geometry IDs is required')
-    for geom_id in geom_ids:
+    resolved = [_unwrap_geom_dict(geom_id) for geom_id in geom_ids]
+    for geom_id in resolved:
         if not isinstance(geom_id, str) or not geom_id:
             raise ValueError('Geometry IDs must be non-empty strings')
-    return _call('live_delete_geom_vec', geom_ids=list(geom_ids), clone_delete=clone_delete)
+    return _call('live_delete_geom_vec', geom_ids=resolved, clone_delete=clone_delete)
 
 
 def CopyPasteSet(copy_index, paste_index):
@@ -750,6 +769,7 @@ def GetGeomChildren(geom_id):
 
 def SetGeomName(geom_id, name):
     """Rename a geometry and update the model (native refusal rules apply)."""
+    geom_id = _unwrap_geom_dict(geom_id)
     if not isinstance(geom_id, str) or not geom_id:
         raise ValueError('A geometry ID is required')
     if not isinstance(name, str) or not name:
@@ -819,6 +839,7 @@ def FindParm(container_id, name, group):
     ``group`` is the internal group name (see ``GetParmGroupName``); the display
     group in ``GetParmInfo`` may differ when a suffix or alias is present.
     """
+    container_id = _unwrap_geom_dict(container_id)
     if not isinstance(container_id, str) or not container_id:
         raise ValueError('A parameter container ID is required')
     if not isinstance(name, str) or not name or not isinstance(group, str) or not group:
@@ -1705,10 +1726,16 @@ def _api_wrappers():
                 filled[index] = _resolve_path(filled[index])
             args = tuple(filled)
             values = []
-            for kind, value in zip(types, args, strict=False):
+            for arg_idx, (kind, value) in enumerate(zip(types, args, strict=False)):
                 if kind == 'string':
+                    value = _unwrap_geom_dict(value)
                     if not isinstance(value, str):
-                        raise TypeError(f'{name} expects a string argument')
+                        detail = (
+                            f'dict with keys {sorted(value.keys())[:8]}'
+                            if isinstance(value, dict)
+                            else type(value).__name__
+                        )
+                        raise TypeError(f'{name} arg #{arg_idx + 1} expects a string ID, got {detail}')
                     values.append(value)
                 elif kind == 'int':
                     if type(value) is not int:

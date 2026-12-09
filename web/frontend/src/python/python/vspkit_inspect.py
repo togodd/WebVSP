@@ -6,8 +6,15 @@ import inspect
 import re
 
 from vspkit_airfoil import airfoil_profile
-from vspkit_core import _api, _get, _get_many, _vspaero_settings_id, vsp
-from vspkit_geometry import _direct_children, _xform_readback
+from vspkit_core import (
+    _api,
+    _get,
+    _get_many,
+    _unwrap_geom_id,
+    _vspaero_settings_id,
+    vsp,
+)
+from vspkit_geometry import _direct_children, _mirrored_bbox_readback, _xform_readback
 
 
 def model_summary():
@@ -20,12 +27,16 @@ def model_summary():
     for geom in _api("FindGeoms")():
         item = {"id": geom, "name": _api("GetGeomName")(geom), "type": _api("GetGeomTypeName")(geom)}
         try:
-            lo = _api("GetGeomBBoxMin")(geom, 0, True)
-            hi = _api("GetGeomBBoxMax")(geom, 0, True)
-            item["bbox"] = {"min": [float(value) for value in lo],
-                            "max": [float(value) for value in hi], "scope": "main_surface_0"}
+            bb = _mirrored_bbox_readback(geom)
+            if bb:
+                item["bbox"] = {**bb, "scope": "all_surfaces"}
         except Exception as error:
             result['warnings'].append(f'Bounding box unavailable for {geom}: {error}')
+        try:
+            sym_val = _get(geom, 'Sym_Planar_Flag', 'Sym')
+            item['sym_planar'] = int(round(float(sym_val))) if sym_val is not None else 0
+        except Exception:
+            item['sym_planar'] = 0
         try:
             parent = str(_api('GetGeomParent')(geom) or '')
             if parent and parent != 'NONE':
@@ -74,6 +85,7 @@ def model_summary():
                 result['wing'] = dimensions
         main = vsp.GetNumMainSurfs(geom)
         item['instances'] = vsp.GetTotalNumSurfs(geom) // main if main else 0
+        item['copies'] = item['instances']
         for sub in _api("GetSubSurfIDVec")(geom):
             result["control_surfaces"].append({"geom_id": geom, "subsurface_id": sub,
                                                "type": _api("GetSubSurfType")(sub),
@@ -115,6 +127,13 @@ def model_summary():
         ]
     except Exception:
         result['modes'] = []
+    try:
+        result['adv_links'] = [
+            {'name': name, 'index': idx}
+            for idx, name in enumerate(vsp.GetAdvLinkNames())
+        ]
+    except Exception:
+        result['adv_links'] = []
     return result
 
 
@@ -144,6 +163,7 @@ def api_hint(error):
 
 
 def find_parms(geom_id, keyword=""):
+    geom_id = _unwrap_geom_id(geom_id)
     text = str(keyword).lower()
     bulk = getattr(vsp, '_find_geom_parms', None)
     if bulk is not None:

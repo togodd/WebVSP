@@ -23,12 +23,14 @@ _PROTECTED = {'ok','summary','code','effect_state','durability_status','candidat
               'ambiguous_parameter_names','unmatched_parameter_names','next_action',
               'has_adv_links','configuration_counts','adv_link_readback','task_budget','effect_note',
               'geometry_audit','seam_audit','mesh_quality','slice_audit','blueprint_diff',
-              'vision_warnings','visual_alignment_status','storage_scope'}
+              'vision_warnings','visual_alignment_status','storage_scope',
+              'script_ref','errors','error_count','model_receipt','anomalies','diagnostic'}
 _EXACT = ('evidence_map', 'wall_ms', 'semantic_summary', 'vehicle_summary', 'geometry', 'section_id', 'sections',
           'section_semantics', 'dimensions', 'drivers', 'airfoils', 'controls', 'sets', 'missing',
           'ambiguous_parameter_names', 'unmatched_parameter_names', 'next_action',
           'has_adv_links', 'configuration_counts',
-          'seam_audit', 'mesh_quality', 'slice_audit', 'blueprint_diff')
+          'seam_audit', 'mesh_quality', 'slice_audit', 'blueprint_diff',
+          'script_ref', 'errors', 'anomalies', 'diagnostic')
 
 
 def _compact_geometry_audit(audit: dict) -> dict:
@@ -638,8 +640,9 @@ def project_output(payload: dict, limit: int = MAX_TOOL_MESSAGE_BYTES) -> tuple[
     data = payload.get('data')
     selected = {}
     if isinstance(data, dict):
-        priority = ('code','effect_state','durability_status','candidate_ref','base_ref','model_ref','run_id',
+        priority = ('code','effect_state','durability_status','candidate_ref','script_ref','base_ref','model_ref','run_id',
                     'snapshot_sha256','artifact_ref','artifact_id','python_evidence','solver_launches','stdout',
+                    'errors','error_count','diagnostic','anomalies','model_receipt',
                     'has_adv_links','configuration_counts','adv_link_readback',
                     'geometry_audit','seam_audit','mesh_quality','slice_audit','blueprint_diff',
                     'semantic_summary','vehicle_summary','geometries','geometry','section_id','next_action',

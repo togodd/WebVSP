@@ -27,6 +27,7 @@ from vspkit_core import (
     _new_geometry,
     _parm,
     _parse_symmetry,
+    _resolve_pose,
     _set,
     _set_many,
     _symmetry_mask,
@@ -306,6 +307,7 @@ def _wing_tip_coords(x0, y0, z0, rotate_x_deg, panels, sym, geom_id=None):
 def add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0,
              twist_tip_deg=0.0, airfoil="2412", sym="xz", x=0.0, y=0.0, z=0.0,
              rotate_x=0.0, aspect=None, parent="", projected_span=None, *,
+             position=None, rotation=None,
              root_twist_deg=None, twist_location=None, cap_root=None, cap_tip=None,
              cap_tess=None, tess_u=None, tess_w=None, rot_n=None, rotate_y=0.0, rotate_z=0.0,
              rotate_match_dihedral=None, correct_thickness=None, le_cluster=None, te_cluster=None,
@@ -313,6 +315,7 @@ def add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0,
     """Create a wing with native span/area, or set its projected span at fixed area.
 
     Supports planar ('none'|'xz'|'xy'|'yz') and axial rotational ('rot_x'|'rot_y'|'rot_z' with rot_n) symmetry,
+    `x/y/z` or `position=(x,y,z)` + `rotate_x/y/z` or `rotation=(rx,ry,rz)`,
     optional root twist, twist pivot location, end caps (str or dict with type/length/offset/strength/sweep/tess),
     WingGeom clustering/dihedral flags, TE airfoil modifiers, and tessellation.
     """
@@ -322,6 +325,9 @@ def add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0,
         raise ValueError('projected_span must be finite and positive')
     if aspect is not None and projected_span is None and not math.isclose(aspect, span * span / area, rel_tol=1e-6):
         raise ValueError('aspect conflicts with span squared / area')
+    (x, y, z), (rotate_x, rotate_y, rotate_z) = _resolve_pose(
+        x, y, z, rotate_x, rotate_y, rotate_z, position=position, rotation=rotation,
+    )
     sym, symmetry, axial_sym, axial_n = _parse_symmetry(sym, rot_n=rot_n)
     g = _new_geometry("WING", name, parent, symmetry, axial_symmetry=axial_sym, rot_n=axial_n)
     vsp.SetDriverGroup(g, 1, vsp.SPAN_WSECT_DRIVER, vsp.ROOTC_WSECT_DRIVER, vsp.TIPC_WSECT_DRIVER)
@@ -420,7 +426,20 @@ def add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0,
     }
 
 
+_WING_PANEL_ALLOWED_KEYS = frozenset({
+    'span', 'root_chord', 'tip_chord', 'sweep_le_deg', 'dihedral_deg', 'twist_deg',
+    'twist_location', 'tess_u', 'in_cluster', 'out_cluster', 'rotate_match_dihedral', 'airfoil',
+})
+_WING_PANEL_KEY_HINTS = {
+    'sweep': 'sweep_le_deg',
+    'sweep_deg': 'sweep_le_deg',
+    'dihedral': 'dihedral_deg',
+    'twist': 'twist_deg',
+}
+
+
 def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0, parent="", *,
+                    position=None, rotation=None,
                     root_twist_deg=None, twist_location=None, cap_root=None, cap_tip=None,
                     cap_tess=None, tess_u=None, tess_w=None, rot_n=None, rotate_y=0.0, rotate_z=0.0,
                     rotate_match_dihedral=None, correct_thickness=None,
@@ -430,11 +449,15 @@ def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0, p
 
     Each panel MUST be a dict: `{"span": 4.0, "root_chord": 1.0, "tip_chord": 0.6, "sweep_le_deg": 0.0, "dihedral_deg": 0.0, "twist_deg": 0.0, "airfoil": "2412"}`.
     Optional per-panel keys (applied to XSec_1+): `in_cluster`, `out_cluster`, `rotate_match_dihedral`, `twist_location`, `tess_u`.
+    Accepts `x/y/z` or `position=(x,y,z)`, `rotate_x/y/z` or `rotation=(rx,ry,rz)`.
     Optional wing-level kwargs: `root_twist_deg`, `twist_location`, `cap_root`, `cap_tip`, `cap_tess`, `rotate_match_dihedral`,
     `correct_thickness`, `relative_dihedral`, `relative_twist`, `le_cluster`, `te_cluster`, `te_close`, `te_trim`, `te_cap`.
     """
     if not isinstance(panels, (list, tuple)) or not 1 <= len(panels) <= 16:
         raise ValueError('panels must contain 1..16 trapezoids')
+    (x, y, z), (rotate_x, rotate_y, rotate_z) = _resolve_pose(
+        x, y, z, rotate_x, rotate_y, rotate_z, position=position, rotation=rotation,
+    )
     sym, symmetry, axial_sym, axial_n = _parse_symmetry(sym, rot_n=rot_n)
     planar_div = 2 if symmetry != 0 else 1
     rows = []
@@ -443,6 +466,14 @@ def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0, p
             raise ValueError(
                 f'panel {index:d} must be a dict like {{"span": 4.0, "root_chord": 1.0, "tip_chord": 0.6, '
                 f'"sweep_le_deg": 0.0, "dihedral_deg": 0.0, "twist_deg": 0.0, "airfoil": "2412"}}, got {type(panel).__name__}: {panel!r}'
+            )
+        unknown_keys = sorted(set(panel) - _WING_PANEL_ALLOWED_KEYS)
+        if unknown_keys:
+            hints = [f"{k!r} -> {_WING_PANEL_KEY_HINTS[k]!r}" for k in unknown_keys if k in _WING_PANEL_KEY_HINTS]
+            hint_str = f" (did you mean: {', '.join(hints)}?)" if hints else ""
+            raise ValueError(
+                f"panel {index:d} has unknown keys {unknown_keys}{hint_str}; "
+                f"allowed keys: {sorted(_WING_PANEL_ALLOWED_KEYS)}"
             )
         try:
             span, root, tip = (float(panel[key]) for key in ('span', 'root_chord', 'tip_chord'))
@@ -567,6 +598,9 @@ def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0, p
     }
 
 
+_FUSELAGE_SECTION_ALLOWED_KEYS = frozenset({'x', 'width', 'height', 'y', 'z', 'shape'})
+
+
 def _fuselage_sections(length, sections):
     if not isinstance(sections, (list, tuple)) or not 2 <= len(sections) <= 64:
         raise ValueError('sections must contain 2..64 control stations')
@@ -577,6 +611,13 @@ def _fuselage_sections(length, sections):
         if not isinstance(section, dict):
             raise ValueError(
                 f'section {index:d} must be a dict like {{"x": 0.0, "width": 0.8, "height": 0.8, "shape": "ellipse"}}, got {type(section).__name__}: {section!r}'
+            )
+        unknown_keys = sorted(set(section) - _FUSELAGE_SECTION_ALLOWED_KEYS)
+        if unknown_keys:
+            raise ValueError(
+                f'fuselage section {index:d} has unknown keys {unknown_keys}; '
+                f'allowed keys: {sorted(_FUSELAGE_SECTION_ALLOWED_KEYS)} '
+                '(for skinning/edit_curve/parameters/cluster/rx/ry/rz use vk.add_loft_body)'
             )
         shape = aliases.get(str(section.get('shape', 'ellipse')).lower(), str(section.get('shape', 'ellipse')).lower())
         if shape not in shapes:
@@ -602,12 +643,14 @@ def _fuselage_sections(length, sections):
 
 
 def add_fuselage(name, length, max_width=None, max_height=None, x=0.0, y=0.0, z=0.0,
-                 nose_type='point', tail_type='point', sections=None, sym='none', parent=""):
+                 nose_type='point', tail_type='point', sections=None, sym='none', parent="", *,
+                 position=None, rotation=None, rotate_x=0.0, rotate_y=0.0, rotate_z=0.0):
     """Create a native fuselage with optional loft sections and a parent-relative pose.
 
     Pass `(length, max_width, max_height)` to auto-build an 11-station streamlined fuselage,
     OR pass `sections` as a list of dicts (NOT tuples) starting at x=0 and ending at x=length:
     `[{"x": 0.0, "shape": "point"}, {"x": 2.0, "width": 1.2, "height": 1.3, "z": -0.05, "shape": "super_ellipse"}, {"x": 10.0, "shape": "point"}]`.
+    Accepts `x/y/z` or `position=(x,y,z)`, `rotate_x/y/z` or `rotation=(rx,ry,rz)`.
     Optional `y` and `z` shift each station centerline in model units (`YLocPercent`/`ZLocPercent`).
     Shapes: point, circle, ellipse, super_ellipse, rounded_rect.
     """
@@ -617,6 +660,17 @@ def add_fuselage(name, length, max_width=None, max_height=None, x=0.0, y=0.0, z=
         v is not None and (not math.isfinite(v) or v <= 0) for v in (length, max_width, max_height)
     ):
         raise ValueError('Fuselage dimensions must be positive; supply both width and height')
+    (px, py, pz), (rx, ry, rz) = _resolve_pose(
+        x, y, z, rotate_x, rotate_y, rotate_z, position=position, rotation=rotation,
+    )
+    pose_items = [
+        (k, "XForm", v)
+        for k, v in (
+            ("X_Rel_Location", px), ("Y_Rel_Location", py), ("Z_Rel_Location", pz),
+            ("X_Rel_Rotation", rx), ("Y_Rel_Rotation", ry), ("Z_Rel_Rotation", rz),
+        )
+        if v
+    ]
     if sections is None and max_width is not None and max_height is not None:
         profile = (
             (0.0, 0.0, 'point'), (0.05, 0.47, 'ellipse'),
@@ -661,9 +715,8 @@ def add_fuselage(name, length, max_width=None, max_height=None, x=0.0, y=0.0, z=
                         f"Fuselage section {index} ({shape_key}) readback mismatch: "
                         f"expected=({row['width']}, {row['height']}) got=({got_w:.4f}, {got_h:.4f})"
                     )
-        pose = [(k, "XForm", float(v)) for k, v in (("X_Rel_Location", x), ("Y_Rel_Location", y), ("Z_Rel_Location", z)) if v]
-        if pose:
-            _set_many(g, pose)
+        if pose_items:
+            _set_many(g, pose_items)
         _api("Update")()
         return {
             "geom_id": g, "id": g, "name": name,
@@ -677,8 +730,7 @@ def add_fuselage(name, length, max_width=None, max_height=None, x=0.0, y=0.0, z=
             _api("SetXSecWidthHeight")(section, float(max_width), float(max_height))
             if not math.isclose(vsp.GetXSecWidth(section), max_width) or not math.isclose(vsp.GetXSecHeight(section), max_height):
                 raise ValueError('Fuselage section readback mismatch')
-    pose = [(k, "XForm", float(v)) for k, v in (("X_Rel_Location", x), ("Y_Rel_Location", y), ("Z_Rel_Location", z)) if v]
-    if pose:
-        _set_many(g, pose)
+    if pose_items:
+        _set_many(g, pose_items)
     _api("Update")()
     return {"geom_id": g, "id": g, "name": name, "length": _get(g, "Length", "Design"), "bbox": _mirrored_bbox_readback(g)}

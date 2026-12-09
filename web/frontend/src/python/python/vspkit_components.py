@@ -21,6 +21,7 @@ from vspkit_core import (
     _new_geometry,
     _parm,
     _parse_symmetry,
+    _resolve_pose,
     _set,
     _set_many,
     _unwrap_geom_id,
@@ -29,6 +30,7 @@ from vspkit_core import (
 )
 from vspkit_geometry import (
     _end_cap_parms,
+    _mirrored_bbox_readback,
     add_prop,
     add_wing_panels,
     configure_actuator_disk,
@@ -71,12 +73,19 @@ def _parameters(container):
 
 def geometry_readback(geom):
     """Native IDs, hierarchy, parameter catalogue and absolute per-surface bounds."""
+    geom = _unwrap_geom_id(geom)
     rows = sorted(({'id': p, 'name': vsp.GetParmName(p), 'group': vsp.GetParmDisplayGroupName(p),
                     'value': vsp.GetParmVal(p)} for p in vsp.GetGeomParmIDs(geom)), key=lambda p: p['id'])
     boxes = [{'min': _xyz(vsp.GetGeomBBoxMin(geom, i, True)),
               'max': _xyz(vsp.GetGeomBBoxMax(geom, i, True))} for i in range(vsp.GetNumMainSurfs(geom))]
-    return {'geom_id': geom, 'type': vsp.GetGeomTypeName(geom), 'parent': vsp.GetGeomParent(geom),
-            'children': list(vsp.GetGeomChildren(geom)), 'parameters': rows, 'bounding_boxes': boxes}
+    return {
+        'geom_id': geom, 'id': geom, 'name': vsp.GetGeomName(geom),
+        'type': vsp.GetGeomTypeName(geom), 'parent': vsp.GetGeomParent(geom),
+        'children': list(vsp.GetGeomChildren(geom)),
+        'copies': _geometry_copies(geom),
+        'bbox': _mirrored_bbox_readback(geom),
+        'parameters': rows, 'bounding_boxes': boxes,
+    }
 
 
 def _xyz(vector):
@@ -384,10 +393,28 @@ def convert_xsec_to_edit(geom_id, index=0, *, curve_type=None, sym=None):
     }
 
 
+_CHEVRON_ALLOWED_KEYS = frozenset({
+    'type', 'number', 'count', 'on_duty', 'off_duty', 'peak_radius', 'valley_radius',
+    'all_sym', 'tb_sym', 'rl_sym', 'amplitude',
+    'top_amplitude', 'bottom_amplitude', 'right_amplitude', 'left_amplitude',
+    'top_angle', 'bottom_angle', 'right_angle', 'left_angle',
+    'top_slew', 'bottom_slew', 'right_slew', 'left_slew',
+})
+
+
 def _apply_chevron(xsec_id, spec):
     """Apply native Chevron nozzle parms on an XSec, fixing upstream Left/RightAmplitude name swap."""
     if not isinstance(spec, dict):
         raise TypeError('chevron must be a dict')
+    unknown = sorted(set(spec) - _CHEVRON_ALLOWED_KEYS)
+    if unknown:
+        hints = []
+        if 'peak' in unknown or 'valley' in unknown:
+            hints.append("use 'amplitude' (or top/bottom/left/right_amplitude) plus 'peak_radius'/'valley_radius', not 'peak'/'valley'")
+        hint_str = f" ({'; '.join(hints)})" if hints else ""
+        raise ValueError(f"Unknown chevron keys {unknown}{hint_str}; allowed: {sorted(_CHEVRON_ALLOWED_KEYS)}")
+    if 'number' in spec and 'count' in spec and float(spec['number']) != float(spec['count']):
+        raise ValueError("Pass either chevron 'number' or alias 'count', not conflicting values")
     type_map = {
         'none': getattr(vsp, 'CHEVRON_NONE', 0),
         'partial': getattr(vsp, 'CHEVRON_PARTIAL', 1),
@@ -401,8 +428,9 @@ def _apply_chevron(xsec_id, spec):
         raise ValueError(f'Unknown chevron type {ctype!r} (allowed: none, partial, full)')
     prows = _container_parm_map(xsec_id)
     _write_parm(_lookup_container_parm(prows, 'Chevron_Type', 'Chevron', xsec_id), float(code))
-    if 'number' in spec:
-        _write_parm(_lookup_container_parm(prows, 'Number', 'Chevron', xsec_id), _finite(spec['number'], 'chevron.number', True))
+    num_val = spec['number'] if 'number' in spec else spec.get('count')
+    if num_val is not None:
+        _write_parm(_lookup_container_parm(prows, 'Number', 'Chevron', xsec_id), _finite(num_val, 'chevron.number', True))
     for k, pname in (
         ('on_duty', 'On_Duty'), ('off_duty', 'Off_Duty'),
         ('peak_radius', 'Peak_Radius'), ('valley_radius', 'Valley_Radius'),
@@ -505,9 +533,20 @@ def _apply_chevron_to_stack(geom, chevron, *, has_explicit_outlet_lip=False):
     _apply_chevron(target_xs, chevron)
 
 
+def _aabb_gap(box_a, box_b):
+    if not box_a or not box_b:
+        return 0.0
+    deltas = []
+    for axis in range(3):
+        d = max(0.0, box_a['min'][axis] - box_b['max'][axis], box_b['min'][axis] - box_a['max'][axis])
+        deltas.append(d)
+    return math.sqrt(sum(d * d for d in deltas))
+
+
 def attach_to_surface(child, parent, *, mode='uv', u=None, w=None, l=None, m=0.5, n=0.5, eta=None,
                       r=None, s=0.5, t=0.5, u_01=True, l_01=True, rotate='comp',
-                      offset=(0.0, 0.0, 0.0), rot_deg=None, mirror_with_parent=True):
+                      offset=(0.0, 0.0, 0.0), rot_deg=None, mirror_with_parent=True,
+                      allow_detached=False):
     """Parametrically attach a child geometry onto a parent surface (UV/LMN/EtaMN/RST/COMP).
 
     Defaults to `rotate='comp'` so pylons/nacelles/fairings on wings never twist 90 deg along span
@@ -517,6 +556,7 @@ def attach_to_surface(child, parent, *, mode='uv', u=None, w=None, l=None, m=0.5
       `Sym_Ancestor_Origin_Flag` (preventing both single-side drops and the default `Sym_Ancestor=1`
       self-overlapping bug, even on offset parents or deep Fuselage->Wing->Pylon->Nacelle chains).
     - `mirror_with_parent=False`: clears child planar symmetry for single-side asymmetric mounts.
+    - Guards against STACK station XDelta + attach_to_surface double-offset separation unless `allow_detached=True`.
     """
     cid = _unwrap_geom_id(child)
     pid = _unwrap_geom_id(parent)
@@ -622,6 +662,30 @@ def attach_to_surface(child, parent, *, mode='uv', u=None, w=None, l=None, m=0.5
             for axis, val in zip('XYZ', rot_deg, strict=False)
         ])
     vsp.Update()
+    if not allow_detached and mkey != 'none' and _geom_type(cid) == 'STACK':
+        c_box = _mirrored_bbox_readback(cid)
+        p_box = _mirrored_bbox_readback(pid)
+        gap = _aabb_gap(c_box, p_box)
+        if gap > 0.35:
+            # Guard against STACK XSec_0 XDelta + attach_to_surface double-offset flying parts.
+            x0_delta = None
+            try:
+                s0 = vsp.GetXSec(vsp.GetXSecSurf(cid, 0), 0)
+                p_xd = vsp.FindParm(s0, 'XDelta', 'XSec')
+                if p_xd:
+                    x0_delta = float(vsp.GetParmVal(p_xd))
+            except Exception:
+                pass
+            if x0_delta is not None and abs(x0_delta) > 0.2:
+                vsp.SetGeomParent(cid, '')
+                _set_many(cid, [('Trans_Attach_Flag', 'Attach', 0.0), ('Rots_Attach_Flag', 'Attach', 0.0)])
+                vsp.Update()
+                raise ValueError(
+                    f'STACK double-offset detected on attach_to_surface: child STACK XSec_0 has XDelta={x0_delta:.3f} '
+                    f'which stacked on top of parent attachment point, detaching child by {gap:.3f} units from parent! '
+                    'Fix: start STACK stations at x=0.0 when using attach_to_surface, OR place at world position without '
+                    'attach_to_surface, OR pass allow_detached=True if intentional.'
+                )
     return {
         **geometry_readback(cid),
         'attached_to': pid,
@@ -658,9 +722,11 @@ def set_negative_volume(geom_id, enabled=True):
     }
 
 
-def add_stack_preset(name, preset='flowthru_inlip', *, parent='', position=(0, 0, 0), rotation=None,
+def add_stack_preset(name, preset='flowthru_inlip', *, parent='', position=None, rotation=None,
+                     x=0.0, y=0.0, z=0.0, rotate_x=0.0, rotate_y=0.0, rotate_z=0.0,
                      sym='none', rot_n=None, engine=None, chevron=None, tess_u=None, tess_w=None):
     """Create a native STACK initialized via OpenVSP InitStackPreset (flow-through nacelle/inlet/nozzle)."""
+    pos, rot = _resolve_pose(x, y, z, rotate_x, rotate_y, rotate_z, position=position, rotation=rotation)
     if isinstance(preset, int) and not isinstance(preset, bool):
         code = preset
         if not 0 <= code <= 16:
@@ -682,7 +748,7 @@ def add_stack_preset(name, preset='flowthru_inlip', *, parent='', position=(0, 0
         _set(geom, key, 'EngineModel', val)
     if chevron:
         _apply_chevron_to_stack(geom, chevron)
-    _place(geom, position, rotation)
+    _place(geom, pos, rot if any(rot) else None)
     vsp.Update()
     return {
         **geometry_readback(geom),
@@ -777,13 +843,23 @@ def add_subsurface(geom_id, kind='rectangle', *, name=None, surf_index=0, u=0.5,
     }
 
 
+_LOFT_SECTION_ALLOWED_KEYS = frozenset({
+    'x', 'y', 'z', 'y_delta', 'z_delta', 'width', 'height', 'shape',
+    'rx', 'ry', 'rz', 'cluster', 'sect_tess_u', 'skinning',
+    'parameters', 'edit_curve', 'file_points',
+})
+
+
 def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='',
-                  position=(0, 0, 0), rotation=None, parameters=None, loop=False, sym='none', rot_n=None,
+                  position=None, rotation=None, x=0.0, y=0.0, z=0.0,
+                  rotate_x=0.0, rotate_y=0.0, rotate_z=0.0,
+                  parameters=None, loop=False, sym='none', rot_n=None,
                   order_policy=None, cap_min=None, cap_max=None, cap_tess=None, tess_w=None):
     """FUSELAGE/STACK station loft with Skinning/EditCurve/EndCap/Cluster, or native COBRA parameters.
 
     Each entry in `sections` MUST be a dict (NOT a tuple):
     `[{"x": 0.0, "width": 0.0, "height": 0.0, "shape": "point"}, {"x": 2.0, "width": 1.2, "height": 1.2, "z": -0.05, "shape": "ellipse"}, {"x": 10.0, "width": 0.0, "height": 0.0, "shape": "point"}]`.
+    Accepts `position=(x,y,z)` or `x/y/z` and `rotation=(rx,ry,rz)` or `rotate_x/y/z`.
     Supported shapes: point, circle, ellipse, super_ellipse, rounded_rect, general_fuse, edit_curve, file_fuse.
     Optional per-station keys: y/z (FUSELAGE), y_delta/z_delta (STACK), rx/ry/rz (deg),
     cluster=(fwd, aft) (index >= 1), sect_tess_u (index >= 1), skinning={continuity: 0|1|2|'C0'|'C1'|'C2', curve_basis, angles, strengths, slews, left, right},
@@ -791,6 +867,8 @@ def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='
     file_points=[[x, y, z], ...] (clockwise Right->Bottom->Left->Top->Right for shape='file_fuse').
     End caps cap_min/cap_max on FUSELAGE/STACK accept 'none'|'flat'|'round'|'edge'|'sharp' (0..4); omit when station 0/last is shape='point'.
     """
+    pos, rot = _resolve_pose(x, y, z, rotate_x, rotate_y, rotate_z, position=position, rotation=rotation)
+    rot_eff = rot if any(rot) else None
     kind = str(kind).upper()
     if kind not in {'FUSELAGE', 'STACK', 'COBRA'}:
         raise ValueError('kind must be FUSELAGE, STACK or COBRA')
@@ -800,7 +878,7 @@ def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='
         geom = _new(kind, name, parent, sym, rot_n=rot_n)
         for key, value in (parameters or {}).items():
             _set(geom, key, 'Design', value)
-        _place(geom, position, rotation)
+        _place(geom, pos, rot_eff)
         return geometry_readback(geom)
     length = _finite(length, 'length', True)
     if not isinstance(sections, (list, tuple)) or not 2 <= len(sections) <= 32:
@@ -832,6 +910,12 @@ def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='
             )
         if 'x' not in row:
             raise ValueError(f'add_loft_body sections[{idx:d}] is missing required key "x" (keys: {sorted(row)})')
+        unknown_sec_keys = sorted(set(row) - _LOFT_SECTION_ALLOWED_KEYS)
+        if unknown_sec_keys:
+            raise ValueError(
+                f'add_loft_body sections[{idx:d}] has unknown keys {unknown_sec_keys}; '
+                f'allowed keys: {sorted(_LOFT_SECTION_ALLOWED_KEYS)}'
+            )
         shape = row.get('shape', 'ellipse')
         if isinstance(shape, int) and not isinstance(shape, bool):
             shape = next((key for key, val in shapes.items() if val == shape), None)
@@ -1022,7 +1106,7 @@ def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='
             raise ValueError(f'native readback mismatch for Shape/Tess_W: requested {req_tw}, got {got_tw}')
     for key, value in (parameters or {}).items():
         _set(geom, key, 'Design', value)
-    _place(geom, position, rotation)
+    _place(geom, pos, rot_eff)
     vsp.Update()
     out = {**geometry_readback(geom), 'stations': stations, 'loop': bool(loop)}
     if warnings:
@@ -1030,14 +1114,20 @@ def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='
     return out
 
 
-def add_multi_wing(name, panels, *, blends=None, controls=None, parent='', **placement):
+def add_multi_wing(name, panels=None, *, sections=None, blends=None, controls=None, parent='', **placement):
     """One WING with multiple panels, validated BlendWingSect modes and control groups.
 
-    Each item in `panels` must be a dict: `{"span": 4.0, "root_chord": 1.0, "tip_chord": 0.7, "sweep_le_deg": 2.0, "dihedral_deg": 3.0, "twist_deg": 0.0, "airfoil": "2412"}`.
+    Each item in `panels` (or alias `sections`) must be a dict: `{"span": 4.0, "root_chord": 1.0, "tip_chord": 0.7, "sweep_le_deg": 2.0, "dihedral_deg": 3.0, "twist_deg": 0.0, "airfoil": "2412"}`.
     `blends` maps station index to `{In/Out}{LE/TE}{Mode/Sweep/Dihedral/Strength}` (Mode accepts int 0..7 or string e.g. 'angles', 'match_in_le_trap', 'match_in_angles').
     Validates OpenVSP BlendWingSect dependency rules and detects any silent ValidateParms mode downgrade.
     `controls` is a list of dicts matching `add_control_surface` kwargs.
     """
+    if panels is None and sections is not None:
+        panels = sections
+    elif panels is not None and sections is not None:
+        raise ValueError('Pass either panels or alias sections, not both')
+    if panels is None:
+        raise ValueError('add_multi_wing requires panels=[...]')
     result = add_wing_panels(name, panels, parent=parent, **placement)
     geom = result['geom_id']
     n_panels = len(panels)
@@ -1112,7 +1202,7 @@ def planar_slices(geom_ids, count=9, axis=(1,0,0), measure_duct=False):
         raise ValueError('Slice count requires 2..200 and a nonzero axis')
     if not all(isinstance(v, (int,float)) and math.isfinite(v) for v in axis):
         raise ValueError('Slice axis must be finite')
-    ids = set(geom_ids)
+    ids = {_unwrap_geom_id(item) for item in geom_ids}
     if not ids or ids - set(vsp.FindGeoms()): raise ValueError('Invalid slice geometry IDs')
     # Use an existing user set temporarily; restore membership and generated mesh geoms.
     index = vsp.GetNumSets()-1
@@ -1147,14 +1237,18 @@ def add_flow_duct(name, diameter=None, *, kind='BODYOFREVOLUTION', chord=1., thi
                   angle_deg=0., camber=0.0, camber_loc=0.4, airfoil=None, sections=None, length=None,
                   loop=False, engine=None, engine_xsecs=None, chevron=None,
                   order_policy=None, cap_min=None, cap_max=None, cap_tess=None, tess_w=None,
-                  slice_count=None, parent='', position=(0,0,0), rotation=None, sym='none'):
+                  slice_count=None, parent='', position=None, rotation=None,
+                  x=0.0, y=0.0, z=0.0, rotate_x=0.0, rotate_y=0.0, rotate_z=0.0, sym='none'):
     """Create a flow-through BODYOFREVOLUTION shroud or multi-station STACK inlet/nozzle duct.
 
     For kind='STACK', pass `sections=[{"x": 0.0, "shape": "circle"|"ellipse"|"rounded_rect", "width": ..., "height": ...}, ...]`
     (optional `length` inferred from sections), `loop=True` for closed annular nacelles, `engine_xsecs={inlet_face|inlet_lip|outlet_face|outlet_lip: idx}`,
-    and optional `chevron={"count": 8, "peak": 0.08, "valley": -0.02}` for serrated stealth/acoustic nozzles.
+    and optional `chevron={"number": 8, "amplitude": 0.08, "peak_radius": 0.02, "valley_radius": 0.02}` for serrated stealth/acoustic nozzles.
+    Accepts `position=(x,y,z)` or `x/y/z`, and `rotation=(rx,ry,rz)` or `rotate_x/y/z`.
     For kind='BODYOFREVOLUTION', pass `diameter`, `chord`, `thickness_ratio`, and optional NACA/CST `airfoil`.
     """
+    pos, rot = _resolve_pose(x, y, z, rotate_x, rotate_y, rotate_z, position=position, rotation=rotation)
+    rot_eff = rot if any(rot) else None
     kind = kind.upper()
     if kind == 'STACK':
         eff_length = length
@@ -1165,7 +1259,7 @@ def add_flow_duct(name, diameter=None, *, kind='BODYOFREVOLUTION', chord=1., thi
                 eff_length = max(xs_vals) if max(xs_vals) > 0 else span_x
         result = add_loft_body(
             name, eff_length, sections, kind='STACK', loop=loop, parent=parent,
-            position=position, rotation=rotation, sym=sym, order_policy=order_policy,
+            position=pos, rotation=rot_eff, sym=sym, order_policy=order_policy,
             cap_min=cap_min, cap_max=cap_max, cap_tess=cap_tess, tess_w=tess_w,
         )
         geom = result['geom_id']
@@ -1243,7 +1337,7 @@ def add_flow_duct(name, diameter=None, *, kind='BODYOFREVOLUTION', chord=1., thi
             _write(geom,key,value)
         if abs(eff_camber) > 1e-9:
             _write(geom, 'CamberLoc', eff_camber_loc)
-    _place(geom,position,rotation)
+    _place(geom, pos, rot_eff)
     vsp.Update()
     read = {key:_get(geom,key,'Design') for key in ('Diameter','Angle','Mode','A0','Amin','Ae','AminW')}
     if not all(math.isfinite(v) for v in read.values()) or min(read[k] for k in ('A0','Amin','Ae')) <= 0:
@@ -1252,17 +1346,20 @@ def add_flow_duct(name, diameter=None, *, kind='BODYOFREVOLUTION', chord=1., thi
             'area_scope':'native BOR geometry only; not sigma_duct or a propulsion prediction'}
 
 
-def add_duct(name, diameter, length=None, parent="", geom_type="BODYOFREVOLUTION", x=0.0, y=0.0, z=0.0, sym="none"):
+def add_duct(name, diameter, length=None, parent="", geom_type="BODYOFREVOLUTION", x=0.0, y=0.0, z=0.0, sym="none", *,
+             position=None, rotation=None, rotate_x=0.0, rotate_y=0.0, rotate_z=0.0):
     """Create a flowthrough BOR or closed annular STACK in native model units.
 
     Diameter is the BOR baseline diameter or the STACK outer diameter.
     Length is the axial chord; it defaults to half the diameter.
     """
+    pos, rot = _resolve_pose(x, y, z, rotate_x, rotate_y, rotate_z, position=position, rotation=rotation)
+    rot_eff = rot if any(rot) else None
     diameter = _finite(diameter, 'duct diameter', True)
     length = diameter / 2 if length is None else _finite(length, 'duct length', True)
     kind = geom_type.upper()
     if kind in ('BODYOFREVOLUTION', 'BOR'):
-        result = add_flow_duct(name, diameter, chord=length, parent=parent, position=(x,y,z), sym=sym)
+        result = add_flow_duct(name, diameter, chord=length, parent=parent, position=pos, rotation=rot_eff, sym=sym)
         _near(result['Diameter'], diameter, 'duct diameter')
         _near(vsp.GetParmVal(_named(result['geom_id'], 'Chord')), length, 'duct axial chord')
         return result
@@ -1272,7 +1369,7 @@ def add_duct(name, diameter, length=None, parent="", geom_type="BODYOFREVOLUTION
     sections = [{'x': station, 'width': size, 'height': size}
                 for station, size in ((0, diameter), (length, diameter), (length, inner), (0, inner), (0, diameter))]
     result = add_flow_duct(name, kind='STACK', sections=sections, length=length, loop=True,
-                           parent=parent, position=(x,y,z), sym=sym)
+                           parent=parent, position=pos, rotation=rot_eff, sym=sym)
     return result
 
 
@@ -1320,15 +1417,17 @@ def add_ducted_rotor(name, duct, diameter, *, mode='blades', blades=3, axial_fra
             'axial_location':axial,'actuator_disk':disk,'clearance_scope':'coaxial rotor in BOR duct; native model length units'}
 
 
-def add_hinge(name, parent="", axis="y", angle_deg=0.0, x=0.0, y=0.0, z=0.0, sym="none"):
+def add_hinge(name, parent="", axis="y", angle_deg=0.0, x=0.0, y=0.0, z=0.0, sym="none", *,
+              position=None, rotation=None, rotate_x=0.0, rotate_y=0.0, rotate_z=0.0):
     """Create a native rotational joint in the parent frame with a measured pose."""
     if axis not in ('x', 'y', 'z') or not -360 <= _finite(angle_deg, 'hinge angle') <= 360:
         raise ValueError('Hinge requires x/y/z and an angle within ±360 degrees')
+    pos, rot = _resolve_pose(x, y, z, rotate_x, rotate_y, rotate_z, position=position, rotation=rotation)
     geom = _new('HINGE', name, parent, sym)
     direction = 'xyz'.index(axis)
     _set(geom, 'SecondaryDir', 'Hinge', 2 if axis == 'y' else 1)
     _set(geom, 'PrimaryDir', 'Hinge', direction)
-    _place(geom, (x, y, z))
+    _place(geom, pos, rot if any(rot) else None)
     _set(geom, 'JointRotate', 'Hinge', angle_deg)
     vsp.Update()
     return {'geom_id': geom, 'id': geom, 'name': name, 'parent': vsp.GetGeomParent(geom),
@@ -1336,14 +1435,17 @@ def add_hinge(name, parent="", axis="y", angle_deg=0.0, x=0.0, y=0.0, z=0.0, sym
             'angle_deg': _near(_get(geom, 'JointRotate', 'Hinge'), angle_deg, 'hinge angle')}
 
 
-def add_joint(name, *, axis='y', poses_deg=None, parent='', position=(0,0,0), children=None, sym='none'):
+def add_joint(name, *, axis='y', poses_deg=None, parent='', position=None, rotation=None,
+              x=0.0, y=0.0, z=0.0, rotate_x=0.0, rotate_y=0.0, rotate_z=0.0, children=None, sym='none'):
     poses_deg = poses_deg or {'cruise':0.}
     if axis not in 'xyz' or len(axis) != 1 or not 1 <= len(poses_deg) <= 16:
         raise ValueError('Joint requires x/y/z axis and 1..16 discrete poses')
     for value in poses_deg.values():
         if not -360 <= _finite(value,'joint angle') <= 360: raise ValueError('Joint angle outside native limits')
-    geom = add_hinge(name, parent, axis, 0., *position, sym=sym)['geom_id']
-    for child in children or []:
+    pos, rot = _resolve_pose(x, y, z, rotate_x, rotate_y, rotate_z, position=position, rotation=rotation)
+    geom = add_hinge(name, parent, axis, 0., position=pos, rotation=(rot if any(rot) else None), sym=sym)['geom_id']
+    for raw_child in children or []:
+        child = _unwrap_geom_id(raw_child)
         vsp.SetGeomParent(child,geom)
         if vsp.GetGeomParent(child) != geom: raise ValueError('Joint child parent differs')
         _set(child,'Trans_Attach_Flag','Attach',vsp.ATTACH_TRANS_COMP)
@@ -1577,10 +1679,14 @@ def audit_geometry(pairs=None, *, joints=None, sample_poses=None, slices=None, e
     existing = set(vsp.FindGeoms())
     norm_pairs = []
     for pair in pairs or []:
-        pa = _unwrap_geom_id(pair['part_a'])
-        pb = _unwrap_geom_id(pair['part_b'])
+        if not isinstance(pair, dict):
+            raise TypeError(f'audit_geometry pairs entries must be dicts, got {type(pair).__name__}')
+        raw_a = pair['part_a'] if 'part_a' in pair else pair.get('a')
+        raw_b = pair['part_b'] if 'part_b' in pair else pair.get('b')
+        pa = _unwrap_geom_id(raw_a)
+        pb = _unwrap_geom_id(raw_b)
         if not isinstance(pa, str) or not isinstance(pb, str) or pa == pb or {pa, pb} - existing:
-            raise ValueError('Audit requires two distinct native geometry IDs')
+            raise ValueError('Audit requires two distinct native geometry IDs (keys part_a/part_b or a/b)')
         norm_pairs.append({**pair, 'part_a': pa, 'part_b': pb})
     original = {j['geom_id']:_get(j['geom_id'],'JointRotate','Hinge') for j in joints}
     cases = []
@@ -1610,7 +1716,7 @@ def audit_geometry(pairs=None, *, joints=None, sample_poses=None, slices=None, e
                 if len(line) != 2 or any(len(point) != 3 for point in line):
                     raise ValueError('Feature edge requires two 3D endpoints')
                 return line
-            geom = line['geom_id']
+            geom = _unwrap_geom_id(line['geom_id'])
             surface = line.get('surface_index', 0)
             if geom not in existing or not isinstance(surface, int) or not 0 <= surface < vsp.GetNumMainSurfs(geom):
                 raise ValueError('Invalid native feature surface')

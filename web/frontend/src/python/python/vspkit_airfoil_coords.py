@@ -195,6 +195,8 @@ def _selected_airfoil_stations(stations, count):
 
 def airfoil_profile(geom_id, station=None, include_points=False):
     """Read native section shape and profile parameters without guessing API type."""
+    from vspkit_core import _unwrap_geom_id
+    geom_id = _unwrap_geom_id(geom_id)
     geoms = set(_api('FindGeoms')())
     if geom_id not in geoms:
         raise ValueError('airfoil_profile needs a geom_id from model_summary/FindGeoms, not an XSecSurf or parameter ID')

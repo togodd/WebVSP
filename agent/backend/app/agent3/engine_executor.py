@@ -163,6 +163,7 @@ class RoutingEngineExecutor:
                     code=error.code or "NATIVE_EXEC_ERROR",
                     effect_state=error.effect_state,
                     next_action=error.next_action,
+                    **({"diagnostic": error.diagnostic} if isinstance(error.diagnostic, dict) else {}),
                 ) from error
             except NativeWorkerUnavailable as error:
                 if self.mode == "native":
@@ -204,6 +205,7 @@ class RoutingEngineExecutor:
                             code=native_err.code or "NATIVE_EXEC_ERROR",
                             effect_state=native_err.effect_state,
                             next_action=native_err.next_action,
+                            **({"diagnostic": native_err.diagnostic} if isinstance(native_err.diagnostic, dict) else {}),
                         ) from native_err
                     except NativeWorkerUnavailable:
                         raise error from None

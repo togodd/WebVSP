@@ -55,6 +55,21 @@ export function createDesignParameters(
   ) {
     const { id, paramIds } = await selectParameter(owner, isSection, selector, geometryOwner)
     const p = await getParm(id)
+    if (p.name === 'Sym_Planar_Flag' && Math.round(value) === 1) {
+      const targetGeom = geometryOwner ?? owner
+      let gtype = ''
+      try {
+        gtype = String(await call<string>('geomType', targetGeom)).toUpperCase()
+      } catch {
+        // Ignore non-geom owners
+      }
+      if (gtype === 'WING' || (p.value !== null && Math.round(p.value) === 2)) {
+        throw new Error(
+          'Sym_Planar_Flag=1 is SYM_XY (vertical Z mirror), NOT left-right aircraft symmetry! ' +
+            'Use Sym_Planar_Flag=2 (SYM_XZ) for left-right symmetry or 0 (SYM_NONE) for a single surface.',
+        )
+      }
+    }
     // OpenVSP requires Sweep_Location != Sec_Sweep_Location (tolerance 0.001). A caller
     // that wants the sweep referenced at one end has no meaningful choice for the
     // other: move the partner to the opposite end instead of failing the build and

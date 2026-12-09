@@ -1,22 +1,61 @@
 """Isolated Python produces a candidate, never edits the bound page model."""
 from __future__ import annotations
 
+import difflib
 import json
+import math
 from typing import Any
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from .common import Identifier, ScopeError, Strict, _descriptor, _result
 from .limits import _BASE_TYPE, _CANDIDATE_TYPE
+from .python_preflight import preflight_python_code
 from .receipt_schemas import CatalogGeometry
+
+_SCRIPT_DRAFT_TYPE = "python_script_draft"
+_PYTHON_COMPACT_BUDGET_BYTES = 11_500
+
+
+class ScriptEdit(Strict):
+    old: str = Field(min_length=1, max_length=16_000, description="Exact substring in script_ref to replace.")
+    new: str = Field(max_length=16_000, description="Replacement text (may be empty to delete).")
+    replace_all: bool = Field(default=False, description="Replace all occurrences instead of requiring a unique match.")
 
 
 class PythonInput(Strict):
     snapshot_ref: Identifier
-    code: str = Field(min_length=1, max_length=64_000)
+    code: str | None = Field(default=None, min_length=1, max_length=64_000)
+    script_ref: Identifier | None = Field(
+        default=None,
+        description="Artifact ref of a prior vsp_python script draft to patch via edits without resending full code.",
+    )
+    edits: list[ScriptEdit] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=32,
+        description="Ordered exact-substring edits applied to script_ref before preflight and execution.",
+    )
     label: str | None = Field(default=None, min_length=1, max_length=120)
     decision_note: str | None = Field(default=None, max_length=400)
-    max_solver_launches: int = Field(default=0, ge=0, le=40, description='Explicit upper bound for native solver launches. Reads/modeling need zero.')
+    max_solver_launches: int = Field(
+        default=0,
+        ge=0,
+        le=40,
+        description="Explicit upper bound for native solver launches. Reads/modeling need zero.",
+    )
+
+    @model_validator(mode="after")
+    def _validate_source(self) -> PythonInput:
+        has_code = self.code is not None
+        has_ref = self.script_ref is not None
+        if has_code and has_ref:
+            raise ValueError("Provide either code OR script_ref (with optional edits), not both.")
+        if not has_code and not has_ref:
+            raise ValueError("Provide either code or script_ref.")
+        if self.edits is not None and not has_ref:
+            raise ValueError("edits requires script_ref from a prior vsp_python call.")
+        return self
 
 
 class PythonReceipt(Strict):
@@ -34,53 +73,349 @@ class PythonReceipt(Strict):
     summary_error: str | None = Field(default=None, max_length=4000)
 
 
+def _load_script_from_ref(tools, script_ref: str) -> str:
+    artifact = tools.state.database.get_artifact(script_ref)
+    if artifact is None or artifact.project_id != tools.project_id:
+        raise ScopeError(
+            "SCRIPT_REF_NOT_FOUND",
+            f"script_ref '{script_ref}' was not found in this project.",
+            "Pass the script_ref returned by a prior vsp_python call in this project, or supply full code.",
+            python_executions=0,
+            python_usage_verified=True,
+        )
+    if artifact.type == _SCRIPT_DRAFT_TYPE:
+        try:
+            return tools.state.artifacts.read_bytes(artifact.content_hash).decode("utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise ScopeError(
+                "SCRIPT_REF_UNAVAILABLE",
+                f"Failed to read script_ref '{script_ref}': {exc}",
+                "Supply full code or use another script_ref.",
+                python_executions=0,
+                python_usage_verified=True,
+            ) from exc
+    if artifact.type == _CANDIDATE_TYPE and isinstance((artifact.metadata or {}).get("code"), str):
+        return artifact.metadata["code"]
+    if artifact.type == "native_python_json":
+        try:
+            payload = json.loads(tools.state.artifacts.read_bytes(artifact.content_hash).decode("utf-8"))
+            if isinstance(payload, dict) and isinstance(payload.get("code"), str):
+                return payload["code"]
+        except (OSError, ValueError):
+            pass
+    raise ScopeError(
+        "SCRIPT_REF_NOT_FOUND",
+        f"Artifact '{script_ref}' (type={artifact.type}) does not contain a vsp_python script.",
+        "Pass a script_ref returned by vsp_python, or supply full code.",
+        python_executions=0,
+        python_usage_verified=True,
+    )
+
+
+def _apply_script_edits(base_code: str, edits: list[ScriptEdit], script_ref: str) -> str:
+    patched = base_code
+    for idx, edit in enumerate(edits):
+        hits = patched.count(edit.old)
+        if hits == 0:
+            needle_first = edit.old.splitlines()[0].strip() if edit.old.splitlines() else edit.old.strip()
+            lines = patched.splitlines()
+            candidates = difflib.get_close_matches(needle_first, lines, n=3, cutoff=0.45) if needle_first else []
+            hint = f" Closest lines in script: {candidates}" if candidates else ""
+            raise ScopeError(
+                "SCRIPT_PATCH_FAILED",
+                f"Edit #{idx + 1} did not match any exact substring in script_ref='{script_ref}'.{hint}",
+                f"Inspect exact lines via vsp_inspect(action='artifact', artifact_ref='{script_ref}') or supply exact old text.",
+                script_ref=script_ref,
+                edit_index=idx,
+                python_executions=0,
+                python_usage_verified=True,
+            )
+        if hits > 1 and not edit.replace_all:
+            raise ScopeError(
+                "SCRIPT_PATCH_FAILED",
+                f"Edit #{idx + 1} matched {hits} locations in script_ref='{script_ref}'.",
+                "Include more surrounding context in old to make the match unique, or set replace_all=True.",
+                script_ref=script_ref,
+                edit_index=idx,
+                match_count=hits,
+                python_executions=0,
+                python_usage_verified=True,
+            )
+        patched = patched.replace(edit.old, edit.new) if edit.replace_all else patched.replace(edit.old, edit.new, 1)
+    if not patched.strip():
+        raise ScopeError(
+            "SCRIPT_PATCH_FAILED",
+            "Applying edits produced an empty Python script.",
+            "Keep executable Python code in the script.",
+            script_ref=script_ref,
+            python_executions=0,
+            python_usage_verified=True,
+        )
+    if len(patched) > 64_000:
+        raise ScopeError(
+            "SCRIPT_PATCH_FAILED",
+            f"Patched script exceeds 64,000 characters ({len(patched)} chars).",
+            "Keep the build script concise under 64,000 characters.",
+            script_ref=script_ref,
+            python_executions=0,
+            python_usage_verified=True,
+        )
+    return patched
+
+
+def _extract_bbox(raw: Any) -> tuple[list[float], list[float]] | None:
+    if not isinstance(raw, dict):
+        return None
+    lo, hi = raw.get("min"), raw.get("max")
+    if (
+        isinstance(lo, list)
+        and isinstance(hi, list)
+        and len(lo) == 3
+        and len(hi) == 3
+        and all(isinstance(v, (int, float)) and math.isfinite(float(v)) for v in lo + hi)
+    ):
+        return [float(v) for v in lo], [float(v) for v in hi]
+    return None
+
+
+def _bbox_distance(a: tuple[list[float], list[float]], b: tuple[list[float], list[float]]) -> float:
+    alo, ahi = a
+    blo, bhi = b
+    d2 = 0.0
+    for i in range(3):
+        gap = max(0.0, blo[i] - ahi[i], alo[i] - bhi[i])
+        d2 += gap * gap
+    return math.sqrt(d2)
+
+
+def _detect_anomalies(
+    model_summary: dict[str, Any] | None,
+    geometries: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """<1 ms structural anomaly detector on native model_summary readback."""
+    summary_geoms = (model_summary or {}).get("geometries") if isinstance(model_summary, dict) else None
+    rows = [row for row in (summary_geoms or []) if isinstance(row, dict)]
+    if not rows:
+        return []
+
+    anomalies: list[dict[str, Any]] = []
+    valid_boxes: list[tuple[dict[str, Any], tuple[list[float], list[float]]]] = []
+    all_lo = [float("inf"), float("inf"), float("inf")]
+    all_hi = [float("-inf"), float("-inf"), float("-inf")]
+
+    for row in rows:
+        gid = str(row.get("id") or "")
+        name = str(row.get("name") or gid)
+        gtype = str(row.get("type") or "").upper()
+        sym = row.get("sym_planar")
+        if gtype == "WING" and sym == 1:
+            anomalies.append({
+                "kind": "SYM_XY_ON_WING",
+                "geom_id": gid,
+                "name": name,
+                "message": f"WING '{name}' has Sym_Planar_Flag=1 (SYM_XY vertical mirror across Z=0) instead of SYM_XZ (2).",
+            })
+        if gtype in {"BLANK", "POINT", "HUMAN", "CONFORMAL"}:
+            continue
+        bb = _extract_bbox(row.get("bbox"))
+        if bb is None:
+            continue
+        lo, hi = bb
+        spans = [hi[i] - lo[i] for i in range(3)]
+        if max(spans) < 1e-4:
+            anomalies.append({
+                "kind": "ZERO_VOLUME_BBOX",
+                "geom_id": gid,
+                "name": name,
+                "message": f"Geometry '{name}' ({gtype}) has a near-zero bounding box ({[round(s, 5) for s in spans]}).",
+            })
+            continue
+        valid_boxes.append((row, bb))
+        for i in range(3):
+            all_lo[i] = min(all_lo[i], lo[i])
+            all_hi[i] = max(all_hi[i], hi[i])
+
+    if len(valid_boxes) >= 2 and all(math.isfinite(v) for v in all_lo + all_hi):
+        overall_max_dim = max(all_hi[i] - all_lo[i] for i in range(3))
+        gap_thresh = max(0.05, 0.04 * overall_max_dim)
+        y_center_tol = max(0.02, 0.02 * overall_max_dim)
+
+        for idx, (row, bb) in enumerate(valid_boxes):
+            min_gap = min(
+                _bbox_distance(bb, other_bb)
+                for j, (_, other_bb) in enumerate(valid_boxes)
+                if j != idx
+            )
+            if min_gap > gap_thresh:
+                anomalies.append({
+                    "kind": "DETACHED_PART",
+                    "geom_id": str(row.get("id") or ""),
+                    "name": str(row.get("name") or ""),
+                    "gap": round(min_gap, 4),
+                    "message": (
+                        f"Geometry '{row.get('name')}' appears detached from all other parts "
+                        f"(nearest bbox gap={min_gap:.3f} > {gap_thresh:.3f})."
+                    ),
+                })
+
+            sym = row.get("sym_planar")
+            copies = row.get("copies")
+            lo, hi = bb
+            one_sided = (lo[1] > y_center_tol) or (hi[1] < -y_center_tol)
+            if one_sided and (sym in (0, None)) and (copies in (1, None)):
+                y_mid = 0.5 * (lo[1] + hi[1])
+                gtype = str(row.get("type") or "").upper()
+                has_mirror_partner = any(
+                    j != idx
+                    and str(o_row.get("type") or "").upper() == gtype
+                    and abs((0.5 * (o_bb[0][1] + o_bb[1][1])) + y_mid) <= max(0.2 * abs(y_mid), y_center_tol)
+                    for j, (o_row, o_bb) in enumerate(valid_boxes)
+                )
+                if not has_mirror_partner:
+                    anomalies.append({
+                        "kind": "OFF_CENTER_UNMIRRORED",
+                        "geom_id": str(row.get("id") or ""),
+                        "name": str(row.get("name") or ""),
+                        "y_range": [round(lo[1], 3), round(hi[1], 3)],
+                        "message": (
+                            f"Geometry '{row.get('name')}' is off-center (Y=[{lo[1]:.3f}, {hi[1]:.3f}]) "
+                            "with no XZ symmetry or opposite-side twin."
+                        ),
+                    })
+
+    return anomalies[:16]
+
+
+def _build_model_receipt(
+    model_summary: dict[str, Any] | None,
+    geometries: list[dict[str, Any]],
+) -> dict[str, Any]:
+    summary = model_summary if isinstance(model_summary, dict) else {}
+    summary_geoms = summary.get("geometries") if isinstance(summary.get("geometries"), list) else []
+    by_id = {
+        str(row.get("id")): row
+        for row in summary_geoms
+        if isinstance(row, dict) and row.get("id")
+    }
+    parts: list[dict[str, Any]] = []
+    source_rows = summary_geoms if summary_geoms else geometries
+    for row in source_rows[:48]:
+        if not isinstance(row, dict):
+            continue
+        gid = str(row.get("id") or "")
+        rich = by_id.get(gid, row)
+        entry: dict[str, Any] = {
+            k: str(rich[k])[:80]
+            for k in ("id", "name", "type")
+            if rich.get(k) not in (None, "")
+        }
+        parent = rich.get("parent_id") or rich.get("parent")
+        if parent and parent != "NONE":
+            entry["parent"] = str(parent)[:80]
+        if rich.get("copies") is not None:
+            entry["copies"] = rich["copies"]
+        if rich.get("sym_planar") is not None:
+            entry["sym_planar"] = rich["sym_planar"]
+        bb = _extract_bbox(rich.get("bbox"))
+        if bb is not None:
+            lo, hi = bb
+            entry["bbox"] = [round(v, 3) for v in (*lo, *hi)]
+        parts.append(entry)
+
+    receipt: dict[str, Any] = {
+        "part_count": len(geometries) or len(parts),
+        "parts": parts,
+    }
+    if len(source_rows) > 48:
+        receipt["parts_omitted"] = len(source_rows) - 48
+    wings = [
+        {k: row[k] for k in ("id", "name", "span", "area", "ar", "mac") if k in row}
+        for row in (summary.get("wings") or [])[:8]
+        if isinstance(row, dict)
+    ]
+    if wings:
+        receipt["wings"] = wings
+    cgroups = [
+        {
+            **{k: row[k] for k in ("id", "name") if k in row},
+            "parameters": dict(list((row.get("parameters") or {}).items())[:6]),
+        }
+        for row in (summary.get("control_groups") or [])[:8]
+        if isinstance(row, dict)
+    ]
+    if cgroups:
+        receipt["control_groups"] = cgroups
+    adv_links = [
+        {k: row[k] for k in ("id", "name") if k in row}
+        for row in (summary.get("adv_links") or [])[:16]
+        if isinstance(row, dict)
+    ]
+    if adv_links:
+        receipt["adv_links"] = adv_links
+    for key in ("vspaero", "units"):
+        if key in summary:
+            receipt[key] = summary[key]
+    return receipt
+
+
 def compact_python_data(data: dict[str, Any]) -> dict[str, Any]:
-    """Bound the model-facing view; complete data is hash-bound in evidence."""
+    """Bound the model-facing view to ~11.5 KB while protecting model_receipt, anomalies & script_ref."""
     result = dict(data)
-    result['geometries'] = [
-        {key: str(row[key])[:80] for key in ('id', 'type', 'name') if key in row}
-        for row in data['geometries'][:8]
+    result["geometries"] = [
+        {key: str(row[key])[:80] for key in ("id", "type", "name") if key in row}
+        for row in data["geometries"][:48]
     ]
-    summary = data.get('model_summary') or {}
-    result['model_summary'] = {key: summary[key] for key in ('vspaero', 'units') if key in summary}
-    result['model_summary']['wings'] = [
-        {key: row[key] for key in ('id', 'span', 'area', 'ar', 'mac') if key in row}
-        for row in summary.get('wings', [])[:4]
+    summary = data.get("model_summary") or {}
+    result["model_summary"] = {key: summary[key] for key in ("vspaero", "units") if key in summary}
+    result["model_summary"]["wings"] = [
+        {key: row[key] for key in ("id", "span", "area", "ar", "mac") if key in row}
+        for row in summary.get("wings", [])[:8]
     ]
-    result['model_summary']['control_groups'] = [
-        {**{key: row[key] for key in ('id', 'name') if key in row},
-         'parameters': dict(list((row.get('parameters') or {}).items())[:6])}
-        for row in summary.get('control_groups', [])[:4]
+    result["model_summary"]["control_groups"] = [
+        {
+            **{key: row[key] for key in ("id", "name") if key in row},
+            "parameters": dict(list((row.get("parameters") or {}).items())[:6]),
+        }
+        for row in summary.get("control_groups", [])[:8]
     ]
-    stdout = data['stdout'].encode('utf-8')
+    stdout = data["stdout"].encode("utf-8")
     short_stdout = len(stdout) <= 2400
-    result['stdout'] = stdout[:3600].decode('utf-8', errors='ignore')
-    result['value'] = data['value'][:300]
-    result['profile'] = None
-    result['summary_error'] = (data.get('summary_error') or '')[:200] or None
-    result['details_scope'] = 'Compact view; use vsp_inspect(action=artifact, artifact_ref=python_evidence.artifact_ref, query=stdout|value|model_summary) for full details.'
-    result['stdout_chars'] = len(data['stdout'])
-    result['stdout_truncated'] = len(result['stdout']) < len(data['stdout'])
-    def size():
-        return len(json.dumps(result, ensure_ascii=False, separators=(',', ':')).encode())
-    # Drop complete fields progressively; never cut a serialized JSON document.
-    if size() > 6000:
+    result["stdout"] = stdout[:3600].decode("utf-8", errors="ignore")
+    result["value"] = data["value"][:400]
+    result["profile"] = None
+    result["summary_error"] = (data.get("summary_error") or "")[:300] or None
+    result["details_scope"] = (
+        "Use script_ref + edits to patch this script incrementally; "
+        "use vsp_inspect(action='artifact', artifact_ref=python_evidence.artifact_ref, query=stdout|value|model_summary) for full details."
+    )
+    result["stdout_chars"] = len(data["stdout"])
+    result["stdout_truncated"] = len(result["stdout"]) < len(data["stdout"])
+
+    def size() -> int:
+        return len(json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode())
+
+    # Drop redundant mirrors first while preserving model_receipt, anomalies, script_ref & stdout.
+    if size() > _PYTHON_COMPACT_BUDGET_BYTES:
+        result["geometries"] = result["geometries"][:16]
         if not short_stdout:
-            result['stdout'] = result['stdout'][:1800]
-        result['model_summary'] = {}
-        result['geometries'] = result['geometries'][:4]
-    if size() > 6000:
-        result['geometries'] = []
-        result['value'] = result['value'][:80]
-        result['summary_error'] = None
-        result['details_scope'] = 'Full output: vsp_inspect artifact, python_evidence.artifact_ref'
-    # Keep useful stdout even when fixed descriptors dominate the budget.
-    while not short_stdout and size() > 6000 and len(result['stdout']) > 160:
-        result['stdout'] = result['stdout'][:max(160, len(result['stdout']) - 80)]
-    result['stdout_truncated'] = len(result['stdout']) < len(data['stdout'])
-    if result['stdout_truncated']:
-        result['next_action'] = (
-            'stdout was truncated; do NOT re-run the same script to see more output. '
+            result["stdout"] = result["stdout"][:2000]
+    if size() > _PYTHON_COMPACT_BUDGET_BYTES:
+        result["geometries"] = []
+        result["model_summary"] = {}
+        result["value"] = result["value"][:120]
+    if size() > _PYTHON_COMPACT_BUDGET_BYTES and isinstance(result.get("model_receipt"), dict):
+        mr = dict(result["model_receipt"])
+        parts = mr.get("parts")
+        if isinstance(parts, list) and len(parts) > 24:
+            mr["parts"] = parts[:24]
+            mr["parts_omitted"] = max(mr.get("parts_omitted", 0), len(parts) - 24)
+            result["model_receipt"] = mr
+    while not short_stdout and size() > _PYTHON_COMPACT_BUDGET_BYTES and len(result["stdout"]) > 200:
+        result["stdout"] = result["stdout"][: max(200, len(result["stdout"]) - 160)]
+    result["stdout_truncated"] = len(result["stdout"]) < len(data["stdout"])
+    if result["stdout_truncated"]:
+        result["next_action"] = (
+            "stdout was truncated; do NOT re-run the same script to see more output. "
             'Read full stdout via vsp_inspect(action="artifact", artifact_ref=python_evidence.artifact_ref, query="stdout") '
             'or use vsp_inspect(action="python_api") for signatures.'
         )
@@ -89,41 +424,114 @@ def compact_python_data(data: dict[str, Any]) -> dict[str, Any]:
 
 def execute(tools, args: PythonInput, *, api: str = "python"):
     source = tools.project_snapshot(args.snapshot_ref)
+    if args.script_ref is not None:
+        base_code = _load_script_from_ref(tools, args.script_ref)
+        effective_code = (
+            _apply_script_edits(base_code, args.edits, args.script_ref)
+            if args.edits
+            else base_code
+        )
+    else:
+        assert args.code is not None
+        effective_code = args.code
+
+    # Persist every script draft before preflight & execution so both errors and successes
+    # return a reusable script_ref for tiny incremental edits without resending full code.
+    draft = tools.save(
+        _SCRIPT_DRAFT_TYPE,
+        effective_code.encode("utf-8"),
+        {
+            "source_ref": source.id,
+            "parent_script_ref": args.script_ref,
+            "label": args.label or "Python script draft",
+        },
+        source.id,
+    )
+
+    preflight_errors = preflight_python_code(effective_code)
+    if preflight_errors:
+        first = preflight_errors[0]
+        summary_msg = (
+            f"Static preflight caught {len(preflight_errors)} issue(s) before execution "
+            f"(line {first['line']}: {first['message']})."
+        )
+        raise ScopeError(
+            "PYTHON_PREFLIGHT_ERROR",
+            summary_msg,
+            (
+                f"Fix all {len(preflight_errors)} issue(s) in one shot using "
+                f"vsp_python(snapshot_ref='{args.snapshot_ref}', script_ref='{draft.id}', edits=[...]) "
+                "without resending the full script."
+            ),
+            stage="preflight",
+            script_ref=draft.id,
+            errors=preflight_errors,
+            error_count=len(preflight_errors),
+            python_executions=0,
+            python_usage_verified=True,
+        )
+
     try:
-        receipt = tools.browser(api, {
-            **tools.payload(source), "code": args.code,
-            "model_name": tools.snapshot_label(source), "max_solver_launches": args.max_solver_launches,
-        }, PythonReceipt)
+        receipt = tools.browser(
+            api,
+            {
+                **tools.payload(source),
+                "code": effective_code,
+                "model_name": tools.snapshot_label(source),
+                "max_solver_launches": args.max_solver_launches,
+            },
+            PythonReceipt,
+        )
     except ScopeError as error:
-        if error.code == 'ISOLATED_OPERATION_FAILED':
+        error.details.setdefault("script_ref", draft.id)
+        if error.code in {"PYTHON_EXEC_ERROR", "ISOLATED_OPERATION_FAILED"}:
             message = str(error)
-            if 'SetBasisUnits' in message and 'AttributeError' in message:
-                error.next_action = 'Remove SetBasisUnits and retry the build on the same snapshot_ref. Enter geometry and mass in the declared units.'
-            elif 'SetVSPAERODefaults' in message and 'AttributeError' in message:
-                error.next_action = 'Remove SetVSPAERODefaults. Retry on the same snapshot_ref using vk.configure_vspaero with the required settings.'
+            patch_hint = (
+                f" Patch with vsp_python(snapshot_ref='{args.snapshot_ref}', "
+                f"script_ref='{draft.id}', edits=[...]) without resending the full script."
+            )
+            if "SetBasisUnits" in message and "AttributeError" in message:
+                error.next_action = (
+                    "Remove SetBasisUnits and retry on the same snapshot_ref. "
+                    "Enter geometry and mass in the declared units." + patch_hint
+                )
+            elif "SetVSPAERODefaults" in message and "AttributeError" in message:
+                error.next_action = (
+                    "Remove SetVSPAERODefaults and use vk.configure_vspaero with the required settings."
+                    + patch_hint
+                )
             elif "Can't Find Control Surface Group" in message:
-                error.next_action = 'For a new control surface group, call vk.add_control_surface with mode and omit cs_group.'
-            elif 'GetTotalNumSurfs expects a string argument' in message:
                 error.next_action = (
-                    'vk.add_* returns a dict. Extract result["geom_id"] before passing it to controls, mass or sets. '
-                    'Retry the whole build once on the same snapshot_ref.'
+                    "For a new control surface group, call vk.add_control_surface with mode and omit cs_group."
+                    + patch_hint
                 )
-            elif 'AttributeError' in message and ("module 'openvsp'" in message or "'str' object has no attribute" in message):
+            elif "GetTotalNumSurfs expects a string argument" in message:
                 error.next_action = (
-                    'Retry on the same snapshot_ref with the documented vk build calls and only required known native calls. '
-                    'Remove raw API probes, model clearing and file writes from the build. '
-                    'Read frozen controls and gains with vsp_inspect(action="candidate", include=["summary"]). '
-                    'For a mirrored pitch/roll surface build with vk.add_control_surface(..., mode="elevon").'
+                    'vk.add_* returns a dict. Extract result["geom_id"] before passing it to controls, mass or sets.'
+                    + patch_hint
                 )
+            elif "AttributeError" in message and (
+                "module 'openvsp'" in message or "'str' object has no attribute" in message
+            ):
+                error.next_action = (
+                    "Use documented vk build helpers or valid OpenVSP 3.55.0 symbols; "
+                    "check diagnostic.api_hint / context_lines above." + patch_hint
+                )
+            elif draft.id not in (error.next_action or ""):
+                error.next_action = (error.next_action or "Fix the failing line in the script.") + patch_hint
         raise
+
     if receipt.geometry_count != len(receipt.geometries):
         from .validation import _invalid_host
+
         raise _invalid_host()
     data = tools._snapshot_bytes(receipt)
+    geom_dicts = [item.model_dump() for item in receipt.geometries]
     metadata = {
         "base_ref": source.metadata.get("base_ref", source.id),
         **tools.apply_binding(
-            tools.project_artifact(source.metadata.get("base_ref", source.id), _BASE_TYPE), "full_model",
+            tools.project_artifact(source.metadata.get("base_ref", source.id), _BASE_TYPE),
+            "full_model",
         ),
         "model_ref": source.metadata.get("model_ref", "blank"),
         "derived_from": source.id,
@@ -131,9 +539,10 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
         **({"decision_note": args.decision_note} if args.decision_note else {}),
         "label": args.label or "Python candidate",
         "geometry_count": receipt.geometry_count,
-        "geometries": [item.model_dump() for item in receipt.geometries],
+        "geometries": geom_dicts,
         "source": "isolated_python",
-        "code": args.code,
+        "code": effective_code,
+        "script_ref": draft.id,
     }
     if isinstance(receipt.model_summary, dict):
         if receipt.model_summary.get("modes"):
@@ -142,13 +551,22 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
             metadata["has_adv_links"] = True
     candidate = tools.save(_CANDIDATE_TYPE, data, metadata, source.id)
     unchanged = candidate.content_hash == source.content_hash
-    result_data = {
-        "candidate_ref": candidate.id, "snapshot_sha256": candidate.content_hash,
+    model_receipt = _build_model_receipt(receipt.model_summary, geom_dicts)
+    anomalies = _detect_anomalies(receipt.model_summary, geom_dicts)
+    result_data: dict[str, Any] = {
+        "candidate_ref": candidate.id,
+        "script_ref": draft.id,
+        "snapshot_sha256": candidate.content_hash,
         "label": metadata["label"],
-        "geometry_count": receipt.geometry_count, "geometries": metadata["geometries"],
+        "geometry_count": receipt.geometry_count,
+        "geometries": geom_dicts,
+        "model_receipt": model_receipt,
+        **({"anomalies": anomalies} if anomalies else {}),
         "apply_mode": "full_model",
         **({"has_adv_links": True} if metadata.get("has_adv_links") else {}),
-        "stdout": receipt.stdout, "value": receipt.value, "profile": receipt.profile,
+        "stdout": receipt.stdout,
+        "value": receipt.value,
+        "profile": receipt.profile,
         "solver_launches": receipt.solver_launches,
         **(
             {"python_executions": 0, "python_usage_verified": True}
@@ -168,23 +586,40 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
         ),
         "model_summary": receipt.model_summary,
         "summary_error": receipt.summary_error,
-        "artifact": _descriptor(candidate), "analysis_status": "not_run",
+        "artifact": _descriptor(candidate),
+        "analysis_status": "not_run",
         "runtime_scope": "Fresh native snapshot and Python globals; imported modules persist within this Agent run.",
     }
-    if api == 'python':
-        evidence = tools.save('native_python_json', json.dumps({
-            **receipt.model_dump(exclude={'snapshot_base64'}),
-            'candidate_ref': candidate.id,
-            'code': args.code,
-        }, ensure_ascii=False, allow_nan=False).encode(), {
-            'source_ref': source.id, 'candidate_ref': candidate.id,
-            'snapshot_sha256': candidate.content_hash, 'label': metadata['label'],
-        }, source.id)
-        result_data['python_evidence'] = _descriptor(evidence)
+    if api == "python":
+        evidence = tools.save(
+            "native_python_json",
+            json.dumps(
+                {
+                    **receipt.model_dump(exclude={"snapshot_base64"}),
+                    "candidate_ref": candidate.id,
+                    "script_ref": draft.id,
+                    "code": effective_code,
+                    "anomalies": anomalies,
+                },
+                ensure_ascii=False,
+                allow_nan=False,
+            ).encode(),
+            {
+                "source_ref": source.id,
+                "candidate_ref": candidate.id,
+                "script_ref": draft.id,
+                "snapshot_sha256": candidate.content_hash,
+                "label": metadata["label"],
+            },
+            source.id,
+        )
+        result_data["python_evidence"] = _descriptor(evidence)
         result_data = compact_python_data(result_data)
     summary_text = (
         "Executed read-only Python on an isolated native model (NO geometry changes; snapshot unchanged)"
         if unchanged
         else "Executed Python on an isolated native model and saved its candidate"
     )
+    if anomalies:
+        summary_text += f" [WARNING: {len(anomalies)} structural anomaly(s) detected]"
     return _result(summary_text, result_data, effect="committed")

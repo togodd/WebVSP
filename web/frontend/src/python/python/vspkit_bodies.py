@@ -12,6 +12,7 @@ from vspkit_core import (
     _new_geometry,
     _parm,
     _parse_symmetry,
+    _resolve_pose,
     _set,
     _set_many,
     _symmetry_mask,
@@ -24,6 +25,7 @@ from vspkit_core import (
 
 def configure_actuator_disk(geom_id, rpm, ct, cp, *, hub_diameter=None):
     """Steady actuator disk; diameter, optional hub_diameter, rpm, ct, and cp use native VSPAERO conventions."""
+    geom_id = _unwrap_geom_id(geom_id)
     if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in (rpm, ct, cp)) or rpm == 0:
         raise ValueError('Finite nonzero rpm and finite ct/cp required')
     _set(geom_id, 'PropMode', 'Design', vsp.PROP_DISK)
@@ -63,6 +65,7 @@ def configure_actuator_disk(geom_id, rpm, ct, cp, *, hub_diameter=None):
 
 def add_prop(name, diameter, blades=2, x=0.0, y=0.0, z=0.0, normal=(1, 0, 0),
              rpm=None, ct=None, cp=None, sym="none", parent="", *,
+             position=None, rotation=None, rotate_x=0.0, rotate_y=0.0, rotate_z=0.0,
              beta34=None, feather=None, reverse=False, precone=None, hub_diameter=None, rot_n=None):
     """Create a propeller with a parent-local normal, optional symmetry ('none'|'xz'|'rot_*'), blade pitch/feather/reverse/precone, and optional actuator disk."""
     if not math.isfinite(diameter) or diameter <= 0 or not isinstance(blades, int) or blades < 1:
@@ -75,14 +78,19 @@ def add_prop(name, diameter, blades=2, x=0.0, y=0.0, z=0.0, normal=(1, 0, 0),
     nx, ny, nz = (float(value) for value in axis)
     if not all(math.isfinite(v) for v in (nx, ny, nz)) or nx * nx + ny * ny + nz * nz == 0:
         raise ValueError('A finite nonzero propeller normal is required')
+    (px, py, pz), (rx, ry, rz) = _resolve_pose(x, y, z, rotate_x, rotate_y, rotate_z, position=position, rotation=rotation)
     _, symmetry, axial_sym, axial_n = _parse_symmetry(sym, rot_n=rot_n)
     g = _new_geometry("PROP", name, parent, symmetry, axial_symmetry=axial_sym, rot_n=axial_n)
+    base_ry = -math.degrees(math.atan2(nz, math.hypot(nx, ny)))
+    base_rz = math.degrees(math.atan2(ny, nx))
     items = [
         ("Diameter", "Design", float(diameter)),
         ("NumBlade", "Design", int(blades)),
-        ("Y_Rel_Rotation", "XForm", -math.degrees(math.atan2(nz, math.hypot(nx, ny)))),
-        ("Z_Rel_Rotation", "XForm", math.degrees(math.atan2(ny, nx))),
+        ("Y_Rel_Rotation", "XForm", ry if (rotation is not None or rotate_y) else base_ry),
+        ("Z_Rel_Rotation", "XForm", rz if (rotation is not None or rotate_z) else base_rz),
     ]
+    if rx:
+        items.append(("X_Rel_Rotation", "XForm", rx))
     if beta34 is not None:
         items.append(("Beta34", "Design", float(beta34)))
     if feather is not None:
@@ -91,9 +99,9 @@ def add_prop(name, diameter, blades=2, x=0.0, y=0.0, z=0.0, normal=(1, 0, 0),
         items.append(("ReverseFlag", "Design", 1.0))
     if precone is not None:
         items.append(("Precone", "Design", float(precone)))
-    for key, value in (("X_Rel_Location", x), ("Y_Rel_Location", y), ("Z_Rel_Location", z)):
+    for key, value in (("X_Rel_Location", px), ("Y_Rel_Location", py), ("Z_Rel_Location", pz)):
         if value:
-            items.append((key, "XForm", float(value)))
+            items.append((key, "XForm", value))
     _set_many(g, items)
     _api("Update")()
     result = {"geom_id": g, "id": g, "name": name, "copies": _geometry_copies(g), "bbox": _mirrored_bbox_readback(g)}
@@ -193,16 +201,28 @@ def set_mass_props(geom_id, mass_kg=None, density=None, mass_area=None, cg=None,
     return out
 
 
-def add_pod(name, length, max_width, x=0.0, y=0.0, z=0.0, sym="none", parent=""):
-    """Create a native streamlined pod with optional symmetry ('none'|'xz') and parent-relative pose."""
-    if any(not math.isfinite(value) or value <= 0 for value in (length, max_width)):
-        raise ValueError('Pod length and maximum width must be finite and positive')
+def add_pod(name, length, max_width=None, x=0.0, y=0.0, z=0.0, sym="none", parent="", *,
+            diameter=None, position=None, rotation=None, rotate_x=0.0, rotate_y=0.0, rotate_z=0.0):
+    """Create a native streamlined pod with optional symmetry ('none'|'xz') and parent-relative pose.
+
+    Accepts either `max_width` or `diameter`, and either `x/y/z` or `position=(x,y,z)` plus optional `rotation=(rx,ry,rz)`.
+    """
+    if max_width is None and diameter is not None:
+        max_width = diameter
+    elif max_width is not None and diameter is not None and not math.isclose(float(max_width), float(diameter), rel_tol=1e-6):
+        raise ValueError('Conflicting max_width and diameter; pass only one')
+    if max_width is None or any(not math.isfinite(float(value)) or float(value) <= 0 for value in (length, max_width)):
+        raise ValueError('Pod length and max_width/diameter must be finite and positive')
+    (px, py, pz), (rx, ry, rz) = _resolve_pose(x, y, z, rotate_x, rotate_y, rotate_z, position=position, rotation=rotation)
     _, symmetry = _symmetry_mask(sym)
     g = _new_geometry("POD", name, parent, symmetry)
     items = [("Length", "Design", float(length)), ("FineRatio", "Design", float(length) / float(max_width))]
-    for key, value in (("X_Rel_Location", x), ("Y_Rel_Location", y), ("Z_Rel_Location", z)):
+    for key, value in (
+        ("X_Rel_Location", px), ("Y_Rel_Location", py), ("Z_Rel_Location", pz),
+        ("X_Rel_Rotation", rx), ("Y_Rel_Rotation", ry), ("Z_Rel_Rotation", rz),
+    ):
         if value:
-            items.append((key, "XForm", float(value)))
+            items.append((key, "XForm", value))
     _set_many(g, items)
     _api("Update")()
     return {"geom_id": g, "id": g, "name": name, "copies": _geometry_copies(g), "bbox": _mirrored_bbox_readback(g)}
@@ -212,6 +232,7 @@ add_boom = add_pod
 
 
 def _direct_children(geom_id):
+    geom_id = _unwrap_geom_id(geom_id)
     try:
         return [str(child) for child in (_api('GetGeomChildren')(geom_id) or [])]
     except Exception:
@@ -219,6 +240,7 @@ def _direct_children(geom_id):
 
 
 def _descendants(geom_id):
+    geom_id = _unwrap_geom_id(geom_id)
     result, pending, seen = [], list(_direct_children(geom_id)), set()
     while pending:
         child = pending.pop(0)
@@ -231,6 +253,7 @@ def _descendants(geom_id):
 
 
 def _xform_readback(geom_id):
+    geom_id = _unwrap_geom_id(geom_id)
     names = ('X_Rel_Location', 'Y_Rel_Location', 'Z_Rel_Location',
              'X_Rel_Rotation', 'Y_Rel_Rotation', 'Z_Rel_Rotation')
     reads = _get_many(geom_id, [(n, 'XForm') for n in names])
@@ -248,6 +271,7 @@ def _vec3_to_list(vec):
 
 
 def _bbox_readback(geom_id):
+    geom_id = _unwrap_geom_id(geom_id)
     try:
         lower = _api('GetGeomBBoxMin')(geom_id, 0, True)
         upper = _api('GetGeomBBoxMax')(geom_id, 0, True)
@@ -259,6 +283,7 @@ def _bbox_readback(geom_id):
 
 def _mirrored_bbox_readback(geom_id):
     """Compact world AABB rounded to 4 decimals across all native surfaces (blades + symmetry copies)."""
+    geom_id = _unwrap_geom_id(geom_id)
     try:
         total_surfs = int(_api('GetTotalNumSurfs')(geom_id))
     except Exception:
@@ -298,6 +323,7 @@ def _mirrored_bbox_readback(geom_id):
 
 def translate_geometry(geom_id, dx=0.0, dy=0.0, dz=0.0, include_details=False):
     """Translate one native geometry and report attached descendants unchanged in topology."""
+    geom_id = _unwrap_geom_id(geom_id)
     if geom_id not in set(_api('FindGeoms')()):
         raise ValueError('translate_geometry needs a geom_id from model_summary/FindGeoms')
     deltas = {'X_Rel_Location': float(dx), 'Y_Rel_Location': float(dy), 'Z_Rel_Location': float(dz)}

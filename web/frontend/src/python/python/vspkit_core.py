@@ -94,9 +94,45 @@ def _parse_symmetry(sym, rot_n=None):
 
 
 def _unwrap_geom_id(item):
-    if isinstance(item, dict) and isinstance(item.get('geom_id'), str):
-        return item['geom_id']
+    if isinstance(item, dict):
+        if isinstance(item.get('geom_id'), str) and item['geom_id']:
+            return item['geom_id']
+        if isinstance(item.get('id'), str) and item['id'] and not any(
+            k in item for k in ('subsurface_id', 'group_id', 'disk_id', 'xsec_id', 'result_id')
+        ):
+            return item['id']
     return item
+
+
+def _parse_vec3(value, label):
+    if isinstance(value, dict):
+        unknown = sorted(set(value) - {'x', 'y', 'z'})
+        if unknown:
+            raise ValueError(f'{label} dict has unknown keys {unknown}; allowed: x, y, z')
+        return float(value.get('x', 0.0)), float(value.get('y', 0.0)), float(value.get('z', 0.0))
+    if isinstance(value, (list, tuple)) and len(value) == 3:
+        return float(value[0]), float(value[1]), float(value[2])
+    raise ValueError(f'{label} requires a 3-element (x, y, z) sequence or {{x, y, z}} dict')
+
+
+def _resolve_pose(x=0.0, y=0.0, z=0.0, rotate_x=0.0, rotate_y=0.0, rotate_z=0.0, *, position=None, rotation=None):
+    """Unify scalar x/y/z + rotate_x/y/z with tuple/dict position + rotation."""
+    if position is not None:
+        px, py, pz = _parse_vec3(position, 'position')
+        if any(abs(float(v)) > 1e-12 for v in (x, y, z)):
+            raise ValueError('Pass either position=(x, y, z) or scalar x/y/z, not both')
+    else:
+        px, py, pz = float(x), float(y), float(z)
+    if rotation is not None:
+        rx, ry, rz = _parse_vec3(rotation, 'rotation')
+        if any(abs(float(v)) > 1e-12 for v in (rotate_x, rotate_y, rotate_z)):
+            raise ValueError('Pass either rotation=(rx, ry, rz) or scalar rotate_x/rotate_y/rotate_z, not both')
+    else:
+        rx, ry, rz = float(rotate_x), float(rotate_y), float(rotate_z)
+    for label, val in (('x', px), ('y', py), ('z', pz), ('rotate_x', rx), ('rotate_y', ry), ('rotate_z', rz)):
+        if isinstance(val, bool) or not math.isfinite(val):
+            raise ValueError(f'{label} must be finite')
+    return (px, py, pz), (rx, ry, rz)
 
 
 def _geom_type(geom_id):
@@ -107,6 +143,7 @@ def _geom_type(geom_id):
 
 
 def _geometry_copies(geom_id):
+    geom_id = _unwrap_geom_id(geom_id)
     mains = _api("GetNumMainSurfs")(geom_id)
     total = _api("GetTotalNumSurfs")(geom_id)
     if not isinstance(mains, int) or not isinstance(total, int) or mains <= 0 or total < mains:
@@ -115,6 +152,7 @@ def _geometry_copies(geom_id):
 
 
 def _set(geom_id, name, group, value):
+    geom_id = _unwrap_geom_id(geom_id)
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         raise ValueError('A finite numeric parameter value is required')
     val = float(value)
@@ -132,6 +170,7 @@ def _set(geom_id, name, group, value):
 
 def _set_many(geom_id, items, *, update=True, verify=True):
     """Write a sequence of (name, group, value) tuples and verify native readback."""
+    geom_id = _unwrap_geom_id(geom_id)
     validated = []
     for name, group, value in items:
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
@@ -170,12 +209,14 @@ def _set_many(geom_id, items, *, update=True, verify=True):
 
 
 def _get(geom_id, name, group):
+    geom_id = _unwrap_geom_id(geom_id)
     parm = _api("FindParm")(geom_id, name, group)
     return _api("GetParmVal")(parm) if parm else None
 
 
 def _get_many(geom_id, items):
     """Read a sequence of (name, group) pairs in minimal bridge round-trips."""
+    geom_id = _unwrap_geom_id(geom_id)
     pairs = list(items)
     if not pairs:
         return {}
@@ -197,6 +238,7 @@ def _get_many(geom_id, items):
 
 
 def _parm(container, name, group):
+    container = _unwrap_geom_id(container)
     parm = _api("FindParm")(container, name, group)
     if not parm:
         raise ValueError(f"native parameter not found: {group}/{name}")
@@ -288,11 +330,13 @@ def _write_parms_many(pairs, *, update=True, verify=True):
 
 
 def _section(geom_id, index):
+    geom_id = _unwrap_geom_id(geom_id)
     surf = _api("GetXSecSurf")(geom_id, 0)
     return _api("GetXSec")(surf, index)
 
 
 def _new_geometry(kind, name, parent="", symmetry=0, *, axial_symmetry=0, rot_n=None):
+    parent = _unwrap_geom_id(parent) if parent else ""
     if not isinstance(parent, str) or parent and parent not in vsp.FindGeoms():
         raise ValueError('parent must be an existing geometry ID or an empty string')
     if not isinstance(name, str) or not name.strip():
