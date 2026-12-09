@@ -229,11 +229,6 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
         thick_set, thin_set = resolve_mode(mode_id)
     else:
         thick_set, thin_set = geom_set_ov, thin_set_ov
-        # Only auto-disable the thick set when caller explicitly targets a user-defined thin VLM set (>= 3).
-        # Never silently disable ThinGeomSet when GeomSet=0/1 is passed alone — let effective-set validation
-        # raise OVERLAPPING_GEOM_SETS (matching WASM solver.ts parity) instead of accidentally running thick Panel mode.
-        if thin_set is not None and int(thin_set) >= 3 and thick_set is None:
-            thick_set = -1
 
     vsp_container = vspaero_settings_container()
     if vsp_container:
@@ -273,8 +268,23 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
         set_analysis_input("VSPAEROComputeGeometry", "Symmetry", normalized["Symmetry"])
     geom_inputs = {k: (v[0] if isinstance(v, list) and len(v) == 1 else v)
                    for k, v in collect_analysis_inputs("VSPAEROComputeGeometry").items()}
-    eff_thick = int(geom_inputs["GeomSet"]) if isinstance(geom_inputs.get("GeomSet"), (int, float)) else None
-    eff_thin = int(geom_inputs["ThinGeomSet"]) if isinstance(geom_inputs.get("ThinGeomSet"), (int, float)) else None
+    use_mode_active = bool(geom_inputs.get("UseModeFlag") == 1 and geom_inputs.get("ModeID"))
+    if use_mode_active:
+        eff_thick, eff_thin = resolve_mode(str(geom_inputs["ModeID"]))
+    else:
+        eff_thick = int(geom_inputs["GeomSet"]) if isinstance(geom_inputs.get("GeomSet"), (int, float)) else None
+        eff_thin = int(geom_inputs["ThinGeomSet"]) if isinstance(geom_inputs.get("ThinGeomSet"), (int, float)) else None
+        # If caller explicitly targeted a user-defined thin VLM set (>= 3) without specifying GeomSet,
+        # auto-disable a default/overlapping built-in thick set (0/1 or overlapping) while preserving
+        # any intentional disjoint hybrid thick user set (e.g. m_GeomSet=4 fuselage-only).
+        if not mode_id and thin_set is not None and int(thin_set) >= 3 and thick_set is None and eff_thick is not None and eff_thick >= 0:
+            eff_thick_ids = set(vsp.GetGeomSetAtIndex(eff_thick)) if eff_thick < vsp.GetNumSets() else set()
+            eff_thin_ids = set(vsp.GetGeomSetAtIndex(int(thin_set))) if int(thin_set) < vsp.GetNumSets() else set()
+            if eff_thick in (0, 1) or bool(eff_thick_ids & eff_thin_ids):
+                thick_set = -1
+                eff_thick = -1
+                vsp.SetIntAnalysisInput("VSPAEROComputeGeometry", "GeomSet", [-1])
+                geom_inputs["GeomSet"] = -1
     _validate_geom_sets(eff_thick, eff_thin)
     vsp.ExecAnalysis("VSPAEROComputeGeometry")
 

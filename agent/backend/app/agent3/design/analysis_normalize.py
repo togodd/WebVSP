@@ -219,7 +219,10 @@ def normalize_option_entry(entry: dict[str, Any], analysis_name: str | None = No
         alt_unit_str = {"ft": 0, "m": 1}
         raw_pd = dict(out["settings"])
         pd_norm: dict[str, Any] = {}
+        used_metric_alt = False
         for k, v in raw_pd.items():
+            if k in ("altitude_m", "alt_m"):
+                used_metric_alt = True
             canonical = _PARASITE_ALIASES.get(k, k)
             if canonical == "LengthUnit" and isinstance(v, str):
                 mapped = len_unit_str.get(v.strip().lower())
@@ -232,16 +235,30 @@ def normalize_option_entry(entry: dict[str, Any], analysis_name: str | None = No
             if canonical in pd_norm and pd_norm[canonical] != v:
                 raise ValueError(f"Conflicting settings aliases for {canonical}")
             pd_norm[canonical] = v
+        if used_metric_alt:
+            if "AltLengthUnit" in pd_norm and pd_norm["AltLengthUnit"] != 1:
+                raise ValueError("Conflicting altitude unit: altitude_m/alt_m requires AltLengthUnit=1 (m)")
+            pd_norm["AltLengthUnit"] = 1
         out["settings"] = pd_norm
     if kind == "parasite_drag" and isinstance(out.get("inputs"), dict):
         raw_pd_in = dict(out["inputs"])
         pd_in_norm: dict[str, Any] = {}
+        used_metric_alt_in = False
         for k, v in raw_pd_in.items():
+            if k in ("altitude_m", "alt_m"):
+                used_metric_alt_in = True
             canonical = _PARASITE_ALIASES.get(k, k)
             wrapped = _wrap_native_input(v, expected_type=_expected_input_type("parasite_drag", canonical))
             if canonical in pd_in_norm and pd_in_norm[canonical] != wrapped:
                 raise ValueError(f"Conflicting input aliases for {canonical}")
             pd_in_norm[canonical] = wrapped
+        if used_metric_alt_in:
+            existing_alt_unit = pd_in_norm.get("AltLengthUnit")
+            if existing_alt_unit is not None and (
+                not isinstance(existing_alt_unit, dict) or existing_alt_unit.get("values") != [1]
+            ):
+                raise ValueError("Conflicting altitude unit: altitude_m/alt_m requires AltLengthUnit=1 (m)")
+            pd_in_norm["AltLengthUnit"] = _wrap_native_input(1, expected_type="int")
         out["inputs"] = pd_in_norm
 
     if kind == "blade_element":
@@ -252,9 +269,13 @@ def normalize_option_entry(entry: dict[str, Any], analysis_name: str | None = No
 
     if kind in ("vspaero_sweep", "vspaero_stability") and isinstance(out.get("settings"), dict):
         raw_s = dict(out["settings"])
-        if "stability_mode" in raw_s and isinstance(raw_s["stability_mode"], str):
+        if kind == "vspaero_stability" and "stability_mode" in raw_s and isinstance(raw_s["stability_mode"], str):
             sm_val = raw_s.pop("stability_mode").strip().lower()
-            if kind == "vspaero_stability" and "stability_mode" not in out:
+            existing_sm = out.get("stability_mode")
+            if existing_sm is not None:
+                if str(existing_sm).strip().lower() != sm_val:
+                    raise ValueError("Conflicting settings aliases for stability_mode")
+            else:
                 out["stability_mode"] = sm_val
         s: dict[str, Any] = {}
         for k, v in raw_s.items():

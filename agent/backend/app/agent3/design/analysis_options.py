@@ -284,6 +284,22 @@ class AnalyzeInput(Strict):
             if preferred:
                 options["analysis"] = preferred
         raw_shared_settings = options.get("settings") if isinstance(options.get("settings"), dict) else {}
+        if (
+            options.get("analysis") != "vspaero_stability"
+            and "vspaero_stability" in analyses
+            and "stability_mode" in raw_shared_settings
+            and isinstance(raw_shared_settings["stability_mode"], str)
+        ):
+            shared_settings_copy = dict(raw_shared_settings)
+            routed_sm = shared_settings_copy.pop("stability_mode").strip().lower()
+            if options.get("stability_mode") is not None and str(options["stability_mode"]).strip().lower() != routed_sm:
+                raise ValueError("Conflicting settings aliases for stability_mode")
+            options["settings"] = shared_settings_copy
+            raw_shared_settings = shared_settings_copy
+            stab_entry = dict(batch_opts.get("vspaero_stability") or {})
+            if stab_entry.get("stability_mode") is None:
+                stab_entry["stability_mode"] = routed_sm
+                batch_opts["vspaero_stability"] = stab_entry
         raw_shared_mach = (
             raw_shared_settings.get("Mach")
             if "Mach" in raw_shared_settings
@@ -299,13 +315,24 @@ class AnalyzeInput(Strict):
         ):
             shared = dict(options["settings"])
             pd_only: dict[str, Any] = {}
+            used_metric_alt_shared = False
             for k in list(shared):
                 target_k = k if k in _PARASITE_ONLY_KEYS else _PARASITE_ONLY_ALIASES.get(k)
                 if target_k is not None:
                     val = shared.pop(k)
+                    if k in ("altitude_m", "alt_m"):
+                        used_metric_alt_shared = True
                     if target_k in pd_only and pd_only[target_k] != val:
                         raise ValueError(f"Conflicting settings aliases for {target_k}")
                     pd_only[target_k] = val
+            if used_metric_alt_shared:
+                raw_alt_u = pd_only.get("AltLengthUnit")
+                if raw_alt_u is not None and (
+                    (isinstance(raw_alt_u, str) and raw_alt_u.strip().lower() != "m")
+                    or (not isinstance(raw_alt_u, str) and raw_alt_u != 1)
+                ):
+                    raise ValueError("Conflicting altitude unit: altitude_m/alt_m requires AltLengthUnit=1 (m)")
+                pd_only["AltLengthUnit"] = 1
             if pd_only:
                 pd_entry = dict(batch_opts.get("parasite_drag") or {})
                 ov_inputs_raw = dict(pd_entry["inputs"]) if isinstance(pd_entry.get("inputs"), dict) else {}

@@ -265,6 +265,8 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                 ),
                 data={
                     **_BLOCKED_BUDGET_FIELDS,
+                    "python_executions": 0,
+                    "python_usage_verified": True,
                     "code": "PYTHON_ITERATION_COOLDOWN",
                     "consecutive_python_calls": py_call_streak,
                 },
@@ -379,9 +381,12 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                 data={**_BLOCKED_BUDGET_FIELDS, "code": "DUPLICATE_LEDGER_MUTATION_BLOCKED", "action": act},
             )
         elif an_prior is not None and an_prior[0] >= 1:
-            an_hits, an_summary, an_data = an_prior
             with repeat_lock:
+                cur_an = analyze_successes.get(sig) or an_prior
+                an_hits, an_summary, an_data = cur_an
                 analyze_successes[sig] = (an_hits + 1, an_summary, an_data)
+                if an_hits == 1:
+                    st.consecutive_py_calls = 0
             ev_map = an_data.get("evidence_map") if isinstance(an_data.get("evidence_map"), dict) else None
             single_ev = an_data.get("evidence") if isinstance(an_data.get("evidence"), dict) else None
             ev_hint = ""
@@ -389,6 +394,12 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                 ev_hint = f" Cached evidence_map={json.dumps(ev_map, ensure_ascii=False)}."
             elif single_ev and single_ev.get("artifact_ref"):
                 ev_hint = f" Cached evidence_ref='{single_ev['artifact_ref']}'."
+            reuse_note = (
+                "Use the cached evidence_map / evidence / digest above directly for design_ledger, "
+                "vsp_compare, or your final report without repeating identical vsp_analyze calls."
+            )
+            prior_next = str(an_data.get("next_action") or "").strip()
+            combined_next = f"{prior_next} | {reuse_note}" if prior_next else reuse_note
             if an_hits == 1:
                 result = ToolResult(
                     call_id=call.id,
@@ -397,12 +408,11 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                     data={
                         **an_data,
                         **_BLOCKED_BUDGET_FIELDS,
+                        "analysis_launches": 0,
+                        "analysis_usage_verified": True,
                         "reused": True,
                         "cache_hit": True,
-                        "next_action": (
-                            "Use the cached evidence_map / evidence / digest above directly for design_ledger, "
-                            "vsp_compare, or your final report without repeating identical vsp_analyze calls."
-                        ),
+                        "next_action": combined_next,
                     },
                 )
             else:
@@ -416,6 +426,8 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                     ),
                     data={
                         **_BLOCKED_BUDGET_FIELDS,
+                        "analysis_launches": 0,
+                        "analysis_usage_verified": True,
                         "code": "DUPLICATE_ANALYSIS_SKIPPED",
                         **({"evidence_map": ev_map} if ev_map else {}),
                         **({"evidence": single_ev} if single_ev else {}),
@@ -525,12 +537,12 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
             with repeat_lock:
                 if spec.name == "vsp_python":
                     st.consecutive_py_calls += 1
-                elif spec.name in {
-                    "vsp_render", "vsp_analyze", "vsp_edit", "vsp_inspect",
-                    "vsp_compare", "design_ledger", "workspace",
-                }:
-                    st.consecutive_py_calls = 0
                 if result.ok:
+                    if spec.name in {
+                        "vsp_render", "vsp_analyze", "vsp_edit", "vsp_inspect",
+                        "vsp_compare", "design_ledger", "workspace",
+                    } and canon_name != "python_api":
+                        st.consecutive_py_calls = 0
                     repeat_failures.pop(sig, None)
                     if spec.name == "vsp_python":
                         st.consecutive_py_failures = 0
