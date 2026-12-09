@@ -42,6 +42,8 @@ interface State {
   ortho: boolean
   /** The ground grid is shown (remembered) */
   grid: boolean
+  /** Calibrated 3-view Background3D blueprint planes are visible (including in candidate preview) */
+  showBlueprints: boolean
   /** The 3D view's split (remembered) */
   layout: Layout
   /** Bounding sphere of the shown model, set when the view is fitted. */
@@ -57,6 +59,8 @@ interface State {
   refitAll: () => void
   toggleOrtho: () => void
   toggleGrid: () => void
+  toggleBlueprints: () => void
+  setShowBlueprints: (v: boolean) => void
   setLayout: (l: Layout) => void
   setConnected: (c: boolean) => void
   setBounds: (b: State['bounds']) => void
@@ -142,6 +146,7 @@ export const useStore = create<State>((set, get) => ({
   requestView: (name) => set({ viewRequest: { name, n: get().viewRequest.n + 1 } }),
   refitAll: () => set({ fitAll: get().fitAll + 1 }),
   grid: readStorage('webvsp-grid') !== '0',
+  showBlueprints: readStorage('webvsp-blueprints') !== '0',
   layout: (() => {
     const l = readStorage('webvsp-layout')
     return l === 'twoH' || l === 'twoV' || l === 'four' ? l : 'one'
@@ -154,6 +159,15 @@ export const useStore = create<State>((set, get) => ({
     const grid = !get().grid
     writeStorage('webvsp-grid', grid ? '1' : '0')
     set({ grid })
+  },
+  toggleBlueprints: () => {
+    const showBlueprints = !get().showBlueprints
+    writeStorage('webvsp-blueprints', showBlueprints ? '1' : '0')
+    set({ showBlueprints })
+  },
+  setShowBlueprints: (showBlueprints) => {
+    writeStorage('webvsp-blueprints', showBlueprints ? '1' : '0')
+    set({ showBlueprints })
   },
   toggleOrtho: () => {
     const ortho = !get().ortho

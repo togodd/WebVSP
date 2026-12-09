@@ -219,26 +219,50 @@ def run_render_views(snapshot_sha: str, args: dict[str, Any], workdir: Path) -> 
         if not highlight_indices:
             warnings.append(f"highlight_geoms matched no active geometry ({', '.join(map(str, raw_hi))}).")
 
-    # Framing bounds: explicit frame_bounds (P2-C blueprint_overlay union) > focus_geoms > overall_bounds.
+    # Framing bounds: explicit frame_bounds (P2-C blueprint_overlay exact or union) > focus_geoms > overall_bounds.
     frame_min, frame_max = overall_min.copy(), overall_max.copy()
     raw_fb = args.get("frame_bounds")
     used_fb = False
     if isinstance(raw_fb, dict) and isinstance(raw_fb.get("min"), list) and isinstance(raw_fb.get("max"), list):
-        try:
-            fb_lo = np.asarray(raw_fb["min"], dtype=np.float64)
-            fb_hi = np.asarray(raw_fb["max"], dtype=np.float64)
-            if (
-                fb_lo.shape == (3,)
-                and fb_hi.shape == (3,)
-                and np.all(np.isfinite(fb_lo))
-                and np.all(np.isfinite(fb_hi))
-                and np.all(fb_lo <= fb_hi)
-                and float(np.linalg.norm(fb_hi - fb_lo)) > 1e-9
-            ):
-                frame_min, frame_max = fb_lo, fb_hi
-                used_fb = True
-        except (TypeError, ValueError):
-            pass
+        fb_mode = str(raw_fb.get("mode") or "exact").strip().lower()
+        raw_lo = raw_fb["min"]
+        raw_hi = raw_fb["max"]
+        if len(raw_lo) == 3 and len(raw_hi) == 3:
+            if fb_mode == "union":
+                any_axis = False
+                u_min = overall_min.copy()
+                u_max = overall_max.copy()
+                for ax in range(3):
+                    lo_v, hi_v = raw_lo[ax], raw_hi[ax]
+                    if lo_v is None or hi_v is None:
+                        continue
+                    try:
+                        lo_f, hi_f = float(lo_v), float(hi_v)
+                    except (TypeError, ValueError):
+                        continue
+                    if math.isfinite(lo_f) and math.isfinite(hi_f) and lo_f <= hi_f:
+                        u_min[ax] = min(float(u_min[ax]), lo_f)
+                        u_max[ax] = max(float(u_max[ax]), hi_f)
+                        any_axis = True
+                if any_axis and float(np.linalg.norm(u_max - u_min)) > 1e-9:
+                    frame_min, frame_max = u_min, u_max
+                    used_fb = True
+            else:
+                try:
+                    fb_lo = np.asarray(raw_lo, dtype=np.float64)
+                    fb_hi = np.asarray(raw_hi, dtype=np.float64)
+                    if (
+                        fb_lo.shape == (3,)
+                        and fb_hi.shape == (3,)
+                        and np.all(np.isfinite(fb_lo))
+                        and np.all(np.isfinite(fb_hi))
+                        and np.all(fb_lo <= fb_hi)
+                        and float(np.linalg.norm(fb_hi - fb_lo)) > 1e-9
+                    ):
+                        frame_min, frame_max = fb_lo, fb_hi
+                        used_fb = True
+                except (TypeError, ValueError):
+                    pass
     if not used_fb:
         focus = annotations.get("focus_geoms")
         if isinstance(focus, list) and focus:

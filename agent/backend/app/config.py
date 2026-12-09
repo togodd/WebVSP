@@ -169,6 +169,14 @@ def render_context_keep_images() -> int:
         return 2
 
 
+def vision_max_rounds() -> int:
+    raw = os.environ.get("WEBVSP_VISION_MAX_ROUNDS", "6").strip()
+    try:
+        return max(1, min(10, int(raw)))
+    except ValueError:
+        return 6
+
+
 def llm_env_values() -> tuple[str, str, str, str | None]:
     base_url = os.environ.get("WEBVSP_AGENT_LLM_BASE_URL", DEFAULT_LLM_BASE_URL).rstrip("/")
     api_key = os.environ.get("WEBVSP_AGENT_LLM_API_KEY", "")

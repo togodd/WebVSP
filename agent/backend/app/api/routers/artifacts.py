@@ -17,6 +17,7 @@ _ARTIFACT_MEDIA_MAP: dict[str, tuple[str, str, str]] = {
     "geometry_vsp3": ("application/octet-stream", "vsp3", "attachment"),
     "engineering_views_png": ("image/png", "png", "inline"),
     "visual_diff_overlay_png": ("image/png", "png", "inline"),
+    "blueprint_image_png": ("image/png", "png", "inline"),
 }
 
 

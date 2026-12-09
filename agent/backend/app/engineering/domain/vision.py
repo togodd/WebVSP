@@ -81,11 +81,17 @@ class PerViewVisualDiff(Strict):
     scale_error_frac: Nonnegative | None = None
     proportion_deltas: dict[str, float] = Field(default_factory=dict)
     overlay_artifact_ref: str | None = None
+    image_kind_used: Literal['silhouette', 'line_art'] | None = None
+    contour_confidence: Literal['high', 'medium', 'low'] | None = None
+    chamfer_median_norm: Nonnegative | None = None
+    chamfer_p90_norm: Nonnegative | None = None
+    datum_aligned_iou: float | None = Field(default=None, ge=0, le=1)
+    station_deltas: dict[str, float] = Field(default_factory=dict)
 
 
 class VisualDiffReport(Strict):
-    iteration: int = Field(ge=1, le=3)
-    budget_limit: Literal[3] = 3
+    iteration: int = Field(ge=1, le=10)
+    budget_limit: int = Field(default=6, ge=1, le=10)
     snapshot_sha256: SHA
     render_artifact_ref: str
     views: list[PerViewVisualDiff] = Field(min_length=1)
@@ -93,3 +99,5 @@ class VisualDiffReport(Strict):
     recommended_edits: list[str] = Field(default_factory=list)
     converged: bool = False
     stop_reason: Literal['converged', 'budget_exhausted_best_kept', 'no_improvement', 'in_progress']
+    contour_confidence_low: bool = False
+    user_override: bool = False

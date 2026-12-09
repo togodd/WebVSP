@@ -96,20 +96,65 @@ def _effective_tile(annotations: Annotations) -> tuple[int, list[str]]:
 
 def execute(tools, args: RenderInput):
     from app.agent3.media import _image_info
+    from app.engineering.blueprint import (
+        composite_blueprint_overlay,
+        derive_calibration_metrics,
+        load_project_blueprint,
+    )
 
+    from .common import ScopeError
     from .validation import _invalid_host
     source = tools.project_snapshot(args.snapshot_ref)
     label = tools.snapshot_label(source)
     eff_tile, tile_warnings = _effective_tile(args.annotations)
     ann_dump = args.annotations.model_dump(exclude_none=True)
     ann_dump['tile'] = eff_tile
+
+    is_blueprint_overlay = (
+        args.annotations.view_preset == 'blueprint_overlay'
+        and args.annotations.silhouette_view is None
+        and args.annotations.camera is None
+    )
+    bp_loaded = None
+    bp_derived: dict[str, Any] | None = None
+    ann_req = dict(ann_dump)
     payload_req: dict[str, Any] = {
         **tools.payload(source, api='render_views'),
         'snapshot_ref': source.id,
         'model_name': label,
         'tile': eff_tile,
-        'annotations': ann_dump,
+        'annotations': ann_req,
     }
+    if is_blueprint_overlay:
+        try:
+            bp_loaded = load_project_blueprint(
+                tools.state.database,
+                tools.state.artifacts,
+                tools.project_id,
+                blueprint_ref=args.annotations.blueprint_ref,
+            )
+        except ValueError as exc:
+            raise ScopeError(
+                'BLUEPRINT_NOT_FOUND',
+                str(exc),
+                'Check active project blueprints via GET /api/projects/{id}/blueprints or recalibrate.',
+            ) from exc
+        if bp_loaded is None:
+            raise ScopeError(
+                'BLUEPRINT_NOT_CALIBRATED',
+                'No active calibrated project 3-view blueprint exists.',
+                'Upload and calibrate a 3-view blueprint in the Blueprint dialog (or PUT /api/projects/{id}/blueprints) before calling vsp_render(view_preset="blueprint_overlay").',
+            )
+        cal_art, calibration, view_bytes = bp_loaded
+        bp_derived = derive_calibration_metrics(
+            calibration, view_bytes, target_unit=args.annotations.length_unit,
+        )
+        ann_req['view_preset'] = 'ortho_4view'
+        if args.annotations.style is None:
+            ann_req['style'] = 'shaded_wireframe'
+        payload_req['alpha_bg'] = True
+        payload_req['frame_bounds'] = {**bp_derived['blueprint_world_bounds'], 'mode': 'union'}
+
     receipt = tools.browser('render_views', payload_req, RenderReceipt)
     if receipt.snapshot_sha256 != source.content_hash or receipt.length_unit != args.annotations.length_unit:
         raise _invalid_host(detail='View source hash or units differ')
@@ -119,6 +164,29 @@ def execute(tools, args: RenderInput):
     mime, width, height = _image_info(data)
     if mime != 'image/png' or (width, height) != (receipt.width, receipt.height):
         raise _invalid_host(detail='Invalid engineering view PNG dimensions')
+
+    blueprint_diff: dict[str, Any] | None = None
+    bp_warnings: list[str] = []
+    bp_cal_ref: str | None = None
+    if is_blueprint_overlay and bp_loaded is not None:
+        if not receipt.view_frames:
+            raise _invalid_host(detail='blueprint_overlay requires view_frames from executor')
+        cal_art, calibration, view_bytes = bp_loaded
+        bp_cal_ref = cal_art.id
+        data, blueprint_diff, bp_warnings = composite_blueprint_overlay(
+            data,
+            receipt.view_frames,
+            calibration,
+            view_bytes,
+            args.annotations.length_unit,
+            highlight_diff=bool(args.annotations.highlight_diff),
+        )
+        if bp_derived is not None:
+            bp_warnings.extend(bp_derived.get('consistency', {}).get('warnings') or [])
+        mime, width, height = _image_info(data)
+        if mime != 'image/png':
+            raise _invalid_host(detail='Blueprint overlay compositing produced invalid PNG')
+
     audit = receipt.geometry_audit if isinstance(receipt.geometry_audit, dict) else None
     part_names = list(audit.get('part_names') or [])[:24] if audit else []
     raw_pc = audit.get('part_count') if audit else None
@@ -130,29 +198,38 @@ def execute(tools, args: RenderInput):
         'short_sha': source.content_hash[:8],
         **({'part_count': part_count, 'part_names': part_names} if part_count is not None else {}),
     }
-    warnings = [*tile_warnings, *receipt.warnings]
+    warnings = [*tile_warnings, *receipt.warnings, *bp_warnings][:16]
     eff_preset = (
         'custom_camera'
         if args.annotations.camera is not None and not args.annotations.silhouette_view
         else (args.annotations.view_preset or 'ortho_4view')
     )
-    if eff_preset == 'blueprint_overlay' and not args.annotations.silhouette_view:
-        warnings.append(
-            'blueprint_overlay compositing requires calibrated project blueprints (wired in P2-C); rendered ortho_4view fallback.'
-        )
-        eff_preset = 'ortho_4view'
-    warnings = warnings[:16]
     artifact = tools.save('engineering_views_png', data, {
         'source_ref': source.id, 'snapshot_sha256': source.content_hash, 'model_label': label,
         'annotations': ann_dump, 'name': 'engineering-views.png',
         'view_type': receipt.view_type, 'bounds': receipt.bounds, 'length_unit': receipt.length_unit,
+        **({'blueprint_calibration_ref': bp_cal_ref} if bp_cal_ref else {}),
     }, source.id)
-    style_tag = 'silhouette' if args.annotations.silhouette_view else (args.annotations.style or 'shaded')
+    style_tag = (
+        'silhouette'
+        if args.annotations.silhouette_view
+        else (ann_req.get('style') or args.annotations.style or 'shaded')
+    )
     summary = (
         f"Rendered native {eff_preset} ({style_tag}) PNG for model '{label}' "
         f"(snapshot_ref={source.id}, sha={source.content_hash[:8]})"
     )
     flags: list[str] = []
+    if blueprint_diff:
+        if blueprint_diff.get('contour_confidence_low'):
+            flags.append('blueprint contour_confidence=low (visual inspection advised)')
+        else:
+            p90 = blueprint_diff.get('worst_chamfer_p90_norm')
+            diou = blueprint_diff.get('worst_datum_aligned_iou')
+            if p90 is not None:
+                flags.append(f"chamfer_p90={p90:.3f}")
+            if diou is not None:
+                flags.append(f"datum_iou={diou:.3f}")
     if audit:
         n_det = len(audit.get('detached_parts') or [])
         n_asym = len(audit.get('asymmetry_warnings') or [])
@@ -180,5 +257,6 @@ def execute(tools, args: RenderInput):
         **({'seam_audit': receipt.seam_audit} if receipt.seam_audit is not None else {}),
         **({'mesh_quality': receipt.mesh_quality} if receipt.mesh_quality is not None else {}),
         **({'slice_audit': receipt.slice_audit} if receipt.slice_audit is not None else {}),
+        **({'blueprint_diff': blueprint_diff, 'blueprint_calibration_ref': bp_cal_ref} if blueprint_diff is not None else {}),
         'annotation_scope': 'CG/NP markers are supplied coordinates, not inferred stability or mass results.',
     }, effect='committed')

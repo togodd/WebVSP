@@ -77,6 +77,9 @@ export async function listWorkspace(root = WORKSPACE_ROOT): Promise<WorkspaceFil
   // The engine walks the whole subtree; a file manager shows one level at a time, so a
   // file inside candidates/ belongs to candidates/, not to the root listing.
   const level = entries.filter(entry => {
+    if (entry.path === `${WORKSPACE_ROOT}/.blueprints` || entry.path.startsWith(`${WORKSPACE_ROOT}/.blueprints/`)) {
+      return false
+    }
     const parent = entry.path.slice(0, Math.max(entry.path.lastIndexOf('/'), 0)) || '/'
     return parent === root || (root === WORKSPACE_ROOT && parent === WORKSPACE_ROOT)
   })

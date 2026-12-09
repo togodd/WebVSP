@@ -40,6 +40,7 @@ import { facadeSubmit } from './facadeSubmit'
 import { stageImportWithMetadata } from './importStaging'
 import { safelyNotifyPartialImport } from './partialImportNotice'
 import { triggerBytesDownload } from '../lib/download'
+import { encodePacket } from '../lib/packet'
 import { createWorkspacePersistence } from './workspacePersistence'
 import { checkedWorkspacePath, WORKSPACE_ROOT } from './workspacePath'
 import {
@@ -665,6 +666,141 @@ export async function restoreCheckpointModel(
   } finally {
     if (vsp.FS.analyzePath(path).exists) vsp.FS.unlink(path)
   }
+}
+
+export interface BlueprintPlaneSync {
+  view: 'top_ortho' | 'side_ortho' | 'front_ortho'
+  projectId: string
+  sha8: string
+  pngBytes: Uint8Array<ArrayBuffer>
+  orientedWidth: number
+  orientedHeight: number
+  widthWorld: number
+  datumPx: [number, number]
+  datumWorld: [number, number, number]
+}
+
+const BLUEPRINT_DIR = `${WORKSPACE_ROOT}/.blueprints`
+const BG3D_VIEW_ENUM: Record<BlueprintPlaneSync['view'], number> = {
+  side_ortho: 0, // vsp::VIEW_LEFT
+  top_ortho: 2, // vsp::VIEW_TOP
+  front_ortho: 4, // vsp::VIEW_FRONT
+}
+
+async function setBg3dParm(bgId: string, name: string, value: number): Promise<void> {
+  if (!Number.isFinite(value)) return
+  const parmId = (await call('liveParmFind', bgId, `Background3D\x1f${name}`, 0)) as string
+  if (parmId) {
+    await call('liveParmSetById', parmId, '', value)
+  }
+}
+
+async function deleteManagedBlueprintBg3ds(): Promise<number> {
+  const allIds = (await call('liveApi', 'GetAllBackground3Ds', `V0\x1f${encodePacket([])}`, 0)) as string[]
+  let removed = 0
+  for (const id of Array.isArray(allIds) ? allIds : []) {
+    try {
+      const absPath = (await call('liveApi', 'GetBackground3DAbsolutePath', `S\x1f${encodePacket([id])}`, 0)) as string
+      if (typeof absPath === 'string' && absPath.includes('/.blueprints/')) {
+        await call('liveApi', 'DelBackground3D', `s\x1f${encodePacket([id])}`, 0)
+        removed++
+      }
+    } catch {
+      /* skip non-managed or already removed plane */
+    }
+  }
+  return removed
+}
+
+/** Remove all WebVSP-managed calibrated blueprint Background3D planes from the active model. */
+export async function clearManagedBlueprintBackground3Ds(): Promise<number> {
+  await load()
+  await readyPromise
+  const removed = await deleteManagedBlueprintBg3ds()
+  if (removed > 0) {
+    await call('liveUpdate')
+    markWorkspaceDirty()
+  }
+  return removed
+}
+
+/**
+ * Write cropped/oriented blueprint PNGs to `/work/.blueprints/` and recreate managed native
+ * OpenVSP Background3D planes (Del -> Add -> SetBackground3DAbsolutePath guarantees fresh
+ * `m_ImageReady` & Three.js GPU texture reload with zero stale cache).
+ */
+export async function syncBlueprintBackground3Ds(planes: BlueprintPlaneSync[]): Promise<string[]> {
+  const vsp = await load()
+  await readyPromise
+  assertWorkspaceWritable()
+
+  if (!vsp.FS.analyzePath(BLUEPRINT_DIR).exists) {
+    await engineMakeDir(BLUEPRINT_DIR)
+  }
+
+  const keptPaths = new Set<string>()
+  const written: Array<{ plane: BlueprintPlaneSync; absPath: string }> = []
+  for (const plane of planes) {
+    const safePid = plane.projectId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'proj'
+    const safeSha = plane.sha8.replace(/[^a-fA-F0-9]/g, '').slice(0, 8) || '00000000'
+    const targetPath = `${BLUEPRINT_DIR}/${safePid}_${plane.view}_${safeSha}.png`
+    const absPath = checkedWorkspacePath(vsp.FS, targetPath)
+    await engineWriteFile(absPath, plane.pngBytes)
+    keptPaths.add(absPath)
+    written.push({ plane, absPath })
+  }
+
+  // Delete previously managed .blueprints/ planes before creating fresh ones.
+  await deleteManagedBlueprintBg3ds()
+
+  const createdIds: string[] = []
+  for (const { plane, absPath } of written) {
+    const bgId = (await call('liveApi', 'AddBackground3D', `S0\x1f${encodePacket([])}`, 0)) as string
+    if (!bgId) continue
+    await call('liveApi', 'SetBackground3DAbsolutePath', `ss\x1f${encodePacket([bgId, absPath])}`, 0)
+    // Exact parameter values matching src/geom_core/Background3D.cpp & APIDefines.h
+    await setBg3dParm(bgId, 'Direction', BG3D_VIEW_ENUM[plane.view])
+    await setBg3dParm(bgId, 'DepthPos', 1) // vsp::DEPTH_REAR
+    await setBg3dParm(bgId, 'Scaletype', 0) // vsp::SCALE_WIDTH
+    await setBg3dParm(bgId, 'W', plane.widthWorld)
+    await setBg3dParm(bgId, 'HAlign', 3) // vsp::ALIGN_PIXEL
+    await setBg3dParm(bgId, 'VAlign', 3) // vsp::ALIGN_PIXEL
+    await setBg3dParm(bgId, 'ImageX', Math.round(plane.datumPx[0]))
+    await setBg3dParm(bgId, 'ImageY', Math.round(plane.datumPx[1]))
+    await setBg3dParm(bgId, 'X', plane.datumWorld[0])
+    await setBg3dParm(bgId, 'Y', plane.datumWorld[1])
+    await setBg3dParm(bgId, 'Z', plane.datumWorld[2])
+    await setBg3dParm(bgId, 'VisAlign', 1)
+    await setBg3dParm(bgId, 'VisTol', 15)
+    await setBg3dParm(bgId, 'ImageAutoTransparent', 1)
+    createdIds.push(bgId)
+  }
+
+  // Prune stale blueprint PNGs for the same project so /work/.blueprints stays tidy.
+  try {
+    if (vsp.FS.analyzePath(BLUEPRINT_DIR).exists && planes.length > 0) {
+      const safePid = planes[0].projectId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'proj'
+      const prefix = `${safePid}_`
+      for (const name of vsp.FS.readdir(BLUEPRINT_DIR)) {
+        if (name === '.' || name === '..' || !name.startsWith(prefix)) continue
+        const full = `${BLUEPRINT_DIR}/${name}`
+        if (!keptPaths.has(full)) {
+          try {
+            vsp.FS.unlink(full)
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+    }
+  } catch {
+    /* ignore cleanup error */
+  }
+
+  await call('liveUpdate')
+  markWorkspaceDirty()
+  await persistWorkspaceMutation()
+  return createdIds
 }
 
 // ------------------------------------------------------------------ files

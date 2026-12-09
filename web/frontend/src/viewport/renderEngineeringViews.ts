@@ -58,9 +58,15 @@ export interface ViewFrameDescriptor {
   y_axis: [number, number, number]
 }
 
+export interface RenderFrameBounds {
+  min: [number | null, number | null, number | null]
+  max: [number | null, number | null, number | null]
+  mode?: 'exact' | 'union'
+}
+
 export interface RenderExtraOptions {
   partMeta?: PartRenderMeta[]
-  frameBounds?: { min: [number, number, number]; max: [number, number, number] }
+  frameBounds?: RenderFrameBounds
   alphaBg?: boolean
 }
 
@@ -455,23 +461,48 @@ export async function renderEngineeringViews(
       }
     }
 
-    // Framing: explicit frameBounds (P2-C union) > focus_geoms > overall bounds
+    // Framing: explicit frameBounds (P2-C exact or union) > focus_geoms > overall bounds
     let framingBounds = bounds
     const rawFb = extra.frameBounds
-    const validFb = Boolean(
-      rawFb
-      && Array.isArray(rawFb.min) && rawFb.min.length === 3
-      && Array.isArray(rawFb.max) && rawFb.max.length === 3
-      && rawFb.min.every(Number.isFinite) && rawFb.max.every(Number.isFinite)
-      && rawFb.min[0] <= rawFb.max[0] && rawFb.min[1] <= rawFb.max[1] && rawFb.min[2] <= rawFb.max[2]
-      && Math.hypot(rawFb.max[0] - rawFb.min[0], rawFb.max[1] - rawFb.min[1], rawFb.max[2] - rawFb.min[2]) > 1e-9,
-    )
-    if (validFb && rawFb) {
-      framingBounds = new THREE.Box3(
-        new THREE.Vector3(...rawFb.min),
-        new THREE.Vector3(...rawFb.max),
-      )
-    } else if (Array.isArray(annotations.focus_geoms) && annotations.focus_geoms.length > 0) {
+    let usedFb = false
+    if (rawFb && Array.isArray(rawFb.min) && rawFb.min.length === 3 && Array.isArray(rawFb.max) && rawFb.max.length === 3) {
+      if (rawFb.mode === 'union') {
+        const uMin = bounds.min.clone()
+        const uMax = bounds.max.clone()
+        let anyAxis = false
+        for (let ax = 0; ax < 3; ax++) {
+          const lo = rawFb.min[ax]
+          const hi = rawFb.max[ax]
+          if (typeof lo === 'number' && typeof hi === 'number' && Number.isFinite(lo) && Number.isFinite(hi) && lo <= hi) {
+            uMin.setComponent(ax, Math.min(uMin.getComponent(ax), lo))
+            uMax.setComponent(ax, Math.max(uMax.getComponent(ax), hi))
+            anyAxis = true
+          }
+        }
+        if (anyAxis && uMax.distanceTo(uMin) > 1e-9) {
+          framingBounds = new THREE.Box3(uMin, uMax)
+          usedFb = true
+        }
+      } else {
+        const [minX, minY, minZ] = rawFb.min
+        const [maxX, maxY, maxZ] = rawFb.max
+        if (
+          typeof minX === 'number' && typeof minY === 'number' && typeof minZ === 'number'
+          && typeof maxX === 'number' && typeof maxY === 'number' && typeof maxZ === 'number'
+          && Number.isFinite(minX) && Number.isFinite(minY) && Number.isFinite(minZ)
+          && Number.isFinite(maxX) && Number.isFinite(maxY) && Number.isFinite(maxZ)
+          && minX <= maxX && minY <= maxY && minZ <= maxZ
+          && Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) > 1e-9
+        ) {
+          framingBounds = new THREE.Box3(
+            new THREE.Vector3(minX, minY, minZ),
+            new THREE.Vector3(maxX, maxY, maxZ),
+          )
+          usedFb = true
+        }
+      }
+    }
+    if (!usedFb && Array.isArray(annotations.focus_geoms) && annotations.focus_geoms.length > 0) {
       const wanted = new Set(annotations.focus_geoms.map(n => n.trim().toLowerCase()).filter(Boolean))
       const focused = new THREE.Box3()
       for (const p of auditedParts) {

@@ -1,27 +1,98 @@
-"""Deterministic clean orthographic measurements. No inferred engineering physics.
+"""Deterministic orthographic silhouette & line-art measurements. No inferred engineering physics.
 
-Input is a dark, filled silhouette on a light background. Sheets/photographs require
-an explicit per-view observation/crop; no automatic camera or scale inference.
+Supports both clean filled silhouettes and real engineering 3-view line-art drawings
+(with automatic border-frame/text stripping, morphological closing + exterior flood-fill,
+open-contour leak guard, and bidirectional outer-contour Chamfer distance).
 """
 from __future__ import annotations
 
 import io
 import math
+from typing import Any, Literal
 
 import numpy as np
 from PIL import Image
-from scipy.ndimage import binary_fill_holes
+from scipy.ndimage import (
+    binary_closing,
+    binary_erosion,
+    binary_fill_holes,
+    distance_transform_edt,
+    label,
+)
 
 from app.engineering.domain.vision import ReferenceImageObservation, ReferenceVisualSpec
 
-MAX_PIXELS = 4_194_304
+MAX_PIXELS = 16_777_216
+_WORK_MAX_DIM = 512
+ImageKind = Literal['auto', 'line_art', 'silhouette']
 
 
-def silhouette(data: bytes, observation: ReferenceImageObservation | None = None):
+def _otsu_threshold(gray: np.ndarray) -> int:
+    """Fast 256-bin Otsu threshold on a uint8 grayscale image."""
+    hist = np.bincount(gray.ravel(), minlength=256).astype(np.float64)
+    total = float(hist.sum())
+    if total <= 0:
+        return 128
+    bins = np.arange(256, dtype=np.float64)
+    cum_w = np.cumsum(hist)
+    cum_m = np.cumsum(hist * bins)
+    total_m = cum_m[-1]
+    w_bg = cum_w
+    w_fg = total - cum_w
+    valid = (w_bg > 0) & (w_fg > 0)
+    if not np.any(valid):
+        return 128
+    m_bg = np.where(valid, cum_m / np.maximum(w_bg, 1.0), 0.0)
+    m_fg = np.where(valid, (total_m - cum_m) / np.maximum(w_fg, 1.0), 0.0)
+    between = np.where(valid, w_bg * w_fg * (m_bg - m_fg) ** 2, -1.0)
+    return int(np.argmax(between))
+
+
+def _disk_struct(radius: int) -> np.ndarray:
+    r = max(1, int(radius))
+    yy, xx = np.ogrid[-r : r + 1, -r : r + 1]
+    return (xx * xx + yy * yy) <= (r * r)
+
+
+def _strip_border_frames(raw_dark: np.ndarray) -> np.ndarray:
+    """Remove drawing borders, title-block frames, and edge rules touching/hugging crop borders."""
+    h, w = raw_dark.shape
+    if h < 8 or w < 8:
+        return raw_dark
+    cleaned = raw_dark.copy()
+    struct8 = np.ones((3, 3), dtype=bool)
+    comp, n_comp = label(cleaned, structure=struct8)
+    if n_comp <= 0:
+        return cleaned
+    for cid in range(1, n_comp + 1):
+        m = comp == cid
+        ys, xs = np.nonzero(m)
+        if xs.size == 0:
+            continue
+        x0, x1 = int(xs.min()), int(xs.max())
+        y0, y1 = int(ys.min()), int(ys.max())
+        bw = x1 - x0 + 1
+        bh = y1 - y0 + 1
+        touches_border = (x0 <= 2) or (y0 <= 2) or (x1 >= w - 3) or (y1 >= h - 3)
+        fill_density = float(xs.size) / max(float(bw * bh), 1.0)
+        # Outer drawing border / title block box: touches crop edge, spans >60% of frame, hollow interior.
+        if touches_border and (bw >= 0.60 * w or bh >= 0.60 * h) and fill_density < 0.22:
+            cleaned[m] = False
+            continue
+        # Long thin straight horizontal/vertical rule near any edge.
+        aspect = max(bw / max(bh, 1), bh / max(bw, 1))
+        if touches_border and aspect >= 14.0 and (bw >= 0.45 * w or bh >= 0.45 * h):
+            cleaned[m] = False
+    return cleaned
+
+
+def _decode_and_orient_gray(
+    data: bytes,
+    observation: ReferenceImageObservation | None = None,
+) -> tuple[np.ndarray, tuple[int, int]]:
     with Image.open(io.BytesIO(data), formats=['PNG', 'JPEG', 'WEBP']) as image:
         if image.width * image.height > MAX_PIXELS:
-            raise ValueError('VISION_IMAGE_BOUND: use an image of at most 4 megapixels')
-        # Composite transparency against white before thresholding.
+            raise ValueError('VISION_IMAGE_BOUND: use an image of at most 16 megapixels')
         rgba = image.convert('RGBA')
         background = Image.new('RGBA', image.size, 'white')
         gray = Image.alpha_composite(background, rgba).convert('L')
@@ -38,23 +109,254 @@ def silhouette(data: bytes, observation: ReferenceImageObservation | None = None
         if transform.get('rotation_deg', 0):
             gray = gray.rotate(transform['rotation_deg'], resample=Image.Resampling.NEAREST,
                                expand=True, fillcolor=255)
-        mask = np.array(gray) < 128
-        # Close the foreground's enclosed interior, retaining exterior gaps between parts.
-        # Border-connected background stays exterior; holes not touching the border fill.
-        mask = binary_fill_holes(mask)
-    ys, xs = np.nonzero(mask)
-    if len(xs) < 4:
-        raise ValueError('VISION_EMPTY_FOREGROUND: expected a dark filled silhouette')
-    bbox = (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1)
-    return mask, bbox, full_size
+        return np.asarray(gray, dtype=np.uint8), full_size
 
 
-def reference_extract(data: bytes, observation: ReferenceImageObservation) -> dict:
+def extract_blueprint_mask(
+    data: bytes,
+    *,
+    image_kind: ImageKind = 'auto',
+    observation: ReferenceImageObservation | None = None,
+) -> dict[str, Any]:
+    """Extract outer envelope mask from either solid silhouette or engineering line-art blueprint.
+
+    Returns ``mask`` (bool HxW at oriented image size), ``bbox`` (x0,y0,x1,y1), ``full_size``,
+    ``image_kind_used`` ('silhouette' | 'line_art'), ``contour_confidence`` ('high' | 'medium' | 'low'),
+    and ``fill_ratio``.
+    """
+    gray_orig, full_size = _decode_and_orient_gray(data, observation)
+    orig_h, orig_w = gray_orig.shape
+    if orig_h < 4 or orig_w < 4:
+        raise ValueError('VISION_EMPTY_FOREGROUND: image dimensions too small')
+
+    # Handle classic dark-background cyanotypes transparently.
+    work_arr = gray_orig
+    if float(np.median(work_arr)) < 96.0:
+        work_arr = (255 - work_arr).astype(np.uint8)
+
+    # Normalize working resolution to max 512px so 2-4px closing radius is scale-invariant.
+    scale_factor = 1.0
+    if max(orig_h, orig_w) > _WORK_MAX_DIM:
+        scale_factor = _WORK_MAX_DIM / float(max(orig_h, orig_w))
+        nw = max(4, int(round(orig_w * scale_factor)))
+        nh = max(4, int(round(orig_h * scale_factor)))
+        work_img = Image.fromarray(work_arr, mode='L').resize((nw, nh), Image.Resampling.BILINEAR)
+        work_arr = np.asarray(work_img, dtype=np.uint8)
+
+    wh, ww = work_arr.shape
+    if int(work_arr.max()) - int(work_arr.min()) < 16:
+        raise ValueError('VISION_EMPTY_FOREGROUND: uniform image with no foreground contrast')
+
+    t_otsu = _otsu_threshold(work_arr)
+    # Keep classic <128 behavior for clean silhouettes while capturing anti-aliased strokes up to Otsu.
+    t_thresh = min(224, max(128, t_otsu))
+    raw_dark = work_arr < t_thresh
+    if int(np.count_nonzero(raw_dark)) < 4:
+        raise ValueError('VISION_EMPTY_FOREGROUND: expected a dark silhouette or line-art drawing')
+
+    # Classify line_art vs silhouette cleanly via morphological erosion interior ratio on frame-stripped strokes.
+    stripped_probe = _strip_border_frames(raw_dark)
+    if int(np.count_nonzero(stripped_probe)) < 4:
+        stripped_probe = raw_dark
+
+    if image_kind == 'auto':
+        eroded = binary_erosion(stripped_probe, structure=np.ones((3, 3), dtype=bool), iterations=2)
+        interior_ratio = float(np.count_nonzero(eroded)) / max(float(np.count_nonzero(stripped_probe)), 1.0)
+        eff_kind: Literal['silhouette', 'line_art'] = 'line_art' if interior_ratio < 0.25 else 'silhouette'
+    else:
+        eff_kind = image_kind
+
+    contour_confidence: Literal['high', 'medium', 'low'] = 'high'
+    if eff_kind == 'silhouette':
+        work_mask = binary_fill_holes(raw_dark)
+        ys, xs = np.nonzero(work_mask)
+        if xs.size < 4:
+            raise ValueError('VISION_EMPTY_FOREGROUND: expected a dark filled silhouette')
+        bx0, by0, bx1, by1 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
+        fill_ratio = float(np.count_nonzero(work_mask)) / max(float((bx1 - bx0) * (by1 - by0)), 1.0)
+    else:
+        # Line-art anti-interference pipeline:
+        # 1) Strip border-touching frames/title-blocks;
+        # 2) Small-radius morphological closing (2-4 px at 512px scale);
+        # 3) Exterior border flood-fill (binary_fill_holes);
+        # 4) Drop small detached text/dimension-arrow clusters;
+        # 5) Open-contour leak guard (filled_area / bbox_area < 0.06 -> contour_confidence='low').
+        strokes = stripped_probe
+        close_r = max(2, min(4, int(round(max(wh, ww) / 160.0))))
+        closed = binary_closing(strokes, structure=_disk_struct(close_r))
+        filled_all = binary_fill_holes(closed)
+
+        # Keep primary aircraft envelope(s), discarding small detached text labels and dimension ticks.
+        comp, n_comp = label(filled_all, structure=np.ones((3, 3), dtype=bool))
+        if n_comp > 1:
+            comp_areas = np.bincount(comp.ravel())
+            comp_areas[0] = 0
+            max_area = int(comp_areas.max())
+            # Keep main body + any substantial detached view component (>=12% of main area), drop text specks.
+            keep_ids = np.flatnonzero(comp_areas >= max(40, int(0.12 * max_area)))
+            if keep_ids.size > 0:
+                work_mask = np.isin(comp, keep_ids)
+                closed_kept = closed & work_mask
+            else:
+                work_mask = filled_all
+                closed_kept = closed
+        else:
+            work_mask = filled_all
+            closed_kept = closed
+
+        ys, xs = np.nonzero(work_mask)
+        if xs.size < 4:
+            raise ValueError('VISION_EMPTY_FOREGROUND: expected a line-art aircraft contour')
+        bx0, by0, bx1, by1 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
+        bbox_area = max(float((bx1 - bx0) * (by1 - by0)), 1.0)
+        filled_area = float(np.count_nonzero(work_mask))
+        closed_area = max(float(np.count_nonzero(closed_kept)), 1.0)
+        fill_ratio = filled_area / bbox_area
+        closure_gain = filled_area / closed_area
+        if fill_ratio < 0.06:
+            contour_confidence = 'low'
+        elif fill_ratio < 0.11 and closure_gain < 1.18:
+            contour_confidence = 'low'
+        elif closure_gain < 1.25 and fill_ratio < 0.18:
+            contour_confidence = 'medium'
+
+    # Map mask back to oriented image resolution if downsampled for closing.
+    if scale_factor < 1.0:
+        up = Image.fromarray((work_mask.astype(np.uint8) * 255), mode='L').resize(
+            (orig_w, orig_h), Image.Resampling.NEAREST
+        )
+        final_mask = np.asarray(up) > 0
+    else:
+        final_mask = work_mask
+
+    fys, fxs = np.nonzero(final_mask)
+    if fxs.size < 4:
+        raise ValueError('VISION_EMPTY_FOREGROUND: expected a dark foreground shape')
+    bbox = (int(fxs.min()), int(fys.min()), int(fxs.max()) + 1, int(fys.max()) + 1)
+    return {
+        'mask': final_mask,
+        'bbox': bbox,
+        'full_size': full_size,
+        'image_kind_used': eff_kind,
+        'contour_confidence': contour_confidence,
+        'fill_ratio': round(fill_ratio, 4),
+    }
+
+
+def silhouette(
+    data: bytes,
+    observation: ReferenceImageObservation | None = None,
+    *,
+    image_kind: ImageKind = 'silhouette',
+):
+    """Backward-compatible silhouette extractor returning (mask, bbox, full_size)."""
+    res = extract_blueprint_mask(data, image_kind=image_kind, observation=observation)
+    return res['mask'], res['bbox'], res['full_size']
+
+
+def _outer_contour(mask: np.ndarray) -> np.ndarray:
+    """1-pixel outer boundary of a boolean mask."""
+    if not np.any(mask):
+        return np.zeros_like(mask, dtype=bool)
+    eroded = binary_erosion(mask, structure=np.ones((3, 3), dtype=bool), border_value=0)
+    contour = mask & (~eroded)
+    return contour if np.any(contour) else mask
+
+
+def _station_profile_deltas(mask_ref: np.ndarray, mask_cad: np.ndarray, n_stations: int = 17) -> dict[str, float]:
+    """Compute 17-station normalized width/height/LE/TE deltas between aligned masks."""
+    ys_r, xs_r = np.nonzero(mask_ref)
+    if xs_r.size < 4:
+        return {}
+    x0, x1 = int(xs_r.min()), int(xs_r.max()) + 1
+    y0, y1 = int(ys_r.min()), int(ys_r.max()) + 1
+    span_x = max(x1 - x0, 1)
+    span_y = max(y1 - y0, 1)
+    w_deltas: list[float] = []
+    le_deltas: list[float] = []
+    te_deltas: list[float] = []
+    for frac in np.linspace(0.05, 0.95, n_stations):
+        col = min(mask_ref.shape[1] - 1, x0 + int(frac * (span_x - 1)))
+        rr = np.flatnonzero(mask_ref[:, col])
+        rc = np.flatnonzero(mask_cad[:, col])
+        if rr.size == 0 or rc.size == 0:
+            continue
+        ref_h = float(rr[-1] - rr[0] + 1) / span_y
+        cad_h = float(rc[-1] - rc[0] + 1) / span_y
+        w_deltas.append(abs(cad_h - ref_h))
+        le_deltas.append(abs(float(rc[0] - rr[0])) / span_y)
+        te_deltas.append(abs(float(rc[-1] - rr[-1])) / span_y)
+    if not w_deltas:
+        return {}
+    return {
+        'stations_evaluated': float(len(w_deltas)),
+        'max_station_span_delta': round(max(w_deltas), 4),
+        'mean_station_span_delta': round(float(np.mean(w_deltas)), 4),
+        'max_le_delta': round(max(le_deltas), 4),
+        'max_te_delta': round(max(te_deltas), 4),
+    }
+
+
+def compute_aligned_mask_metrics(
+    mask_ref: np.ndarray,
+    mask_cad: np.ndarray,
+    *,
+    contour_confidence: Literal['high', 'medium', 'low'] = 'high',
+) -> dict[str, Any]:
+    """Compute world-datum-aligned IoU, symmetric outer-contour Chamfer, scale error, and 17-station deltas."""
+    if mask_ref.shape != mask_cad.shape:
+        raise ValueError('Aligned masks must share identical (H, W) dimensions')
+    union = int(np.count_nonzero(mask_ref | mask_cad))
+    inter = int(np.count_nonzero(mask_ref & mask_cad))
+    datum_iou = float(inter / union) if union > 0 else 0.0
+
+    ys_r, xs_r = np.nonzero(mask_ref)
+    ys_c, xs_c = np.nonzero(mask_cad)
+    scale_error_frac: float | None = None
+    ref_diag = float(math.hypot(mask_ref.shape[1], mask_ref.shape[0]))
+    if xs_r.size >= 4 and xs_c.size >= 4:
+        rw, rh = float(xs_r.max() - xs_r.min() + 1), float(ys_r.max() - ys_r.min() + 1)
+        cw, ch = float(xs_c.max() - xs_c.min() + 1), float(ys_c.max() - ys_c.min() + 1)
+        ref_diag = max(math.hypot(rw, rh), 1.0)
+        scale_error_frac = round(max(abs(cw / max(rw, 1.0) - 1.0), abs(ch / max(rh, 1.0) - 1.0)), 4)
+
+    c_ref = _outer_contour(mask_ref)
+    c_cad = _outer_contour(mask_cad)
+    chamfer_med: float | None = None
+    chamfer_p90: float | None = None
+    if np.any(c_ref) and np.any(c_cad):
+        dt_cad = distance_transform_edt(~c_cad)
+        dt_ref = distance_transform_edt(~c_ref)
+        d_r2c = dt_cad[c_ref]
+        d_c2r = dt_ref[c_cad]
+        both = np.concatenate([d_r2c, d_c2r]) / ref_diag
+        chamfer_med = round(float(np.median(both)), 4)
+        chamfer_p90 = round(float(np.percentile(both, 90)), 4)
+
+    station_deltas = _station_profile_deltas(mask_ref, mask_cad)
+    return {
+        'datum_aligned_iou': round(datum_iou, 4),
+        'chamfer_median_norm': chamfer_med,
+        'chamfer_p90_norm': chamfer_p90,
+        'scale_error_frac': scale_error_frac,
+        'contour_confidence': contour_confidence,
+        'station_deltas': station_deltas,
+    }
+
+
+def reference_extract(
+    data: bytes,
+    observation: ReferenceImageObservation,
+    *,
+    image_kind: ImageKind = 'auto',
+) -> dict:
     if observation.view_type not in {'top_ortho', 'side_ortho', 'front_ortho', 'sketch'}:
         raise ValueError('VISION_PROJECTION_REQUIRED: split sheets or calibrate perspective first')
-    mask, (x0, y0, x1, y1), full = silhouette(data, observation)
+    extracted = extract_blueprint_mask(data, image_kind=image_kind, observation=observation)
+    mask = extracted['mask']
+    x0, y0, x1, y1 = extracted['bbox']
+    full = extracted['full_size']
     h, w = mask.shape
-    # Top convention: nose up, span horizontal. Side/front: native +Z up.
     leading, trailing = [], []
     stations = {}
     for fraction in np.linspace(0, 1, 17):
@@ -83,8 +385,10 @@ def reference_extract(data: bytes, observation: ReferenceImageObservation) -> di
             'trailing_edge_uv': trailing, 'station_chord_ratios': stations,
             'meters_per_pixel': scale,
             'extent_m': [(x1 - x0) * scale, (y1 - y0) * scale] if scale else None,
-            'method': 'pillow_numpy_dark_mask_128_closed_outline_crop_isotropic_v1',
-            'measurement_scope': 'Filled silhouette; crop excludes labels and scale bar; edges in transformed crop UV.'}
+            'image_kind_used': extracted['image_kind_used'],
+            'contour_confidence': extracted['contour_confidence'],
+            'method': 'pillow_numpy_otsu_lineart_and_silhouette_v2',
+            'measurement_scope': 'Supports filled silhouettes and engineering line art with border/text stripping.'}
 
 
 def _normalized(mask, bbox, tile=512):
@@ -99,13 +403,22 @@ def _normalized(mask, bbox, tile=512):
     return np.array(result) > 0
 
 
-def visual_diff(reference: bytes, render: bytes, observation: ReferenceImageObservation,
-                *, render_extent_m: list[float] | None = None) -> tuple[dict, bytes]:
-    measured = reference_extract(reference, observation)
-    a, abox, _ = silhouette(reference, observation)
-    b, bbox, _ = silhouette(render)
-    a, b = _normalized(a, abox), _normalized(b, bbox)
-    iou = float(np.count_nonzero(a & b) / np.count_nonzero(a | b))
+def visual_diff(
+    reference: bytes,
+    render: bytes,
+    observation: ReferenceImageObservation,
+    *,
+    render_extent_m: list[float] | None = None,
+    image_kind: ImageKind = 'auto',
+) -> tuple[dict, bytes]:
+    measured = reference_extract(reference, observation, image_kind=image_kind)
+    ext_a = extract_blueprint_mask(reference, image_kind=image_kind, observation=observation)
+    ext_b = extract_blueprint_mask(render, image_kind='silhouette')
+    a_raw, abox = ext_a['mask'], ext_a['bbox']
+    b_raw, bbox = ext_b['mask'], ext_b['bbox']
+    a, b = _normalized(a_raw, abox), _normalized(b_raw, bbox)
+    iou = float(np.count_nonzero(a & b) / max(int(np.count_nonzero(a | b)), 1))
+    aligned = compute_aligned_mask_metrics(a, b, contour_confidence=ext_a['contour_confidence'])
     scale_error = None
     if measured['extent_m'] is not None:
         if render_extent_m is None or len(render_extent_m) != 2 or not all(math.isfinite(v) and v > 0 for v in render_extent_m):
@@ -119,6 +432,41 @@ def visual_diff(reference: bytes, render: bytes, observation: ReferenceImageObse
     Image.fromarray(rgb).save(output, format='PNG')
     ref_ratio = (abox[2] - abox[0]) / (abox[3] - abox[1])
     render_ratio = (bbox[2] - bbox[0]) / (bbox[3] - bbox[1])
-    return {'attachment_id': observation.attachment_id, 'view_type': observation.view_type,
-            'silhouette_iou': iou, 'scale_error_frac': scale_error,
-            'proportion_deltas': {'bbox_width_to_height': render_ratio - ref_ratio}}, output.getvalue()
+    return {
+        'attachment_id': observation.attachment_id,
+        'view_type': observation.view_type,
+        'silhouette_iou': round(iou, 4),
+        'scale_error_frac': round(scale_error, 4) if scale_error is not None else None,
+        'proportion_deltas': {'bbox_width_to_height': round(render_ratio - ref_ratio, 4)},
+        'image_kind_used': ext_a['image_kind_used'],
+        'contour_confidence': ext_a['contour_confidence'],
+        'chamfer_median_norm': aligned['chamfer_median_norm'],
+        'chamfer_p90_norm': aligned['chamfer_p90_norm'],
+        'datum_aligned_iou': aligned['datum_aligned_iou'],
+        'station_deltas': aligned['station_deltas'],
+    }, output.getvalue()
+
+
+def score_vision_view(view: dict[str, Any]) -> float:
+    """Unified appearance score: (1 - chamfer_p90) for line_art, silhouette_iou for silhouette."""
+    if view.get('image_kind_used') == 'line_art' and view.get('chamfer_p90_norm') is not None:
+        return max(0.0, 1.0 - float(view['chamfer_p90_norm']))
+    return float(view.get('silhouette_iou') or 0.0)
+
+
+def view_converged(view: dict[str, Any]) -> bool:
+    """Dual convergence check: silhouette IoU >= 0.94 OR line-art Chamfer P90 <= 0.025 (with <=2% scale)."""
+    if view.get('contour_confidence') == 'low':
+        return False
+    scale_err = view.get('scale_error_frac')
+    if scale_err is not None and float(scale_err) > 0.02:
+        return False
+    if view.get('image_kind_used') == 'line_art' and view.get('chamfer_p90_norm') is not None:
+        return float(view['chamfer_p90_norm']) <= 0.025
+    return float(view.get('silhouette_iou') or 0.0) >= 0.94
+
+
+def score_vision_entry(entry: dict[str, Any]) -> float:
+    """Rank visual-diff rounds by worst-view appearance score minus worst available metric scale error."""
+    views = entry['report']['views']
+    return min(score_vision_view(v) for v in views) - max((v.get('scale_error_frac') or 0.0) for v in views)

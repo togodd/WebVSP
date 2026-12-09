@@ -34,7 +34,7 @@ export async function renderIsolatedViews(
     snapshotRef?: string
     modelLabel?: string
     tile?: number
-    frameBounds?: { min: [number, number, number]; max: [number, number, number] }
+    frameBounds?: import('../viewport/renderEngineeringViews').RenderFrameBounds
     alphaBg?: boolean
   } = {},
 ) {

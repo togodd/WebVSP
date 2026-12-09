@@ -145,16 +145,26 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
       if (api === 'engineering_design_render_views') {
         const snapshotRef = typeof args.snapshot_ref === 'string' ? args.snapshot_ref : undefined
         const reqTile = typeof args.tile === 'number' && Number.isInteger(args.tile) ? args.tile : undefined
-        const rawFb = args.frame_bounds as { min?: unknown; max?: unknown } | undefined
-        const frameBounds = rawFb && typeof rawFb === 'object'
-          && Array.isArray(rawFb.min) && rawFb.min.length === 3 && rawFb.min.every(v => typeof v === 'number' && Number.isFinite(v))
-          && Array.isArray(rawFb.max) && rawFb.max.length === 3 && rawFb.max.every(v => typeof v === 'number' && Number.isFinite(v))
-          && (rawFb.min[0] as number) <= (rawFb.max[0] as number)
-          && (rawFb.min[1] as number) <= (rawFb.max[1] as number)
-          && (rawFb.min[2] as number) <= (rawFb.max[2] as number)
+        const rawFb = args.frame_bounds as { min?: unknown; max?: unknown; mode?: unknown } | undefined
+        const isNumOrNull = (v: unknown) => v === null || (typeof v === 'number' && Number.isFinite(v))
+        const fbMode = rawFb?.mode === 'union' ? 'union' : 'exact'
+        const frameBounds: import('../viewport/renderEngineeringViews').RenderFrameBounds | undefined =
+          rawFb && typeof rawFb === 'object'
+          && Array.isArray(rawFb.min) && rawFb.min.length === 3
+          && Array.isArray(rawFb.max) && rawFb.max.length === 3
+          && (
+            fbMode === 'union'
+              ? rawFb.min.every(isNumOrNull) && rawFb.max.every(isNumOrNull)
+              : rawFb.min.every(v => typeof v === 'number' && Number.isFinite(v))
+                && rawFb.max.every(v => typeof v === 'number' && Number.isFinite(v))
+                && (rawFb.min[0] as number) <= (rawFb.max[0] as number)
+                && (rawFb.min[1] as number) <= (rawFb.max[1] as number)
+                && (rawFb.min[2] as number) <= (rawFb.max[2] as number)
+          )
           ? {
-              min: rawFb.min as [number, number, number],
-              max: rawFb.max as [number, number, number],
+              min: rawFb.min as [number | null, number | null, number | null],
+              max: rawFb.max as [number | null, number | null, number | null],
+              mode: fbMode,
             }
           : undefined
         const alphaBg = Boolean(args.alpha_bg)

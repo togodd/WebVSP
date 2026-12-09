@@ -483,7 +483,7 @@ function pointToTriDistSq(
   if (d3 >= 0 && d4 <= d3) return bpx * bpx + bpy * bpy + bpz * bpz
 
   const vc = d1 * d4 - d3 * d2
-  if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+  if (vc <= 0 && d1 >= 0 && d3 <= 0 && (d1 - d3) > 1e-18) {
     const v = d1 / (d1 - d3)
     const dx = px - (ax + v * abx), dy = py - (ay + v * aby), dz = pz - (az + v * abz)
     return dx * dx + dy * dy + dz * dz
@@ -495,14 +495,14 @@ function pointToTriDistSq(
   if (d6 >= 0 && d5 <= d6) return cpx * cpx + cpy * cpy + cpz * cpz
 
   const vb = d5 * d2 - d1 * d6
-  if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+  if (vb <= 0 && d2 >= 0 && d6 <= 0 && (d2 - d6) > 1e-18) {
     const w = d2 / (d2 - d6)
     const dx = px - (ax + w * acx), dy = py - (ay + w * acy), dz = pz - (az + w * acz)
     return dx * dx + dy * dy + dz * dz
   }
 
   const va = d3 * d6 - d5 * d4
-  if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) {
+  if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0 && ((d4 - d3) + (d5 - d6)) > 1e-18) {
     const w = (d4 - d3) / ((d4 - d3) + (d5 - d6))
     const dx = px - (bx + w * (cx - bx)), dy = py - (by + w * (cy - by)), dz = pz - (bz + w * (cz - bz))
     return dx * dx + dy * dy + dz * dz

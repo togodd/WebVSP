@@ -452,6 +452,7 @@ export function Scene({
   const shown = geoms.filter((g) => g.shown)
   const setBounds = useStore((s) => s.setBounds)
   const showGrid = useStore((s) => s.grid)
+  const showBlueprints = useStore((s) => s.showBlueprints)
   const candidateOnly = useCandidateView((s) => s.mode === 'candidate' && s.meshes.length > 0)
   const deepClip = useViewer((s) => s.open && (s.wakes || s.wakeSurfaces))
   const vspLights = useMirror((s) => s.viewState?.lights)
@@ -524,7 +525,7 @@ export function Scene({
       <BoxSelectDriver paneIdx={paneIdx} req={boxSelectReq} />
       {showGrid && <GroundGrid center={gridPlace.center} size={gridPlace.size} />}
       <OriginAxesTriad />
-      {!candidateOnly && <Background3DPlanes />}
+      {showBlueprints && <Background3DPlanes />}
       {!candidateOnly && shown.map((g) => (
         <GeomMesh key={g.id} id={g.id} />
       ))}

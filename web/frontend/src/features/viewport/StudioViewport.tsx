@@ -14,6 +14,7 @@ import { gizmoInteraction, isToggleClick } from '../../viewport/paneContext'
 import { isSoftwareWebGL, viewportEnabled, visibleViewport } from '../../viewport/renderPolicy'
 import { TransformHud } from '../../viewport/transform'
 import { CpFieldHud, CpFieldMesh } from './CpFieldOverlay'
+import { BlueprintCalibrationModal } from './BlueprintCalibrationModal'
 import { FloatingActionPill } from './FloatingActionPill'
 import './viewport.css'
 
@@ -62,6 +63,8 @@ export function StudioViewport({ snapshot }: { snapshot: StudioSnapshot }) {
   const fitAll = useStore((s) => s.fitAll)
   const grid = useStore((s) => s.grid)
   const toggleGrid = useStore((s) => s.toggleGrid)
+  const showBlueprints = useStore((s) => s.showBlueprints)
+  const toggleBlueprints = useStore((s) => s.toggleBlueprints)
   const displayMode = useStore((s) => s.displayMode)
   const setDisplayMode = useStore((s) => s.setDisplayMode)
 
@@ -160,6 +163,8 @@ export function StudioViewport({ snapshot }: { snapshot: StudioSnapshot }) {
   const [boxSelectReq, setBoxSelectReq] = useState<BoxSelectRequest | null>(null)
   const boxSeq = useRef(0)
   const [pinningOverlay, setPinningOverlay] = useState(false)
+  const [blueprintOpen, setBlueprintOpen] = useState(false)
+  const bg3dCount = useMirror((s) => (s.viewState?.bg3d ?? []).length)
   const bg = BG_MAP[viewportBg]
   const current = panes[active] ?? panes[0]
 
@@ -426,6 +431,26 @@ export function StudioViewport({ snapshot }: { snapshot: StudioSnapshot }) {
         >
           {t('vp.pinOverlay')}
         </button>
+        <button
+          type="button"
+          data-testid="vp-blueprint-btn"
+          className={`vp-hud-btn${bg3dCount > 0 && showBlueprints ? ' is-active' : ''}`}
+          title={t('vp.blueprintTitle')}
+          onClick={() => setBlueprintOpen(true)}
+        >
+          {t('vp.blueprint')}
+        </button>
+        {bg3dCount > 0 && (
+          <button
+            type="button"
+            data-testid="vp-blueprint-toggle-btn"
+            className={`vp-hud-btn${showBlueprints ? ' is-active' : ''}`}
+            title={t('vp.blueprintToggleTitle')}
+            onClick={toggleBlueprints}
+          >
+            {showBlueprints ? t('vp.blueprintShown') : t('vp.blueprintHidden')}
+          </button>
+        )}
 
         <span className="vp-hud-sep" aria-hidden="true" />
 
@@ -562,6 +587,7 @@ export function StudioViewport({ snapshot }: { snapshot: StudioSnapshot }) {
       <TransformHud />
       <CpFieldHud />
       <FloatingActionPill snapshot={snapshot} />
+      <BlueprintCalibrationModal open={blueprintOpen} onClose={() => setBlueprintOpen(false)} />
     </div>
   )
 }
