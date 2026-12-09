@@ -35,6 +35,8 @@ Effect = Literal["read", "write", "execute", "network", "model", "artifact"]
 # Canonical circuit-breaker error tokens shared by tool_adapter and task_middleware.
 LOOP_BLOCK_TOKENS: tuple[str, ...] = (
     "REPEATED_FAILURE_BLOCKED",
+    "DUPLICATE_CALL_LOOP",
+    "DUPLICATE_LOOKUP_LOOP",
 )
 BREAKER_CODES: tuple[str, ...] = (*LOOP_BLOCK_TOKENS, "TASK_BUDGET")
 

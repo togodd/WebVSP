@@ -162,6 +162,59 @@ def _is_blocked_tool_message(tm: ToolMessage) -> bool:
     return any(tok in err_text for tok in _BREAKER_CODES)
 
 
+_DUPLICATE_LOOP_CODES = frozenset({'DUPLICATE_CALL_LOOP', 'DUPLICATE_LOOKUP_LOOP'})
+
+
+def _duplicate_loop_tool_from_msg(tm: ToolMessage) -> str | None:
+    text = tm.content if isinstance(tm.content, str) else str(tm.content)
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        parsed = None
+    if isinstance(parsed, dict):
+        data = parsed.get('data') if isinstance(parsed.get('data'), dict) else {}
+        code = data.get('code')
+        if isinstance(code, str) and code in _DUPLICATE_LOOP_CODES:
+            return getattr(tm, 'name', None) or None
+    if any(tok in text for tok in _DUPLICATE_LOOP_CODES):
+        return getattr(tm, 'name', None) or None
+    return None
+
+
+def _trailing_duplicate_loop_tool(messages) -> tuple[str | None, int]:
+    """Detect >=2 consecutive trailing turns stuck in DUPLICATE_*_LOOP on the same tool."""
+    loop_tool: str | None = None
+    streak = 0
+    turn_msgs: list[ToolMessage] = []
+    for msg in reversed(messages or ()):
+        if isinstance(msg, HumanMessage):
+            if (getattr(msg, 'additional_kwargs', None) or {}).get('webvsp_runtime_context'):
+                continue
+            break
+        if isinstance(msg, ToolMessage):
+            turn_msgs.append(msg)
+        elif isinstance(msg, AIMessage):
+            if not turn_msgs:
+                continue
+            tools_in_turn = {_duplicate_loop_tool_from_msg(tm) for tm in turn_msgs}
+            turn_msgs = []
+            if len(tools_in_turn) == 1:
+                only = next(iter(tools_in_turn))
+                if only and (loop_tool is None or loop_tool == only):
+                    loop_tool = only
+                    streak += 1
+                    continue
+            break
+    if turn_msgs:
+        tools_in_turn = {_duplicate_loop_tool_from_msg(tm) for tm in turn_msgs}
+        if len(tools_in_turn) == 1:
+            only = next(iter(tools_in_turn))
+            if only and (loop_tool is None or loop_tool == only):
+                loop_tool = only
+                streak += 1
+    return (loop_tool, streak) if streak >= 2 else (None, 0)
+
+
 def _trailing_blocked_tool_streak(messages) -> int:
     """Count consecutive trailing model turns where EVERY ToolMessage was blocked by a breaker."""
     streak = 0
@@ -265,6 +318,7 @@ class TaskBudgetMiddleware(AgentMiddleware):
     def wrap_model_call(self, request, handler):
         messages = getattr(request, 'messages', None) or []
         streak = _trailing_blocked_tool_streak(messages)
+        dup_tool, dup_streak = _trailing_duplicate_loop_tool(messages)
         task = self._task()
         exhausted = _exhausted_tool_names(task.get('budget'))
         forced_no_tools = False
@@ -278,6 +332,18 @@ class TaskBudgetMiddleware(AgentMiddleware):
                 'in your context and explicitly list any incomplete or unverified items.'
             )
             request = append_runtime_context(request.override(tools=[]), directive)
+        elif dup_tool and getattr(request, 'tools', None):
+            # Break single-tool autoregressive repetition loops cleanly by withholding ONLY the
+            # looping tool for 1 turn while keeping render/analyze/ledger/workspace fully usable.
+            other_tools = [t for t in request.tools if _tool_name(t) != dup_tool]
+            if other_tools:
+                directive = (
+                    f"Runtime loop recovery: '{dup_tool}' is paused for this 1 turn because you submitted "
+                    f"the exact same arguments {dup_streak} turns in a row after it already succeeded. "
+                    "Use another tool now (e.g. vsp_render, vsp_analyze, design_ledger, or workspace save_candidate) "
+                    f"to advance the workflow; '{dup_tool}' will be restored on the next turn."
+                )
+                request = append_runtime_context(request.override(tools=other_tools), directive)
         elif exhausted and getattr(request, 'tools', None):
             remaining_tools = [t for t in request.tools if _tool_name(t) not in exhausted]
             names = ', '.join(sorted(exhausted))

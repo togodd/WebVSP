@@ -37,7 +37,7 @@ Key P2-A `vspkit` primitives (all handle OpenVSP 3.55.0 C++ container/symmetry/s
   - Use `blends={station_idx: {"InLEMode": "angles", "OutLEMode": "match_in_angles", ...}}` (lowercase blend mode strings or `vsp.BLEND_*` ints) for BWB wing-body blending, smooth LERX strakes, and curved blended winglets; keep `strength <= 1.5` to prevent self-intersection.
   - Wing `cap_root` / `cap_tip` support full `0..9` (`'round_ext_none'`, `'round_ext_le'`, `'round_ext_te'`, `'round_ext_both'` for smooth rounded wingtips).
 - **Packaging Clearance Verification**:
-  - Run `vk.audit_geometry(pairs=[{"a": pkg, "b": fuselage, "mode": "packaging"}, ...])` AND `vsp_render(snapshot_ref=..., annotations={"length_unit": "m", "view_preset": "detail_4view", "style": "xray", "highlight_geoms": ["Packaging"]})`.
+  - Run `vk.audit_geometry(pairs=[{"part_a": fuselage, "part_b": pkg, "mode": "packaging"}, ...])` (`part_a` = OUTER container, `part_b` = INNER component!) AND `vsp_render(snapshot_ref=..., annotations={"length_unit": "m", "view_preset": "detail_4view", "style": "xray", "highlight_geoms": ["Packaging"]})`.
 
 ### Stage 3 — Flow-Through Propulsion, Surface Attachment, AdvLink & Area Ruling
 - **Flow-through ducts & nozzles**:
@@ -114,6 +114,6 @@ with vk.batch():
     oml_set = vk.geometry_set("External_OML", [fuse, wing, nozzle])
     vk.add_adv_link("Link_WingX", {"L": vsp.GetParm(fuse, "Length", "Design")},
                     {"Xw": vsp.GetParm(wing, "X_Rel_Location", "XForm")}, "Xw = 0.37 * L;")
-    audit = vk.audit_geometry(pairs=[{"a": radar, "b": fuse, "mode": "packaging"}, {"a": bay, "b": fuse, "mode": "packaging"}])
+    audit = vk.audit_geometry(pairs=[{"part_a": fuse, "part_b": radar, "mode": "packaging"}, {"part_a": fuse, "part_b": bay, "mode": "packaging"}])
     # NOTE: Use vsp.SetParmVal(gid, "X_Rel_Location", "XForm", val) directly — vsp.GetGeom does NOT exist!
 ```

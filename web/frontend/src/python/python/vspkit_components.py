@@ -1600,7 +1600,7 @@ def _pair_analysis(a, b, mode='external', *, disp=None, extent='forward_inf'):
         vol = list(vsp.GetDoubleResults(rid, 'InterferenceVol')) if 'InterferenceVol' in avail else []
         if not interference and not distance:
             raise ValueError(f'Native GeometryAnalysis ({mode_key}) returned no interference or distance result')
-        return {
+        out = {
             'result_id': rid,
             'mode': mode_key,
             'min_distance': float(distance[0]) if distance and math.isfinite(distance[0]) else 0.0,
@@ -1608,6 +1608,19 @@ def _pair_analysis(a, b, mode='external', *, disp=None, extent='forward_inf'):
             **({'interference_volume': float(vol[0])} if vol and math.isfinite(vol[0]) else {}),
             'method': 'native_GeometryAnalysis_tessellated_3d',
         }
+        if mode_key == 'packaging' and out['interference']:
+            try:
+                ba = _mirrored_bbox_readback(a)
+                bb = _mirrored_bbox_readback(b)
+                if all(bb['min'][i] <= ba['min'][i] and ba['max'][i] <= bb['max'][i] for i in range(3)):
+                    out['note'] = (
+                        'part_a bounding box lies strictly inside part_b — in OpenVSP mode="packaging", '
+                        'part_a MUST be the OUTER container (e.g. Fuselage) and part_b MUST be the INNER component! '
+                        'Swap part_a and part_b to check containment.'
+                    )
+            except Exception:
+                pass
+        return out
     finally:
         vsp.DeleteGeometryAnalysis(case)
 
@@ -1677,6 +1690,7 @@ def audit_geometry(pairs=None, *, joints=None, sample_poses=None, slices=None, e
     """Native 3D pair audits (external, packaging, swept_volume) at discrete poses, general GeometryAnalysis checks, slices and edge angles.
 
     pairs: {part_a, part_b, min_clearance?, max_clearance?, mode?:'external'|'packaging'|'swept_volume', disp?:(dx,dy,dz), extent?};
+    For mode='packaging', part_a MUST be the OUTER container (e.g. Fuselage) and part_b the INNER component to verify containment.
     checks: [{mode:'tipover'|'tipback'|'tail_strike'|'ground_clearance'|'risk_angle'|'visibility', primary_geom_id|primary_set, secondary_geom_id|secondary_set|secondary_z_ground, parameters?}];
     joints: joint receipts; edge_pairs: pairs of [start_xyz,end_xyz] segments or native UV endpoint refs.
     """
