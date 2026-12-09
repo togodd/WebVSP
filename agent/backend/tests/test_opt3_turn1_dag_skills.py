@@ -518,3 +518,33 @@ def test_opt3_review_fixes_p0_and_p1():
         resolve_call(reg, ToolCall(name="vsp_inspect", arguments={"action": "model"}))
     assert headless_inspect_exc.value.data["code"] == "BROWSER_UNAVAILABLE"
 
+    # 6) Round-2 fixes: shared MachStart/vinf/geom_set with flow+parasite_drag normalizes cleanly;
+    # stringified vsp_render flat kwargs coerce via list-typed schema; action="model" strips candidate_ref=None.
+    an_mixed = AnalyzeInput.model_validate({
+        "snapshot_ref": "c1",
+        "analyses": ["parasite_drag", "vspaero_sweep"],
+        "options": {"analysis": "vspaero_sweep", "settings": {"MachStart": 0.72, "vinf": 250.0, "geom_set": 4}},
+        "flow": {"altitude_m": 6000},
+    })
+    res_mixed = {opt.analysis: opt for opt in an_mixed.resolved()}
+    assert "MachStart" not in (res_mixed["parasite_drag"].settings or {})
+    assert "GeomSet" not in (res_mixed["parasite_drag"].settings or {})
+    assert res_mixed["parasite_drag"].settings["Vinf"] == 250.0
+
+    reg.register(
+        ToolSpec(
+            name="vsp_render", family="design", description="Render",
+            parameters=RenderInput.model_json_schema(),
+            effect="artifact", approval="auto",
+        ),
+        lambda args: ToolResult(call_id="", ok=True, summary="ok", data={}),
+        validator=RenderInput.model_validate,
+    )
+    resolved_render = resolve_call(
+        reg,
+        ToolCall(name="vsp_render", arguments={"snapshot_ref": "c1", "highlight_geoms": '["Packaging"]', "tile": "768"}),
+    )
+    assert resolved_render.arguments["highlight_geoms"] == ["Packaging"]
+    assert resolved_render.arguments["tile"] == 768
+
+

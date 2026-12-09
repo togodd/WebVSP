@@ -473,14 +473,23 @@ def _apply_declarative_flow_and_reference(
         if analyses is None and opts.get("analysis") == "parasite_drag":
             opts["settings"] = {**pd_defaults, **existing}
         else:
-            # Propagate explicit shared parasite_drag keys (e.g. Vinf, Altitude, Sref) above flow defaults!
-            shared_pd_explicit = {
-                k: v for k, v in shared_settings_raw.items()
-                if k in (_PARASITE_KNOWN_KEYS - {"GeomSet", "UseModeFlag"}) or k in _PARASITE_ALIASES
-            }
+            # Propagate explicit shared parasite_drag keys (canonicalized, excluding VSPAERO-only GeomSet/MachStart).
+            shared_pd_explicit: dict[str, Any] = {}
+            has_shared_vinf = any(k in shared_settings_raw for k in ("Vinf", "vinf")) or any(
+                k in existing for k in ("Vinf", "vinf")
+            )
+            for k, v in shared_settings_raw.items():
+                if k == "MachStart":
+                    continue
+                canon = _PARASITE_ALIASES.get(k, k)
+                if canon not in (_PARASITE_KNOWN_KEYS - {"GeomSet", "UseModeFlag"}):
+                    continue
+                if canon == "Mach" and has_shared_vinf:
+                    continue
+                shared_pd_explicit[k] = v
             pd_entry = dict(bopts.get("parasite_drag") or {})
             pd_entry["settings"] = {**pd_defaults, **shared_pd_explicit, **existing}
-            bopts["parasite_drag"] = pd_entry
+            bopts["parasite_drag"] = normalize_option_entry(pd_entry, "parasite_drag")
 
     # 3) Populate wave_drag inputs from flow + reference
     if "wave_drag" in requested:

@@ -694,6 +694,9 @@ def _coerce_wire_value(value, schema, definitions):
                     return converted
             return value
     kind = schema.get('type')
+    if isinstance(kind, list):
+        non_null = [t for t in kind if t != 'null']
+        kind = non_null[0] if len(non_null) == 1 else kind
     if kind == 'object' and isinstance(value, dict):
         properties = schema.get('properties') or {}
         additional = schema.get('additionalProperties')
@@ -757,10 +760,12 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
             if action == 'model':
                 if has_cand:
                     action, target = 'candidate', choices['candidate']
-                elif isinstance(arguments.get('geometry_id'), str) and arguments['geometry_id'].strip():
-                    action, target = 'geometry', choices['geometry']
                 else:
-                    action, target = 'live', choices['live']
+                    arguments.pop('candidate_ref', None)
+                    if isinstance(arguments.get('geometry_id'), str) and arguments['geometry_id'].strip():
+                        action, target = 'geometry', choices['geometry']
+                    else:
+                        action, target = 'live', choices['live']
         if target == 'model_inspect':
             if isinstance(arguments.get('geometry_id'), str) and arguments['geometry_id'].strip():
                 action, target = 'geometry', choices['geometry']
@@ -814,9 +819,11 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
     coercion_schema = spec.parameters
     allowed = list(spec.parameters.get('properties', {}))
     if target == 'vsp_render':
+        ann_defs = (spec.parameters.get('$defs') or {}).get('Annotations', {}).get('properties') or {}
         wire_render = _wire_schema('vsp_render', spec.parameters)
-        coercion_schema = {**spec.parameters, 'properties': {**wire_render.get('properties', {}), **spec.parameters.get('properties', {})}}
-        allowed = list(dict.fromkeys([*allowed, *wire_render.get('properties', {})]))
+        flat_props = {**wire_render.get('properties', {}), **ann_defs}
+        coercion_schema = {**spec.parameters, 'properties': {**flat_props, **spec.parameters.get('properties', {})}}
+        allowed = list(dict.fromkeys([*allowed, *flat_props]))
     required = spec.parameters.get('required', [])
     if target == 'vsp_analyze':
         from app.agent3.design.analysis_normalize import normalize_option_entry
