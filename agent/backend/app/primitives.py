@@ -27,6 +27,7 @@ NativeAnalysisName = Literal[
     "degen_geom",
     "surface_patches",
     "degen_geom_mesh",
+    "eminton_lord",
 ]
 NATIVE_SUPPORTED_ANALYSES: frozenset[str] = frozenset(get_args(NativeAnalysisName))
 

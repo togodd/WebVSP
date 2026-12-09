@@ -32,11 +32,29 @@ _VSPAERO_ANALYSES = {"vspaero_sweep", "vspaero_stability"}
 
 
 class NativeInput(Strict):
-    type: Literal["int", "double", "string"]
-    values: list[int | float | str] = Field(min_length=1, max_length=1024)
+    type: Literal["int", "double", "string", "vec3d"]
+    values: list[int | float | str | list[float]] = Field(min_length=1, max_length=1024)
 
     @model_validator(mode="after")
     def typed_values(self):
+        if self.type == "vec3d":
+            # Accept either a single [x, y, z] triplet or a list of [x, y, z] triplets.
+            if (
+                len(self.values) == 3
+                and all(type(v) in {int, float} and math.isfinite(float(v)) for v in self.values)
+            ):
+                self.values = [[float(self.values[0]), float(self.values[1]), float(self.values[2])]]
+            normalized: list[list[float]] = []
+            for item in self.values:
+                if (
+                    not isinstance(item, list)
+                    or len(item) != 3
+                    or any(type(c) not in {int, float} or not math.isfinite(float(c)) for c in item)
+                ):
+                    raise ValueError("Native vec3d input values must be finite [x, y, z] triplets")
+                normalized.append([float(item[0]), float(item[1]), float(item[2])])
+            self.values = normalized
+            return self
         for value in self.values:
             valid = (
                 type(value) is str if self.type == "string"
@@ -46,6 +64,35 @@ class NativeInput(Strict):
             if not valid or (isinstance(value, (int, float)) and not math.isfinite(value)):
                 raise ValueError("Native input values must match the declared type and be finite")
         return self
+
+
+class CpSlicesInput(Strict):
+    """Inline CpSlicer cut plane locations (executed automatically by vsploads -slice after VSPAEROSweep)."""
+
+    x: list[float] | None = Field(default=None, min_length=1, max_length=16)
+    y: list[float] | None = Field(default=None, min_length=1, max_length=16)
+    z: list[float] | None = Field(default=None, min_length=1, max_length=16)
+
+    @model_validator(mode="after")
+    def bounded_planes(self):
+        total = len(self.x or ()) + len(self.y or ()) + len(self.z or ())
+        if total < 1 or total > 16:
+            raise ValueError("cp_slices requires between 1 and 16 total cut locations across x/y/z")
+        for axis in (self.x, self.y, self.z):
+            if axis and any(not math.isfinite(v) for v in axis):
+                raise ValueError("cp_slices coordinates must be finite numbers")
+        return self
+
+
+class VspaeroTrimInput(Strict):
+    """Native OpenVSP `vspaero -trim` 2-DOF adjoint trim (requires 1 active control surface group & 1 flight case)."""
+
+    cl_required: float = Field(ge=-5.0, le=10.0)
+    tolerance: float = Field(default=0.01, gt=0.0, le=0.5)
+    max_iterations: int = Field(default=10, ge=1, le=25)
+
+
+FeaExportFormat = Literal["calculix", "nastran", "gmsh", "stl", "mass", "step", "iges"]
 
 
 class ControlGrid(Strict):
@@ -67,12 +114,15 @@ class NativeOptions(Strict):
     settings: dict[str, float] | None = Field(default=None, max_length=32)
     mass: CompMassOptions | None = None
     fea_structure_id: Identifier | None = None
+    fea_export_formats: list[FeaExportFormat] | None = Field(default=None, min_length=1, max_length=7)
     inputs: dict[str, NativeInput] = Field(default_factory=dict, max_length=64)
     export_format: CadExportFormat | None = None
     export_options: dict[str, Any] | None = Field(default=None, max_length=24)
     prop_id: Identifier | None = None
     set: int | None = Field(default=None, ge=0, le=999)
     flight_grid: FlightGrid | None = None
+    cp_slices: CpSlicesInput | None = None
+    trim: VspaeroTrimInput | None = None
     stability_mode: Literal["6dof", "pitch", "adjoint", "roll_rate", "pitch_rate", "yaw_rate"] = "6dof"
 
     @model_validator(mode="after")
@@ -97,8 +147,24 @@ class NativeOptions(Strict):
             if leftover:
                 raise ValueError("VSPAERO uses options.settings/conditions/flight_grid instead of inputs: " + ", ".join(sorted(leftover)))
             self.settings, self.inputs = merged or self.settings, {}
-        if self.mode_id and self.analysis not in {"vspaero_sweep", "vspaero_stability", "comp_mass", "parasite_drag", "wave_drag", "planar_slice", "degen_geom"}:
+        if self.mode_id and self.analysis not in {"vspaero_sweep", "vspaero_stability", "comp_mass", "parasite_drag", "wave_drag", "planar_slice", "projection", "degen_geom"}:
             raise ValueError("This analysis does not expose native Mode selection")
+        if self.cp_slices is not None and self.analysis != "vspaero_sweep":
+            raise ValueError("cp_slices is only supported on vspaero_sweep")
+        if self.trim is not None:
+            if self.analysis != "vspaero_sweep":
+                raise ValueError("Native -trim is only supported on vspaero_sweep")
+            if self.cp_slices is not None:
+                raise ValueError("Do not combine trim with cp_slices in one call; run cp_slices on the trimmed AoA/deflection.")
+            if self.conditions is not None and self.conditions.alpha_points != 1:
+                raise ValueError("Native -trim requires conditions.alpha_points=1 (single flight condition)")
+            if self.flight_grid is not None and (
+                self.flight_grid.control is not None
+                or any(axis and len(axis) > 1 for axis in (self.flight_grid.beta_deg, self.flight_grid.mach, self.flight_grid.reynolds))
+            ):
+                raise ValueError("Native -trim requires a single flight case without multi-point flight_grid")
+        if self.fea_export_formats is not None and self.analysis != "fea_mesh":
+            raise ValueError("fea_export_formats is only supported on fea_mesh")
         if self.settings and self.analysis in _VSPAERO_ANALYSES:
             limits = {
                 "WakeNumIter": (3, 255), "NumWakeNodes": (1, 1_000_000), "MachStart": (0, 5), "BetaStart": (-180, 180),
@@ -450,7 +516,7 @@ class AnalyzeInput(Strict):
             return [self.options]
         resolved: list[NativeOptions] = []
         shared = dict(self.options.settings or {})
-        mode_capable = {"vspaero_sweep", "vspaero_stability", "comp_mass", "parasite_drag", "wave_drag", "planar_slice", "degen_geom"}
+        mode_capable = {"vspaero_sweep", "vspaero_stability", "comp_mass", "parasite_drag", "wave_drag", "planar_slice", "projection", "degen_geom"}
         for name in self.analyses:
             override = dict((self.batch_options or {}).get(name) or {})
             base: dict[str, Any] = {"analysis": name}
@@ -552,13 +618,23 @@ class AnalyzeInput(Strict):
                         base["conditions"] = {"alpha_start_deg": stab_alpha, "alpha_end_deg": stab_alpha, "alpha_points": 1}
                     else:
                         base["conditions"] = self.options.conditions.model_dump()
-                if name == "vspaero_sweep" and self.options.flight_grid is not None:
-                    base["flight_grid"] = self.options.flight_grid.model_dump(exclude_none=True)
+                if name == "vspaero_sweep":
+                    if self.options.flight_grid is not None:
+                        base["flight_grid"] = self.options.flight_grid.model_dump(exclude_none=True)
+                    if self.options.cp_slices is not None and "trim" not in override:
+                        base["cp_slices"] = self.options.cp_slices.model_dump(exclude_none=True)
+                    if self.options.trim is not None and "cp_slices" not in override:
+                        base["trim"] = self.options.trim.model_dump(exclude_none=True)
                 if name == "vspaero_stability":
                     base["stability_mode"] = self.options.stability_mode
             else:
                 if self.options.inputs and self.options.analysis == name:
                     base["inputs"] = {k: v.model_dump() for k, v in self.options.inputs.items()}
+                if name == "fea_mesh":
+                    if self.options.fea_structure_id is not None:
+                        base["fea_structure_id"] = self.options.fea_structure_id
+                    if self.options.fea_export_formats is not None:
+                        base["fea_export_formats"] = list(self.options.fea_export_formats)
                 if self.options.export_format and name == "export_cad":
                     base["export_format"] = self.options.export_format
                 if self.options.export_options and name == "export_cad":

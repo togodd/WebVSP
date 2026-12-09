@@ -57,8 +57,9 @@ def run_python(snapshot_path: Path, args: dict[str, Any], workdir: Path) -> dict
         np.trapz = np.trapezoid  # NumPy 2 compatibility shim matching browser Pyodide
 
     max_launches = int(args.get("max_solver_launches") if args.get("max_solver_launches") is not None else 0)
-    if max_launches > 0:
-        vsp.SetVSPAEROPath(VSPAERO_BIN_DIR)
+    # Always point OpenVSP at bundled vspaero/vsploads binaries so CpSlicer & GeometryAnalysis
+    # resolve helper binaries while VSPAEROSweep remains gated by _guarded_exec below.
+    vsp.SetVSPAEROPath(VSPAERO_BIN_DIR)
     vsp.ClearVSPModel()
     vsp.ReadVSPFile(str(snapshot_path))
     vsp.Update()

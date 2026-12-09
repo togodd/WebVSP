@@ -34,6 +34,17 @@ GENERIC_ANALYSES: dict[str, str] = {
     "degen_geom": "DegenGeom",
     "surface_patches": "SurfacePatches",
     "degen_geom_mesh": "DegenGeomMesh",
+    "eminton_lord": "EmintonLord",
+}
+
+_FEA_EXPORT_SPECS: dict[str, tuple[str, str, str]] = {
+    "calculix": ("CALCULIXFileFlag", "CALCULIXFileName", "fea_mesh.inp"),
+    "nastran": ("NASTRANFileFlag", "NASTRANFileName", "fea_mesh.bdf"),
+    "gmsh": ("GMSHFileFlag", "GMSHFileName", "fea_mesh.msh"),
+    "stl": ("STLFileFlag", "STLFileName", "fea_mesh.stl"),
+    "mass": ("MASSFileFlag", "MASSFileName", "fea_mesh_mass.txt"),
+    "step": ("STEPFileFlag", "STEPFileName", "fea_mesh.stp"),
+    "iges": ("IGESFileFlag", "IGESFileName", "fea_mesh.igs"),
 }
 
 EXPORT_TYPES: dict[str, int] = {
@@ -501,18 +512,28 @@ def run_generic_analysis(snapshot_sha: str, options: dict[str, Any], workdir: Pa
         raw_settings = dict(options.get("settings") or {})
         applied_overrides: dict[str, list[Any]] = {}
         if mode_id:
-            if (
-                "ModeID" in raw_inputs
-                or "UseModeFlag" in raw_inputs
-                or "ModeID" in raw_settings
-                or "UseModeFlag" in raw_settings
-            ):
-                raise ValueError("Provide native Mode through mode_id or typed inputs, not both")
-            resolve_mode(mode_id)
-            vsp.SetIntAnalysisInput(native_name, "UseModeFlag", [1])
-            vsp.SetStringAnalysisInput(native_name, "ModeID", [mode_id])
-            applied_overrides["UseModeFlag"] = [1]
-            applied_overrides["ModeID"] = [mode_id]
+            if kind == "projection":
+                if "TargetModeID" in raw_inputs or "TargetType" in raw_inputs:
+                    raise ValueError("Provide native Mode through mode_id or typed inputs, not both")
+                resolve_mode(mode_id)
+                mode_target = int(getattr(vsp, "MODE_TARGET", 2))
+                vsp.SetIntAnalysisInput(native_name, "TargetType", [mode_target])
+                vsp.SetStringAnalysisInput(native_name, "TargetModeID", [mode_id])
+                applied_overrides["TargetType"] = [mode_target]
+                applied_overrides["TargetModeID"] = [mode_id]
+            else:
+                if (
+                    "ModeID" in raw_inputs
+                    or "UseModeFlag" in raw_inputs
+                    or "ModeID" in raw_settings
+                    or "UseModeFlag" in raw_settings
+                ):
+                    raise ValueError("Provide native Mode through mode_id or typed inputs, not both")
+                resolve_mode(mode_id)
+                vsp.SetIntAnalysisInput(native_name, "UseModeFlag", [1])
+                vsp.SetStringAnalysisInput(native_name, "ModeID", [mode_id])
+                applied_overrides["UseModeFlag"] = [1]
+                applied_overrides["ModeID"] = [mode_id]
 
         if raw_settings and kind != "parasite_drag":
             raise ValueError(f"options.settings is only supported for parasite_drag (use options.inputs for {kind})")
@@ -659,6 +680,21 @@ def run_generic_analysis(snapshot_sha: str, options: dict[str, Any], workdir: Pa
                 expected_parasite_flow["FC_Sref"] = float(merged_pd["Sref"])
             if "Density" in merged_pd:
                 expected_parasite_flow["FC_Rho"] = float(merged_pd["Density"])
+        if kind == "eminton_lord":
+            x_spec = raw_inputs.get("X_vec")
+            a_spec = raw_inputs.get("Area_vec")
+            x_vals = x_spec.get("values") if isinstance(x_spec, dict) else None
+            a_vals = a_spec.get("values") if isinstance(a_spec, dict) else None
+            if not isinstance(x_vals, list) or not isinstance(a_vals, list) or len(x_vals) < 3 or len(x_vals) != len(a_vals):
+                raise ValueError(
+                    "EmintonLord requires X_vec and Area_vec double arrays of equal length >= 3."
+                )
+            xf = [float(v) for v in x_vals]
+            af = [float(v) for v in a_vals]
+            if not all(finite(v) for v in xf) or not all(finite(v) for v in af):
+                raise ValueError("EmintonLord X_vec and Area_vec values must be finite numbers.")
+            if any(xf[i + 1] <= xf[i] for i in range(len(xf) - 1)):
+                raise ValueError("EmintonLord X_vec must be strictly increasing.")
         if kind == "blade_element":
             prop_spec = raw_inputs.get("PropID")
             if not isinstance(prop_spec, dict) or prop_spec.get("type") != "string" or len(prop_spec.get("values") or []) != 1:
@@ -681,6 +717,8 @@ def run_generic_analysis(snapshot_sha: str, options: dict[str, Any], workdir: Pa
             if name not in valid_names:
                 raise ValueError(f"Unknown native input {native_name}.{name}")
             vals = list(spec["values"])
+            if spec.get("type") == "vec3d" and len(vals) == 3 and all(isinstance(c, (int, float)) and not isinstance(c, bool) for c in vals):
+                vals = [[float(vals[0]), float(vals[1]), float(vals[2])]]
             if spec.get("type") == "string" and re.search(r"(?:FileName|File|Path)$", name, re.I):
                 vals = [_safe_workdir_path(str(v), workdir) for v in vals]
             set_analysis_input(native_name, name, vals, spec.get("type"))
@@ -700,11 +738,52 @@ def run_generic_analysis(snapshot_sha: str, options: dict[str, Any], workdir: Pa
             if not isinstance(actual_vals, list) or len(actual_vals) != len(expected_vals):
                 raise ValueError(f"Native input did not read back: {native_name}.{name}")
             for ev, av in zip(expected_vals, actual_vals, strict=False):
-                if isinstance(ev, (int, float)) and not isinstance(ev, bool) and isinstance(av, (int, float)):
+                if isinstance(ev, (list, tuple)) and isinstance(av, (list, tuple)) and len(ev) == len(av):
+                    for ec, ac in zip(ev, av, strict=False):
+                        if not math.isfinite(float(ac)) or abs(float(ac) - float(ec)) > 1e-6 * max(1.0, abs(float(ac))):
+                            raise ValueError(f"Native input did not read back: {native_name}.{name} ({ev} vs {av})")
+                elif isinstance(ev, (int, float)) and not isinstance(ev, bool) and isinstance(av, (int, float)):
                     if not math.isfinite(float(av)) or abs(float(av) - float(ev)) > 1e-8 * max(1.0, abs(float(av))):
                         raise ValueError(f"Native input did not read back: {native_name}.{name} ({ev} vs {av})")
                 elif av != ev:
                     raise ValueError(f"Native input did not read back: {native_name}.{name} ({ev!r} vs {av!r})")
+        if kind == "fea_mesh":
+            fea_fmts = options.get("fea_export_formats") or []
+            if fea_fmts:
+                vsp.SetAnalysisInputDefaults("FeaMeshExport")
+                valid_exp = set(vsp.GetAnalysisInputNames("FeaMeshExport"))
+                for flag_name, _, _ in _FEA_EXPORT_SPECS.values():
+                    if flag_name in valid_exp:
+                        vsp.SetIntAnalysisInput("FeaMeshExport", flag_name, [0])
+                if "NKEYFileFlag" in valid_exp:
+                    vsp.SetIntAnalysisInput("FeaMeshExport", "NKEYFileFlag", [0])
+                expected_files: list[tuple[str, Path]] = []
+                for fmt_raw in fea_fmts:
+                    fmt = str(fmt_raw).strip().lower()
+                    spec_tup = _FEA_EXPORT_SPECS.get(fmt)
+                    if spec_tup is None:
+                        raise ValueError(f"Unsupported fea_export_formats entry: {fmt_raw!r}")
+                    flag_name, path_name, default_fname = spec_tup
+                    if flag_name not in valid_exp or path_name not in valid_exp:
+                        raise ValueError(f"FeaMeshExport format {fmt!r} is not registered in this OpenVSP build")
+                    out_p = workdir / default_fname
+                    vsp.SetIntAnalysisInput("FeaMeshExport", flag_name, [1])
+                    vsp.SetStringAnalysisInput("FeaMeshExport", path_name, [str(out_p)])
+                    expected_files.append((fmt, out_p))
+                err_mgr = vsp.ErrorMgrSingleton.getInstance()
+                while err_mgr.GetNumTotalErrors() > 0:
+                    err_mgr.PopLastError()
+                vsp.ExecAnalysis("FeaMeshExport")
+                export_errs: list[str] = []
+                while err_mgr.GetNumTotalErrors() > 0:
+                    e = err_mgr.PopLastError()
+                    msg = e.GetErrorString() if hasattr(e, "GetErrorString") else str(e)
+                    if msg:
+                        export_errs.append(msg)
+                missing = [f"{fmt} ({p.name})" for fmt, p in expected_files if not p.is_file() or p.stat().st_size == 0]
+                if missing:
+                    err_suffix = f": {'; '.join(export_errs[:4])}" if export_errs else ""
+                    raise ValueError(f"FeaMeshExport did not produce non-empty output for {', '.join(missing)}{err_suffix}")
         if kind == "wave_drag":
             wd_cont = vsp.FindContainer("WaveDragSettings", 0)
             sref_pid = vsp.FindParm(wd_cont, "Sref", "WaveDrag") if wd_cont else ""

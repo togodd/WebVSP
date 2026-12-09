@@ -66,6 +66,56 @@ def _convergence_hint(analysis: str, data: dict[str, Any], reference: dict[str, 
             negative_drag_cases,
         )
     elif analysis == "vspaero_sweep":
+        if isinstance(data.get("trim"), dict):
+            trim = data["trim"]
+            cases = data.get("cases") or []
+            neg_drag = sum(
+                isinstance(row, dict) and isinstance(row.get("cd"), (int, float)) and row["cd"] < 0
+                for row in cases
+            )
+            res_vals = [
+                row.get("log10_max_residual")
+                for row in cases
+                if isinstance(row, dict) and isinstance(row.get("log10_max_residual"), (int, float))
+                and math.isfinite(float(row["log10_max_residual"]))
+            ]
+            max_res = max(res_vals) if res_vals else None
+            inner_ok = True if max_res is None else standard_convergence(max_res)
+            if neg_drag:
+                return {
+                    "status": "invalid_nonphysical",
+                    "max_log10_residual": max_res,
+                    "failed_cases": 1,
+                    "negative_drag_cases": neg_drag,
+                    "nonfinite_cases": 0,
+                    "actions": [
+                        "Do not use negative-drag trimmed evidence; inspect geometry-set selection and intersections before rerunning."
+                    ],
+                    "evidence_scope": "Trimmed coefficients require non-negative drag and converged trim/wake residuals.",
+                }
+            if trim.get("converged") and inner_ok:
+                return None
+            actions = []
+            if not trim.get("converged"):
+                actions.append(
+                    f"VSPAERO -trim ended with L2Res={trim.get('l2_residual')} above tolerance={trim.get('tolerance')} "
+                    f"after {trim.get('iterations')} iterations (AoA={trim.get('alpha_deg')}, def={trim.get('deflection_deg')}). "
+                    "Increase trim.max_iterations (up to 25), check CG/pitch-authority sign, or adjust starting AlphaStart closer to trim."
+                )
+            if not inner_ok:
+                actions.append(
+                    f"Trim converged in outer loop, but inner VLM wake residual log10_max_residual={max_res} exceeds -2.0; "
+                    "increase WakeNumIter (e.g. 16-24) before relying on trimmed CD/L/D."
+                )
+            return {
+                "status": "unconverged",
+                "max_log10_residual": max_res,
+                "failed_cases": 1,
+                "negative_drag_cases": 0,
+                "nonfinite_cases": 0,
+                "actions": actions,
+                "evidence_scope": "Trim convergence requires final L2Res <= requested TrimTolerance and inner VLM log10_max_residual <= -2.0 when reported.",
+            }
         cases = data.get("cases") or []
         residuals = [row.get("log10_max_residual") if isinstance(row, dict) else None
                      for row in cases]
@@ -187,7 +237,10 @@ def _bound_digest(digest: dict[str, Any]) -> dict[str, Any]:
     if isinstance(digest.get("mass_properties"), dict) and isinstance(digest["mass_properties"].get("components"), list):
         while _size() > budget and len(digest["mass_properties"]["components"]) > 1:
             digest["mass_properties"]["components"].pop()
-    for key in ('products', 'warnings', 'components', 'native_fields', 'rows', 'cases'):
+    if isinstance(digest.get("cp_slices"), dict) and isinstance(digest["cp_slices"].get("slices"), list):
+        while _size() > budget and len(digest["cp_slices"]["slices"]) > 1:
+            digest["cp_slices"]["slices"].pop()
+    for key in ('products', 'warnings', 'rotors', 'groups', 'actuator_disks', 'geometry_cases', 'components', 'native_fields', 'rows', 'cases'):
         while _size() > budget and len(digest.get(key, [])) > 1:
             digest[key].pop()
     if _size() > hard_budget:
@@ -281,6 +334,8 @@ def summarize_stability(evidence: dict[str, Any], products: list[dict[str, Any]]
     digest["rows"] = rows
     digest["row_count"] = len(data.get("stability") or [])
     digest["convergence"] = _convergence(data.get("convergence"))
+    if isinstance(data.get("actuator_disks"), list) and data["actuator_disks"]:
+        digest["actuator_disks"] = data["actuator_disks"][:8]
     digest["solver"] = {key: data["solver"].get(key) for key in ("exitCode", "version", "args") if isinstance(data.get("solver"), dict) and key in data["solver"]}
     return _bound_digest(digest)
 
@@ -292,13 +347,31 @@ def summarize_sweep(evidence: dict[str, Any], products: list[dict[str, Any]]) ->
     for item in (data.get("cases") or [])[:16]:
         cases.append({key: item.get(key) for key in (
             "alpha_deg", "beta_deg", "mach", "reynolds", "cl", "cd", "cdi", "cdi_wake",
-            "cmy", "cmz", "ld", "log10_max_residual", "converged") if key in item})
+            "cmy", "cmz", "ld", "deflection_deg", "log10_max_residual", "converged") if key in item})
     digest["cases"] = cases
     digest["case_count"] = len(data.get("cases") or [])
-    digest["convergence"] = _convergence(
+    if isinstance(data.get("trim"), dict):
+        trim = data["trim"]
+        digest["trim"] = {
+            k: trim.get(k)
+            for k in ("converged", "tolerance", "iterations", "alpha_deg", "deflection_deg", "cl", "cm", "l2_residual")
+            if k in trim
+        }
+    conv = _convergence(
         [{"max_log10_residual": row.get("log10_max_residual")}
          for row in (data.get("cases") or [])]
     )
+    if isinstance(data.get("trim"), dict):
+        trim = data["trim"]
+        neg_drag = any(isinstance(row.get("cd"), (int, float)) and row["cd"] < 0 for row in cases)
+        inner_ok = True if conv.get("max_log10_residual") is None else bool(conv.get("standard_converged"))
+        conv = {
+            **conv,
+            "trim_converged": bool(trim.get("converged")),
+            "trim_l2_residual": trim.get("l2_residual"),
+            "standard_converged": bool(trim.get("converged")) and inner_ok and not neg_drag,
+        }
+    digest["convergence"] = conv
     eligible = [r for r in cases
                 if not r.get("invalid") and standard_convergence(r.get("log10_max_residual"))
                 and isinstance(r.get("ld"), (int, float))]
@@ -328,6 +401,24 @@ def summarize_sweep(evidence: dict[str, Any], products: list[dict[str, Any]]) ->
             ]
         sections.append(entry)
     digest["spanwise"] = {"section_count": len(data.get("spanwise_loads") or []), "sections": sections}
+    if isinstance(data.get("cp_slices"), list) and data["cp_slices"]:
+        digest["cp_slices"] = {
+            "slice_count": len(data["cp_slices"]),
+            "slices": [
+                {
+                    k: (round(s[k], 5) if isinstance(s.get(k), float) else s.get(k))
+                    for k in ("axis", "location", "case", "alpha_deg", "mach", "point_count", "cp_min", "cp_max")
+                    if k in s
+                }
+                for s in data["cp_slices"][:16]
+            ],
+        }
+    if isinstance(data.get("rotors"), list) and data["rotors"]:
+        digest["rotors"] = data["rotors"][:8]
+    if isinstance(data.get("groups"), list) and data["groups"]:
+        digest["groups"] = data["groups"][:8]
+    if isinstance(data.get("actuator_disks"), list) and data["actuator_disks"]:
+        digest["actuator_disks"] = data["actuator_disks"][:8]
     digest["solver"] = {key: data["solver"].get(key) for key in ("exitCode", "version", "args") if isinstance(data.get("solver"), dict) and key in data["solver"]}
     return _bound_digest(digest)
 
@@ -447,17 +538,57 @@ def summarize_generic(evidence: dict[str, Any], products: list[dict[str, Any]]) 
     return _bound_digest(digest)
 
 
+def _finite_nums(raw: Any) -> list[float]:
+    if not isinstance(raw, list):
+        return []
+    return [float(v) for v in raw if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v))]
+
+
+def _compact_scalar_or_vec(value: Any, max_len: int = 3) -> Any:
+    sc = _compact_scalar(value)
+    if sc is not None:
+        return sc
+    if isinstance(value, list) and 2 <= len(value) <= max_len:
+        nums = _finite_nums(value)
+        if len(nums) == len(value):
+            return [round(v, 6) for v in nums]
+    return None
+
+
 def summarize_wave_drag(evidence: dict[str, Any], products: list[dict[str, Any]]) -> dict[str, Any]:
     digest = summarize_generic(evidence, products)
+    raw_objects = (evidence.get('results') or {}).get('objects') or []
+    raw_wd = next((o for o in raw_objects if o.get('name') == 'WaveDrag'), None)
+    raw_map = {f['name']: f.get('value') for f in ((raw_wd or {}).get('fields') or []) if f.get('index', 0) == 0}
     wd_obj = next((o for o in digest.get('native_fields') or [] if o.get('name') == 'WaveDrag'), None)
     wd_f = (wd_obj or {}).get('fields') or {}
     eff = evidence.get('effective_inputs') or {}
     sref = _compact_scalar(eff.get('NativeReferenceArea'))
     ref_overridden = bool(_compact_scalar(eff.get('SrefOverridden')))
+
+    def _mean_or_scalar(key: str) -> float | None:
+        nums = _finite_nums(raw_map.get(key))
+        if not nums:
+            v = wd_f.get(key)
+            return float(v) if isinstance(v, (int, float)) else None
+        return round(nums[0], 6) if len(nums) == 1 else round(sum(nums) / len(nums), 6)
+
+    length_v = _mean_or_scalar('Length')
+    volume_v = _mean_or_scalar('Volume')
+    max_area_nums = _finite_nums(raw_map.get('MaxArea'))
+    max_area_v = _mean_or_scalar('MaxArea')
     wd_summary: dict[str, Any] = {
-        'cd_wave': wd_f.get('CDWave'),
-        'mach': wd_f.get('Mach'),
+        'cd_wave': wd_f.get('CDWave') if wd_f.get('CDWave') is not None else _compact_scalar(raw_map.get('CDWave')),
+        'mach': wd_f.get('Mach') if wd_f.get('Mach') is not None else _compact_scalar(raw_map.get('Mach')),
         'sref': sref,
+        **({'length': length_v} if length_v is not None else {}),
+        **({'volume': volume_v} if volume_v is not None else {}),
+        **({'max_area': max_area_v} if max_area_v is not None else {}),
+        **({'max_area_peak': round(max(max_area_nums), 6)} if len(max_area_nums) > 1 else {}),
+        **({'inlet_area': _compact_scalar(raw_map.get('Inlet_Area'))} if _compact_scalar(raw_map.get('Inlet_Area')) is not None else {}),
+        **({'exit_area': _compact_scalar(raw_map.get('Exit_Area'))} if _compact_scalar(raw_map.get('Exit_Area')) is not None else {}),
+        **({'num_slices': _compact_scalar(raw_map.get('Num_Slices'))} if _compact_scalar(raw_map.get('Num_Slices')) is not None else {}),
+        **({'num_cone_sections': _compact_scalar(raw_map.get('Num_Cone_Sections'))} if _compact_scalar(raw_map.get('Num_Cone_Sections')) is not None else {}),
         'note': 'OpenVSP WaveDrag is supersonic Eminton-Lord area-rule (Mach > 1.0); for transonic/subsonic Mach < 1.0, disclose this applicability limit and do NOT retry WaveDrag.',
     }
     if not ref_overridden and isinstance(sref, (int, float)) and abs(float(sref) - 100.0) < 1e-6:
@@ -466,4 +597,106 @@ def summarize_wave_drag(evidence: dict[str, Any], products: list[dict[str, Any]]
             '(or shared batch settings) to normalize CDWave by your aircraft reference wing area.'
         )
     digest['wave_drag'] = wd_summary
+    return _bound_digest(digest)
+
+
+_GEOM_CHECK_PRIORITY_KEYS = (
+    "Name", "Interference", "Intersection", "InterferenceVol", "Result",
+    "Min_Dist", "Max_Dist", "Tip", "TipBogie", "TipWheel", "NominalTip", "MinTip", "MaxTip",
+    "RollAngle", "Total_Proj_Area", "Total_Wet_Area", "Total_Wet_Vol", "StartEnd", "Xac", "Yac", "Zac",
+)
+
+
+def summarize_geometry_check(evidence: dict[str, Any], products: list[dict[str, Any]]) -> dict[str, Any]:
+    digest, _ = _base_digest(evidence, products)
+    objects = (evidence.get("results") or {}).get("objects") or []
+    cases: list[dict[str, Any]] = []
+    for obj in objects:
+        if obj.get("name") == "GeometryAnalysisAll":
+            continue
+        raw_map = {f["name"]: f.get("value") for f in (obj.get("fields") or []) if f.get("index", 0) == 0}
+        compact: dict[str, Any] = {}
+        for key in _GEOM_CHECK_PRIORITY_KEYS:
+            if key in raw_map:
+                sc = _compact_scalar_or_vec(raw_map[key])
+                if sc is not None:
+                    compact[key] = sc
+        for key, val in raw_map.items():
+            if len(compact) >= 14:
+                break
+            if key in compact:
+                continue
+            sc = _compact_scalar_or_vec(val)
+            if sc is not None:
+                compact[key] = sc
+        cases.append({"name": obj.get("name"), "fields": compact})
+        if len(cases) >= 16:
+            break
+    digest["geometry_cases"] = cases
+    digest["case_count"] = max(0, len([o for o in objects if o.get("name") != "GeometryAnalysisAll"]))
+    digest["effective_inputs"] = evidence.get("effective_inputs")
+    return _bound_digest(digest)
+
+
+def summarize_eminton_lord(evidence: dict[str, Any], products: list[dict[str, Any]]) -> dict[str, Any]:
+    digest, _ = _base_digest(evidence, products)
+    objects = (evidence.get("results") or {}).get("objects") or []
+    el_obj = next((o for o in objects if o.get("name") == "EmintonLord"), objects[0] if objects else None)
+    fields = {f["name"]: f.get("value") for f in ((el_obj or {}).get("fields") or []) if f.get("index", 0) == 0}
+    eff = evidence.get("effective_inputs") or {}
+    x_vec = _finite_nums(eff.get("X_vec"))
+    area_vec = _finite_nums(eff.get("Area_vec"))
+    coeffs = _finite_nums(fields.get("Coeff"))
+    digest["eminton_lord"] = {
+        "donq": _compact_scalar(fields.get("Donq")),
+        "coeff_count": len(coeffs),
+        "station_count": len(x_vec),
+        "x_min": min(x_vec) if x_vec else None,
+        "x_max": max(x_vec) if x_vec else None,
+        "max_area": max(area_vec) if area_vec else None,
+    }
+    return _bound_digest(digest)
+
+
+def summarize_planar_slice(evidence: dict[str, Any], products: list[dict[str, Any]]) -> dict[str, Any]:
+    digest, _ = _base_digest(evidence, products)
+    objects = (evidence.get("results") or {}).get("objects") or []
+    sl_obj = objects[0] if objects else None
+    fields = {f["name"]: f.get("value") for f in ((sl_obj or {}).get("fields") or []) if f.get("index", 0) == 0}
+    locs = _finite_nums(fields.get("Slice_Loc"))
+    areas = _finite_nums(fields.get("Slice_Area"))
+    eff = evidence.get("effective_inputs") or {}
+    max_area = max(areas) if areas else None
+    max_loc = locs[areas.index(max_area)] if (max_area is not None and len(locs) == len(areas)) else None
+    digest["planar_slice"] = {
+        "num_slices": _compact_scalar(fields.get("Num_Slices")) or len(areas),
+        "max_area": round(max_area, 6) if max_area is not None else None,
+        "max_area_loc": round(max_loc, 6) if max_loc is not None else None,
+        "x_min": round(min(locs), 6) if locs else None,
+        "x_max": round(max(locs), 6) if locs else None,
+        "measure_duct": bool(_compact_scalar(eff.get("MeasureDuct"))),
+        "axis_vector": fields.get("Axis_Vector"),
+    }
+    digest["effective_inputs"] = {
+        k: eff[k] for k in ("Set", "NumSlices", "Norm", "AutoBoundFlag", "StartVal", "EndVal", "MeasureDuct", "UseModeFlag", "ModeID")
+        if k in eff
+    }
+    return _bound_digest(digest)
+
+
+def summarize_fea_mesh(evidence: dict[str, Any], products: list[dict[str, Any]]) -> dict[str, Any]:
+    digest, _ = _base_digest(evidence, products)
+    objects = (evidence.get("results") or {}).get("objects") or []
+    fea_obj = next((o for o in objects if o.get("name") == "FEAMesh"), objects[0] if objects else None)
+    fields = {f["name"]: _compact_scalar(f.get("value")) for f in ((fea_obj or {}).get("fields") or []) if f.get("index", 0) == 0}
+    digest["fea_mesh"] = {
+        "num_nodes": fields.get("Num_Nodes"),
+        "num_els": fields.get("Num_Els"),
+        "num_tris": fields.get("Num_Tris"),
+        "num_quads": fields.get("Num_Quads"),
+        "num_beams": fields.get("Num_Beams"),
+        "num_free_edges": fields.get("Num_Free_Edges"),
+        "exported_files": [str(p.get("name", "")) for p in products[:10]],
+    }
+    digest["effective_inputs"] = evidence.get("effective_inputs")
     return _bound_digest(digest)

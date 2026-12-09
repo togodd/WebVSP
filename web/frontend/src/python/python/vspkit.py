@@ -68,6 +68,7 @@ from vspkit_core import (  # noqa: F401
     _get_many,
     _new_geometry,
     _parm,
+    _parse_symmetry,
     _section,
     _set,
     _set_many,

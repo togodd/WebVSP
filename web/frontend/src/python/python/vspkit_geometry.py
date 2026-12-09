@@ -24,12 +24,31 @@ from vspkit_core import (
     _get_many,
     _new_geometry,
     _parm,
+    _parse_symmetry,
     _set,
     _set_many,
     _symmetry_mask,
     _write_parm,
     vsp,
 )
+
+_END_CAP_OPTIONS = {
+    'none': lambda: getattr(vsp, 'NO_END_CAP', 0),
+    'flat': lambda: getattr(vsp, 'FLAT_END_CAP', 1),
+    'round': lambda: getattr(vsp, 'ROUND_END_CAP', 2),
+    'edge': lambda: getattr(vsp, 'EDGE_END_CAP', 3),
+    'sharp': lambda: getattr(vsp, 'SHARP_END_CAP', 4),
+    'point': lambda: getattr(vsp, 'POINT_END_CAP', 5),
+}
+
+
+def _resolve_end_cap(cap, label):
+    if isinstance(cap, int) and not isinstance(cap, bool):
+        return cap
+    key = str(cap).strip().lower()
+    if key not in _END_CAP_OPTIONS:
+        raise ValueError(f"{label} must be one of {sorted(_END_CAP_OPTIONS)} (got {cap!r})")
+    return _END_CAP_OPTIONS[key]()
 
 _WING_PANEL_PARAMETER_NAMES = {
     'Span', 'ProjectedSpan', 'Area', 'Root_Chord', 'Tip_Chord', 'Avg_Chord',
@@ -77,7 +96,7 @@ def _wing_tip_coords(x0, y0, z0, rotate_x_deg, panels, sym, geom_id=None):
                 return [round(v, 4) for v in le], [round(v, 4) for v in te]
         except Exception:
             pass
-    div = 2.0 if sym != 'none' else 1.0
+    div = 2.0 if str(sym).strip().lower() in ('xz', 'xy', 'yz', 'x', 'y', 'z') else 1.0
     dx = 0.0
     dy_local = 0.0
     dz_local = 0.0
@@ -102,38 +121,62 @@ def _wing_tip_coords(x0, y0, z0, rotate_x_deg, panels, sym, geom_id=None):
 
 def add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0,
              twist_tip_deg=0.0, airfoil="2412", sym="xz", x=0.0, y=0.0, z=0.0,
-             rotate_x=0.0, aspect=None, parent="", projected_span=None):
-    """Create a wing with native span/area, or set its projected span at fixed area."""
+             rotate_x=0.0, aspect=None, parent="", projected_span=None, *,
+             root_twist_deg=None, twist_location=None, cap_root=None, cap_tip=None,
+             tess_u=None, tess_w=None, rot_n=None, rotate_y=0.0, rotate_z=0.0):
+    """Create a wing with native span/area, or set its projected span at fixed area.
+
+    Supports planar ('none'|'xz'|'xy'|'yz') and axial rotational ('rot_x'|'rot_y'|'rot_z' with rot_n) symmetry,
+    optional root twist, twist pivot location, end caps ('none'|'flat'|'round'|'edge'|'sharp'|'point'), and tessellation.
+    """
     if span <= 0 or area <= 0 or taper < 0 or not all(math.isfinite(v) for v in (span, area, taper)):
         raise ValueError('Wing span and area must be positive; taper must be finite and nonnegative')
     if projected_span is not None and (not math.isfinite(projected_span) or projected_span <= 0):
         raise ValueError('projected_span must be finite and positive')
     if aspect is not None and projected_span is None and not math.isclose(aspect, span * span / area, rel_tol=1e-6):
         raise ValueError('aspect conflicts with span squared / area')
-    sym, symmetry = _symmetry_mask(sym)
-    g = _new_geometry("WING", name, parent, symmetry)
+    sym, symmetry, axial_sym, axial_n = _parse_symmetry(sym, rot_n=rot_n)
+    g = _new_geometry("WING", name, parent, symmetry, axial_symmetry=axial_sym, rot_n=axial_n)
     vsp.SetDriverGroup(g, 1, vsp.SPAN_WSECT_DRIVER, vsp.ROOTC_WSECT_DRIVER, vsp.TIPC_WSECT_DRIVER)
+    planar_div = 2 if symmetry != 0 else 1
     root = 2 * area / (span * (1 + taper))
     panel_items = [
-        ('Span', 'XSec_1', span / (2 if sym != 'none' else 1)),
+        ('Span', 'XSec_1', span / planar_div),
         ('Root_Chord', 'XSec_1', root), ('Tip_Chord', 'XSec_1', root * taper),
         ('Sweep_Location', 'XSec_1', 0), ('Sweep', 'XSec_1', sweep_le_deg),
         ('Dihedral', 'XSec_1', dihedral_deg), ('Twist', 'XSec_1', twist_tip_deg),
         ('X_Rel_Location', 'XForm', float(x)), ('Y_Rel_Location', 'XForm', float(y)),
         ('Z_Rel_Location', 'XForm', float(z)), ('X_Rel_Rotation', 'XForm', float(rotate_x)),
     ]
+    if rotate_y:
+        panel_items.append(('Y_Rel_Rotation', 'XForm', float(rotate_y)))
+    if rotate_z:
+        panel_items.append(('Z_Rel_Rotation', 'XForm', float(rotate_z)))
+    if root_twist_deg is not None:
+        panel_items.append(('Twist', 'XSec_0', float(root_twist_deg)))
+    if twist_location is not None:
+        panel_items.extend([('Twist_Location', 'XSec_0', float(twist_location)), ('Twist_Location', 'XSec_1', float(twist_location))])
+    if cap_root is not None:
+        panel_items.append(('CapUMinOption', 'EndCap', _resolve_end_cap(cap_root, 'cap_root')))
+    if cap_tip is not None:
+        panel_items.append(('CapUMaxOption', 'EndCap', _resolve_end_cap(cap_tip, 'cap_tip')))
+    if tess_u is not None:
+        panel_items.append(('SectTess_U', 'XSec_1', int(tess_u)))
+    if tess_w is not None:
+        panel_items.append(('Tess_W', 'Shape', int(tess_w)))
     _set_many(g, panel_items)
+    expected_native_mult = 2.0 if axial_sym else 1.0
     if projected_span is not None:
         native_projection = _get(g, 'TotalProjectedSpan', 'WingGeom')
         if not native_projection or native_projection <= 1e-9:
             raise ValueError('Wing has no usable native projected span')
-        ratio = projected_span / native_projection
+        ratio = (projected_span * expected_native_mult) / native_projection
         span *= ratio
         root /= ratio
         if aspect is not None and not math.isclose(aspect, span * span / area, rel_tol=1e-6):
             raise ValueError('aspect conflicts with the final span squared / area')
         _set_many(g, [
-            ('Span', 'XSec_1', span / (2 if sym != 'none' else 1)),
+            ('Span', 'XSec_1', span / planar_div),
             ('Root_Chord', 'XSec_1', root), ('Tip_Chord', 'XSec_1', root * taper),
         ])
     if airfoil:
@@ -148,23 +191,29 @@ def add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0,
     actual_projection = reads[("WingGeom", "TotalProjectedSpan")]
     actual_area = reads[("WingGeom", "TotalArea")]
     actual_ar = reads[("WingGeom", "TotalAR")]
-    if actual_span is None or abs(actual_span - span) > 1e-6 * max(1.0, span):
-        raise ValueError(f"wing span readback {actual_span} != requested {span}")
-    if actual_area is None or abs(actual_area - area) > 1e-6 * max(1.0, area):
-        raise ValueError(f"wing area readback {actual_area} != requested {area}")
-    if projected_span is not None and (actual_projection is None or not math.isclose(actual_projection, projected_span, rel_tol=1e-6)):
-        raise ValueError(f"wing projected span readback {actual_projection} != requested {projected_span}")
+    # OpenVSP WingGeom::ComputeTotalSpan/Area/ProjSpan multiplies single-side values by 2 whenever
+    # GetSymFlag() != 0 (including axial symmetry where each of rot_n blades has span/area).
+    if actual_span is None or abs(actual_span - span * expected_native_mult) > 1e-6 * max(1.0, span * expected_native_mult):
+        raise ValueError(f"wing span readback {actual_span} != requested {span * expected_native_mult}")
+    if actual_area is None or abs(actual_area - area * expected_native_mult) > 1e-6 * max(1.0, area * expected_native_mult):
+        raise ValueError(f"wing area readback {actual_area} != requested {area * expected_native_mult}")
+    if projected_span is not None and (actual_projection is None or not math.isclose(actual_projection, projected_span * expected_native_mult, rel_tol=1e-6)):
+        raise ValueError(f"wing projected span readback {actual_projection} != requested {projected_span * expected_native_mult}")
     tip_le, tip_te = _wing_tip_coords(
         x, y, z, rotate_x,
-        [{'span': actual_span, 'sweep_le_deg': sweep_le_deg, 'dihedral_deg': dihedral_deg,
+        [{'span': span, 'sweep_le_deg': sweep_le_deg, 'dihedral_deg': dihedral_deg,
           'tip_chord': reads[("XSec_1", "Tip_Chord")]}],
         sym,
         geom_id=g,
     )
     return {
         "geom_id": g, "id": g, "name": name,
-        "span": actual_span, "projected_span": actual_projection,
-        "parent": vsp.GetGeomParent(g), "area": actual_area, "aspect_ratio": actual_ar,
+        "span": span if axial_sym else actual_span,
+        "projected_span": (actual_projection / expected_native_mult) if (axial_sym and actual_projection is not None) else actual_projection,
+        "parent": vsp.GetGeomParent(g),
+        "area": area if axial_sym else actual_area,
+        "aspect_ratio": (actual_ar / expected_native_mult) if (axial_sym and actual_ar is not None) else actual_ar,
+        **({"copies": axial_n, "total_copies_area": area * axial_n} if axial_sym and axial_n else {}),
         "root_chord": reads[("XSec_1", "Root_Chord")],
         "tip_chord": reads[("XSec_1", "Tip_Chord")],
         "taper": reads[("XSec_1", "Taper")],
@@ -175,15 +224,19 @@ def add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0,
     }
 
 
-def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0, parent=""):
+def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0, parent="", *,
+                    root_twist_deg=None, twist_location=None, cap_root=None, cap_tip=None,
+                    tess_u=None, tess_w=None, rot_n=None, rotate_y=0.0, rotate_z=0.0):
     """Create a multi-panel wing from contiguous trapezoids and verify its planform.
 
     Each panel MUST be a dict: `{"span": 4.0, "root_chord": 1.0, "tip_chord": 0.6, "sweep_le_deg": 0.0, "dihedral_deg": 0.0, "twist_deg": 0.0, "airfoil": "2412"}`.
     `span` is total panel span (split across sym="xz" automatically); adjacent panels must match tip_chord == next root_chord.
+    Optional wing-level kwargs: `root_twist_deg`, `twist_location`, `cap_root`, `cap_tip`, `tess_u`, `tess_w`, `rot_n`, `rotate_y`, `rotate_z`.
     """
     if not isinstance(panels, (list, tuple)) or not 1 <= len(panels) <= 16:
         raise ValueError('panels must contain 1..16 trapezoids')
-    sym, symmetry = _symmetry_mask(sym)
+    sym, symmetry, axial_sym, axial_n = _parse_symmetry(sym, rot_n=rot_n)
+    planar_div = 2 if symmetry != 0 else 1
     rows = []
     for index, panel in enumerate(panels):
         if not isinstance(panel, dict):
@@ -202,6 +255,8 @@ def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0, p
             'sweep_le_deg': float(panel.get('sweep_le_deg', 0.0)),
             'dihedral_deg': float(panel.get('dihedral_deg', 0.0)),
             'twist_deg': float(panel.get('twist_deg', 0.0)),
+            'twist_location': panel.get('twist_location', twist_location),
+            'tess_u': panel.get('tess_u', tess_u),
             'airfoil': panel.get('airfoil', '2412'),
         }
         if not all(math.isfinite(values[key]) for key in ('sweep_le_deg', 'dihedral_deg', 'twist_deg')):
@@ -211,7 +266,7 @@ def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0, p
         rows.append(values)
     span = sum(row['span'] for row in rows)
     area = sum(row['span'] * (row['root_chord'] + row['tip_chord']) / 2.0 for row in rows)
-    g = _new_geometry("WING", name, parent, symmetry)
+    g = _new_geometry("WING", name, parent, symmetry, axial_symmetry=axial_sym, rot_n=axial_n)
     surf = _api("GetXSecSurf")(g, 0)
     while _api("GetNumXSec")(surf) < len(rows) + 1:
         _api("InsertXSec")(g, 1, vsp.XS_FOUR_SERIES)
@@ -220,10 +275,14 @@ def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0, p
         _api("SetDriverGroup")(g, index + 1, vsp.SPAN_WSECT_DRIVER,
                                vsp.ROOTC_WSECT_DRIVER, vsp.TIPC_WSECT_DRIVER)
     all_parms = []
+    if root_twist_deg is not None:
+        all_parms.append(('Twist', 'XSec_0', float(root_twist_deg)))
+    if twist_location is not None:
+        all_parms.append(('Twist_Location', 'XSec_0', float(twist_location)))
     for index, row in enumerate(rows):
         grp = f'XSec_{index + 1:d}'
         all_parms.extend([
-            ('Span', grp, row['span'] / (2 if sym != 'none' else 1)),
+            ('Span', grp, row['span'] / planar_div),
             ('Root_Chord', grp, row['root_chord']),
             ('Tip_Chord', grp, row['tip_chord']),
             ('Sweep_Location', grp, 0),
@@ -231,10 +290,24 @@ def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0, p
             ('Dihedral', grp, row['dihedral_deg']),
             ('Twist', grp, row['twist_deg']),
         ])
+        if row['twist_location'] is not None:
+            all_parms.append(('Twist_Location', grp, float(row['twist_location'])))
+        if row['tess_u'] is not None:
+            all_parms.append(('SectTess_U', grp, int(row['tess_u'])))
     all_parms.extend([
         ('X_Rel_Location', 'XForm', float(x)), ('Y_Rel_Location', 'XForm', float(y)),
         ('Z_Rel_Location', 'XForm', float(z)), ('X_Rel_Rotation', 'XForm', float(rotate_x)),
     ])
+    if rotate_y:
+        all_parms.append(('Y_Rel_Rotation', 'XForm', float(rotate_y)))
+    if rotate_z:
+        all_parms.append(('Z_Rel_Rotation', 'XForm', float(rotate_z)))
+    if cap_root is not None:
+        all_parms.append(('CapUMinOption', 'EndCap', _resolve_end_cap(cap_root, 'cap_root')))
+    if cap_tip is not None:
+        all_parms.append(('CapUMaxOption', 'EndCap', _resolve_end_cap(cap_tip, 'cap_tip')))
+    if tess_w is not None:
+        all_parms.append(('Tess_W', 'Shape', int(tess_w)))
     _set_many(g, all_parms)
     for index, row in enumerate(rows + [rows[-1]]):
         if row['airfoil']:
@@ -244,14 +317,18 @@ def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0, p
     actual_span = reads[("WingGeom", "TotalSpan")]
     actual_area = reads[("WingGeom", "TotalArea")]
     actual_ar = reads[("WingGeom", "TotalAR")]
-    if actual_span is None or abs(actual_span - span) > 1e-6 * max(1.0, span):
-        raise ValueError(f"multi-panel span readback {actual_span} != requested {span}")
-    if actual_area is None or abs(actual_area - area) > 1e-6 * max(1.0, area):
-        raise ValueError(f"multi-panel area readback {actual_area} != requested {area}")
+    expected_native_mult = 2.0 if axial_sym else 1.0
+    if actual_span is None or abs(actual_span - span * expected_native_mult) > 1e-6 * max(1.0, span * expected_native_mult):
+        raise ValueError(f"multi-panel span readback {actual_span} != requested {span * expected_native_mult}")
+    if actual_area is None or abs(actual_area - area * expected_native_mult) > 1e-6 * max(1.0, area * expected_native_mult):
+        raise ValueError(f"multi-panel area readback {actual_area} != requested {area * expected_native_mult}")
     tip_le, tip_te = _wing_tip_coords(x, y, z, rotate_x, rows, sym, geom_id=g)
     return {
         "geom_id": g, "id": g, "name": name,
-        "span": actual_span, "area": actual_area, "aspect_ratio": actual_ar,
+        "span": span if axial_sym else actual_span,
+        "area": area if axial_sym else actual_area,
+        "aspect_ratio": (actual_ar / expected_native_mult) if (axial_sym and actual_ar is not None) else actual_ar,
+        **({"copies": axial_n, "total_copies_area": area * axial_n} if axial_sym and axial_n else {}),
         "panels": len(rows),
         "tip_le_xyz": tip_le, "tip_te_xyz": tip_te,
         "bbox": _mirrored_bbox_readback(g),

@@ -443,17 +443,20 @@ export type Snapshot = { bytes: Uint8Array; name: string }
 
 export interface NativeAnalysisOptions {
   mode_id?: string
-  analysis: 'vspaero_sweep' | 'vspaero_stability' | 'comp_mass' | 'parasite_drag' | 'wave_drag' | 'blade_element' | 'geometry_check' | 'surface_intersection' | 'fea_mesh' | 'export_cad' | 'planar_slice' | 'projection' | 'degen_geom' | 'surface_patches' | 'degen_geom_mesh'
+  analysis: 'vspaero_sweep' | 'vspaero_stability' | 'comp_mass' | 'parasite_drag' | 'wave_drag' | 'eminton_lord' | 'blade_element' | 'geometry_check' | 'surface_intersection' | 'fea_mesh' | 'export_cad' | 'planar_slice' | 'projection' | 'degen_geom' | 'surface_patches' | 'degen_geom_mesh'
   conditions?: IsolatedSweepConditions
   settings?: Record<string, number>
   mass?: CompMassOptions
   fea_structure_id?: string
-  inputs?: Record<string, { type: 'int' | 'double' | 'string'; values: (string | number)[] }>
+  fea_export_formats?: Array<'calculix' | 'nastran' | 'gmsh' | 'stl' | 'mass' | 'step' | 'iges'>
+  inputs?: Record<string, { type: 'int' | 'double' | 'string'; values: (string | number)[] } | { type: 'vec3d'; values: [number, number, number][] }>
   export_format?: 'iges' | 'stl' | 'obj' | 'degen_geom' | 'svg' | 'dxf' | 'cart3d' | 'gmsh' | 'plot3d' | 'selig_airfoil' | 'iges_stitch' | 'step' | 'step_stitch' | 'bem'
   export_options?: Record<string, unknown>
   file_stem?: string
   prop_id?: string
   set?: number
+  cp_slices?: { x?: number[]; y?: number[]; z?: number[] }
+  trim?: { cl_required: number; tolerance?: number; max_iterations?: number }
   stability_mode?: '6dof' | 'pitch' | 'adjoint' | 'roll_rate' | 'pitch_rate' | 'yaw_rate'
   flight_grid?: { beta_deg?: number[]; mach?: number[]; reynolds?: number[]; control?: { group_index: number; deflection_deg: number[] } }
 }

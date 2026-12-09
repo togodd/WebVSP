@@ -135,6 +135,8 @@ def collect_analysis_inputs(analysis: str) -> dict[str, Any]:
             out[name] = list(vsp.GetDoubleAnalysisInput(analysis, name))
         elif t == vsp.STRING_DATA:
             out[name] = list(vsp.GetStringAnalysisInput(analysis, name))
+        elif t == vsp.VEC3D_DATA:
+            out[name] = [[float(p.x()), float(p.y()), float(p.z())] for p in vsp.GetVec3dAnalysisInput(analysis, name)]
     return out
 
 
@@ -144,6 +146,7 @@ def set_analysis_input(analysis: str, name: str, value: Any, explicit_type: str 
         vsp.INT_DATA: "int",
         vsp.DOUBLE_DATA: "double",
         vsp.STRING_DATA: "string",
+        vsp.VEC3D_DATA: "vec3d",
     }.get(t)
     if explicit_type is not None and expected is not None and explicit_type != expected:
         raise ValueError(f"Native type mismatch for {analysis}.{name}: expected {expected}, got {explicit_type}")
@@ -166,6 +169,26 @@ def set_analysis_input(analysis: str, name: str, value: Any, explicit_type: str 
     elif expected == "string" or (expected is None and explicit_type == "string"):
         vals_s = [str(v) for v in (value if isinstance(value, list) else [value])]
         vsp.SetStringAnalysisInput(analysis, name, vals_s)
+    elif expected == "vec3d" or (expected is None and explicit_type == "vec3d"):
+        raw_vecs = value
+        if (
+            isinstance(raw_vecs, (list, tuple))
+            and len(raw_vecs) == 3
+            and all(isinstance(c, (int, float)) and not isinstance(c, bool) for c in raw_vecs)
+        ):
+            raw_vecs = [raw_vecs]
+        if not isinstance(raw_vecs, (list, tuple)) or not raw_vecs:
+            raise ValueError(f"Invalid vec3d value for {analysis}.{name}: {value!r}")
+        vecs = []
+        for item in raw_vecs:
+            if (
+                not isinstance(item, (list, tuple))
+                or len(item) != 3
+                or any(isinstance(c, bool) or not isinstance(c, (int, float)) or not math.isfinite(float(c)) for c in item)
+            ):
+                raise ValueError(f"Invalid vec3d triplet for {analysis}.{name}: {item!r}")
+            vecs.append(vsp.vec3d(float(item[0]), float(item[1]), float(item[2])))
+        vsp.SetVec3dAnalysisInput(analysis, name, vecs)
     else:
         raise ValueError(f"Unsupported native input {analysis}.{name}")
 

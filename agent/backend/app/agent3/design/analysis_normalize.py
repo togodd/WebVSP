@@ -130,6 +130,8 @@ _TOP_LEVEL_SETTINGS = _PARASITE_ALLOWED | frozenset({
 
 _DOUBLE_NATIVE_INPUTS: dict[str, frozenset[str]] = {
     "wave_drag": frozenset({"Mach", "Sref"}),
+    "eminton_lord": frozenset({"X_vec", "Area_vec"}),
+    "planar_slice": frozenset({"StartVal", "EndVal"}),
     "parasite_drag": frozenset({
         "Altitude", "DeltaTemp", "Temperature", "Pressure", "Density",
         "DynaVisc", "SpecificHeatRatio", "KineVisc", "Mach", "Re_L", "Vinf", "Sref",
@@ -137,11 +139,16 @@ _DOUBLE_NATIVE_INPUTS: dict[str, frozenset[str]] = {
 }
 _INT_NATIVE_INPUTS: dict[str, frozenset[str]] = {
     "wave_drag": frozenset({"NumSlices", "NumRotSects", "Set", "SymmFlag", "UseModeFlag", "RefFlag"}),
+    "planar_slice": frozenset({"Set", "NumSlices", "UseModeFlag", "AutoBoundFlag", "MeasureDuct"}),
     "parasite_drag": frozenset({
         "LengthUnit", "VelocityUnit", "TempUnit", "AltLengthUnit", "PresUnit",
         "ExportSubCompFlag", "FreestreamPropChoice", "LamCfEqnChoice",
         "TurbCfEqnChoice", "RecomputeGeom", "GeomSet", "UseModeFlag", "RefFlag",
     }),
+}
+_VEC3D_NATIVE_INPUTS: dict[str, frozenset[str]] = {
+    "planar_slice": frozenset({"Norm"}),
+    "projection": frozenset({"Direction"}),
 }
 
 
@@ -152,11 +159,27 @@ def _expected_input_type(kind: str | None, key: str) -> str | None:
         return "double"
     if key in _INT_NATIVE_INPUTS.get(kind, ()):
         return "int"
+    if key in _VEC3D_NATIVE_INPUTS.get(kind, ()):
+        return "vec3d"
     return None
+
+
+def _is_finite_triplet(row: Any) -> bool:
+    return (
+        isinstance(row, (list, tuple))
+        and len(row) == 3
+        and all(isinstance(c, (int, float)) and not isinstance(c, bool) and math.isfinite(float(c)) for c in row)
+    )
 
 
 def _wrap_native_input(val: Any, *, expected_type: str | None = None) -> Any:
     if isinstance(val, dict) and "type" in val and "values" in val:
+        if expected_type == "vec3d" and val.get("type") in ("double", "int", "vec3d"):
+            raw_v = val.get("values")
+            if _is_finite_triplet(raw_v):
+                return {"type": "vec3d", "values": [[float(raw_v[0]), float(raw_v[1]), float(raw_v[2])]]}
+            if isinstance(raw_v, list) and raw_v and all(_is_finite_triplet(row) for row in raw_v):
+                return {"type": "vec3d", "values": [[float(c) for c in row] for row in raw_v]}
         if (
             expected_type == "double"
             and val.get("type") == "int"
@@ -178,6 +201,11 @@ def _wrap_native_input(val: Any, *, expected_type: str | None = None) -> Any:
         ):
             return {"type": "int", "values": [int(v) for v in val["values"]]}
         return val
+    if expected_type == "vec3d":
+        if _is_finite_triplet(val):
+            return {"type": "vec3d", "values": [[float(val[0]), float(val[1]), float(val[2])]]}
+        if isinstance(val, (list, tuple)) and val and all(_is_finite_triplet(row) for row in val):
+            return {"type": "vec3d", "values": [[float(c) for c in row] for row in val]}
     items = val if isinstance(val, list) else [val]
     if not items:
         return val

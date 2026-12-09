@@ -1,6 +1,7 @@
 """Native OpenMP VSPAERO sweep & stability execution with 100% browser parity."""
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -22,8 +23,13 @@ from native_worker.common import (
 )
 from native_worker.config import VSPAERO_BIN_DIR
 from native_worker.vspaero_results import (
+    extract_actuator_disks,
+    extract_cp_slices,
+    extract_rotor_and_group_results,
     extract_spanwise_loads,
     extract_stability_derivatives,
+    parse_history_last_row,
+    parse_trim_file,
 )
 
 _STAB_CLI_FLAG = {
@@ -111,8 +117,10 @@ def _validate_geom_sets(thick_set: int | None, thin_set: int | None) -> None:
 def _collect_vspaero_products(workdir: Path) -> list[dict[str, Any]]:
     products = []
     total = 0
-    suffixes = (".lod", ".adb", ".adb.cases", ".polar", ".history", ".stab", ".aerocenter.stab",
-                ".adjoint.stab", ".pstab", ".qstab", ".rstab", ".trim")
+    suffixes = (
+        ".lod", ".adb", ".adb.cases", ".polar", ".history", ".stab", ".aerocenter.stab",
+        ".adjoint.stab", ".pstab", ".qstab", ".rstab", ".trim", ".slc",
+    )
     for suffix in suffixes:
         matches = sorted(workdir.glob(f"*{suffix}"))
         if not matches:
@@ -124,6 +132,16 @@ def _collect_vspaero_products(workdir: Path) -> list[dict[str, Any]]:
         if total > MAX_PRODUCT_BYTES:
             raise ValueError("Solver viewer products exceed 32 MiB")
         products.append(encode_product(f"case{suffix}", raw))
+    # Also collect up to 8 unsteady/rotating-blade group or rotor history files when generated.
+    extra_files = sorted(workdir.glob("*.rotor.*"))[:4] + sorted(workdir.glob("*.group.*"))[:4]
+    for path in extra_files:
+        raw = path.read_bytes()
+        if not raw:
+            continue
+        total += len(raw)
+        if total > MAX_PRODUCT_BYTES:
+            break
+        products.append(encode_product(path.name, raw))
     return products
 
 
@@ -291,10 +309,31 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
     vsp.SetAnalysisInputDefaults("VSPAEROSweep")
     _bind_vspaero_sets("VSPAEROSweep", mode_id, thick_set, thin_set)
 
-    ncpu = int(normalized.pop("NCPU", DEFAULT_NCPU))
-    vsp.SetIntAnalysisInput("VSPAEROSweep", "NCPU", [max(1, min(ncpu, DEFAULT_NCPU))])
-    if "CpSliceFlag" in valid_sweep:
-        vsp.SetIntAnalysisInput("VSPAEROSweep", "CpSliceFlag", [0])
+    ncpu = max(1, min(int(normalized.pop("NCPU", DEFAULT_NCPU)), DEFAULT_NCPU))
+    vsp.SetIntAnalysisInput("VSPAEROSweep", "NCPU", [ncpu])
+
+    # CpSliceFlag lives on the VSPAEROSettings container (NOT VSPAEROSweep analysis inputs).
+    cp_slices_req = options.get("cp_slices") if not stability else None
+    cp_flag_pid = vsp.FindParm(vsp_container, "CpSliceFlag", "VSPAERO") if vsp_container else ""
+    if cp_slices_req and isinstance(cp_slices_req, dict):
+        if hasattr(vsp, "DeleteAllCpSlices"):
+            vsp.DeleteAllCpSlices()
+        slice_total = 0
+        for axis_key, axis_enum in (("x", 0), ("y", 1), ("z", 2)):
+            locs = cp_slices_req.get(axis_key) or []
+            for loc in locs:
+                if not finite(loc):
+                    raise ValueError(f"cp_slices.{axis_key} coordinates must be finite numbers")
+                slice_total += 1
+                if slice_total > 16:
+                    raise ValueError("cp_slices supports at most 16 total slice planes per run")
+                vsp.AddCpSlice(axis_enum, float(loc))
+        if slice_total > 0 and cp_flag_pid:
+            vsp.SetParmVal(cp_flag_pid, 1.0)
+        elif cp_flag_pid:
+            vsp.SetParmVal(cp_flag_pid, 0.0)
+    elif cp_flag_pid:
+        vsp.SetParmVal(cp_flag_pid, 0.0)
     cond = options.get("conditions") or {}
     alpha_n = int(cond.get("alpha_points", 1)) if cond else 1
     if stability and alpha_n > 5:
@@ -332,6 +371,39 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
                     if n_k not in normalized and not flight_grid.get(axis):
                         set_analysis_input("VSPAEROSweep", n_k, 1)
 
+    trim_req = options.get("trim") if not stability else None
+    if trim_req and isinstance(trim_req, dict):
+        if total_cases != 1:
+            raise ValueError("VSPAERO -trim requires exactly 1 flight case (alpha_points=1 and scalar beta/mach/reynolds)")
+        cl_req_chk = float(trim_req["cl_required"])
+        trim_tol_chk = float(trim_req.get("tolerance", 0.01))
+        if not finite(cl_req_chk) or not finite(trim_tol_chk) or trim_tol_chk <= 0:
+            raise ValueError("VSPAERO -trim requires finite cl_required and positive finite tolerance")
+        # Force single-point sweep dimensions so a frozen .vsp3 with stored AlphaNpts/MachNpts/etc. > 1
+        # never writes multi-point lists that cause `vspaero -trim` to abort.
+        cur_sweep = collect_analysis_inputs("VSPAEROSweep")
+        for s_k, e_k, n_k in (
+            ("AlphaStart", "AlphaEnd", "AlphaNpts"),
+            ("BetaStart", "BetaEnd", "BetaNpts"),
+            ("MachStart", "MachEnd", "MachNpts"),
+            ("ReCref", "ReCrefEnd", "ReCrefNpts"),
+        ):
+            vsp.SetIntAnalysisInput("VSPAEROSweep", n_k, [1])
+            s_vals = cur_sweep.get(s_k)
+            if isinstance(s_vals, list) and s_vals and finite(s_vals[0]):
+                vsp.SetDoubleAnalysisInput("VSPAEROSweep", e_k, [float(s_vals[0])])
+        active_groups = []
+        for gid in list(vsp.GetControlSurfaceGroupIDVec()):
+            act_pid = vsp.FindParm(gid, "ActiveFlag", "ControlSurfaceGroup")
+            if not act_pid or int(round(vsp.GetParmVal(act_pid))) == 1:
+                active_groups.append(gid)
+        if len(active_groups) != 1:
+            raise ValueError(
+                f"VSPAERO native -trim requires exactly 1 active control surface group (found {len(active_groups)}). "
+                "Keep only the pitch/elevon control group active (ActiveFlag=1) or use vspkit.trim() for multi-group trim."
+            )
+        vsp.SetIntAnalysisInput("VSPAEROSweep", "StopBeforeRun", [1])
+
     stab_mode = options.get("stability_mode") or "6dof"
     unsteady_map = {"6dof": 1, "roll_rate": 2, "pitch_rate": 3, "yaw_rate": 4, "pitch": 5, "adjoint": 6}
     vsp.SetIntAnalysisInput("VSPAEROSweep", "UnsteadyType", [unsteady_map.get(stab_mode, 1) if stability else 0])
@@ -350,6 +422,108 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
             vsp_errs.append(msg)
     if vsp_errs and not root_id:
         raise RuntimeError(f"VSPAEROSweep failed: {'; '.join(vsp_errs)}")
+
+    # Native vspaero -trim execution: VSPAEROMgr doesn't expose -trim directly, so StopBeforeRun=1
+    # generated the authoritative mesh + .vspaero setup, and we now patch Trim* lines and invoke vspaero -trim.
+    if trim_req and isinstance(trim_req, dict):
+        setup_matches = sorted(workdir.glob("*.vspaero"))
+        if not setup_matches:
+            raise WorkerDiagnosticError(
+                "VSPAERO StopBeforeRun did not generate a .vspaero setup file for -trim",
+                code="VSPAERO_TRIM_SETUP_MISSING",
+            )
+        setup_path = setup_matches[0]
+        cl_req = float(trim_req["cl_required"])
+        trim_tol = float(trim_req.get("tolerance", 0.01))
+        trim_iters = max(1, min(int(trim_req.get("max_iterations", 10)), 25))
+        orig_txt = setup_path.read_text(encoding="utf-8", errors="replace")
+        # Strip any pre-existing Trim* directives (vspaero.C stops at the first match).
+        cleaned_lines = [
+            ln for ln in orig_txt.splitlines()
+            if not ln.lstrip().startswith(("TrimNumberOfIterations", "TrimCLRequired", "TrimTolerance"))
+        ]
+        patched = (
+            "\n".join(cleaned_lines).rstrip()
+            + f"\nTrimNumberOfIterations = {trim_iters}\n"
+            + f"TrimCLRequired = {cl_req:.6f}\n"
+            + f"TrimTolerance = {trim_tol:.6f}\n"
+        )
+        setup_path.write_text(patched, encoding="utf-8")
+        case_stem = setup_path.stem
+        vspaero_exe = str(Path(VSPAERO_BIN_DIR) / "vspaero")
+        cli_args = ["-omp", str(ncpu), "-trim"]
+        if vsp_container:
+            ge_tog = vsp.FindParm(vsp_container, "GroundEffectToggle", "VSPAERO")
+            ge_val = vsp.FindParm(vsp_container, "GroundEffect", "VSPAERO")
+            if ge_tog and int(round(vsp.GetParmVal(ge_tog))) == 1 and ge_val:
+                h_ge = float(vsp.GetParmVal(ge_val))
+                if finite(h_ge) and h_ge >= 0.0:
+                    cli_args.extend(["-groundheight", f"{h_ge:.6f}"])
+        cli_args.append(case_stem)
+        try:
+            proc = subprocess.run(
+                [vspaero_exe, *cli_args],
+                cwd=str(workdir),
+                capture_output=True,
+                text=True,
+                timeout=240,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise WorkerDiagnosticError(
+                "VSPAERO -trim timed out after 240s",
+                code="VSPAERO_TRIM_TIMEOUT",
+                diagnostic={"args": cli_args, "timeout_s": 240},
+                next_action="Reduce WakeNumIter (e.g. 8-16), coarsen wing tessellation, or lower trim.max_iterations.",
+            ) from exc
+        trim_data = parse_trim_file(workdir, tolerance=trim_tol)
+        if proc.returncode != 0 or trim_data is None:
+            tail = ((proc.stderr or "") + "\n" + (proc.stdout or "")).strip()[-1200:]
+            raise WorkerDiagnosticError(
+                f"VSPAERO -trim exited with code {proc.returncode} (trim_found={trim_data is not None})",
+                code="VSPAERO_TRIM_FAILED",
+                diagnostic={"returncode": proc.returncode, "solver_log_tail": tail, "setup_excerpt": patched[:500]},
+                next_action="Verify exactly 1 active pitch/elevon control surface group exists with non-zero pitch authority (CMm_delta != 0) and a reasonable TrimCLRequired.",
+            )
+        products = _collect_vspaero_products(workdir)
+        hist_row = parse_history_last_row(workdir) or {}
+        actuator_disks = extract_actuator_disks()
+        ref = {k: float(sweep_inputs[vk]) for k, vk in (("sref", "Sref"), ("bref", "bref"), ("cref", "cref"), ("xcg", "Xcg"), ("ycg", "Ycg"), ("zcg", "Zcg"))}
+        trimmed_cd = hist_row.get("cd")
+        trimmed_cdi = hist_row.get("cdi")
+        trimmed_ld = (
+            (trim_data["cl"] / trimmed_cd)
+            if (trimmed_cd is not None and abs(trimmed_cd) > 1e-12)
+            else hist_row.get("ld")
+        )
+        trimmed_case = {
+            "alpha_deg": trim_data["alpha_deg"],
+            "beta_deg": float(sweep_inputs.get("BetaStart", 0.0)),
+            "mach": float(sweep_inputs.get("MachStart", 0.0)),
+            "reynolds": float(sweep_inputs.get("ReCref", 0.0)),
+            "cl": trim_data["cl"],
+            "cd": trimmed_cd,
+            **({"cdi": trimmed_cdi} if trimmed_cdi is not None else {}),
+            **({"ld": trimmed_ld} if trimmed_ld is not None else {}),
+            "cmy": trim_data["cm"],
+            "deflection_deg": trim_data["deflection_deg"],
+            **({"log10_l2_residual": hist_row["log10_l2_residual"]} if hist_row.get("log10_l2_residual") is not None else {}),
+            **({"log10_max_residual": hist_row["log10_max_residual"]} if hist_row.get("log10_max_residual") is not None else {}),
+            "converged": trim_data["converged"],
+        }
+        return {
+            "solver_launches": 1, "snapshot_sha256": snapshot_sha, "analysis": "vspaero_sweep",
+            "native_analysis": "VSPAEROSweep", "effective_inputs": {"geometry": geom_inputs, "sweep": sweep_inputs, "trim": trim_req},
+            "results": None, "products": products, "warnings": [RAW_NATIVE_WARNING],
+            "data": {
+                "snapshotSha256": snapshot_sha, "snapshot_sha256": snapshot_sha, "rootId": root_id,
+                "reference": ref, "cases": [trimmed_case], "trim": trim_data,
+                **({"actuator_disks": actuator_disks} if actuator_disks else {}),
+                "sweepInputs": sweep_inputs, "geometryInputs": geom_inputs,
+                "solver": {"exitCode": 0, "args": cli_args, "setup": patched,
+                           "version": f"OpenVSP {vsp.GetVSPVersion()} Native OpenMP -trim (NCPU={ncpu})"},
+            },
+        }
     child_ids = list(vsp.GetStringResults(root_id, "ResultsVec")) if (root_id and "ResultsVec" in vsp.GetAllDataNames(root_id)) else []
     products = _collect_vspaero_products(workdir)
     setup_text = _read_setup_text(workdir)
@@ -422,6 +596,7 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
                 ),
             )
         cli_flag = _STAB_CLI_FLAG.get(stab_mode, "-stab")
+        actuator_disks = extract_actuator_disks()
         return {
             "solver_launches": 1, "snapshot_sha256": snapshot_sha, "analysis": "vspaero_stability",
             "native_analysis": "VSPAEROSweep", "effective_inputs": {"geometry": geom_inputs, "sweep": sweep_inputs},
@@ -429,6 +604,7 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
             "data": {
                 "snapshot_sha256": snapshot_sha, "native_analysis": "VSPAEROSweep",
                 "stability": stab_rows, "convergence": conv_rows, "geometry_inputs": geom_inputs, "sweep_inputs": sweep_inputs,
+                **({"actuator_disks": actuator_disks} if actuator_disks else {}),
                 "solver": {"exitCode": 0, "args": ["-omp", str(ncpu), cli_flag], "setup": setup_text,
                            "version": f"OpenVSP {vsp.GetVSPVersion()} Native OpenMP (NCPU={ncpu})"},
             },
@@ -574,14 +750,25 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
             })
     cases.sort(key=lambda c: (c["alpha_deg"], c["beta_deg"], c["mach"], c["reynolds"]))
     spanwise = extract_spanwise_loads(load_ids, ref["sref"], ref["bref"])
+    rotors, groups = extract_rotor_and_group_results(child_ids)
+    actuator_disks = extract_actuator_disks()
+    cp_slices = extract_cp_slices(child_ids)
     return {
         "solver_launches": 1, "snapshot_sha256": snapshot_sha, "analysis": "vspaero_sweep",
-        "native_analysis": "VSPAEROSweep", "effective_inputs": {"geometry": geom_inputs, "sweep": sweep_inputs},
+        "native_analysis": "VSPAEROSweep",
+        "effective_inputs": {
+            "geometry": geom_inputs, "sweep": sweep_inputs,
+            **({"cp_slices": cp_slices_req} if cp_slices_req else {}),
+        },
         "results": None, "products": products, "warnings": [RAW_NATIVE_WARNING],
         "data": {
             "snapshotSha256": snapshot_sha, "snapshot_sha256": snapshot_sha, "rootId": root_id,
             "reference": ref, "cases": cases,
             "sweepInputs": sweep_inputs, "geometryInputs": geom_inputs, "spanwise_loads": spanwise,
+            **({"rotors": rotors} if rotors else {}),
+            **({"groups": groups} if groups else {}),
+            **({"actuator_disks": actuator_disks} if actuator_disks else {}),
+            **({"cp_slices": cp_slices} if cp_slices else {}),
             "solver": {"exitCode": 0, "args": ["-omp", str(ncpu)], "setup": setup_text,
                        "version": f"OpenVSP {vsp.GetVSPVersion()} Native OpenMP (NCPU={ncpu})"},
         },

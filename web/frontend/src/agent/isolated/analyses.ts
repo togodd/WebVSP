@@ -7,11 +7,14 @@ import { computeCompMass } from './compMass'
 import { createModelQueries } from './model'
 import { nativeInputOverrides, verifyNativeInputs, verifyParasiteFlow } from './nativeInputs'
 
-const analyses = { parasite_drag: 'ParasiteDrag', wave_drag: 'WaveDrag', blade_element: 'BladeElement',
+const analyses = { parasite_drag: 'ParasiteDrag', wave_drag: 'WaveDrag', eminton_lord: 'EmintonLord', blade_element: 'BladeElement',
   geometry_check: 'GeometryAnalysis', surface_intersection: 'SurfaceIntersection', fea_mesh: 'FeaMeshAnalysis', export_cad: 'DegenGeom', planar_slice: 'PlanarSlice', projection: 'Projection', degen_geom: 'DegenGeom', surface_patches: 'SurfacePatches', degen_geom_mesh: 'DegenGeomMesh' } as const
 
 export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, options: NativeAnalysisOptions, caseLimit = 41): Promise<IsolatedNativeAnalysis> {
   const { call, fs } = engine
+  if (options.cp_slices) throw new Error('Inline cp_slices (CpSlicer via vsploads) requires the Native Sidecar executor.')
+  if (options.trim) throw new Error('Native VSPAERO -trim requires the Native Sidecar executor.')
+  if (options.fea_export_formats?.length) throw new Error('Same-process FeaMeshExport requires the Native Sidecar executor.')
   if (options.analysis === 'vspaero_stability' && [options.flight_grid?.beta_deg, options.flight_grid?.mach, options.flight_grid?.reynolds].some(axis => (axis?.length ?? 1) > 1)) throw new Error('Stability requires scalar Beta/Mach/Reynolds; use vspaero_sweep for Cartesian flow grids')
   if (options.flight_grid?.control) {
     if (!['vspaero_sweep', 'vspaero_stability'].includes(options.analysis)) throw new Error('Flight grids require VSPAERO')
@@ -247,10 +250,17 @@ export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, 
       }
     }
     if (options.mode_id) {
-      if ('ModeID' in override || 'UseModeFlag' in override)
-        throw new Error('Provide native Mode through mode_id or typed inputs')
-      override.ModeID = { type: 'string', values: [options.mode_id] }
-      override.UseModeFlag = { type: 'int', values: [1] }
+      if (options.analysis === 'projection') {
+        if ('TargetModeID' in override || 'TargetType' in override)
+          throw new Error('Provide native Mode through mode_id or typed inputs')
+        override.TargetType = { type: 'int', values: [2] }
+        override.TargetModeID = { type: 'string', values: [options.mode_id] }
+      } else {
+        if ('ModeID' in override || 'UseModeFlag' in override)
+          throw new Error('Provide native Mode through mode_id or typed inputs')
+        override.ModeID = { type: 'string', values: [options.mode_id] }
+        override.UseModeFlag = { type: 'int', values: [1] }
+      }
     }
     if (options.analysis === 'blade_element') {
       if (override.PropID?.type !== 'string' || override.PropID.values.length !== 1 ||
@@ -268,7 +278,20 @@ export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, 
       override.WriteMFileFlag = { type: 'int', values: [writeM] }
       if (options.set !== undefined) override.Set = { type: 'int', values: [options.set] }
     }
+    if (options.analysis === 'eminton_lord') {
+      const xVals = override.X_vec?.values
+      const aVals = override.Area_vec?.values
+      if (!Array.isArray(xVals) || !Array.isArray(aVals) || xVals.length < 3 || xVals.length !== aVals.length) {
+        throw new Error('EmintonLord requires X_vec and Area_vec double arrays of equal length >= 3.')
+      }
+      for (let i = 0; i < xVals.length - 1; i++) {
+        if (typeof xVals[i] !== 'number' || typeof xVals[i + 1] !== 'number' || (xVals[i + 1] as number) <= (xVals[i] as number)) {
+          throw new Error('EmintonLord X_vec must be strictly increasing finite numbers.')
+        }
+      }
+    }
     for (const [name, binding] of Object.entries(override)) {
+      if (binding.type === 'vec3d') throw new Error(`VEC3D native input ${name} requires the Native Sidecar executor.`)
       if (!names.includes(name) || !['int','double','string'].includes(binding.type) || !Array.isArray(binding.values) || binding.values.length < 1 || binding.values.length > 1024) throw new Error(`Unknown or invalid native input ${name}`)
       const type = { int: 1, double: 2, string: 3 }[binding.type]
       if (await call<number>('liveAnalysisInputType', analysis, name) !== type) throw new Error(`Native type mismatch for ${name}`)

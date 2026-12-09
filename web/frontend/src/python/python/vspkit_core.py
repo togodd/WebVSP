@@ -75,6 +75,24 @@ def _symmetry_mask(sym):
     return normalized, masks[normalized]
 
 
+def _parse_symmetry(sym, rot_n=None):
+    """Parse planar ('none'|'xz'|'xy'|'yz') or axial rotational ('rot_x'|'rot_y'|'rot_z') symmetry."""
+    normalized = str(sym).strip().lower()
+    axial_map = {
+        'rot_x': getattr(vsp, 'SYM_ROT_X', 8),
+        'rot_y': getattr(vsp, 'SYM_ROT_Y', 16),
+        'rot_z': getattr(vsp, 'SYM_ROT_Z', 32),
+    }
+    if normalized in axial_map:
+        if rot_n is None or isinstance(rot_n, bool) or not isinstance(rot_n, int) or not 2 <= rot_n <= 64:
+            raise ValueError('Axial rotational symmetry requires integer rot_n in 2..64')
+        return normalized, 0, axial_map[normalized], rot_n
+    if rot_n is not None:
+        raise ValueError('rot_n is only valid with axial symmetry sym="rot_x"|"rot_y"|"rot_z"')
+    norm_p, planar_mask = _symmetry_mask(sym)
+    return norm_p, planar_mask, 0, None
+
+
 def _unwrap_geom_id(item):
     if isinstance(item, dict) and isinstance(item.get('geom_id'), str):
         return item['geom_id']
@@ -233,7 +251,7 @@ def _section(geom_id, index):
     return _api("GetXSec")(surf, index)
 
 
-def _new_geometry(kind, name, parent="", symmetry=0):
+def _new_geometry(kind, name, parent="", symmetry=0, *, axial_symmetry=0, rot_n=None):
     if not isinstance(parent, str) or parent and parent not in vsp.FindGeoms():
         raise ValueError('parent must be an existing geometry ID or an empty string')
     if not isinstance(name, str) or not name.strip():
@@ -250,6 +268,10 @@ def _new_geometry(kind, name, parent="", symmetry=0):
             raise ValueError('Native geometry name differs')
         # ConformalGeom inherits its parent's symmetry and rejects overriding Sym_Planar_Flag.
         init_parms = [] if str(kind).upper() == 'CONFORMAL' and parent else [('Sym_Planar_Flag', 'Sym', symmetry)]
+        if axial_symmetry and str(kind).upper() != 'CONFORMAL':
+            init_parms.append(('Sym_Axial_Flag', 'Sym', axial_symmetry))
+            if rot_n is not None:
+                init_parms.append(('Sym_Rot_N', 'Sym', int(rot_n)))
         if parent:
             init_parms.extend([
                 ('Trans_Attach_Flag', 'Attach', vsp.ATTACH_TRANS_COMP),

@@ -19,6 +19,11 @@ _VSPAERO_SETTINGS = (
     'Sref', 'bref', 'cref', 'Xcg', 'Ycg', 'Zcg', 'Vinf',
     'MachStart', 'BetaStart', 'ReCref', 'Rho', 'RefFlag', 'WakeNumIter',
     'm_FreezeWakeAtIteration', 'GeomSet', 'ThinGeomSet',
+    'm_PropBladesMode', 'GroundEffectToggle', 'GroundEffect',
+    'StallModel', 'Clo2D', 'CLMax2D', 'HoverRampFlag', 'HoverRamp',
+    'ManualVrefFlag', 'Vref', 'Machref', 'FixedWakeFlag', 'Symmetry',
+    'AutoTimeStepFlag', 'AutoTimeNumRevs', 'NumTimeSteps',
+    'StartAveragingTimeStep', 'TimeStepSize',
 )
 _VSPAERO_BY_NORMALIZED = {
     re.sub(r'[^a-z0-9]', '', name.lower()): name for name in _VSPAERO_SETTINGS
@@ -29,29 +34,44 @@ _VSPAERO_ALIASES = {
     'wake_iters': 'WakeNumIter', 'wakeiter': 'WakeNumIter', 'wakeiters': 'WakeNumIter',
     'freezewakeatiteration': 'm_FreezeWakeAtIteration',
     'freeze_wake_at_iteration': 'm_FreezeWakeAtIteration',
+    'propbladesmode': 'm_PropBladesMode', 'prop_blades_mode': 'm_PropBladesMode',
     'geomset': 'GeomSet', 'geometry_set': 'GeomSet',
     'thin_geom_set': 'ThinGeomSet', 'ref': 'RefFlag',
 }
 
 
 def add_control_surface(geom_id, name, u_start=0.2, u_end=0.8, chord_frac=0.25,
-                        mode="pitch", group_name=None, cs_group=None):
-    """Create a control SubSurf and bind it to one or two VSPAERO groups."""
+                        mode="pitch", group_name=None, cs_group=None, *, gains=None):
+    """Create a control SubSurf and bind it to one or two VSPAERO groups.
+
+    Modes: 'pitch'/'elevator'/'flap', 'roll'/'aileron', 'yaw'/'rudder',
+    'elevon'/'flaperon' (pitch+roll), 'ruddervator' (V-tail pitch+yaw).
+    For multi-copy axial geometries (copies > 2, e.g. V-BAT cruciform vanes), pass explicit `gains=[...]` of length `copies`.
+    """
     if not 0 <= u_start < u_end <= 1 or not 0 < chord_frac < 1:
         raise ValueError('Invalid control surface bounds')
     aliases = {
         'elevator': 'pitch', 'aileron': 'roll', 'rudder': 'yaw',
         'flap': 'pitch', 'symmetric': 'pitch', 'antisymmetric': 'roll',
-        'flaperon': 'elevon',
+        'flaperon': 'elevon', 'vtail': 'ruddervator',
     }
     mode = aliases.get(str(mode).strip().lower(), str(mode).strip().lower())
-    if mode not in ('pitch', 'roll', 'yaw', 'elevon'):
+    if mode not in ('pitch', 'roll', 'yaw', 'elevon', 'ruddervator'):
         raise ValueError('Unknown control mode')
-    if mode == 'elevon' and cs_group is not None:
-        raise ValueError('An elevon needs two new groups; do not pass cs_group')
+    if mode in ('elevon', 'ruddervator') and cs_group is not None:
+        raise ValueError(f'{mode} needs two new groups; do not pass cs_group')
     copies = vsp.GetTotalNumSurfs(geom_id) // vsp.GetNumMainSurfs(geom_id)
-    if copies > 2:
-        raise ValueError('Multiple symmetry planes need explicit native per-copy gains')
+    if mode == 'ruddervator' and copies != 2:
+        raise ValueError(f'ruddervator requires an XZ-symmetric 2-surface V-tail (found copies={copies})')
+    if gains is not None:
+        if mode in ('elevon', 'ruddervator'):
+            raise ValueError('Explicit gains override applies to single-group modes only')
+        if not isinstance(gains, (list, tuple)) or len(gains) != copies or any(
+            isinstance(g, bool) or not isinstance(g, (int, float)) or not math.isfinite(g) for g in gains
+        ):
+            raise ValueError(f'gains must be a finite list of length {copies}')
+    elif copies > 2:
+        raise ValueError('Multiple symmetry planes need explicit gains=[...] of length ' + str(copies))
     ss = _api("AddSubSurf")(geom_id, vsp.SS_CONTROL, 0)
     vsp.SetSubSurfName(ss, name)
     eta_flag = _api("FindParm")(ss, 'EtaFlag', 'SS_Control')
@@ -63,7 +83,12 @@ def add_control_surface(geom_id, name, u_start=0.2, u_end=0.8, chord_frac=0.25,
     for key, value in bounds.items():
         _write_parm(_parm(ss, key, 'SS_Control'), value)
     label = group_name or name
-    definitions = [('pitch', label), ('roll', label + '_Roll')] if mode == 'elevon' else [(mode, label)]
+    if mode == 'elevon':
+        definitions = [('pitch', label), ('roll', label + '_Roll')]
+    elif mode == 'ruddervator':
+        definitions = [('pitch', label + '_Pitch'), ('yaw_anti', label + '_Yaw')]
+    else:
+        definitions = [(mode, label)]
     groups = []
     for role, group_label in definitions:
         group = cs_group or _api("AddVSPAEROControlSurfaceGroup")()
@@ -71,12 +96,15 @@ def add_control_surface(geom_id, name, u_start=0.2, u_end=0.8, chord_frac=0.25,
             _api("AddSubSurfToCSGroup")(group, ss, copy)
         _api("SetVSPAEROControlGroupNameByID")(group_label, group)
         vsp.Update()
-        gains = []
+        applied_gains = []
         for copy in range(copies):
-            gain = -1 if copy == 1 and role not in ('roll', 'antisymmetric') else 1
+            if gains is not None:
+                gain = float(gains[copy])
+            else:
+                gain = -1 if copy == 1 and role not in ('roll', 'antisymmetric', 'yaw_anti') else 1
             _write_parm(_parm(group, f'Surf_{ss}_{copy:d}_Gain', 'ControlSurfaceGroup'), gain)
-            gains.append(gain)
-        groups.append({'group_id': group, 'group_name': group_label, 'role': role, 'gains': gains})
+            applied_gains.append(gain)
+        groups.append({'group_id': group, 'group_name': group_label, 'role': 'yaw' if role == 'yaw_anti' else role, 'gains': applied_gains})
     _api("Update")()
     first = groups[0]
     return {
@@ -106,10 +134,10 @@ def vspaero_settings(keys=None):
 
 
 def _classify_vspaero_geometry_types(types):
-    """Split native geometry types into thin lifting surfaces and thick bodies."""
+    """Split native geometry types into thin lifting/propulsor surfaces and thick bodies."""
     thin, thick = [], []
     for geom_id, geom_type in types.items():
-        if str(geom_type).upper() == 'WING':
+        if str(geom_type).upper() in {'WING', 'PROP', 'PROPELLER'}:
             thin.append(geom_id)
         else:
             thick.append(geom_id)

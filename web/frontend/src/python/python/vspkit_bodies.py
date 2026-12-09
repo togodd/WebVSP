@@ -11,6 +11,7 @@ from vspkit_core import (
     _get_many,
     _new_geometry,
     _parm,
+    _parse_symmetry,
     _set,
     _set_many,
     _symmetry_mask,
@@ -21,9 +22,9 @@ from vspkit_core import (
 )
 
 
-def configure_actuator_disk(geom_id, rpm, ct, cp):
-    """Steady actuator disk, coefficients use native VSPAERO conventions."""
-    if not all(isinstance(v, (int, float)) and math.isfinite(v) for v in (rpm, ct, cp)) or rpm == 0:
+def configure_actuator_disk(geom_id, rpm, ct, cp, *, hub_diameter=None):
+    """Steady actuator disk; diameter, optional hub_diameter, rpm, ct, and cp use native VSPAERO conventions."""
+    if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in (rpm, ct, cp)) or rpm == 0:
         raise ValueError('Finite nonzero rpm and finite ct/cp required')
     _set(geom_id, 'PropMode', 'Design', vsp.PROP_DISK)
     vsp.Update()
@@ -32,6 +33,9 @@ def configure_actuator_disk(geom_id, rpm, ct, cp):
     if diameter is None or not math.isfinite(diameter) or diameter <= 0:
         raise ValueError('Propeller geometry has no positive native diameter')
     values = {'RotorDiameter': diameter, 'RotorRPM': rpm, 'RotorCT': ct, 'RotorCP': cp}
+    if hub_diameter is not None:
+        if isinstance(hub_diameter, bool) or not isinstance(hub_diameter, (int, float)) or not math.isfinite(hub_diameter) or hub_diameter < 0 or hub_diameter >= diameter:
+            raise ValueError('hub_diameter must be finite and in [0, diameter)')
     disk_ids = []
     first_actual = None
     for surf_idx in range(copies):
@@ -40,7 +44,15 @@ def configure_actuator_disk(geom_id, rpm, ct, cp):
             if surf_idx == 0:
                 raise ValueError('Native actuator disk was not created in the active geometry sets')
             raise ValueError(f'Native actuator disk for symmetric copy {surf_idx} was not created')
-        actual = {name: _write_parm(_parm(disk, name, 'Rotor'), value) for name, value in values.items()}
+        actual = {}
+        if hub_diameter is not None:
+            # OpenVSP VSPAEROMgr::UpdateRotorDisks overwrites RotorHubDiameter from PropGeom unless AutoHubDiaFlag=0.
+            auto_pid = vsp.FindParm(disk, 'AutoHubDiaFlag', 'Rotor')
+            if auto_pid:
+                _write_parm(auto_pid, 0.0)
+            actual['RotorHubDiameter'] = _write_parm(_parm(disk, 'RotorHubDiameter', 'Rotor'), float(hub_diameter))
+        for name, value in values.items():
+            actual[name] = _write_parm(_parm(disk, name, 'Rotor'), value)
         if not math.isclose(actual['RotorDiameter'], diameter, rel_tol=1e-6, abs_tol=1e-9):
             raise ValueError('Actuator disk diameter did not match its propeller geometry')
         disk_ids.append(disk)
@@ -50,8 +62,9 @@ def configure_actuator_disk(geom_id, rpm, ct, cp):
 
 
 def add_prop(name, diameter, blades=2, x=0.0, y=0.0, z=0.0, normal=(1, 0, 0),
-             rpm=None, ct=None, cp=None, sym="none", parent=""):
-    """Create a propeller with a parent-local normal, optional symmetry ('none'|'xz'), and optional actuator disk."""
+             rpm=None, ct=None, cp=None, sym="none", parent="", *,
+             beta34=None, feather=None, reverse=False, precone=None, hub_diameter=None, rot_n=None):
+    """Create a propeller with a parent-local normal, optional symmetry ('none'|'xz'|'rot_*'), blade pitch/feather/reverse/precone, and optional actuator disk."""
     if not math.isfinite(diameter) or diameter <= 0 or not isinstance(blades, int) or blades < 1:
         raise ValueError('Positive diameter and integer blade count required')
     if any(v is not None for v in (rpm, ct, cp)) and any(v is None for v in (rpm, ct, cp)):
@@ -62,14 +75,22 @@ def add_prop(name, diameter, blades=2, x=0.0, y=0.0, z=0.0, normal=(1, 0, 0),
     nx, ny, nz = (float(value) for value in axis)
     if not all(math.isfinite(v) for v in (nx, ny, nz)) or nx * nx + ny * ny + nz * nz == 0:
         raise ValueError('A finite nonzero propeller normal is required')
-    _, symmetry = _symmetry_mask(sym)
-    g = _new_geometry("PROP", name, parent, symmetry)
+    _, symmetry, axial_sym, axial_n = _parse_symmetry(sym, rot_n=rot_n)
+    g = _new_geometry("PROP", name, parent, symmetry, axial_symmetry=axial_sym, rot_n=axial_n)
     items = [
         ("Diameter", "Design", float(diameter)),
         ("NumBlade", "Design", int(blades)),
         ("Y_Rel_Rotation", "XForm", -math.degrees(math.atan2(nz, math.hypot(nx, ny)))),
         ("Z_Rel_Rotation", "XForm", math.degrees(math.atan2(ny, nx))),
     ]
+    if beta34 is not None:
+        items.append(("Beta34", "Design", float(beta34)))
+    if feather is not None:
+        items.append(("Feather", "Design", float(feather)))
+    if reverse:
+        items.append(("ReverseFlag", "Design", 1.0))
+    if precone is not None:
+        items.append(("Precone", "Design", float(precone)))
     for key, value in (("X_Rel_Location", x), ("Y_Rel_Location", y), ("Z_Rel_Location", z)):
         if value:
             items.append((key, "XForm", float(value)))
@@ -77,7 +98,7 @@ def add_prop(name, diameter, blades=2, x=0.0, y=0.0, z=0.0, normal=(1, 0, 0),
     _api("Update")()
     result = {"geom_id": g, "id": g, "name": name, "copies": _geometry_copies(g), "bbox": _mirrored_bbox_readback(g)}
     if rpm is not None:
-        result['actuator_disk'] = configure_actuator_disk(g, rpm, ct, cp)
+        result['actuator_disk'] = configure_actuator_disk(g, rpm, ct, cp, hub_diameter=hub_diameter)
     return result
 
 

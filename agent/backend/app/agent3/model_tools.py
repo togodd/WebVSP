@@ -378,6 +378,34 @@ def _wire_schema(name, raw):
                     'densities_kg_m3': {'type': 'object'}, 'geom_set': {'type': 'integer'}, 'slices': {'type': 'integer'},
                 },
             },
+            'cp_slices': {
+                'type': 'object',
+                'description': 'Optional inline CpSlicer planes on vspaero_sweep (x/y/z coordinate arrays, <=16 total).',
+                'properties': {
+                    'x': {'type': 'array', 'items': {'type': 'number'}},
+                    'y': {'type': 'array', 'items': {'type': 'number'}},
+                    'z': {'type': 'array', 'items': {'type': 'number'}},
+                },
+            },
+            'trim': {
+                'type': 'object',
+                'description': 'Optional native vspaero -trim 2-DOF adjoint trim on vspaero_sweep (requires 1 active control group & 1 case).',
+                'properties': {
+                    'cl_required': {'type': 'number'},
+                    'tolerance': {'type': 'number'},
+                    'max_iterations': {'type': 'integer'},
+                },
+                'required': ['cl_required'],
+            },
+            'fea_structure_id': {
+                'type': 'string',
+                'description': 'Required native FEA structure ID on fea_mesh (from vsp_inspect or vsp.GetFeaStructID).',
+            },
+            'fea_export_formats': {
+                'type': 'array',
+                'description': 'Optional same-process FeaMeshExport formats on fea_mesh (calculix, nastran, gmsh, stl, mass, step, iges).',
+                'items': {'type': 'string', 'enum': ['calculix', 'nastran', 'gmsh', 'stl', 'mass', 'step', 'iges']},
+            },
             'inputs': {'type': 'object'},
         }}
         if 'analyses' in schema['properties']:

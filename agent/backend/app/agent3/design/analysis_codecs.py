@@ -10,8 +10,12 @@ from .analysis_comparators import (
 from .analysis_options import ANALYSES, NativeOptions, _normalize_native_options
 from .analysis_summary import (
     summarize_comp_mass,
+    summarize_eminton_lord,
+    summarize_fea_mesh,
     summarize_generic,
+    summarize_geometry_check,
     summarize_parasite_drag,
+    summarize_planar_slice,
     summarize_stability,
     summarize_sweep,
     summarize_wave_drag,
@@ -43,6 +47,22 @@ _CODECS.update({
     'wave_drag': AnalysisCodec(
         'Equivalent-area approximation at the declared Mach number',
         summarize=summarize_wave_drag,
+    ),
+    'eminton_lord': AnalysisCodec(
+        'Eminton-Lord supersonic wave-drag integral for supplied cross-sectional area distribution',
+        summarize=summarize_eminton_lord,
+    ),
+    'planar_slice': AnalysisCodec(
+        'Planar cross-sectional area slices (including optional MeasureDuct=1 internal flowpath)',
+        summarize=summarize_planar_slice,
+    ),
+    'geometry_check': AnalysisCodec(
+        'Native OpenVSP GeometryAnalysis checks (interference, packaging, tipover/tipback, clearance, visibility)',
+        summarize=summarize_geometry_check,
+    ),
+    'fea_mesh': AnalysisCodec(
+        'Native OpenVSP FeaMeshAnalysis topology counts and optional CalculiX/NASTRAN/Gmsh/STEP exports',
+        summarize=summarize_fea_mesh,
     ),
     'vspaero_sweep': AnalysisCodec(
         'Converged steady cases with common flow, references and solver setup',
