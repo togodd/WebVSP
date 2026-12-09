@@ -617,6 +617,34 @@ export function computeSeamAudit(parts: AuditedPartMesh[], overall: THREE.Box3):
       if (status === 'floating_seam') floating.push(entry)
     }
   }
+  const contactNeighbors = new Map<string, Set<string>>()
+  const addContact = (a: string, b: string) => {
+    let s = contactNeighbors.get(a)
+    if (!s) { s = new Set(); contactNeighbors.set(a, s) }
+    s.add(b)
+  }
+  for (const e of pairs) {
+    if (e.status === 'contact') {
+      addContact(e.part_a, e.part_b)
+      addContact(e.part_b, e.part_a)
+    }
+  }
+  // Two separate adjacent parts (e.g. MainWing & HTail) that both already contact a common body
+  // are distinct attached surfaces, not a floating seam between each other.
+  floating.length = 0
+  for (const e of pairs) {
+    if (e.status === 'floating_seam') {
+      if (e.relation === 'adjacent') {
+        const na = contactNeighbors.get(e.part_a)
+        const nb = contactNeighbors.get(e.part_b)
+        if (na && nb && [...na].some(x => nb.has(x))) {
+          e.status = 'near'
+          continue
+        }
+      }
+      floating.push(e)
+    }
+  }
   pairs.sort((a, b) => (a.status === 'floating_seam' ? 0 : 1) - (b.status === 'floating_seam' ? 0 : 1) || a.min_surface_gap - b.min_surface_gap)
   return {
     evaluated_pairs: pairs.length,

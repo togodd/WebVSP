@@ -533,6 +533,25 @@ def compute_seam_audit(
             if status == "floating_seam":
                 floating_seams.append(entry)
 
+    contact_neighbors: dict[str, set[str]] = {}
+    for entry in pairs_out:
+        if entry["status"] == "contact":
+            contact_neighbors.setdefault(entry["part_a"], set()).add(entry["part_b"])
+            contact_neighbors.setdefault(entry["part_b"], set()).add(entry["part_a"])
+
+    # Two separate adjacent parts (e.g. MainWing & HTail) that both already contact a common
+    # parent/fuselage body are distinct attached surfaces, not a floating seam between each other.
+    floating_seams = []
+    for entry in pairs_out:
+        if entry["status"] == "floating_seam":
+            if entry["relation"] == "adjacent":
+                na = contact_neighbors.get(entry["part_a"], set())
+                nb = contact_neighbors.get(entry["part_b"], set())
+                if na & nb:
+                    entry["status"] = "near"
+                    continue
+            floating_seams.append(entry)
+
     pairs_out.sort(key=lambda r: (0 if r["status"] == "floating_seam" else 1, r["min_surface_gap"]))
     return {
         "evaluated_pairs": len(pairs_out),

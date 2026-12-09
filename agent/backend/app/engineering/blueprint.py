@@ -198,22 +198,11 @@ def derive_calibration_metrics(
         ix0 = float(vcal.datum_uv[0] * ow)
         iy0 = float(vcal.datum_uv[1] * oh)
 
-        # World coordinates of the 4 oriented crop corners.
-        corners_w = np.array([
-            datum_w + (cx - ix0) * upp_dst * bx + (iy0 - cy) * upp_dst * by
-            for cx, cy in ((0.0, 0.0), (float(ow), 0.0), (0.0, float(oh)), (float(ow), float(oh)))
-        ], dtype=np.float64)
-        c_min = corners_w.min(axis=0)
-        c_max = corners_w.max(axis=0)
-        for ax in range(3):
-            if abs(bx[ax]) > 0.5 or abs(by[ax]) > 0.5:
-                axis_min[ax] = float(c_min[ax]) if axis_min[ax] is None else min(axis_min[ax], float(c_min[ax]))
-                axis_max[ax] = float(c_max[ax]) if axis_max[ax] is None else max(axis_max[ax], float(c_max[ax]))
-
-        # Foreground extent extraction for cross-view <=3% length/span/height consistency check.
+        # Foreground extent extraction for cross-view <=3% consistency AND tight framing bounds.
         fg_extent_world: list[float] | None = None
         contour_conf: str | None = None
         image_kind_used: str | None = None
+        frame_px_box: tuple[float, float, float, float] = (0.0, 0.0, float(ow), float(oh))
         try:
             buf = io.BytesIO()
             oriented.save(buf, format='PNG', compress_level=1)
@@ -229,8 +218,30 @@ def derive_calibration_metrics(
                 ax_y = int(np.argmax(np.abs(by)))
                 fg_axis_extents[ax_x].append((vkey, fw_w))
                 fg_axis_extents[ax_y].append((vkey, fh_w))
+                # Frame blueprint_overlay around the actual aircraft envelope (+6% pad), NOT wide blank sheet margins.
+                pad_x = max(4.0, 0.06 * float(fx1 - fx0))
+                pad_y = max(4.0, 0.06 * float(fy1 - fy0))
+                frame_px_box = (
+                    max(0.0, float(fx0) - pad_x),
+                    max(0.0, float(fy0) - pad_y),
+                    min(float(ow), float(fx1) + pad_x),
+                    min(float(oh), float(fy1) + pad_y),
+                )
         except ValueError:
             pass
+
+        # World coordinates of the 4 framing corners (aircraft envelope when extracted, else oriented crop).
+        bx0_f, by0_f, bx1_f, by1_f = frame_px_box
+        corners_w = np.array([
+            datum_w + (cx - ix0) * upp_dst * bx + (iy0 - cy) * upp_dst * by
+            for cx, cy in ((bx0_f, by0_f), (bx1_f, by0_f), (bx0_f, by1_f), (bx1_f, by1_f))
+        ], dtype=np.float64)
+        c_min = corners_w.min(axis=0)
+        c_max = corners_w.max(axis=0)
+        for ax in range(3):
+            if abs(bx[ax]) > 0.5 or abs(by[ax]) > 0.5:
+                axis_min[ax] = float(c_min[ax]) if axis_min[ax] is None else min(axis_min[ax], float(c_min[ax]))
+                axis_max[ax] = float(c_max[ax]) if axis_max[ax] is None else max(axis_max[ax], float(c_max[ax]))
 
         per_view[vkey] = {
             'artifact_id': vcal.artifact_id,
