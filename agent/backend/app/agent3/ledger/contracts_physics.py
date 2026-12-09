@@ -5,6 +5,14 @@ from typing import Any, Literal
 
 from pydantic import Field, model_validator
 
+from app.engineering.taxonomy import (
+    AirframeTopology,
+    PropulsionArchitecture,
+    SpeedRegime,
+    VtolMode,
+    is_wingless,
+)
+
 from .contracts import Strict, VehicleClass, VehiclePropulsion
 
 
@@ -35,17 +43,21 @@ class LoadingStation(Strict):
 
 class LoadsWeightSpec(Strict):
     aircraft_class: Literal["ga", "uav", "transport", "evtol", "glider", "helicopter", "supersonic", "hybrid"] = "ga"
+    airframe_topology: AirframeTopology | None = None
+    vtol_mode: VtolMode | None = None
+    propulsion_architecture: PropulsionArchitecture | None = None
+    speed_regime: SpeedRegime | None = None
     category: Literal["normal", "utility", "aerobatic", "transport", "uav"] = "normal"
     rotor_diameter_m: float | None = Field(default=None, gt=0.1, le=50.0)
     n_rotors: int | None = Field(default=None, ge=1, le=32)
     mtow_kg: float = Field(gt=0, le=1e6)
-    sref_m2: float = Field(gt=0, le=2000)
-    aspect_ratio: float = Field(gt=1, le=50)
+    sref_m2: float | None = Field(default=None, gt=0, le=2000)
+    aspect_ratio: float | None = Field(default=None, gt=1, le=50)
     taper_ratio: float = Field(default=0.5, gt=0, le=1.5)
     t_c_ratio: float = Field(default=0.12, gt=0.02, le=0.35)
     sweep_c4_deg: float = Field(default=0.0, ge=-30, le=65)
-    fuselage_length_m: float = Field(ge=0, le=150)
-    fuselage_diameter_m: float = Field(ge=0, le=20)
+    fuselage_length_m: float = Field(default=0.0, ge=0, le=150)
+    fuselage_diameter_m: float = Field(default=0.0, ge=0, le=20)
     htail_area_m2: float | None = Field(default=None, ge=0, le=500)
     vtail_area_m2: float | None = Field(default=None, ge=0, le=500)
     cref_m: float | None = Field(default=None, gt=0, le=50)
@@ -87,6 +99,15 @@ class LoadsWeightSpec(Strict):
 
     @model_validator(mode="after")
     def check_overrides(self):
+        wingless = self.aircraft_class == "helicopter" or is_wingless(
+            self.airframe_topology or "conventional",
+            self.vtol_mode or "none_ctol",
+        )
+        if not wingless:
+            if self.sref_m2 is None:
+                raise ValueError("sref_m2 is required for winged configurations (omit only for helicopter/multicopter/rotary_wing)")
+            if self.aspect_ratio is None:
+                raise ValueError("aspect_ratio is required for winged configurations (omit only for helicopter/multicopter/rotary_wing)")
         if self.component_overrides_kg:
             for key, val in self.component_overrides_kg.items():
                 if val < 0 or val > 1e6:
@@ -215,6 +236,10 @@ class DynamicsActionInput(Strict):
 class PerformanceSpec(Strict):
     aircraft_class: VehicleClass = "ga"
     propulsion_type: VehiclePropulsion = "electric"
+    airframe_topology: AirframeTopology | None = None
+    vtol_mode: VtolMode | None = None
+    propulsion_architecture: PropulsionArchitecture | None = None
+    speed_regime: SpeedRegime | None = None
     engine_type: Literal["jet", "turboprop", "piston"] | None = None
     mtow_kg: float | None = Field(default=None, gt=0, le=1e6)
     oew_kg: float | None = Field(default=None, gt=0, le=1e6)
@@ -256,6 +281,21 @@ class PerformanceSpec(Strict):
     fineness_ratio: float | None = Field(default=None, ge=4.0, le=22.0)
     afterburner_thrust_ratio: float | None = Field(default=None, ge=1.0, le=2.2)
     cd_wave_override: float | None = Field(default=None, ge=0.0, le=0.5)
+    # P1-C multi-regime optional inputs (eVTOL transition, V-BAT shroud/vanes, Jet-VTOL hover, Korn M_dd)
+    hover_disk_loading_pa: float | None = Field(default=None, gt=20.0, le=5000.0)
+    figure_of_merit: float | None = Field(default=None, gt=0.2, le=1.0)
+    battery_energy_wh: float | None = Field(default=None, gt=0.0, le=1e8)
+    shroud_area_ratio: float | None = Field(default=None, ge=0.8, le=1.8)
+    lip_loss_factor: float | None = Field(default=None, ge=0.65, le=1.0)
+    vane_area_m2: float | None = Field(default=None, gt=0.0, le=20.0)
+    vane_moment_arm_m: float | None = Field(default=None, gt=0.05, le=30.0)
+    crosswind_m_s: float | None = Field(default=None, ge=0.0, le=40.0)
+    hover_suckdown_fraction: float | None = Field(default=None, ge=0.0, le=0.35)
+    hgi_delta_t_k: float | None = Field(default=None, ge=0.0, le=120.0)
+    hover_tsfc_kg_n_hr: float | None = Field(default=None, gt=0.005, le=5.0)
+    t_c_ratio: float | None = Field(default=None, gt=0.02, le=0.35)
+    sweep_c4_deg: float | None = Field(default=None, ge=-30.0, le=65.0)
+    korn_kappa_a: float | None = Field(default=None, ge=0.84, le=0.96)
 
 
 class PerformanceActionInput(Strict):

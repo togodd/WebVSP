@@ -14,12 +14,44 @@ export type VehicleClass =
   | 'hybrid'
   | 'custom'
 export type VehiclePropulsion = 'electric' | 'fuel' | 'evtol' | 'unpowered' | 'hybrid' | 'other'
+export type AirframeTopology =
+  | 'conventional'
+  | 'canard'
+  | 'tailless_flying_wing'
+  | 'bwb'
+  | 'vtail_ucav'
+  | 'tailsitter_wing'
+  | 'rotary_wing'
+export type VtolMode =
+  | 'none_ctol'
+  | 'lift_cruise'
+  | 'tiltrotor_tiltwing'
+  | 'multicopter'
+  | 'tailsitter_ducted'
+  | 'jet_vtol_vectored'
+  | 'helicopter'
+export type PropulsionArchitecture =
+  | 'electric_prop'
+  | 'piston_prop'
+  | 'turboprop'
+  | 'ducted_fan'
+  | 'turbofan'
+  | 'turbojet'
+  | 'turbojet_afterburner'
+  | 'hybrid_series'
+  | 'hybrid_parallel'
+  | 'unpowered'
+export type SpeedRegime = 'low_subsonic' | 'high_subsonic_transonic' | 'supersonic'
 export type ClosureState = 'verified' | 'stale' | 'fail' | 'unverified' | 'missing_input' | 'ready' | 'not_applicable'
 
 export interface VehicleProfile {
   aircraft_class: VehicleClass
   propulsion_type: VehiclePropulsion
   cruise_mach: number
+  airframe_topology?: AirframeTopology | null
+  vtol_mode?: VtolMode | null
+  propulsion_architecture?: PropulsionArchitecture | null
+  speed_regime?: SpeedRegime | null
   notes?: string | null
 }
 
@@ -264,7 +296,11 @@ export interface LedgerMissionSegment {
   speed_m_s: number
   climb_m_s: number
   duration_s: number
-  kind: 'cruise' | 'climb' | 'hover' | 'transition'
+  kind: 'cruise' | 'climb' | 'hover' | 'transition' | 'loiter' | 'dash' | 'descent' | 'reserve'
+  tsfc_override_kg_n_hr?: number | null
+  afterburner?: boolean
+  payload_drop_kg?: number
+  counts_toward_range?: boolean | null
 }
 
 export interface LedgerMission {
@@ -280,6 +316,11 @@ export interface LedgerMission {
   propulsive_efficiency?: number | null
   hover_disk_loading_pa?: number | null
   figure_of_merit?: number | null
+  hover_drivetrain_efficiency?: number | null
+  shroud_area_ratio?: number | null
+  hover_suckdown_fraction?: number | null
+  hover_tsfc_kg_n_hr?: number | null
+  afterburner_tsfc_multiplier?: number | null
   hybrid_power_ratio?: number | null
   cl_max?: number | null
   assumption_source?: string | null
@@ -298,6 +339,9 @@ export interface LedgerMissionClosure {
   fuel_margin_kg?: number | null
   fuel_mass_fraction?: number | null
   range_km?: number | null
+  combat_radius_km?: number | null
+  outbound_range_km?: number | null
+  inbound_range_km?: number | null
   mode_binding?: { hover_mode?: string; cruise_mode?: string; hover_bound?: boolean; cruise_bound?: boolean } | null
   aerosandbox_version?: string
 }

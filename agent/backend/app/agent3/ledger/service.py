@@ -32,6 +32,7 @@ from .lineage import compare_tree_nodes, update_active_node_metrics, upsert_tree
 from .loading import combine_cases, weight_balance
 from .repo import LedgerRepo
 from .service_physics import (
+    merge_profile_taxonomy,
     run_airfoil_action,
     run_dynamics_action,
     run_loads_weight_action,
@@ -241,7 +242,8 @@ class LedgerService:
             auto_dyn = dyn_try
         auto_loads = None
         if request.loads is not None:
-            loads_spec = LoadsWeightSpec.model_validate(request.loads).model_dump(mode="json", exclude_none=True)
+            merged_loads = merge_profile_taxonomy(request.loads, current.get("vehicle_profile"))
+            loads_spec = LoadsWeightSpec.model_validate(merged_loads).model_dump(mode="json", exclude_none=True)
             auto_loads = analyze_loads_weight(loads_spec, built, wb)
             auto_loads["snapshot_sha256"] = baseline["snapshot_sha256"]
 

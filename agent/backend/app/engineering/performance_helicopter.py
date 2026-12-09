@@ -80,11 +80,12 @@ def analyze_helicopter_performance(
     v_tip = float(spec.get("rotor_tip_speed_m_s") or (115.0 if n_rotors > 1 else 210.0))
     cd0_blade = float(spec["blade_cd0"]) if spec.get("blade_cd0") is not None else (0.015 if n_rotors > 1 else 0.010)
     kappa = float(spec["induced_power_factor"]) if spec.get("induced_power_factor") is not None else 1.15
+    is_elec = propulsion_type in {"electric", "evtol"}
     eta_mech = max(
         0.3,
         float(spec["drivetrain_efficiency"])
         if spec.get("drivetrain_efficiency") is not None
-        else (0.82 if (n_rotors > 1 and propulsion_type == "electric") else 0.87),
+        else (0.82 if (n_rotors > 1 and is_elec) else 0.87),
     )
     if spec.get("equiv_flat_plate_area_m2") is not None:
         f_e = float(spec["equiv_flat_plate_area_m2"])
@@ -191,7 +192,7 @@ def analyze_helicopter_performance(
             return 0.0
         p_req = _p_req(tow, v_br, rho_cr)
         ld_eq = (tow * G0 * v_br) / max(1.0, p_req)
-        if propulsion_type == "electric":
+        if is_elec:
             usable_wh = en_mass * battery_wh_kg * (1.0 - reserve_fraction)
             return max(0.0, (usable_wh / max(1.0, p_req)) * v_br * 3.6)
         if propulsion_type == "hybrid":
@@ -213,7 +214,7 @@ def analyze_helicopter_performance(
         if en_mass <= 0.0 or p_w <= 1.0:
             return 0.0
         usable_scale = max(0.0, 1.0 - reserve_fraction)
-        if propulsion_type == "electric":
+        if is_elec:
             return max(0.0, 60.0 * (en_mass * usable_scale * battery_wh_kg) / p_w)
         p_kw = p_w / 1000.0
         if propulsion_type == "hybrid":

@@ -234,6 +234,38 @@ FIDELITY_CATALOG: dict[str, dict[str, Any]] = {
         ],
         "reference": "Raymer Ch. 12, 13 & 17; Mattingly Aircraft Engine Design; Nicolai Ch. 11",
     },
+    "regime_transition_vtol": {
+        "domain": "regime_transition_vtol",
+        "title": "VTOL Transition Corridor, Shrouded-Fan, OEI & Jet-Hover Model",
+        "level": "L2_Conceptual_Analytical",
+        "method": "Momentum-theory rotor/ducted-fan hover, quasi-steady wing-lift transition, OEI power scaling, and suckdown/HGI jet lapse",
+        "regime": "Conceptual eVTOL (lift+cruise, tiltrotor, multicopter), ducted-fan tailsitter (V-BAT class), and vectored jet-VTOL UAV",
+        "assumptions": [
+            "Quasi-steady speed-sweep transition balancing wing lift share against vertical rotor thrust",
+            "Shrouded fan augmentation bounded by lip/tip-clearance loss; jet hover applies lump suckdown and HGI delta-T lapse",
+        ],
+        "limitations": [
+            "Excludes unsteady rotor-wing wake interaction, dynamic transition trajectory optimization, and 3D thermal jet-impingement CFD",
+            "Battery C-rate sag uses first-order linear internal-resistance approximation rather than full electrochemical cell model",
+        ],
+        "reference": "Leishman Ch. 2; Pereira Shrouded Rotor Theory (2008); Raymer Ch. 22 V/STOL",
+    },
+    "transonic_korn_drag": {
+        "domain": "transonic_korn_drag",
+        "title": "Transonic Korn Drag-Divergence (M_dd) & Lock Wave-Drag Estimate",
+        "level": "L2_Conceptual_Analytical",
+        "method": "Swept Korn equation (Mason/Gur) for M_dd and M_cr with Lock fourth-power transonic drag rise",
+        "regime": "High-subsonic / transonic swept wings, BWBs, and CCA UCAVs (0.60 <= M <= 1.05)",
+        "assumptions": [
+            "Simple-sweep equivalence using quarter-chord sweep, average wing t/c, and airfoil technology factor kappa_A",
+            "Attached transonic flow up to mild shock formation; assumes area-ruled fuselage integration",
+        ],
+        "limitations": [
+            "Does not resolve 3D fuselage-wing junction shocks, shock-induced buffet onset, or aft-loaded supercritical pitching moment shift",
+            "Use native OpenVSP WaveDrag/EmintonLord for supersonic M > 1.05 or transonic CFD for detailed shock tailoring",
+        ],
+        "reference": "Mason Configuration Aerodynamics Ch. 6; Gur, Mason & Schetz (2010); Korn (1975)",
+    },
 }
 
 

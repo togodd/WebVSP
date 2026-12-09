@@ -67,6 +67,7 @@ def analyze_supersonic_performance(
     v_cruise_m_s: float,
     cruise_mach: float,
     field_fn: Any,
+    is_vtol: bool = False,
 ) -> dict[str, Any]:
     """Supersonic fixed-wing wave drag, dry/AB turbojet envelope, climb, and Breguet range."""
     fineness = float(spec.get("fineness_ratio") or 9.5)
@@ -198,6 +199,7 @@ def analyze_supersonic_performance(
         mtow_kg=mtow_kg, sref_m2=sref_m2, cl_max_to=cl_max_to, cl_max_ldg=cl_max_ldg,
         cd0=cd0, k_induced=k_sub, thrust_sl_n=thrust_sl_dry_n * ab_ratio,
         field_altitude_m=float(spec.get("field_altitude_m", 0.0)),
+        is_vtol=is_vtol,
     )
     extra_lim = []
     if cd_wave_src != "native_evidence":

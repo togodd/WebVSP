@@ -1,7 +1,7 @@
 """Payload-Fuel CG Potato envelope, FAR-23/25 V-n diagram, and combined loads-weight package."""
 from __future__ import annotations
 
-from math import isfinite, sqrt
+from math import isfinite, pi, sqrt
 from typing import Any
 
 import numpy as np
@@ -12,6 +12,7 @@ from .class2_weights import _CLASS2_CLASSES as _CLASS2_CLASSES
 from .class2_weights import class2_component_weights as class2_component_weights
 from .fidelity import fidelity_card
 from .sizing import G
+from .taxonomy import resolve_vehicle_taxonomy
 from .units import convert
 
 
@@ -68,7 +69,25 @@ def vn_envelope(params: dict[str, Any], buildup: dict[str, Any] | None = None) -
     buildup_unit = str((buildup or {}).get("length_unit") or "m").strip().lower()
     l_to_m = float(convert(1.0, buildup_unit, "m")) if buildup_unit != "m" else 1.0
     mtow_kg = float(params["mtow_kg"])
-    sref_m2 = float(params["sref_m2"])
+    taxonomy = resolve_vehicle_taxonomy(params)
+    ac_class = str(params.get("aircraft_class") or "ga").lower()
+    is_wingless_cfg = ac_class == "helicopter" or taxonomy["is_wingless"]
+    if params.get("sref_m2") is not None:
+        sref_m2 = float(params["sref_m2"])
+    elif is_wingless_cfg:
+        n_rotors = max(1, int(params["n_rotors"])) if params.get("n_rotors") is not None else 1
+        default_dl = 120.0 if (n_rotors >= 2 or taxonomy["vtol_mode"] == "multicopter") else 150.0
+        if params.get("rotor_diameter_m") is not None:
+            rotor_d = float(params["rotor_diameter_m"])
+            if not isfinite(rotor_d) or rotor_d <= 0.0:
+                raise ValueError("rotor_diameter_m must be finite and positive")
+        else:
+            rotor_d = sqrt(4.0 * mtow_kg * G / (pi * default_dl * n_rotors))
+        sref_m2 = n_rotors * pi * (0.5 * rotor_d) ** 2
+    else:
+        raise ValueError("V-n envelope requires positive sref_m2 for winged configurations")
+    if not isfinite(sref_m2) or sref_m2 <= 0.0:
+        raise ValueError("V-n envelope requires finite positive sref_m2")
     b_ref = (buildup or {}).get("reference") or {}
     cref_m = float(params.get("cref_m") or ((float(b_ref["cref"]) * l_to_m) if b_ref.get("cref") else sqrt(sref_m2 / 8.0)))
     bref_m = float(params.get("bref_m") or ((float(b_ref["bref"]) * l_to_m) if b_ref.get("bref") else (sref_m2 / max(cref_m, 1e-3))))
@@ -84,7 +103,6 @@ def vn_envelope(params: dict[str, Any], buildup: dict[str, Any] | None = None) -
         cl_alpha = 5.0
     v_c = float(params["v_cruise_m_s"])
     v_d = float(params.get("v_dive_m_s") or 1.25 * v_c)
-    ac_class = str(params.get("aircraft_class") or "ga").lower()
     reg = str(params.get("category") or "normal").lower()
 
     w_lb = float(convert(mtow_kg, "kg", "lbm"))
@@ -93,7 +111,7 @@ def vn_envelope(params: dict[str, Any], buildup: dict[str, Any] | None = None) -
         n_max = float(raw_n_max)
     elif ac_class == "glider":
         n_max = 5.3
-    elif ac_class == "helicopter":
+    elif is_wingless_cfg:
         n_max = 3.5
     elif ac_class == "supersonic":
         n_max = 7.33
@@ -109,7 +127,7 @@ def vn_envelope(params: dict[str, Any], buildup: dict[str, Any] | None = None) -
         n_min = float(params["n_min"])
     elif ac_class == "glider":
         n_min = -2.65
-    elif ac_class == "helicopter" or reg == "transport" or ac_class == "transport":
+    elif is_wingless_cfg or reg == "transport" or ac_class == "transport":
         n_min = -1.0
     elif ac_class == "supersonic":
         n_min = -3.0

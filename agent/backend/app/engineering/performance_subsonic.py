@@ -85,6 +85,7 @@ def compute_field_performance(
     mu_brake: float = 0.40,
     landing_weight_fraction: float = 0.90,
     hybrid_power_ratio: float = DEFAULT_HYBRID_POWER_RATIO,
+    is_vtol: bool = False,
 ) -> dict[str, Any]:
     """Conceptual takeoff & landing field length (Raymer Ch. 17 / Gudmundsson)."""
     atm = isa_atmosphere(field_altitude_m)
@@ -92,8 +93,13 @@ def compute_field_performance(
     sigma = atm["sigma"]
     weight_n = mtow_kg * G0
 
-    if propulsion_type == "evtol" or aircraft_class == "evtol":
-        tw_hover = (thrust_sl_n * (max(0.05, sigma) ** (1.0 / 3.0))) / max(1.0, weight_n)
+    if is_vtol or propulsion_type == "evtol" or aircraft_class == "evtol":
+        if propulsion_type == "fuel" and engine_type == "jet":
+            tw_hover = (thrust_sl_n * (max(0.05, sigma) ** 0.70)) / max(1.0, weight_n)
+            vtol_note = "Jet-VTOL vertical takeoff/landing pad operation; verify suckdown & HGI margin in regime_analysis.jet_vtol_hover."
+        else:
+            tw_hover = (thrust_sl_n * (max(0.05, sigma) ** (1.0 / 3.0))) / max(1.0, weight_n)
+            vtol_note = "VTOL vertical takeoff/landing pad operation; hover T/W >= 1.25 recommended for OEI/control margin."
         return {
             "mode": "vtol",
             "field_altitude_m": field_altitude_m,
@@ -106,7 +112,7 @@ def compute_field_performance(
             "v_lof_m_s": 0.0,
             "v_approach_m_s": 0.0,
             "obstacle_height_m": 15.24,
-            "note": "eVTOL vertical takeoff/landing pad operation; hover T/W >= 1.25 recommended for OEI/control margin.",
+            "note": vtol_note,
         }
 
     obstacle_m = 10.67 if aircraft_class == "transport" else 15.24

@@ -126,7 +126,13 @@ def classify_applicability(
             if prop == "evtol":
                 warnings.append(f"eVTOL propulsion paired with '{ac}'; vertical takeoff hover pad mode will be applied.")
             if cruise_mach >= 0.88:
-                reasons.append(f"High-transonic Mach ({cruise_mach:.2f} >= 0.88) for non-supersonic propulsion '{prop}' is outside subsonic polar validity.")
+                if prop == "fuel":
+                    warnings.append(
+                        f"High-transonic Mach ({cruise_mach:.2f}) uses subsonic polar with Korn drag-divergence screening; "
+                        "run native WaveDrag for geometry-specific transonic drag."
+                    )
+                else:
+                    reasons.append(f"High-transonic Mach ({cruise_mach:.2f} >= 0.88) for non-fuel propulsion '{prop}' is outside subsonic polar validity.")
             elif cruise_mach >= 0.72 and not has_wave_drag:
                 warnings.append(f"Transonic cruise Mach ({cruise_mach:.2f}) without WaveDrag/cd_wave: high-speed drag may be underpredicted.")
 

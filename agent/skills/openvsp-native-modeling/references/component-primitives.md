@@ -49,4 +49,4 @@ print({'parents': [vsp.GetGeomParent(duct['geom_id']), vsp.GetGeomParent(rotor['
        'poses': poses, 'radial_tip_clearance': rotor['radial_tip_clearance']})
 ```
 
-Declare each native parent explicitly as above, and retain `HINGE → BOR → PROP`; never reparent the rotor directly to the hinge. Read `GetGeomParent`, absolute position/direction and BOR throat clearance at both poses. `add_prop` remains the open-rotor primitive. If CSP refuses Python, submit the same parented, role-labelled operations through `vsp_design`; report that native pose evidence was not collected.
+Declare each native parent explicitly as above, and retain `HINGE → BOR → PROP`; never reparent the rotor directly to the hinge. Read `GetGeomParent`, absolute position/direction and BOR throat clearance at both poses. `add_prop` remains the open-rotor primitive. If CSP refuses Python, submit localized parameter changes through `vsp_edit` and report that native pose evidence was not collected.

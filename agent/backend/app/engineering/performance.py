@@ -27,6 +27,8 @@ from .performance_subsonic import (
     compute_payload_range,
 )
 from .performance_supersonic import analyze_supersonic_performance
+from .taxonomy import resolve_vehicle_taxonomy
+from .transition import evaluate_regime_extensions
 from .units import convert
 
 
@@ -45,6 +47,7 @@ def analyze_performance(
     cruise_mach = v_cruise_m_s / cruise_atm["a_m_s"]
     default_eng = "jet" if (aircraft_class == "supersonic" or (aircraft_class == "transport" and cruise_mach >= 0.55)) else "piston"
     engine_type = str(spec.get("engine_type") or (mission_closure or {}).get("engine_type") or default_eng).strip().lower()
+    taxonomy = resolve_vehicle_taxonomy({**spec, "engine_type": engine_type}, cruise_mach=cruise_mach)
 
     buildup_drag = (buildup or {}).get("drag") or {}
     buildup_ref = (buildup or {}).get("reference") or {}
@@ -52,10 +55,43 @@ def analyze_performance(
     has_wave = bool(buildup_wave is not None and buildup_wave > 0.0)
 
     applicability = classify_applicability(aircraft_class, propulsion_type, cruise_mach, has_wave_drag=has_wave)
+    if applicability["applicable"] and taxonomy["is_wingless"] and applicability["model_family"] != "helicopter":
+        if propulsion_type == "unpowered":
+            applicability = {
+                **applicability,
+                "applicable": False,
+                "status": "not_applicable",
+                "model_family": "not_applicable",
+                "reasons": [
+                    *applicability.get("reasons", []),
+                    "Wingless rotorcraft/multicopter configuration requires powered propulsion (electric, evtol, fuel, or hybrid), not 'unpowered'.",
+                ],
+            }
+        elif cruise_mach >= 0.40:
+            applicability = {
+                **applicability,
+                "applicable": False,
+                "status": "not_applicable",
+                "model_family": "not_applicable",
+                "reasons": [
+                    *applicability.get("reasons", []),
+                    f"Wingless rotorcraft/multicopter forward flight is limited by retreating-blade stall / tip Mach (M < 0.40), got M={cruise_mach:.2f}.",
+                ],
+            }
+        else:
+            applicability = {
+                **applicability,
+                "model_family": "helicopter",
+                "fidelity_boundary": (
+                    "Glauert forward-flight rotorcraft momentum + blade profile + fuselage parasite power model "
+                    "(Leishman Ch. 5; advance ratio μ <= 0.40). Does not model BVI or IGE ground cushion."
+                ),
+            }
     if not applicability["applicable"]:
         return {
             "status": "not_applicable",
             "configuration_model": "not_applicable",
+            "taxonomy": taxonomy,
             "applicability": applicability,
             "provenance": {
                 "overall": "explicit_assumption",
@@ -128,19 +164,37 @@ def analyze_performance(
 
     family = applicability["model_family"]
     if family == "glider":
-        return analyze_glider_performance(
+        res = analyze_glider_performance(
             spec=spec, applicability=applicability, provenance=provenance,
             mtow_kg=mtow_kg, oew_kg=oew_kg, sref_m2=sref_m2, ar=ar, cd0=cd0,
             oswald_e=oswald_e, cl_max=cl_max, cruise_alt_m=cruise_alt_m, v_cruise_m_s=v_cruise_m_s,
         )
+        res["taxonomy"] = taxonomy
+        return res
 
     if family == "helicopter":
-        return analyze_helicopter_performance(
+        res = analyze_helicopter_performance(
             spec=spec, applicability=applicability, provenance=provenance,
             propulsion_type=propulsion_type, engine_type=engine_type,
             mtow_kg=mtow_kg, oew_kg=oew_kg, max_payload_kg=max_payload_kg, max_energy_kg=max_energy_kg,
             cruise_alt_m=cruise_alt_m, bsfc_kg_kw_hr=bsfc, battery_wh_kg=battery_wh, reserve_fraction=reserve,
         )
+        res["taxonomy"] = taxonomy
+        if taxonomy["vtol_mode"] == "multicopter":
+            tw_multi = float(spec.get("thrust_weight_sl") or 1.8)
+            heli_dl = (res.get("helicopter_power") or {}).get("disk_loading_pa")
+            reg_ext = evaluate_regime_extensions(
+                spec, taxonomy,
+                propulsion_type=propulsion_type,
+                mtow_kg=mtow_kg, max_energy_kg=max_energy_kg, sref_m2=None,
+                cd0=cd0, k_induced=0.0, cl_max=cl_max, cl_cr=0.0,
+                thrust_sl_n=tw_multi * mtow_kg * G0, tsfc_kg_n_hr=tsfc,
+                battery_wh_kg=battery_wh, eta_prop=eta_prop, cruise_mach=cruise_mach,
+                hover_disk_loading_pa_override=float(heli_dl) if isinstance(heli_dl, (int, float)) else None,
+            )
+            if reg_ext:
+                res["regime_analysis"] = reg_ext
+        return res
 
     k_induced = 1.0 / max(1e-6, pi * ar * oswald_e)
     q_cr = 0.5 * cruise_atm["rho_kg_m3"] * v_cruise_m_s * v_cruise_m_s
@@ -149,7 +203,9 @@ def analyze_performance(
     ld_cruise = cl_cr / max(1e-6, cd_cr)
 
     is_evtol_vehicle = (aircraft_class == "evtol" or propulsion_type == "evtol")
-    tw_sl = float(spec.get("thrust_weight_sl", 1.45 if is_evtol_vehicle else 0.30))
+    is_vtol_vehicle = is_evtol_vehicle or taxonomy["is_vtol"]
+    default_tw_sl = 1.45 if is_evtol_vehicle else (1.35 if is_vtol_vehicle else 0.30)
+    tw_sl = float(spec.get("thrust_weight_sl", default_tw_sl))
     thrust_sl_n = tw_sl * mtow_kg * G0
     drag_cr_n = q_cr * sref_m2 * cd_cr
     if spec.get("power_sl_kw") is not None:
@@ -165,11 +221,26 @@ def analyze_performance(
         power_sl_w = max(0.75 * p_hover_1g_w, p_cruise_min_w)
     else:
         power_sl_w = thrust_sl_n * max(25.0, v_cruise_m_s * 0.65)
-    forward_thrust_sl_n = (min(thrust_sl_n, 0.40 * mtow_kg * G0) if is_evtol_vehicle else thrust_sl_n)
+    is_lift_cruise = taxonomy["vtol_mode"] == "lift_cruise"
+    forward_thrust_sl_n = (
+        min(thrust_sl_n, 0.40 * mtow_kg * G0)
+        if (is_evtol_vehicle or is_lift_cruise)
+        else thrust_sl_n
+    )
+
+    regime_ext = evaluate_regime_extensions(
+        spec, taxonomy,
+        propulsion_type=propulsion_type,
+        mtow_kg=mtow_kg, max_energy_kg=max_energy_kg, sref_m2=sref_m2,
+        cd0=cd0, k_induced=k_induced, cl_max=cl_max, cl_cr=cl_cr,
+        thrust_sl_n=thrust_sl_n, tsfc_kg_n_hr=tsfc,
+        battery_wh_kg=battery_wh, eta_prop=eta_prop, cruise_mach=cruise_mach,
+    )
 
     v_cruise_eas = v_cruise_m_s * sqrt(max(0.05, cruise_atm["sigma"]))
     v_mo_m_s = float(spec.get("v_mo_m_s") if spec.get("v_mo_m_s") is not None else v_cruise_eas * 1.28)
-    m_mo = float(spec.get("m_mo") if spec.get("m_mo") is not None else min(0.86, max(0.35, cruise_mach * 1.20)))
+    default_m_mo = min(0.98, max(0.86, cruise_mach * 1.08)) if cruise_mach > 0.72 else min(0.86, max(0.35, cruise_mach * 1.20))
+    m_mo = float(spec.get("m_mo") if spec.get("m_mo") is not None else default_m_mo)
 
     if family == "supersonic":
         buildup_cond = (buildup or {}).get("condition") or {}
@@ -185,7 +256,11 @@ def analyze_performance(
             thrust_sl_dry_n=thrust_sl_n, tsfc_kg_n_hr=tsfc, reserve_fraction=reserve,
             cruise_alt_m=cruise_alt_m, v_cruise_m_s=v_cruise_m_s, cruise_mach=cruise_mach,
             field_fn=compute_field_performance,
+            is_vtol=is_vtol_vehicle,
         )
+        res["taxonomy"] = taxonomy
+        if regime_ext:
+            res["regime_analysis"] = regime_ext
         if spec.get("include_cost", False):
             res["cost_dapca_iv"] = compute_dapca_iv(
                 aircraft_class="supersonic", oew_kg=oew_kg,
@@ -204,7 +279,11 @@ def analyze_performance(
             tsfc_kg_n_hr=tsfc, bsfc_kg_kw_hr=bsfc, battery_wh_kg=battery_wh, reserve_fraction=reserve,
             cruise_alt_m=cruise_alt_m, v_cruise_m_s=v_cruise_m_s, cruise_mach=cruise_mach,
             v_mo_m_s=v_mo_m_s, m_mo=m_mo, field_fn=compute_field_performance,
+            is_vtol=is_vtol_vehicle, is_lift_cruise=is_lift_cruise,
         )
+        res["taxonomy"] = taxonomy
+        if regime_ext:
+            res["regime_analysis"] = regime_ext
         if spec.get("include_cost", False):
             res["cost_dapca_iv"] = compute_dapca_iv(
                 aircraft_class="hybrid", oew_kg=oew_kg,
@@ -224,6 +303,7 @@ def analyze_performance(
         mtow_kg=mtow_kg, sref_m2=sref_m2, cl_max_to=cl_max_to, cl_max_ldg=cl_max_ldg,
         cd0=cd0, k_induced=k_induced, thrust_sl_n=thrust_sl_n,
         field_altitude_m=float(spec.get("field_altitude_m", 0.0)),
+        is_vtol=is_vtol_vehicle,
     )
     climb_ceiling = compute_climb_ceiling(
         aircraft_class=aircraft_class, propulsion_type=propulsion_type, engine_type=engine_type,
@@ -249,6 +329,8 @@ def analyze_performance(
     return {
         "status": "verified",
         "configuration_model": "subsonic_fixed_wing",
+        "taxonomy": taxonomy,
+        **({"regime_analysis": regime_ext} if regime_ext else {}),
         "applicability": applicability,
         "provenance": provenance,
         "fidelity": fidelity_card("perf_subsonic_fixed_wing"),

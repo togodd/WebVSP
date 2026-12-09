@@ -93,11 +93,17 @@ export function ClosureChecklistBar() {
   const handleSaveProfile = async () => {
     if (!projectId) return
     const machNum = Number(cruiseMach)
+    const archetypeUnchanged = profile?.aircraft_class === acClass && profile?.propulsion_type === propType
     await updateLedger(projectId, {
       vehicle_profile: {
         aircraft_class: acClass,
         propulsion_type: propType,
         cruise_mach: Number.isFinite(machNum) && machNum >= 0 ? Math.min(5, machNum) : 0.18,
+        ...(archetypeUnchanged && profile?.airframe_topology ? { airframe_topology: profile.airframe_topology } : {}),
+        ...(archetypeUnchanged && profile?.vtol_mode ? { vtol_mode: profile.vtol_mode } : {}),
+        ...(archetypeUnchanged && profile?.propulsion_architecture ? { propulsion_architecture: profile.propulsion_architecture } : {}),
+        ...(archetypeUnchanged && profile?.speed_regime ? { speed_regime: profile.speed_regime } : {}),
+        ...(profile?.notes ? { notes: profile.notes } : {}),
       },
     })
   }

@@ -9,6 +9,7 @@ from app.engineering.loads_weight import analyze_loads_weight
 from app.engineering.performance import analyze_performance
 from app.engineering.stability_dynamics import analyze_dynamics
 
+from .contracts import VehicleProfile
 from .contracts_physics import (
     AirfoilActionInput,
     DynamicsActionInput,
@@ -36,13 +37,46 @@ def run_airfoil_action(repo: Any, project_id: str, payload: dict[str, Any]) -> d
     return result
 
 
+_TAXONOMY_KEYS = ("airframe_topology", "vtol_mode", "propulsion_architecture", "speed_regime")
+
+
+def merge_profile_taxonomy(spec_dict: dict[str, Any], profile: dict[str, Any] | None) -> dict[str, Any]:
+    if not isinstance(profile, dict):
+        return spec_dict
+    if (
+        (
+            spec_dict.get("aircraft_class") is not None
+            and profile.get("aircraft_class") is not None
+            and spec_dict["aircraft_class"] != profile["aircraft_class"]
+        )
+        or (
+            spec_dict.get("propulsion_type") is not None
+            and profile.get("propulsion_type") is not None
+            and spec_dict["propulsion_type"] != profile["propulsion_type"]
+        )
+    ):
+        return dict(spec_dict)
+    merged = dict(spec_dict)
+    for key in _TAXONOMY_KEYS:
+        if merged.get(key) is None and profile.get(key) is not None:
+            merged[key] = profile[key]
+    return merged
+
+
 def run_loads_weight_action(repo: Any, project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
-    request = HttpLoadsWeightActionInput.model_validate(payload)
     current = repo.read(project_id)
+    effective_payload = payload
+    if isinstance(payload, dict) and isinstance(payload.get("loads"), dict):
+        effective_payload = {
+            **payload,
+            "loads": merge_profile_taxonomy(payload["loads"], current.get("vehicle_profile")),
+        }
+    request = HttpLoadsWeightActionInput.model_validate(effective_payload)
     if request.version != current["version"]:
         raise ValueError("Ledger version changed. Read the project ledger before running loads/weight analysis.")
+    loads_dict = request.loads.model_dump(mode="json", exclude_none=True)
     result = analyze_loads_weight(
-        request.loads.model_dump(mode="json", exclude_none=True),
+        loads_dict,
         current.get("buildup"),
         current.get("weight_balance"),
     )
@@ -81,8 +115,12 @@ def run_performance_action(repo: Any, project_id: str, payload: dict[str, Any]) 
     current = repo.read(project_id)
     if request.version != current["version"]:
         raise ValueError("Ledger version changed. Read the project ledger before running performance analysis.")
-    result = analyze_performance(
+    perf_dict = merge_profile_taxonomy(
         request.performance.model_dump(mode="json", exclude_none=True),
+        current.get("vehicle_profile"),
+    )
+    result = analyze_performance(
+        perf_dict,
         current.get("buildup"),
         current.get("weight_balance"),
         current.get("mission_closure"),
@@ -98,11 +136,24 @@ def run_performance_action(repo: Any, project_id: str, payload: dict[str, Any]) 
 
     def edit(ledger: dict[str, Any]) -> None:
         ledger["performance"] = result
-        ledger["vehicle_profile"] = {
+        existing = dict(ledger.get("vehicle_profile") or {})
+        archetype_changed = (
+            (existing.get("aircraft_class") is not None and existing.get("aircraft_class") != request.performance.aircraft_class)
+            or (existing.get("propulsion_type") is not None and existing.get("propulsion_type") != request.performance.propulsion_type)
+        )
+        updated: dict[str, Any] = {
+            **existing,
             "aircraft_class": request.performance.aircraft_class,
             "propulsion_type": request.performance.propulsion_type,
             "cruise_mach": recorded_mach,
         }
+        for key in _TAXONOMY_KEYS:
+            val = getattr(request.performance, key, None)
+            if val is not None:
+                updated[key] = val
+            elif archetype_changed:
+                updated.pop(key, None)
+        ledger["vehicle_profile"] = VehicleProfile.model_validate(updated).model_dump(mode="json", exclude_none=True)
 
     repo.change(project_id, edit, expected_version=request.version)
     return result

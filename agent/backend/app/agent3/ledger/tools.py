@@ -66,7 +66,7 @@ def register(registry: Registry, runtime, project_id: str) -> None:
         ("screen", ScreenInput.model_json_schema(), "artifact", lambda args: service.screen(project_id, args), ScreenInput.model_validate),
         ("tradeoff", TradeoffInput.model_json_schema(), "artifact", lambda args: service.tradeoff(project_id, args), TradeoffInput.model_validate),
         ("airfoil", AirfoilActionInput.model_json_schema(), "artifact", lambda args: service.airfoil(project_id, args), AirfoilActionInput.model_validate),
-        ("loads_weight", LoadsWeightActionInput.model_json_schema(), "artifact", lambda args: service.loads_weight(project_id, args), LoadsWeightActionInput.model_validate),
+        ("loads_weight", LoadsWeightActionInput.model_json_schema(), "artifact", lambda args: service.loads_weight(project_id, args), None),
         ("dynamics", DynamicsActionInput.model_json_schema(), "artifact", lambda args: service.dynamics(project_id, args), DynamicsActionInput.model_validate),
         ("performance", PerformanceActionInput.model_json_schema(), "artifact", lambda args: service.performance(project_id, args), PerformanceActionInput.model_validate),
         ("sweep", SweepActionInput.model_json_schema(), "artifact", lambda args: service.sweep(project_id, {"version": args["version"], **(args.get("sweep") or {})}), SweepActionInput.model_validate),

@@ -87,6 +87,7 @@ export interface LedgerLoadsWeight {
   reason?: string | null
   class2_weights?: {
     aircraft_class: string
+    taxonomy?: Record<string, unknown> | null
     mtow_target_kg: number
     empty_weight_fraction: number
     breakdown_kg: Record<string, number>
@@ -221,6 +222,8 @@ export interface LedgerSupersonicSummary {
 export interface LedgerPerformance {
   status: 'verified' | 'not_applicable' | 'stale'
   configuration_model?: string
+  taxonomy?: Record<string, unknown> | null
+  regime_analysis?: Record<string, unknown> | null
   reason?: string | null
   applicability: LedgerApplicability
   provenance: Record<string, string>

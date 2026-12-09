@@ -264,17 +264,53 @@ def check_native_analysis_and_export_parity(errors: list[str]) -> None:
                 errors.append(f"[cad-export] Frontend CadExportFormat contains formats absent from backend SSOT: {unknown}")
 
 
+def check_vehicle_taxonomy_parity(errors: list[str]) -> None:
+    contracts = REPO_ROOT / "agent/backend/app/agent3/ledger/contracts.py"
+    taxonomy = REPO_ROOT / "agent/backend/app/engineering/taxonomy.py"
+    fe_ledger = REPO_ROOT / "web/frontend/src/agent/transport/ledgerTypes.ts"
+    fe_src = _strip_ts_comments(fe_ledger.read_text(encoding="utf-8"))
+
+    checks = (
+        (contracts, "VehicleClass"),
+        (contracts, "VehiclePropulsion"),
+        (taxonomy, "AirframeTopology"),
+        (taxonomy, "VtolMode"),
+        (taxonomy, "PropulsionArchitecture"),
+        (taxonomy, "SpeedRegime"),
+    )
+    for py_path, type_name in checks:
+        backend_vals = _extract_literal_strings(py_path, type_name)
+        m = re.search(
+            rf"export\s+type\s+{type_name}\s*=(.*?)(?:\n(?:export|type|interface|const|function)\s|;|\Z)",
+            fe_src,
+            re.DOTALL,
+        )
+        if not m:
+            errors.append(f"[taxonomy] Could not parse `export type {type_name}` in ledgerTypes.ts")
+            continue
+        fe_vals = _extract_ts_string_literals(m.group(1))
+        if not fe_vals or backend_vals != fe_vals:
+            errors.append(
+                f"[taxonomy] {type_name} mismatch: backend-only={sorted(backend_vals - fe_vals)}, "
+                f"frontend-only={sorted(fe_vals - backend_vals)}"
+            )
+
+
 def main() -> int:
     errors: list[str] = []
     check_event_type_parity(errors)
     check_sandbox_csp_parity(errors)
     check_vspkit_parity(errors)
     check_native_analysis_and_export_parity(errors)
+    check_vehicle_taxonomy_parity(errors)
     if errors:
         for err in errors:
             print(err)
         return 1
-    print("check-contracts passed: EventType, sandbox CSP, vspkit modules/completions, native analyses, and CAD export formats verified.")
+    print(
+        "check-contracts passed: EventType, sandbox CSP, vspkit modules/completions, "
+        "native analyses, CAD export formats, and vehicle taxonomy verified."
+    )
     return 0
 
 

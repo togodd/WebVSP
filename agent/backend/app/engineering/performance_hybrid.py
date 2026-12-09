@@ -52,6 +52,8 @@ def analyze_hybrid_performance(
     v_mo_m_s: float,
     m_mo: float,
     field_fn: Any,
+    is_vtol: bool = False,
+    is_lift_cruise: bool = False,
 ) -> dict[str, Any]:
     """Parallel hybrid-electric fixed-wing performance with dual battery + fuel accounting."""
     hp = max(0.05, min(0.90, float(spec.get("hybrid_power_ratio") if spec.get("hybrid_power_ratio") is not None else DEFAULT_HYBRID_POWER_RATIO)))
@@ -98,7 +100,11 @@ def analyze_hybrid_performance(
         c_label="Max Energy @ MTOW",
     )
 
-    fwd_thrust_sl_n = min(thrust_sl_n, 0.40 * mtow_kg * G0) if aircraft_class == "evtol" else thrust_sl_n
+    fwd_thrust_sl_n = (
+        min(thrust_sl_n, 0.40 * mtow_kg * G0)
+        if (aircraft_class == "evtol" or is_lift_cruise)
+        else thrust_sl_n
+    )
 
     def _hyb_thrust(sigma: float, v: float) -> float:
         lapse = propulsion_lapse("hybrid", engine_type, sigma, hybrid_power_ratio=eff_hp)
@@ -128,6 +134,7 @@ def analyze_hybrid_performance(
         cd0=cd0, k_induced=k_induced, thrust_sl_n=thrust_sl_n,
         field_altitude_m=float(spec.get("field_altitude_m", 0.0)),
         hybrid_power_ratio=eff_hp,
+        is_vtol=is_vtol,
     )
     return {
         "status": "verified",

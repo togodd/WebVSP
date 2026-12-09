@@ -3,6 +3,13 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.engineering.taxonomy import (
+    AirframeTopology,
+    PropulsionArchitecture,
+    SpeedRegime,
+    VtolMode,
+)
+
 Metric = Literal[
     "span", "area", "mass", "xcg", "ycg", "zcg", "drag", "static_margin",
     "mission_energy", "mission_fuel", "range",
@@ -25,6 +32,10 @@ class VehicleProfile(Strict):
     aircraft_class: VehicleClass = "ga"
     propulsion_type: VehiclePropulsion = "electric"
     cruise_mach: float = Field(default=0.18, ge=0.0, le=5.0)
+    airframe_topology: AirframeTopology | None = None
+    vtol_mode: VtolMode | None = None
+    propulsion_architecture: PropulsionArchitecture | None = None
+    speed_regime: SpeedRegime | None = None
     notes: str | None = Field(default=None, max_length=240)
 
 
@@ -83,17 +94,25 @@ class Segment(Strict):
     name: str = Field(min_length=1, max_length=80)
     altitude_m: float = Field(ge=-500, le=25000)
     speed_m_s: float = Field(ge=0, le=900)
-    climb_m_s: float = Field(default=0, ge=0, le=200)
+    climb_m_s: float = Field(default=0, ge=-150, le=200)
     duration_s: float = Field(gt=0, le=604800)
-    kind: Literal["cruise", "climb", "hover", "transition"] = "cruise"
+    kind: Literal["cruise", "climb", "hover", "transition", "loiter", "dash", "descent", "reserve"] = "cruise"
+    tsfc_override_kg_n_hr: float | None = Field(default=None, gt=0, le=5)
+    afterburner: bool = False
+    payload_drop_kg: float = Field(default=0.0, ge=0, le=1e5)
+    counts_toward_range: bool | None = None
 
     @model_validator(mode="after")
     def validate_segment(self):
         if self.kind != "hover":
             if self.speed_m_s <= 0:
                 raise ValueError("Non-hover segment requires positive speed_m_s")
-            if self.climb_m_s >= self.speed_m_s:
-                raise ValueError("Climb rate must be lower than true airspeed")
+            if abs(self.climb_m_s) >= self.speed_m_s:
+                raise ValueError("Climb/descent rate magnitude must be lower than true airspeed")
+        if self.kind == "climb" and self.climb_m_s < 0:
+            raise ValueError("Climb segment requires climb_m_s >= 0 (use kind='descent' for negative rates)")
+        if self.kind == "descent" and self.climb_m_s > 0:
+            raise ValueError("Descent segment requires climb_m_s <= 0")
         return self
 
 
@@ -112,6 +131,10 @@ class MissionSpec(Strict):
     hover_disk_loading_pa: float | None = Field(default=None, gt=0, le=5000)
     figure_of_merit: float | None = Field(default=None, gt=0.1, le=1.0)
     hover_drivetrain_efficiency: float | None = Field(default=None, gt=0.1, le=1.0)
+    shroud_area_ratio: float | None = Field(default=None, ge=0.8, le=1.8)
+    hover_suckdown_fraction: float | None = Field(default=None, ge=0.0, le=0.35)
+    hover_tsfc_kg_n_hr: float | None = Field(default=None, gt=0, le=5.0)
+    afterburner_tsfc_multiplier: float = Field(default=1.85, ge=1.0, le=3.5)
     release_altitude_m: float | None = Field(default=None, ge=100.0, le=10000.0)
     cd_wave: float | None = Field(default=None, ge=0, le=2.0)
     mode_binding: dict[str, str] | None = None

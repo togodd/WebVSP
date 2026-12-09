@@ -8,6 +8,7 @@ from .atmosphere import isa_atmosphere
 from .builtin_priors import CONCEPTUAL_METHOD_CARDS
 from .fidelity import fidelity_card
 from .sizing import G
+from .taxonomy import resolve_vehicle_taxonomy
 from .units import convert
 
 _CLASS2_CLASSES = {"ga", "uav", "transport", "evtol", "glider", "helicopter", "supersonic", "hybrid"}
@@ -29,8 +30,13 @@ def class2_component_weights(params: dict[str, Any]) -> dict[str, Any]:
     raw_n_lim = params["n_limit"] if params.get("n_limit") is not None else params.get("n_max")
     n_limit = float(raw_n_lim) if raw_n_lim is not None else default_n_lim
     n_ult = 1.5 * n_limit
+    taxonomy = resolve_vehicle_taxonomy(params)
+    topology = taxonomy["airframe_topology"]
+    vtol_mode = taxonomy["vtol_mode"]
+    prop_arch = taxonomy["propulsion_architecture"]
     n_rotors = max(1, int(params["n_rotors"])) if params.get("n_rotors") is not None else 1
-    is_multirotor = ac_class == "helicopter" and n_rotors >= 2
+    is_multirotor = (ac_class == "helicopter" and n_rotors >= 2) or vtol_mode == "multicopter"
+    wingless = ac_class == "helicopter" or taxonomy["is_wingless"]
     default_dl_pa = 120.0 if is_multirotor else 150.0
     rotor_d_explicit: float | None = None
     if params.get("rotor_diameter_m") is not None:
@@ -39,12 +45,17 @@ def class2_component_weights(params: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("rotor_diameter_m must be finite and positive")
     if params.get("sref_m2") is not None:
         sref_m2 = float(params["sref_m2"])
-    elif ac_class == "helicopter":
+    elif wingless:
         rotor_d_est = rotor_d_explicit if rotor_d_explicit is not None else sqrt(4.0 * mtow_kg * G / (pi * default_dl_pa * n_rotors))
         sref_m2 = n_rotors * pi * (0.5 * rotor_d_est) ** 2
     else:
-        sref_m2 = float(params["sref_m2"])
-    ar = float(params["aspect_ratio"]) if params.get("aspect_ratio") is not None else (6.0 if ac_class == "helicopter" else float(params["aspect_ratio"]))
+        raise ValueError("Class II weight buildup requires positive sref_m2 for winged configurations")
+    if params.get("aspect_ratio") is not None:
+        ar = float(params["aspect_ratio"])
+    elif wingless:
+        ar = 6.0
+    else:
+        raise ValueError("Class II weight buildup requires aspect_ratio > 1 for winged configurations")
     taper = float(params.get("taper_ratio", 0.5))
     tc = float(params.get("t_c_ratio", 0.12))
     sweep_deg = float(params.get("sweep_c4_deg", 0.0))
@@ -57,8 +68,20 @@ def class2_component_weights(params: dict[str, Any]) -> dict[str, Any]:
     payload_kg = float(params.get("payload_mass_kg", 0.0))
     has_explicit_ht = params.get("htail_area_m2") is not None
     has_explicit_vt = params.get("vtail_area_m2") is not None
-    s_ht_m2 = float(params["htail_area_m2"]) if has_explicit_ht else (0.0 if is_multirotor else 0.20 * sref_m2)
-    s_vt_m2 = float(params["vtail_area_m2"]) if has_explicit_vt else (0.0 if is_multirotor else 0.10 * sref_m2)
+    s_ht_m2 = (
+        float(params["htail_area_m2"])
+        if has_explicit_ht
+        else (0.0 if (is_multirotor or not taxonomy["has_horizontal_tail"]) else 0.20 * sref_m2)
+    )
+    s_vt_m2 = (
+        float(params["vtail_area_m2"])
+        if has_explicit_vt
+        else (
+            0.0
+            if (is_multirotor or not taxonomy["has_vertical_tail"])
+            else (0.25 * sref_m2 if topology == "vtail_ucav" else 0.10 * sref_m2)
+        )
+    )
     default_comp = 0.85 if (ac_class in {"uav", "evtol"} or is_multirotor) else 1.0
     composite_factor = float(params["composite_factor"]) if params.get("composite_factor") is not None else default_comp
 
@@ -102,7 +125,7 @@ def class2_component_weights(params: dict[str, Any]) -> dict[str, Any]:
         lg_kg = 0.030 * mtow_kg
         sys_kg = 0.065 * mtow_kg
         prop_kg = float(params["propulsion_mass_kg"]) if params.get("propulsion_mass_kg") is not None else 0.0
-    elif ac_class == "helicopter":
+    elif wingless:
         if is_multirotor:
             # Electric multi-rotor UAV (carbon arms/hub, rotors, brushless motors+ESCs, skids, avionics)
             d_ref = sqrt(4.0 * mtow_kg * G / (pi * 120.0 * n_rotors))
@@ -214,7 +237,8 @@ def class2_component_weights(params: dict[str, Any]) -> dict[str, Any]:
             w_ht_lb = (0.014 * (n_ult * w_dg_lb) ** 0.414 * (q_psf ** 0.168) * (s_ht_ft2 ** 0.896)) if s_ht_ft2 > 0.0 else 0.0
             w_vt_lb = (0.065 * (n_ult * w_dg_lb) ** 0.376 * (q_psf ** 0.122) * (s_vt_ft2 ** 0.873)) if s_vt_ft2 > 0.0 else 0.0
             w_fuse_lb = (0.045 * (s_fuse_wet_ft2 ** 1.05) * (n_ult * w_dg_lb) ** 0.23) if has_fuse else 0.0
-            w_lg_lb = float(params.get("landing_gear_fraction", 0.025)) * w_dg_lb
+            default_lg_frac = 0.015 if (topology == "tailsitter_wing" or vtol_mode == "tailsitter_ducted") else 0.025
+            w_lg_lb = float(params.get("landing_gear_fraction", default_lg_frac)) * w_dg_lb
             w_sys_lb = 0.075 * w_dg_lb
         else:
             w_wing_lb = 0.036 * (s_w_ft2 ** 0.758) * (w_fuel_lb ** 0.0035) * (ar / (cos_sw ** 2)) ** 0.6 * (q_psf ** 0.006) * (taper ** 0.04) * ((100.0 * tc / cos_sw) ** -0.3) * ((n_ult * w_dg_lb) ** 0.49)
@@ -239,6 +263,8 @@ def class2_component_weights(params: dict[str, Any]) -> dict[str, Any]:
             prop_kg = float(params["propulsion_mass_kg"])
         elif params.get("engine_dry_mass_kg") is not None:
             prop_kg = 1.35 * float(params["engine_dry_mass_kg"])
+        elif prop_arch == "ducted_fan":
+            prop_kg = 0.14 * mtow_kg
         elif ac_class == "evtol":
             prop_kg = 0.11 * mtow_kg
         elif ac_class == "hybrid":
@@ -289,7 +315,7 @@ def class2_component_weights(params: dict[str, Any]) -> dict[str, Any]:
             f"Estimated total mass ({total_est:.1f} kg) exceeds target MTOW ({mtow_kg:.1f} kg) by {-residual:.1f} kg; V-n speeds still reference target MTOW."
         )
 
-    primary_lift_comp = "MainRotor" if ac_class == "helicopter" else "MainWing"
+    primary_lift_comp = "MainRotor" if wingless else "MainWing"
     vspkit_mass_plan = [
         {"component": primary_lift_comp, "mass_kg": round(wing_kg, 4), "note": "Pass to vspkit.set_mass_props(id, mass_kg=...)"},
         {"component": "Fuselage", "mass_kg": round(fuse_kg + lg_kg + sys_kg, 4), "note": "Fuselage + landing gear + avionics/systems"},
@@ -299,6 +325,7 @@ def class2_component_weights(params: dict[str, Any]) -> dict[str, Any]:
     ]
     return {
         "aircraft_class": ac_class,
+        "taxonomy": taxonomy,
         "mtow_target_kg": round(mtow_kg, 4),
         "n_limit": n_limit, "n_ultimate": round(n_ult, 3),
         "composite_factor": composite_factor,

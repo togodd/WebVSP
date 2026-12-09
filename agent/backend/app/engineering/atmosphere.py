@@ -122,6 +122,25 @@ def effective_tsfc_kg_n_hr(
     return float(tsfc if tsfc is not None else 0.07), False
 
 
+def shroud_power_reduction_factor(
+    shroud_area_ratio: float | None,
+    *,
+    lip_loss_factor: float = 0.90,
+) -> float:
+    """Single-source shrouded-fan hover power-reduction factor `K_P = P_open / P_shroud`.
+
+    Ideal shrouded momentum theory gives `K_P = sqrt(2 * sigma_d)` where
+    `sigma_d = A_exit / A_throat`; lip/tip/diffuser losses scale by `lip_loss_factor`
+    and clamp to `[1.0, 1.55]` to avoid unphysical diffuser claims past separation.
+    Returns `1.0` for unshrouded rotors (`shroud_area_ratio is None` or `<= 0`).
+    """
+    if shroud_area_ratio is None or float(shroud_area_ratio) <= 0.0:
+        return 1.0
+    sigma_d = min(1.8, max(0.5, float(shroud_area_ratio)))
+    eta_lip = min(1.0, max(0.65, float(lip_loss_factor)))
+    return min(1.55, max(1.0, eta_lip * sqrt(2.0 * sigma_d)))
+
+
 def hover_power_per_weight_w_n(
     disk_loading_pa: float,
     rho_kg_m3: float,
