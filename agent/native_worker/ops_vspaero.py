@@ -102,8 +102,9 @@ def _validate_geom_sets(thick_set: int | None, thin_set: int | None) -> None:
         raise ValueError(
             f"OVERLAPPING_GEOM_SETS: GeomSet={thick_set} and ThinGeomSet={thin_set} share {len(overlap)} geometry(s). "
             f"Nonempty sets: [{_nonempty_set_summary()}]. "
-            "For thin VLM on lifting surfaces only, pass settings.GeomSet=-1 and settings.ThinGeomSet=<lifting set index >= 3>; "
-            "for thick Panel mode on all bodies, pass settings.GeomSet=0 and settings.ThinGeomSet=-1."
+            "For fast thin VLM on lifting surfaces only (recommended for stability & drag polars), create a lifting-only "
+            "user set (set_index >= 3, wings/tails only) and pass settings.GeomSet=-1, settings.ThinGeomSet=<index>. "
+            "Only if you intentionally want thick Panel mode on all bodies, explicitly pass BOTH settings.GeomSet=0 and settings.ThinGeomSet=-1."
         )
 
 
@@ -228,11 +229,10 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
         thick_set, thin_set = resolve_mode(mode_id)
     else:
         thick_set, thin_set = geom_set_ov, thin_set_ov
-        # When caller explicitly selects ONLY one geometry set without a Mode, disable the
-        # opposing default set (-1) so OpenVSP never silently double-meshes SET_ALL as both thick & thin.
-        if thick_set is not None and int(thick_set) >= 0 and thin_set is None:
-            thin_set = -1
-        elif thin_set is not None and int(thin_set) >= 0 and thick_set is None:
+        # Only auto-disable the thick set when caller explicitly targets a user-defined thin VLM set (>= 3).
+        # Never silently disable ThinGeomSet when GeomSet=0/1 is passed alone — let effective-set validation
+        # raise OVERLAPPING_GEOM_SETS (matching WASM solver.ts parity) instead of accidentally running thick Panel mode.
+        if thin_set is not None and int(thin_set) >= 3 and thick_set is None:
             thick_set = -1
 
     vsp_container = vspaero_settings_container()

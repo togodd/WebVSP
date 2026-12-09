@@ -26,7 +26,7 @@ class BreakerState:
         self.python_evidence_refs: dict[tuple[str, str], str] = {}
         self.noop_edit_runs: dict[str, int] = {}
         self.noop_edit_by_cand: dict[str, int] = {}
-        self.analyze_successes: dict[str, int] = {}
+        self.analyze_successes: dict[str, tuple[int, str, dict[str, Any]]] = {}
         self.sweep_churn_runs: dict[str, int] = {}
         self.inspect_successes: dict[str, int] = {}
         self.ledger_read_successes: dict[str, int] = {}
@@ -37,6 +37,7 @@ class BreakerState:
         self.python_api_reads: dict[str, int] = {}
         self.total_python_api_reads: int = 0
         self.consecutive_py_failures: int = 0
+        self.consecutive_py_calls: int = 0
         self.last_py_error: str = ""
         self.py_error_counts: dict[str, int] = {}
 
@@ -189,7 +190,7 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
             py_prior = python_code_runs.get(py_key) if py_key else None
             noop_edit_hits = noop_edit_runs.get(edit_sem_key, 0) if edit_sem_key else 0
             noop_cand_hits = noop_edit_by_cand.get(edit_cand_ref, 0) if edit_cand_ref else 0
-            an_hits = analyze_successes.get(sig, 0) if canon_name == "vsp_analyze" else 0
+            an_prior = analyze_successes.get(sig) if canon_name == "vsp_analyze" else None
             churn_hits = sweep_churn_runs.get(churn_key, 0) if churn_key else 0
             ledger_mut_hits = ledger_mutation_successes.get(ledger_mut_key, 0) if ledger_mut_key else 0
             ledger_read_hits = ledger_read_successes.get(ledger_read_key, 0) if ledger_read_key else 0
@@ -202,6 +203,7 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
             py_api_hits = python_api_reads.get(py_api_key, 0) if py_api_key else 0
             py_api_total = st.total_python_api_reads if py_api_key else 0
             py_streak = st.consecutive_py_failures if canon_name == "vsp_python" else 0
+            py_call_streak = st.consecutive_py_calls if canon_name == "vsp_python" else 0
             py_last_err = st.last_py_error if canon_name == "vsp_python" else ""
             py_same_err_hits = (
                 py_error_counts.get(_normalize_py_error(py_last_err), 0)
@@ -247,6 +249,24 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                     "consecutive_failures": py_streak,
                     "same_error_count": py_same_err_hits,
                     "prior_error": py_last_err[:240],
+                },
+            )
+        elif py_call_streak >= 8:
+            with repeat_lock:
+                st.consecutive_py_calls = 4
+            result = ToolResult(
+                call_id=call.id,
+                ok=False,
+                error=(
+                    f"PYTHON_ITERATION_COOLDOWN ({py_call_streak} consecutive vsp_python runs without rendering, "
+                    "inspecting, editing, or analyzing): STOP appending debug print lines or micro-tweaking full "
+                    "build scripts in a loop. Inspect your latest candidate with vsp_render or vsp_inspect, or "
+                    "proceed immediately to vsp_analyze."
+                ),
+                data={
+                    **_BLOCKED_BUDGET_FIELDS,
+                    "code": "PYTHON_ITERATION_COOLDOWN",
+                    "consecutive_python_calls": py_call_streak,
                 },
             )
         elif missing_art_hits >= 2:
@@ -358,19 +378,49 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                 ),
                 data={**_BLOCKED_BUDGET_FIELDS, "code": "DUPLICATE_LEDGER_MUTATION_BLOCKED", "action": act},
             )
-        elif an_hits >= 1:
+        elif an_prior is not None and an_prior[0] >= 1:
+            an_hits, an_summary, an_data = an_prior
             with repeat_lock:
-                analyze_successes[sig] = an_hits + 1
-            result = ToolResult(
-                call_id=call.id,
-                ok=False,
-                error=(
-                    f"DUPLICATE_ANALYSIS_SKIPPED (attempt #{an_hits + 1}): This exact vsp_analyze call already "
-                    "succeeded earlier in this run. STOP repeating identical solver calls; either change "
-                    "settings/snapshot_ref or proceed directly to design_ledger(action='buildup') / final report."
-                ),
-                data={**_BLOCKED_BUDGET_FIELDS, "code": "DUPLICATE_ANALYSIS_SKIPPED"},
-            )
+                analyze_successes[sig] = (an_hits + 1, an_summary, an_data)
+            ev_map = an_data.get("evidence_map") if isinstance(an_data.get("evidence_map"), dict) else None
+            single_ev = an_data.get("evidence") if isinstance(an_data.get("evidence"), dict) else None
+            ev_hint = ""
+            if ev_map:
+                ev_hint = f" Cached evidence_map={json.dumps(ev_map, ensure_ascii=False)}."
+            elif single_ev and single_ev.get("artifact_ref"):
+                ev_hint = f" Cached evidence_ref='{single_ev['artifact_ref']}'."
+            if an_hits == 1:
+                result = ToolResult(
+                    call_id=call.id,
+                    ok=True,
+                    summary=f"Reused cached vsp_analyze result ({an_summary or 'identical solver run already succeeded'}).",
+                    data={
+                        **an_data,
+                        **_BLOCKED_BUDGET_FIELDS,
+                        "reused": True,
+                        "cache_hit": True,
+                        "next_action": (
+                            "Use the cached evidence_map / evidence / digest above directly for design_ledger, "
+                            "vsp_compare, or your final report without repeating identical vsp_analyze calls."
+                        ),
+                    },
+                )
+            else:
+                result = ToolResult(
+                    call_id=call.id,
+                    ok=False,
+                    error=(
+                        f"DUPLICATE_ANALYSIS_SKIPPED (attempt #{an_hits + 1}): This exact vsp_analyze call already "
+                        f"succeeded earlier in this run.{ev_hint} STOP repeating identical solver calls; either change "
+                        "settings/snapshot_ref or proceed directly to design_ledger(action='buildup') / vsp_compare / final report."
+                    ),
+                    data={
+                        **_BLOCKED_BUDGET_FIELDS,
+                        "code": "DUPLICATE_ANALYSIS_SKIPPED",
+                        **({"evidence_map": ev_map} if ev_map else {}),
+                        **({"evidence": single_ev} if single_ev else {}),
+                    },
+                )
         elif noop_edit_hits >= 1 or noop_cand_hits >= 3:
             with repeat_lock:
                 if edit_sem_key:
@@ -473,6 +523,13 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                 except ToolError as error:
                     result = ToolResult(call_id=call.id, ok=False, error=str(error), data=error.data)
             with repeat_lock:
+                if spec.name == "vsp_python":
+                    st.consecutive_py_calls += 1
+                elif spec.name in {
+                    "vsp_render", "vsp_analyze", "vsp_edit", "vsp_inspect",
+                    "vsp_compare", "design_ledger", "workspace",
+                }:
+                    st.consecutive_py_calls = 0
                 if result.ok:
                     repeat_failures.pop(sig, None)
                     if spec.name == "vsp_python":
@@ -480,7 +537,11 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                         st.last_py_error = ""
                         py_error_counts.clear()
                     if spec.name == "vsp_analyze":
-                        analyze_successes[sig] = analyze_successes.get(sig, 0) + 1
+                        is_partial = isinstance(result.data, dict) and bool(result.data.get("partial"))
+                        if not is_partial:
+                            cached_payload = dict(result.data) if isinstance(result.data, dict) else {}
+                            prior_n = analyze_successes[sig][0] if sig in analyze_successes else 0
+                            analyze_successes[sig] = (prior_n + 1, str(result.summary or ""), cached_payload)
                         if churn_key:
                             sweep_churn_runs[churn_key] = sweep_churn_runs.get(churn_key, 0) + 1
                     if art_ref:

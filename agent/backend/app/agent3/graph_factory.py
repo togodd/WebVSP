@@ -221,9 +221,10 @@ def build_agent(self, thread: Any, project_id: str, token: Any = None) -> tuple[
     from langchain.agents.middleware import ClearToolUsesEdit, ContextEditingMiddleware
     middleware.append(ContextEditingMiddleware(edits=[ClearToolUsesEdit(
         trigger=context_edit_tokens(),
-        keep=8, clear_tool_inputs=False,
-        # Preserve the design/evidence ledger; only bulky observations may
-        # be replaced, and their arguments remain available for a re-read.
+        keep=8, clear_tool_inputs=True,
+        # Preserve the design/evidence ledger and compact edits; clear bulky older
+        # tool outputs AND inputs (e.g. 10 KB vsp_python scripts) to bound context
+        # and prevent copy-paste repetition loops while keeping the last 8 intact.
         exclude_tools=list(CONTEXT_PRESERVE_TOOLS),
         placeholder="[Earlier observation cleared; retrieve a bounded page for the same reference if needed.]",
     )]))
