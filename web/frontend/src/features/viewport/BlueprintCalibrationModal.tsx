@@ -139,6 +139,7 @@ function BlueprintCalibrationModalBody({ onClose }: { onClose: () => void }) {
           }
           setDrafts(next)
           setBlueprintSummary({
+            projectId,
             active: true,
             views: Object.keys(resp.calibration.views),
             length_unit: resp.calibration.length_unit,
@@ -146,7 +147,7 @@ function BlueprintCalibrationModalBody({ onClose }: { onClose: () => void }) {
           })
         } else {
           setDrafts(defaultDrafts())
-          setBlueprintSummary({ active: false, views: [] })
+          setBlueprintSummary({ projectId, active: false, views: [] })
         }
       })
       .catch((err) => {
@@ -341,6 +342,7 @@ function BlueprintCalibrationModalBody({ onClose }: { onClose: () => void }) {
       await syncBlueprintBackground3Ds(planes)
       setShowBlueprints(true)
       setBlueprintSummary({
+        projectId,
         active: true,
         views: Object.keys(views),
         length_unit: lengthUnit,
@@ -364,7 +366,7 @@ function BlueprintCalibrationModalBody({ onClose }: { onClose: () => void }) {
       await clearManagedBlueprintBackground3Ds(projectId)
       setServerResp(null)
       setDrafts(defaultDrafts())
-      setBlueprintSummary({ active: false, views: [] })
+      setBlueprintSummary({ projectId, active: false, views: [] })
       setNotice(t('bp.clearedNotice'))
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))

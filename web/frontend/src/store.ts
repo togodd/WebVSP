@@ -15,6 +15,7 @@ export interface ActiveViewSnapshot {
   target: [number, number, number]
 }
 export interface BlueprintUiSummary {
+  projectId: string | null
   active: boolean
   views: string[]
   length_unit?: 'm' | 'ft' | 'native'

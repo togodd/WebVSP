@@ -1,6 +1,8 @@
 import { Canvas } from '@react-three/fiber'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useCandidateView } from '../../agent/candidateView'
+import { useAgent } from '../../agent/store'
+import { blueprintClient } from '../../agent/transport/blueprintClient'
 import { api } from '../../api/client'
 import type { StudioSnapshot } from '../../domain/projection/selectStudioState'
 import { useT, type I18nKey } from '../../i18n'
@@ -67,6 +69,44 @@ export function StudioViewport({ snapshot }: { snapshot: StudioSnapshot }) {
   const toggleBlueprints = useStore((s) => s.toggleBlueprints)
   const displayMode = useStore((s) => s.displayMode)
   const setDisplayMode = useStore((s) => s.setDisplayMode)
+  const setBlueprintSummary = useStore((s) => s.setBlueprintSummary)
+  const projectId = useAgent((s) => s.projectId)
+
+  // Hydrate or reset project-scoped blueprint summary on cold start and every project switch
+  // so Agent <live_ui_context> never leaks stale blueprints across projects or omits active ones.
+  useEffect(() => {
+    if (!projectId) {
+      setBlueprintSummary(null)
+      return
+    }
+    const existing = useStore.getState().blueprintSummary
+    if (existing && existing.projectId !== projectId) {
+      setBlueprintSummary(null)
+    }
+    let cancelled = false
+    void blueprintClient
+      .get(projectId)
+      .then((resp) => {
+        if (cancelled) return
+        if (resp.active && resp.calibration) {
+          setBlueprintSummary({
+            projectId,
+            active: true,
+            views: Object.keys(resp.calibration.views),
+            length_unit: resp.calibration.length_unit,
+            consistency_ok: resp.derived?.consistency?.ok,
+          })
+        } else {
+          setBlueprintSummary({ projectId, active: false, views: [] })
+        }
+      })
+      .catch(() => {
+        // Keep null on offline/standalone mode without backend
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [projectId, setBlueprintSummary])
 
   const viewportBg = useLayoutStore((s) => s.viewportBg)
   const setViewportBg = useLayoutStore((s) => s.setViewportBg)

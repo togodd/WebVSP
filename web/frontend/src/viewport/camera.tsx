@@ -5,6 +5,7 @@ import * as THREE from 'three'
 import { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import type { ViewName } from '../store'
 import { configureOpenVspMouse } from './openVspMouse'
+import { VIEW_DIRS, type AbsoluteView } from './paneContext'
 
 /**
  * 3D navigation shared by the main view and the VSPAERO results viewer: the camera (perspective
@@ -14,20 +15,6 @@ import { configureOpenVspMouse } from './openVspMouse'
 
 // OpenVSP is Z-up: X aft, Y starboard, Z up.
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1)
-
-// Directions point from the model toward the camera. The tiny X offsets on top/bottom pick
-// which way is "up" on screen: the nose (-X) faces down in both, like Blender's numpad 7.
-type AbsoluteView = 'top' | 'bottom' | 'front' | 'rear' | 'left' | 'right' | 'leftiso' | 'rightiso'
-const VIEW_DIRS: Record<AbsoluteView, THREE.Vector3> = {
-  top: new THREE.Vector3(-1e-4, 0, 1).normalize(),
-  bottom: new THREE.Vector3(1e-4, 0, -1).normalize(),
-  front: new THREE.Vector3(-1, 0, 0),
-  rear: new THREE.Vector3(1, 0, 0),
-  left: new THREE.Vector3(0, -1, 0),
-  right: new THREE.Vector3(0, 1, 0),
-  leftiso: new THREE.Vector3(-1, -1, 1).normalize(),
-  rightiso: new THREE.Vector3(-1, 1, 1).normalize(),
-}
 
 const FOV = 35
 const TAN_HALF_FOV = Math.tan(THREE.MathUtils.degToRad(FOV / 2))
@@ -86,9 +73,11 @@ interface RigProps {
   /** The projection asked for: a view request waits for a camera of that kind, so a request
    *  that comes with a switch lands on the new camera, not the one being replaced. */
   ortho?: boolean
+  /** Fired once when a camera snap, animated view transition, or projection switch finishes. */
+  onSettled?: () => void
 }
 
-function CameraRig({ request, getBounds, onBounds, onFrame, clipScale = 3, ortho }: RigProps) {
+function CameraRig({ request, getBounds, onBounds, onFrame, clipScale = 3, ortho, onSettled }: RigProps) {
   const { camera, controls, size, invalidate } = useThree()
   const light = useRef<THREE.DirectionalLight>(null)
   // Bounding sphere of the model; drives clip planes and zoom limits.
@@ -146,6 +135,7 @@ function CameraRig({ request, getBounds, onBounds, onFrame, clipScale = 3, ortho
     if (!framed.current.has(camera) || !ctl) {
       anim.current = null
       place(dir, target, height)
+      onSettled?.()
       return
     }
     const t0 = ctl.target.clone()
@@ -177,6 +167,7 @@ function CameraRig({ request, getBounds, onBounds, onFrame, clipScale = 3, ortho
     if (p && ctl && (ctl as unknown as { object: THREE.Camera }).object === camera) {
       pendingPose.current = null
       place(p.dir, p.target, p.height)
+      onSettled?.()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [camera, controls])
@@ -267,6 +258,7 @@ function CameraRig({ request, getBounds, onBounds, onFrame, clipScale = 3, ortho
       if (t >= 1) {
         anim.current = null
         place(a.to.dir, a.to.target, a.to.height)
+        onSettled?.()
       } else {
         place(dir, target, height)
         invalidate()

@@ -18,7 +18,7 @@ import { GroundGrid } from './GroundGrid'
 import { type GridPlace } from './useGridPlace'
 import { MoveGizmo } from './MoveGizmo'
 import { Overlay } from './Overlay'
-import { type PaneView, PaneViewContext } from './paneContext'
+import { isAlignedWithNamedView, type PaneView, PaneViewContext } from './paneContext'
 import { TransformAxisLine, TransformDriver } from './transform'
 
 const MANAGE_VIEW_TAN_HALF_FOV = Math.tan(THREE.MathUtils.degToRad(35 / 2))
@@ -27,40 +27,63 @@ const MANAGE_VIEW_TAN_HALF_FOV = Math.tan(THREE.MathUtils.degToRad(35 / 2))
  * Synchronizes OpenVSP native ViewState (COR, ManageView Pan/Zoom/Rot, View Normal To,
  * viewport pixel dimensions, and Measure location-offset clicks) with the active Three.js pane.
  */
-function ViewStateBridge({ active, viewName, ortho }: { active: boolean; viewName: string; ortho: boolean }) {
+function ViewStateBridge({
+  active,
+  viewName,
+  ortho,
+  publishRef,
+}: {
+  active: boolean
+  viewName: string
+  ortho: boolean
+  publishRef: { current: (() => void) | null }
+}) {
   const { camera, controls, gl, size, invalidate, get: getThree } = useThree()
   const viewState = useMirror((s) => s.viewState)
   const prevCor = useRef<string | null>(null)
   const prevCameraSig = useRef<string | null>(null)
   const prevVnSeq = useRef<number>(0)
 
-  // Publish settled active-pane camera snapshot to Zustand ONLY on OrbitControls 'end'
-  // or named view/projection switch (never per-frame) so Agent UI context stays lightweight.
+  // Publish settled active-pane camera snapshot to Zustand ONLY on OrbitControls 'end',
+  // CameraRig settle (snap/animation end/projection switch), ManageView updates, or pane activation
+  // (never per-frame) so Agent UI context stays accurate and lightweight.
   useEffect(() => {
-    if (!active) return
+    if (!active) {
+      publishRef.current = null
+      return
+    }
     const ctl = controls as unknown as OrbitControlsImpl | null
     const round3 = (v: number) => Math.round(v * 1000) / 1000
     const publish = () => {
+      const activeCam = getThree().camera
+      const isOrthoCam = (activeCam as THREE.OrthographicCamera).isOrthographicCamera === true
       const target = ctl ? ctl.target : new THREE.Vector3()
-      const offset = camera.position.clone().sub(target)
+      const offset = activeCam.position.clone().sub(target)
       const dir = offset.lengthSq() > 1e-9
         ? offset.normalize()
         : new THREE.Vector3(0, 0, 1)
       if (![dir.x, dir.y, dir.z, target.x, target.y, target.z].every(Number.isFinite)) return
+      const resolvedName = viewName && isAlignedWithNamedView(viewName, dir) ? viewName : 'custom'
       useStore.getState().setActiveView({
-        name: viewName || 'custom',
-        ortho,
+        name: resolvedName,
+        ortho: isOrthoCam,
         dir: [round3(dir.x), round3(dir.y), round3(dir.z)],
         target: [round3(target.x), round3(target.y), round3(target.z)],
       })
     }
+    publishRef.current = publish
     publish()
-    if (!ctl) return
+    if (!ctl) {
+      return () => {
+        if (publishRef.current === publish) publishRef.current = null
+      }
+    }
     ctl.addEventListener('end', publish)
     return () => {
       ctl.removeEventListener('end', publish)
+      if (publishRef.current === publish) publishRef.current = null
     }
-  }, [active, viewName, ortho, camera, controls])
+  }, [active, viewName, ortho, camera, controls, getThree, publishRef])
 
   // Keep OpenVSP's MainGLWindow pixel dimensions aligned with the active browser viewport
   // so ManageView Viewport Size & Screenshot defaults match actual browser pixels.
@@ -92,7 +115,8 @@ function ViewStateBridge({ active, viewName, ortho }: { active: boolean; viewNam
     camera.position.copy(nextTarget).add(offset)
     ctl.update()
     invalidate()
-  }, [viewState?.cor, camera, controls, invalidate])
+    publishRef.current?.()
+  }, [viewState?.cor, camera, controls, invalidate, publishRef])
 
   // Sync ManageViewScreen Pan / Zoom / Rotation edits into the active Three.js camera
   useEffect(() => {
@@ -150,7 +174,8 @@ function ViewStateBridge({ active, viewName, ortho }: { active: boolean; viewNam
     activeCam.position.copy(effectiveTarget).addScaledVector(camDir, dist)
     ctl.update()
     invalidate()
-  }, [active, viewState?.pan, viewState?.zoom, viewState?.rot, viewState?.cor, getThree, controls, size.height, invalidate])
+    publishRef.current?.()
+  }, [active, viewState?.pan, viewState?.zoom, viewState?.rot, viewState?.cor, getThree, controls, size.height, invalidate, publishRef])
 
   // Align camera along surface normal on View -> View Normal To
   useEffect(() => {
@@ -183,7 +208,8 @@ function ViewStateBridge({ active, viewName, ortho }: { active: boolean; viewNam
     camera.position.copy(target).addScaledVector(dir, dist)
     ctl.update()
     invalidate()
-  }, [active, viewState, camera, controls, invalidate])
+    publishRef.current?.()
+  }, [active, viewState, camera, controls, invalidate, publishRef])
 
   // In measure_location mode (placing Ruler/Probe/Protractor offset label), project any canvas click
   // onto the camera-facing plane through OpenVSP's anchor point.
@@ -491,6 +517,7 @@ export function Scene({
     [vspLights],
   )
   const wireFadeRef = useRef(1)
+  const publishActiveViewRef = useRef<(() => void) | null>(null)
   const paneView = useMemo<PaneView>(
     () => ({
       getWireFade: () => wireFadeRef.current,
@@ -547,10 +574,11 @@ export function Scene({
           return acc
         }}
         onBounds={setBounds}
+        onSettled={() => publishActiveViewRef.current?.()}
         // Fade dense wireframe as the model gets small on screen.
         onFrame={(radii) => paneView.setWireFade(THREE.MathUtils.clamp((14 - radii) / 8, 0, 1))}
       />
-      <ViewStateBridge active={active} viewName={viewName} ortho={ortho} />
+      <ViewStateBridge active={active} viewName={viewName} ortho={ortho} publishRef={publishActiveViewRef} />
       <ScreenshotBridge active={active} />
       <BoxSelectDriver paneIdx={paneIdx} req={boxSelectReq} />
       {showGrid && <GroundGrid center={gridPlace.center} size={gridPlace.size} />}

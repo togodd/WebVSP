@@ -1,4 +1,4 @@
-import { useStore, type ActiveViewSnapshot, type BlueprintUiSummary } from '../../store'
+import { useStore, type ActiveViewSnapshot } from '../../store'
 import { agentGeometryInspectV1, callGuarded, engineStatFile } from '../../api/wasmEngine'
 import { useCandidateView } from '../candidateView'
 import { useModelAssociation } from '../../workspace/modelAssociation'
@@ -112,6 +112,13 @@ function activeResults(): ViewerSummary | undefined {
     ...(polar && cases.length ? { best: point(bestLdCase(cases, polar)) } : {}) }
 }
 
+export interface WireBlueprintSummary {
+  active: boolean
+  views: string[]
+  length_unit?: 'm' | 'ft' | 'native'
+  consistency_ok?: boolean
+}
+
 export interface UiContext {
   file_name?: string
   selected_geometries: UiSelection[]
@@ -123,7 +130,7 @@ export interface UiContext {
   manual_edit_diff?: WireManualEditDiff
   pinned_parms?: WirePinnedParm[]
   active_view?: ActiveViewSnapshot
-  blueprints?: BlueprintUiSummary
+  blueprints?: WireBlueprintSummary
 }
 
 const UI_CONTEXT_LIMIT = 2800
@@ -136,7 +143,7 @@ export function primaryGeometryId({ tree, selectedId }: Pick<ReturnType<typeof u
 const boundedString = (value: string, length: number) => Array.from(value).slice(0, length).join('')
 
 /** Capture at send time. Native tools still resolve and authorize all operations. */
-export async function captureBrowserContext(): Promise<UiContext | undefined> {
+export async function captureBrowserContext(projectId?: string | null): Promise<UiContext | undefined> {
   const state = useStore.getState()
   const { tree, selectedId, valuesRev } = state
   if (!tree) return undefined
@@ -173,9 +180,14 @@ export async function captureBrowserContext(): Promise<UiContext | undefined> {
     context.active_candidate_ref = snapshot.candidate_ref
     if (!fits()) delete context.active_candidate_ref
   }
-  if (state.activeView) {
+  if (
+    state.activeView
+    && state.activeView.dir.every(Number.isFinite)
+    && state.activeView.target.every(Number.isFinite)
+  ) {
+    const viewName = boundedString(state.activeView.name, 24).trim() || 'custom'
     context.active_view = {
-      name: boundedString(state.activeView.name, 24),
+      name: viewName,
       ortho: Boolean(state.activeView.ortho),
       dir: state.activeView.dir,
       target: state.activeView.target,
@@ -183,17 +195,23 @@ export async function captureBrowserContext(): Promise<UiContext | undefined> {
     if (!fits()) delete context.active_view
   }
   const bpSummary = state.blueprintSummary
-  if (bpSummary?.active) {
-    context.blueprints = {
-      active: true,
-      views: bpSummary.views.slice(0, 4),
-      ...(bpSummary.length_unit ? { length_unit: bpSummary.length_unit } : {}),
-      ...(bpSummary.consistency_ok !== undefined ? { consistency_ok: bpSummary.consistency_ok } : {}),
+  const summaryMatchesProject =
+    bpSummary != null && (!projectId || bpSummary.projectId === projectId)
+  if (summaryMatchesProject) {
+    if (bpSummary.active) {
+      context.blueprints = {
+        active: true,
+        views: bpSummary.views.slice(0, 4),
+        ...(bpSummary.length_unit ? { length_unit: bpSummary.length_unit } : {}),
+        ...(bpSummary.consistency_ok !== undefined ? { consistency_ok: bpSummary.consistency_ok } : {}),
+      }
+      if (!fits()) delete context.blueprints
     }
-    if (!fits()) delete context.blueprints
   } else {
     const bg3ds = useMirror.getState().viewState?.bg3d ?? []
-    const managed = bg3ds.filter((b) => typeof b.file === 'string' && b.file.includes('/.blueprints/'))
+    const safePid = projectId ? projectId.replace(/[^A-Za-z0-9_-]/g, '_') : null
+    const prefix = safePid ? `/.blueprints/${safePid}_` : '/.blueprints/'
+    const managed = bg3ds.filter((b) => typeof b.file === 'string' && b.file.includes(prefix))
     if (managed.length > 0) {
       const views = managed
         .map((b) => (b.file.includes('top_ortho') ? 'top_ortho' : b.file.includes('side_ortho') ? 'side_ortho' : b.file.includes('front_ortho') ? 'front_ortho' : 'ortho'))

@@ -477,7 +477,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
         stream.clearStopReconcile()
         set({ runActive: true, stopping: false, lastError: null, optimisticUserText: trimmed })
         try {
-          const uiContext = await captureBrowserContext().catch(() => undefined)
+          const uiContext = await captureBrowserContext(projectId).catch(() => undefined)
           if (sendTurnToken !== myToken || get().activeThreadId !== threadId) return false
           const res = await agent3.turn(
             threadId,

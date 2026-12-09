@@ -296,8 +296,9 @@ export function GeomMesh({ id }: { id: string }) {
     }
     const wantTransparent = isXray
     const xrayOpacity = selected ? 0.72 : 0.30
-    const xrayDepthWrite = selected
-    applyShadeTransparency(shadeMat, wantTransparent, wantTransparent ? xrayOpacity : 1, wantTransparent ? xrayDepthWrite : true)
+    // Keep depthWrite=false across all translucent X-Ray surfaces so selecting an outer skin
+    // never depth-culls unselected internal packaging geometry drawn behind it.
+    applyShadeTransparency(shadeMat, wantTransparent, wantTransparent ? xrayOpacity : 1, !wantTransparent)
     lineMat.color.copy(selected ? LINE_SEL : mode === 'shaded' ? LINE_ON_SHADE : LINE_WIRE)
     diskMat.color.copy(shadeMat.color)
     diskMat.emissive.copy(shadeMat.emissive)
@@ -307,12 +308,12 @@ export function GeomMesh({ id }: { id: string }) {
       m.shade.color.copy(shadeMat.color)
       m.shade.emissive.copy(shadeMat.emissive)
       if (mode !== 'hidden') m.shade.color.lerp(m.color, selected ? 0.5 : 0.6)
-      applyShadeTransparency(m.shade, wantTransparent, wantTransparent ? xrayOpacity : 1, wantTransparent ? xrayDepthWrite : true)
+      applyShadeTransparency(m.shade, wantTransparent, wantTransparent ? xrayOpacity : 1, !wantTransparent)
       m.line.color.copy(mode === 'shaded' ? lineMat.color : m.color)
       if (selected && mode !== 'shaded') m.line.color.lerp(LINE_SEL, 0.35)
     }
     invalidate()
-  }, [mode, isXray, selected, shadeMat, lineMat, diskMat, tagMats, matrix, preview, invalidate])
+  }, [mode, displayMode, isXray, selected, shadeMat, lineMat, diskMat, tagMats, matrix, preview, invalidate])
 
   useFrame(() => {
     // Pure wire mode keeps its lines; over shading they fade out as the model gets small.

@@ -291,8 +291,8 @@ class AgentContextMiddleware(AgentMiddleware):
                 data = json.dumps(ctx_copy, ensure_ascii=False, separators=(',', ':')).replace("<", "\\u003c")
                 self.ui_selection = (
                     "<live_ui_context>\n"
-                    "Advisory workspace path, unsaved state, selection, sets and displayed VSPAERO result. Read native refs before edits. "
-                    "Dimensions use native model units.\n"
+                    "Advisory workspace path, unsaved state, selection, sets, active camera view, calibrated blueprints, and displayed VSPAERO result. "
+                    "Read native refs before edits. Dimensions use native model units.\n"
                     f"{data}\n</live_ui_context>"
                 )
             if diff:

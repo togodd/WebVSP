@@ -208,7 +208,7 @@ export const OUTLINER_EN = {
   'vp.toggleOrthoTitle': 'Toggle Ortho / Persp',
   'vp.ortho': 'Ortho',
   'vp.persp': 'Persp',
-  'vp.toggleDisplayTitle': 'Toggle shaded / wire',
+  'vp.toggleDisplayTitle': 'Toggle shaded / wire / X-Ray',
   'vp.displayWire': 'Wire',
   'vp.displaySolid': 'Solid',
   'vp.displayBoth': 'Both',
