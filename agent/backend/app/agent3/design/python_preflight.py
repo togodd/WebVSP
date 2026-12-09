@@ -11,18 +11,35 @@ from typing import Any
 # Native SWIG symbols present on Linux C++ openvsp that may not appear in the browser
 # generated live_api_table/enum_table pair.
 _NATIVE_OPENVSP_EXTRAS = frozenset({
+    "BoolVector",
     "DoubleVec",
+    "DoubleVecVec",
+    "DoubleVector",
+    "ErrorCode",
     "ErrorMgr",
+    "ErrorMgrSingleton",
     "ErrorObj",
+    "FindGeomClones",
     "GetVSPExePath",
     "GetVSPVersion",
     "IntVec",
+    "IntVecVec",
+    "IntVector",
     "Matrix4d",
+    "Matrix4dVec",
+    "MirrorDuplicateGeoms",
+    "MirrorMoveGeoms",
+    "MirrorRotateGeoms",
     "SetVSPAEROPath",
     "StringVec",
+    "StringVecVec",
+    "StringVector",
     "VSPCheckSetup",
     "VSPRenew",
+    "Vec2dVec",
     "Vec3dVec",
+    "Vec3dVecVec",
+    "vec2d",
     "vec3d",
 })
 
@@ -66,6 +83,7 @@ class _FnSpec:
 @dataclass(frozen=True)
 class _SurfaceIndex:
     vspkit_fns: dict[str, _FnSpec]
+    vspkit_symbols: frozenset[str]
     openvsp_symbols: frozenset[str]
     wing_panel_keys: frozenset[str]
     fuselage_section_keys: frozenset[str]
@@ -136,13 +154,13 @@ def _load_surface_index() -> _SurfaceIndex | None:
 
     def resolve_module(
         stem: str,
-        cache: dict[str, dict[str, ast.FunctionDef]],
+        cache: dict[str, tuple[dict[str, ast.FunctionDef], set[str]]],
         visiting: set[str],
-    ) -> dict[str, ast.FunctionDef]:
+    ) -> tuple[dict[str, ast.FunctionDef], set[str]]:
         if stem in cache:
             return cache[stem]
         if stem in visiting or stem not in raw_modules:
-            return {}
+            return {}, set()
         visiting.add(stem)
         tree = raw_modules[stem]
         exported: dict[str, ast.FunctionDef] = {
@@ -150,26 +168,36 @@ def _load_surface_index() -> _SurfaceIndex | None:
             for node in tree.body
             if isinstance(node, ast.FunctionDef) and not node.name.startswith("_")
         }
+        symbols: set[str] = set(exported)
         for node in tree.body:
-            if isinstance(node, ast.ImportFrom) and node.module in raw_modules:
-                sub = resolve_module(node.module, cache, visiting)
+            if isinstance(node, ast.ClassDef) and not node.name.startswith("_"):
+                symbols.add(node.name)
+            elif isinstance(node, ast.ImportFrom) and node.module in raw_modules:
+                sub_fns, sub_syms = resolve_module(node.module, cache, visiting)
                 for item in node.names:
                     alias = item.asname or item.name
-                    if not alias.startswith("_") and item.name in sub:
-                        exported[alias] = sub[item.name]
-            elif (
-                isinstance(node, ast.Assign)
-                and isinstance(node.value, ast.Name)
-                and node.value.id in exported
-            ):
-                for target in node.targets:
-                    if isinstance(target, ast.Name) and not target.id.startswith("_"):
-                        exported[target.id] = exported[node.value.id]
+                    if not alias.startswith("_"):
+                        if item.name in sub_fns:
+                            exported[alias] = sub_fns[item.name]
+                            symbols.add(alias)
+                        elif item.name in sub_syms or item.asname:
+                            # Covers classes (e.g. AirfoilCoordinates) and re-exported module aliases (e.g. _openvsp as vsp)
+                            symbols.add(alias)
+            elif isinstance(node, ast.Assign):
+                if isinstance(node.value, ast.Name) and node.value.id in exported:
+                    for target in node.targets:
+                        if isinstance(target, ast.Name) and not target.id.startswith("_"):
+                            exported[target.id] = exported[node.value.id]
+                            symbols.add(target.id)
+                else:
+                    for target in node.targets:
+                        if isinstance(target, ast.Name) and not target.id.startswith("_"):
+                            symbols.add(target.id)
         visiting.remove(stem)
-        cache[stem] = exported
-        return exported
+        cache[stem] = (exported, symbols)
+        return exported, symbols
 
-    helpers = resolve_module("vspkit", {}, set())
+    helpers, vk_symbols = resolve_module("vspkit", {}, set())
     vspkit_fns = {name: _fn_spec(node, name) for name, node in helpers.items()}
 
     vsp_syms: set[str] = set(_NATIVE_OPENVSP_EXTRAS)
@@ -235,6 +263,7 @@ def _load_surface_index() -> _SurfaceIndex | None:
 
     return _SurfaceIndex(
         vspkit_fns=vspkit_fns,
+        vspkit_symbols=frozenset(vk_symbols),
         openvsp_symbols=frozenset(vsp_syms),
         wing_panel_keys=wing_panel_keys,
         fuselage_section_keys=fuselage_section_keys,
@@ -285,12 +314,23 @@ def _is_vsp_parm_call(node: ast.expr, vsp_aliases: set[str]) -> bool:
     return False
 
 
-def _is_int_literal(node: ast.expr, expected: int) -> bool:
+def _is_num_one(node: ast.expr) -> bool:
     return (
         isinstance(node, ast.Constant)
-        and type(node.value) is int
-        and node.value == expected
+        and isinstance(node.value, (int, float))
+        and not isinstance(node.value, bool)
+        and node.value == 1
     )
+
+
+def _collect_target_names(target: ast.AST, out: set[str]) -> None:
+    if isinstance(target, ast.Name):
+        out.add(target.id)
+    elif isinstance(target, (ast.Tuple, ast.List)):
+        for elem in target.elts:
+            _collect_target_names(elem, out)
+    elif isinstance(target, ast.Starred):
+        _collect_target_names(target.value, out)
 
 
 def _call_arg(call: ast.Call, pos: int, kw_name: str) -> ast.expr | None:
@@ -335,9 +375,9 @@ def preflight_python_code(code: str) -> list[dict[str, Any]]:
         if isinstance(node, ast.Import):
             for alias in node.names:
                 bound = alias.asname or alias.name.split(".")[0]
-                if alias.name == "vspkit":
+                if alias.name in {"vspkit", "vk"}:
                     vk_aliases.add(bound)
-                elif alias.name in {"openvsp", "openvsp_live"}:
+                elif alias.name in {"openvsp", "openvsp_live", "vsp"}:
                     vsp_aliases.add(bound)
                 else:
                     shadowed.add(bound)
@@ -354,16 +394,30 @@ def preflight_python_code(code: str) -> list[dict[str, Any]]:
                     shadowed.add(node.args.vararg.arg)
                 if node.args.kwarg:
                     shadowed.add(node.args.kwarg.arg)
+        elif isinstance(node, ast.Lambda):
+            for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs):
+                shadowed.add(arg.arg)
+            if node.args.vararg:
+                shadowed.add(node.args.vararg.arg)
+            if node.args.kwarg:
+                shadowed.add(node.args.kwarg.arg)
         elif isinstance(node, ast.Assign):
             for target in node.targets:
-                if isinstance(target, ast.Name):
-                    shadowed.add(target.id)
-        elif isinstance(node, ast.For) and isinstance(node.target, ast.Name):
-            shadowed.add(node.target.id)
-        elif isinstance(node, ast.With):
+                _collect_target_names(target, shadowed)
+        elif isinstance(node, ast.AnnAssign):
+            _collect_target_names(node.target, shadowed)
+        elif isinstance(node, (ast.For, ast.AsyncFor)):
+            _collect_target_names(node.target, shadowed)
+        elif isinstance(node, (ast.With, ast.AsyncWith)):
             for item in node.items:
-                if isinstance(item.optional_vars, ast.Name):
-                    shadowed.add(item.optional_vars.id)
+                if item.optional_vars is not None:
+                    _collect_target_names(item.optional_vars, shadowed)
+        elif isinstance(node, ast.comprehension):
+            _collect_target_names(node.target, shadowed)
+        elif isinstance(node, ast.NamedExpr):
+            _collect_target_names(node.target, shadowed)
+        elif isinstance(node, ast.ExceptHandler) and isinstance(node.name, str):
+            shadowed.add(node.name)
 
     vk_aliases -= shadowed
     vsp_aliases -= shadowed
@@ -452,9 +506,9 @@ def preflight_python_code(code: str) -> list[dict[str, Any]]:
             alias = node.value.id
             attr = node.attr
             if not attr.startswith("__") and (alias, attr) not in guarded:
-                if alias in vk_aliases and attr not in index.vspkit_fns:
-                    close = difflib.get_close_matches(attr, sorted(index.vspkit_fns), n=3, cutoff=0.45)
-                    sigs = [index.vspkit_fns[c].signature for c in close]
+                if alias in vk_aliases and attr not in index.vspkit_symbols:
+                    close = difflib.get_close_matches(attr, sorted(index.vspkit_symbols), n=3, cutoff=0.45)
+                    sigs = [index.vspkit_fns[c].signature for c in close if c in index.vspkit_fns]
                     add_error(
                         node,
                         "UnknownVspkitSymbol",
@@ -550,9 +604,16 @@ def preflight_python_code(code: str) -> list[dict[str, Any]]:
                                 )
 
                 if fname in {"add_loft_body", "add_flow_duct", "add_fuselage"}:
-                    sec_node = _call_arg(node, 2 if fname == "add_loft_body" else 99, "sections")
-                    if sec_node is None and fname == "add_fuselage":
-                        sec_node = _call_arg(node, 1, "sections")
+                    if fname == "add_fuselage":
+                        sec_node = _call_arg(node, 9, "sections")
+                        if (
+                            sec_node is None
+                            and len(node.args) > 1
+                            and isinstance(node.args[1], (ast.List, ast.Tuple))
+                        ):
+                            sec_node = node.args[1]
+                    else:
+                        sec_node = _call_arg(node, 2 if fname == "add_loft_body" else 99, "sections")
                     allowed_sec = (
                         index.fuselage_section_keys
                         if fname == "add_fuselage"
@@ -581,23 +642,6 @@ def preflight_python_code(code: str) -> list[dict[str, Any]]:
                             _CHEVRON_KEY_HINTS,
                         )
 
-                # vk.set_parm(geom, "Sym_Planar_Flag", "Sym", 1)
-                if fname == "set_parm":
-                    p_name = _call_arg(node, 1, "name")
-                    p_val = _call_arg(node, 3, "value")
-                    if (
-                        isinstance(p_name, ast.Constant)
-                        and p_name.value == "Sym_Planar_Flag"
-                        and p_val is not None
-                        and _is_int_literal(p_val, 1)
-                    ):
-                        add_error(
-                            p_val,
-                            "SymXYTrap",
-                            "Literal Sym_Planar_Flag=1 means SYM_XY (vertical mirror across Z=0), NOT left-right symmetry.",
-                            fix="Use vsp.SYM_XZ (2) for standard left-right mirror, or vsp.SYM_XY explicitly if vertical mirror is intentional.",
-                        )
-
             # 2) Raw vsp.SetParmVal(..., "Sym_Planar_Flag", "Sym", 1) trap
             if alias in vsp_aliases and fname in {"SetParmVal", "SetParmValUpdate"}:
                 p_name = _call_arg(node, 1, "name")
@@ -606,7 +650,7 @@ def preflight_python_code(code: str) -> list[dict[str, Any]]:
                     isinstance(p_name, ast.Constant)
                     and p_name.value == "Sym_Planar_Flag"
                     and p_val is not None
-                    and _is_int_literal(p_val, 1)
+                    and _is_num_one(p_val)
                 ):
                     add_error(
                         p_val,

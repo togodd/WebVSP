@@ -14,7 +14,7 @@ from .python_preflight import preflight_python_code
 from .receipt_schemas import CatalogGeometry
 
 _SCRIPT_DRAFT_TYPE = "python_script_draft"
-_PYTHON_COMPACT_BUDGET_BYTES = 11_500
+_PYTHON_COMPACT_BUDGET_BYTES = 11_000
 
 
 class ScriptEdit(Strict):
@@ -407,11 +407,24 @@ def compact_python_data(data: dict[str, Any]) -> dict[str, Any]:
         mr = dict(result["model_receipt"])
         parts = mr.get("parts")
         if isinstance(parts, list) and len(parts) > 24:
+            dropped = len(parts) - 24
             mr["parts"] = parts[:24]
-            mr["parts_omitted"] = max(mr.get("parts_omitted", 0), len(parts) - 24)
+            mr["parts_omitted"] = int(mr.get("parts_omitted") or 0) + dropped
             result["model_receipt"] = mr
     while not short_stdout and size() > _PYTHON_COMPACT_BUDGET_BYTES and len(result["stdout"]) > 200:
         result["stdout"] = result["stdout"][: max(200, len(result["stdout"]) - 160)]
+    if size() > _PYTHON_COMPACT_BUDGET_BYTES and isinstance(result.get("model_receipt"), dict):
+        mr = dict(result["model_receipt"])
+        parts = mr.get("parts")
+        if isinstance(parts, list) and len(parts) > 12:
+            dropped = len(parts) - 12
+            mr["parts"] = parts[:12]
+            mr["parts_omitted"] = int(mr.get("parts_omitted") or 0) + dropped
+            result["model_receipt"] = mr
+    if size() > _PYTHON_COMPACT_BUDGET_BYTES and isinstance(result.get("anomalies"), list) and len(result["anomalies"]) > 6:
+        result["anomalies"] = result["anomalies"][:6]
+    while size() > _PYTHON_COMPACT_BUDGET_BYTES and len(result["stdout"]) > 160:
+        result["stdout"] = result["stdout"][: max(160, len(result["stdout"]) - 160)]
     result["stdout_truncated"] = len(result["stdout"]) < len(data["stdout"])
     if result["stdout_truncated"]:
         result["next_action"] = (

@@ -59,7 +59,7 @@ export function createDesignParameters(
       const targetGeom = geometryOwner ?? owner
       let gtype = ''
       try {
-        gtype = String(await call<string>('geomType', targetGeom)).toUpperCase()
+        gtype = String(await call<string>('liveGeomTypeName', targetGeom)).toUpperCase()
       } catch {
         // Ignore non-geom owners
       }

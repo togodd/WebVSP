@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import importlib.util
 import sys
@@ -305,15 +306,38 @@ def test_python_tool_runtime_error_preserves_script_ref_and_diagnostic(tmp_path:
     assert "script_ref=" in err.next_action
 
 
+@contextlib.contextmanager
+def _stub_openvsp_env():
+    agent_dir = str(REPO_ROOT / "agent")
+    vspkit_dir = str(VSPKIT_DIR)
+    for p in (agent_dir, vspkit_dir):
+        if p not in sys.path:
+            sys.path.insert(0, p)
+    orig_openvsp = sys.modules.get("openvsp")
+    if orig_openvsp is None:
+        stub = types.ModuleType("openvsp")
+        stub.Update = lambda: None
+        sys.modules["openvsp"] = stub
+    try:
+        yield
+    finally:
+        if orig_openvsp is None:
+            sys.modules.pop("openvsp", None)
+        else:
+            sys.modules["openvsp"] = orig_openvsp
+
+
+def _load_ops_model(name: str):
+    with _stub_openvsp_env():
+        spec = importlib.util.spec_from_file_location(name, NATIVE_WORKER_DIR / "ops_model.py")
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+
 def test_safe_vsp_module_unwraps_pure_geom_dict_but_skips_multi_id_dicts():
-    spec = importlib.util.spec_from_file_location("test_ops_model", NATIVE_WORKER_DIR / "ops_model.py")
-    assert spec and spec.loader
-    # Ensure sibling imports in native_worker resolve cleanly
-    added_path = str(NATIVE_WORKER_DIR)
-    if added_path not in sys.path:
-        sys.path.insert(0, added_path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    mod = _load_ops_model("test_ops_model")
 
     raw_vsp = types.ModuleType("fake_vsp")
     raw_vsp.SYM_XZ = 2
@@ -347,19 +371,18 @@ def test_safe_vsp_module_unwraps_pure_geom_dict_but_skips_multi_id_dicts():
 
 
 def test_vspkit_resolve_pose_and_strict_chevron_and_sym_guard():
-    if str(VSPKIT_DIR) not in sys.path:
-        sys.path.insert(0, str(VSPKIT_DIR))
-    import vspkit_components as vc
-    import vspkit_core as vcore
+    with _stub_openvsp_env():
+        import vspkit_components as vc
+        import vspkit_core as vcore
 
-    assert vcore._resolve_pose(position=(1.0, 2.0, 3.0), rotation={"x": 5, "z": 10}) == (
-        (1.0, 2.0, 3.0), (5.0, 0.0, 10.0),
-    )
-    with pytest.raises(ValueError, match="either position="):
-        vcore._resolve_pose(x=1.0, position=(1.0, 2.0, 3.0))
+        assert vcore._resolve_pose(position=(1.0, 2.0, 3.0), rotation={"x": 5, "z": 10}) == (
+            (1.0, 2.0, 3.0), (5.0, 0.0, 10.0),
+        )
+        with pytest.raises(ValueError, match="either position="):
+            vcore._resolve_pose(x=1.0, position=(1.0, 2.0, 3.0))
 
-    with pytest.raises(ValueError, match="peak"):
-        vc._apply_chevron("G1", {"count": 8, "peak": 0.08, "valley": -0.02})
+        with pytest.raises(ValueError, match="peak"):
+            vc._apply_chevron("G1", {"count": 8, "peak": 0.08, "valley": -0.02})
 
 
 def test_tool_adapter_caches_script_ref_patch_runs():
@@ -419,3 +442,49 @@ def test_detect_anomalies_clean_model_returns_empty():
         ]
     }
     assert _detect_anomalies(summary, []) == []
+
+
+def test_opt2_review_fixes_preflight_star_import_bool_pose_and_draft_preview():
+    # 1) Non-function vspkit exports, SWIG extras, comprehension shadowing, import vsp
+    ok_code = """
+import vsp
+import vspkit as vk
+ac = vk.AirfoilCoordinates
+vk.vsp.Update()
+p = vsp.vec2d(0.0, 1.0)
+names = [s.upper() for s in ["a", "b"]]
+"""
+    assert preflight_python_code(ok_code) == []
+    assert preflight_python_code("vals = [vk.upper() for vk in ['a', 'b']]\n") == []
+    assert preflight_python_code("for i, vk in enumerate(['a']):\n    vk.upper()\n") == []
+    # Float 1.0 on Sym_Planar_Flag caught even with `import vsp`
+    float_issues = preflight_python_code("import vsp\nvsp.SetParmVal('G1', 'Sym_Planar_Flag', 'Sym', 1.0)\n")
+    assert any(item["kind"] == "SymXYTrap" for item in float_issues)
+
+    # 2) _SafeVspModule supports `from openvsp import *`
+    mod = _load_ops_model("test_ops_model_star")
+    raw = types.ModuleType("openvsp_star")
+    raw.SYM_XZ = 2
+    raw.Ping = lambda: "pong"
+    safe = mod._SafeVspModule(raw)
+    assert "SYM_XZ" in safe.__all__ and "Ping" in safe.__all__
+    ns: dict = {}
+    orig = sys.modules.get("openvsp_star_test")
+    sys.modules["openvsp_star_test"] = safe
+    try:
+        exec("from openvsp_star_test import *\nres = (SYM_XZ, Ping())\n", ns)
+    finally:
+        if orig is None:
+            sys.modules.pop("openvsp_star_test", None)
+        else:
+            sys.modules["openvsp_star_test"] = orig
+    assert ns["res"] == (2, "pong")
+
+    # 3) _resolve_pose rejects bool
+    with _stub_openvsp_env():
+        import vspkit_core as vcore
+        with pytest.raises(ValueError, match="not bool"):
+            vcore._resolve_pose(x=True)
+        with pytest.raises(ValueError, match="not bool"):
+            vcore._resolve_pose(position=(True, 0, 0))
+

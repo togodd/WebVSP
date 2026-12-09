@@ -104,34 +104,54 @@ def _unwrap_geom_id(item):
     return item
 
 
+def _finite_number(raw, label):
+    if isinstance(raw, bool):
+        raise ValueError(f'{label} must be a finite number, not bool')
+    val = float(raw)
+    if not math.isfinite(val):
+        raise ValueError(f'{label} must be finite')
+    return val
+
+
 def _parse_vec3(value, label):
     if isinstance(value, dict):
         unknown = sorted(set(value) - {'x', 'y', 'z'})
         if unknown:
             raise ValueError(f'{label} dict has unknown keys {unknown}; allowed: x, y, z')
-        return float(value.get('x', 0.0)), float(value.get('y', 0.0)), float(value.get('z', 0.0))
+        return (
+            _finite_number(value.get('x', 0.0), f'{label}.x'),
+            _finite_number(value.get('y', 0.0), f'{label}.y'),
+            _finite_number(value.get('z', 0.0), f'{label}.z'),
+        )
     if isinstance(value, (list, tuple)) and len(value) == 3:
-        return float(value[0]), float(value[1]), float(value[2])
+        return (
+            _finite_number(value[0], f'{label}[0]'),
+            _finite_number(value[1], f'{label}[1]'),
+            _finite_number(value[2], f'{label}[2]'),
+        )
     raise ValueError(f'{label} requires a 3-element (x, y, z) sequence or {{x, y, z}} dict')
 
 
 def _resolve_pose(x=0.0, y=0.0, z=0.0, rotate_x=0.0, rotate_y=0.0, rotate_z=0.0, *, position=None, rotation=None):
     """Unify scalar x/y/z + rotate_x/y/z with tuple/dict position + rotation."""
+    sx, sy, sz = _finite_number(x, 'x'), _finite_number(y, 'y'), _finite_number(z, 'z')
+    srx, sry, srz = (
+        _finite_number(rotate_x, 'rotate_x'),
+        _finite_number(rotate_y, 'rotate_y'),
+        _finite_number(rotate_z, 'rotate_z'),
+    )
     if position is not None:
         px, py, pz = _parse_vec3(position, 'position')
-        if any(abs(float(v)) > 1e-12 for v in (x, y, z)):
+        if any(abs(v) > 1e-12 for v in (sx, sy, sz)):
             raise ValueError('Pass either position=(x, y, z) or scalar x/y/z, not both')
     else:
-        px, py, pz = float(x), float(y), float(z)
+        px, py, pz = sx, sy, sz
     if rotation is not None:
         rx, ry, rz = _parse_vec3(rotation, 'rotation')
-        if any(abs(float(v)) > 1e-12 for v in (rotate_x, rotate_y, rotate_z)):
+        if any(abs(v) > 1e-12 for v in (srx, sry, srz)):
             raise ValueError('Pass either rotation=(rx, ry, rz) or scalar rotate_x/rotate_y/rotate_z, not both')
     else:
-        rx, ry, rz = float(rotate_x), float(rotate_y), float(rotate_z)
-    for label, val in (('x', px), ('y', py), ('z', pz), ('rotate_x', rx), ('rotate_y', ry), ('rotate_z', rz)):
-        if isinstance(val, bool) or not math.isfinite(val):
-            raise ValueError(f'{label} must be finite')
+        rx, ry, rz = srx, sry, srz
     return (px, py, pz), (rx, ry, rz)
 
 

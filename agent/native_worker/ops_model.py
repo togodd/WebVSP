@@ -79,6 +79,18 @@ class _SafeVspModule(types.ModuleType):
         super().__init__(getattr(raw_module, "__name__", "openvsp"))
         object.__setattr__(self, "_raw", raw_module)
         object.__setattr__(self, "_wrapped_cache", {})
+        for meta_attr in ("__file__", "__package__", "__path__", "__spec__", "__doc__"):
+            if hasattr(raw_module, meta_attr):
+                object.__setattr__(self, meta_attr, getattr(raw_module, meta_attr))
+        raw_all = getattr(raw_module, "__all__", None)
+        if isinstance(raw_all, (list, tuple)):
+            object.__setattr__(self, "__all__", list(raw_all))
+        else:
+            object.__setattr__(
+                self,
+                "__all__",
+                [name for name in dir(raw_module) if not name.startswith("_")],
+            )
 
     def __dir__(self) -> list[str]:
         return dir(object.__getattribute__(self, "_raw"))
@@ -235,7 +247,9 @@ def run_python(snapshot_path: Path, args: dict[str, Any], workdir: Path) -> dict
             sys.modules.pop("vsp", None)
         else:
             sys.modules["vsp"] = orig_sys_vsp
-        if orig_sys_openvsp is not None:
+        if orig_sys_openvsp is None:
+            sys.modules.pop("openvsp", None)
+        else:
             sys.modules["openvsp"] = orig_sys_openvsp
         vsp.ExecAnalysis = orig_exec
         if vsp_mod is not None and orig_mod_exec is not None:

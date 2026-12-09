@@ -172,6 +172,7 @@ class ReportsTools:
             "native_python_json",
             "native_study_json",
             "engineering_physics_json",
+            "python_script_draft",
         }
         text_suffixes = (".txt", ".csv", ".bem", ".polar", ".stab", ".lod", ".dat", ".json", ".md")
         product_name = str((artifact.metadata or {}).get("name") or getattr(artifact, "path", "") or "")

@@ -608,6 +608,7 @@ def ComputeFeaMesh(geom_id, fea_struct_ind=None, file_type=None):
     geometry, ``ComputeFeaMesh(struct_id, file_type)`` for one addressed by ID.
     The mesher runs in the page; the exported files stay under /work.
     """
+    geom_id = _unwrap_geom_dict(geom_id)
     if file_type is None:
         if fea_struct_ind is None or not isinstance(geom_id, str) or type(fea_struct_ind) is not int:
             raise TypeError('ComputeFeaMesh expects (struct_id, file_type) or (geom_id, index, file_type)')
