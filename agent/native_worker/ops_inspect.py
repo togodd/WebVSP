@@ -458,7 +458,7 @@ def run_inspect(snapshot_sha: str, args: dict[str, Any]) -> dict[str, Any]:
                       "origin": item["origin"], **({"totals": tots} if tots else {})})
     out: dict[str, Any] = {
         "snapshot_sha256": snapshot_sha, "geometry": geom, "surfaces": surfaces,
-        "semantic_summary": _semantic_summary(geom, catalogue, geom_ids),
+        **({"semantic_summary": _semantic_summary(geom, catalogue, geom_ids)} if not query.get("parameter_names") else {}),
         **({"section_id": section_id} if section_id is not None else {}),
         "parameters": _page(chosen), "fleet": fleet,
         **({"analysis_settings": analysis_settings} if analysis_settings is not None else {}),

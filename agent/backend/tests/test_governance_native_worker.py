@@ -297,3 +297,82 @@ def test_vspkit_facade_no_proxy_recursion_and_monkeypatch_override(monkeypatch):
     # Even if someone explicitly assigns vspkit_core.vsp back onto vk.vsp, _VspProxy guards against self-recursion.
     monkeypatch.setattr(vk, "vsp", vspkit_core.vsp)
     assert vspkit_core.vsp.FindGeoms() == ["G_BASE"]
+
+
+def test_ops_model_guarded_exec_no_swig_recursion(monkeypatch, tmp_path):
+    """Patching both vsp.ExecAnalysis and SWIG _vsp.ExecAnalysis must not recurse infinitely."""
+    from native_worker import ops_model
+
+    executed: list[str] = []
+
+    class _FakeCMod:
+        @staticmethod
+        def ExecAnalysis(name: str) -> str:
+            executed.append(name)
+            return f"RES_{name}"
+
+    class _FakeVsp:
+        _vsp = _FakeCMod
+        SET_ALL = 0
+        ClearVSPModel = staticmethod(lambda: None)
+        ReadVSPFile = staticmethod(lambda _p: None)
+        SetVSPAEROPath = staticmethod(lambda _p: None)
+        Update = staticmethod(lambda: None)
+        WriteVSPFile = staticmethod(lambda p, _s: Path(p).write_bytes(b"vsp3"))
+        GetGeomTypes = staticmethod(lambda: [])
+
+        @classmethod
+        def ExecAnalysis(cls, name: str) -> str:
+            return cls._vsp.ExecAnalysis(name)
+
+    fake_vsp = _FakeVsp()
+    fake_vk = types.ModuleType("vspkit")
+    fake_vk.model_summary = lambda: {}
+    monkeypatch.setitem(sys.modules, "vspkit", fake_vk)
+    monkeypatch.setattr(ops_model, "vsp", fake_vsp)
+    monkeypatch.setattr(ops_model, "geom_tree", lambda: [])
+
+    case_path = tmp_path / "in.vsp3"
+    case_path.write_bytes(b"vsp3")
+    res = ops_model.run_python(
+        case_path,
+        {"code": "rid = vsp.ExecAnalysis('GeometryAnalysis'); assert rid == 'RES_GeometryAnalysis'"},
+        tmp_path,
+    )
+    assert executed == ["GeometryAnalysis"]
+    assert res["geometry_count"] == 0
+    # Verify restoration and VSPAEROSweep guard still works.
+    assert fake_vsp._vsp.ExecAnalysis is _FakeCMod.ExecAnalysis
+    with pytest.raises(RuntimeError, match="SOLVER_LAUNCH_LIMIT_EXCEEDED"):
+        ops_model.run_python(
+            case_path,
+            {"code": "vsp.ExecAnalysis('VSPAEROSweep')", "max_solver_launches": 0},
+            tmp_path,
+        )
+
+
+def test_capabilities_ssot_matches_provider_and_respects_overrides(monkeypatch):
+    """Runtime vision gating shares single capability SSOT with provider catalog and honors explicit overrides."""
+    import json
+
+    from app.models.capabilities import capabilities, infer_model_capabilities
+
+    monkeypatch.delenv("WEBVSP_AGENT_MODEL_CAPABILITIES", raising=False)
+    monkeypatch.delenv("WEBVSP_AGENT_VISION", raising=False)
+    assert "vision" in infer_model_capabilities("deepseek-v4.1-flash")
+    assert capabilities("deepseek-v4.1-flash")["vision"] is True
+    assert capabilities("unknown-local-model")["vision"] is False
+
+    # Explicit catalog entry can disable a recognized model or enable a custom one.
+    monkeypatch.setenv(
+        "WEBVSP_AGENT_MODEL_CAPABILITIES",
+        json.dumps({"deepseek-v4.1-flash": {"vision": False}, "custom-vlm": {"vision": True}}),
+    )
+    assert capabilities("deepseek-v4.1-flash")["vision"] is False
+    assert capabilities("custom-vlm")["vision"] is True
+
+    # Global WEBVSP_AGENT_VISION env override still takes highest precedence.
+    monkeypatch.setenv("WEBVSP_AGENT_VISION", "1")
+    assert capabilities("deepseek-v4.1-flash")["vision"] is True
+    monkeypatch.setenv("WEBVSP_AGENT_VISION", "0")
+    assert capabilities("custom-vlm")["vision"] is False

@@ -1,21 +1,45 @@
-"""Explicit provider/model capabilities; unknown models remain text-only."""
+"""Explicit & single-source provider/model capabilities; unknown models remain text-only."""
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import replace
 
 from app.config import model_capabilities_env, vision_override_env
 from app.primitives import same_origin_url
 
 
+def infer_model_capabilities(model_id: str) -> list[str]:
+    """Single-source capability inference shared by provider API/UI and runtime vision gating."""
+    value = (model_id or "").strip().lower()
+    if not value:
+        return ["chat", "tools"]
+    if any(token in value for token in ("embed", "bge", "nomic")):
+        return ["embedding"]
+    result = ["chat", "tools"]
+    if re.search(r"(^|[-/:])(?:r1|o[134])(?:$|[-:])|reasoning|deepseek-v4", value):
+        result.append("reasoning")
+    if re.search(
+        r"(^|[-/])vl|vision|gpt-4o|gpt-5|gpt-6|claude|gemini|deepseek-v4\.1-flash|hy4-flash|glm-5\.3-flash|qwen3\.8-flash",
+        value,
+    ):
+        result.append("vision")
+    return result
+
+
 def capabilities(model: str, base_url: str = "") -> dict[str, bool]:
     raw_catalog, override = model_capabilities_env()
+    vision = "vision" in infer_model_capabilities(model)
     try:
         catalog = json.loads(raw_catalog)
-        entry = catalog.get(base_url.rstrip("/") + "|" + model, catalog.get(model, {}))
-        vision = isinstance(entry, dict) and entry.get("vision") is True
+        if isinstance(catalog, dict):
+            key = base_url.rstrip("/") + "|" + model
+            if key in catalog and isinstance(catalog[key], dict) and "vision" in catalog[key]:
+                vision = catalog[key]["vision"] is True
+            elif model in catalog and isinstance(catalog[model], dict) and "vision" in catalog[model]:
+                vision = catalog[model]["vision"] is True
     except (ValueError, AttributeError, TypeError):
-        vision = False
+        pass
     if override in {"0", "1"}:
         vision = override == "1"
     return {"vision": vision}

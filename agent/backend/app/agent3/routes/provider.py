@@ -21,23 +21,12 @@ from app.agent3.routes.schemas import (
     _key_hint,
     endpoint_url,
 )
+from app.models.capabilities import infer_model_capabilities as _capabilities
 from app.models.client import ChatClient
 from app.models.provider_failure import ProviderFailure, classify
 from app.models.proxy import proxy_for
 from app.models.reasoning import configured_reasoning_effort
 from app.primitives import same_origin_url
-
-
-def _capabilities(model_id: str) -> list[str]:
-    value = model_id.lower()
-    if any(token in value for token in ("embed", "bge", "nomic")):
-        return ["embedding"]
-    result = ["chat", "tools"]
-    if re.search(r"(^|[-/:])(?:r1|o[134])(?:$|[-:])|reasoning|deepseek-v4", value):
-        result.append("reasoning")
-    if re.search(r"(^|[-/])vl|vision|gpt-4o|gpt-5|gpt-6|claude|gemini|deepseek-v4\.1-flash|hy4-flash|glm-5\.3-flash|qwen3\.8-flash", value):
-        result.append("vision")
-    return result
 
 
 def _active_provider(state, store, saved):

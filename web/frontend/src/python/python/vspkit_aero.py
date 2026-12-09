@@ -50,6 +50,7 @@ def add_control_surface(geom_id, name, u_start=0.2, u_end=0.8, chord_frac=0.25,
     """
     if not 0 <= u_start < u_end <= 1 or not 0 < chord_frac < 1:
         raise ValueError('Invalid control surface bounds')
+    geom_id = _unwrap_geom_id(geom_id)
     aliases = {
         'elevator': 'pitch', 'aileron': 'roll', 'rudder': 'yaw',
         'flap': 'pitch', 'symmetric': 'pitch', 'antisymmetric': 'roll',
@@ -137,7 +138,7 @@ def _classify_vspaero_geometry_types(types):
     """Split native geometry types into thin lifting/propulsor surfaces and thick bodies."""
     thin, thick = [], []
     for geom_id, geom_type in types.items():
-        if str(geom_type).upper() in {'WING', 'PROP', 'PROPELLER'}:
+        if str(geom_type).upper() in {'WING', 'PROP', 'PROPELLER', 'DISK'}:
             thin.append(geom_id)
         else:
             thick.append(geom_id)

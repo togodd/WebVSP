@@ -80,6 +80,8 @@ def run_python(snapshot_path: Path, args: dict[str, Any], workdir: Path) -> dict
     vsp_c = getattr(vsp_mod, "_vsp", None) if vsp_mod is not None else getattr(vsp, "_vsp", None)
     orig_c_exec = getattr(vsp_c, "ExecAnalysis", None) if vsp_c is not None else None
 
+    raw_exec = orig_c_exec or orig_mod_exec or orig_exec
+
     def _guarded_exec(analysis_name: str):
         nonlocal solver_launches
         if str(analysis_name) == "VSPAEROSweep":
@@ -88,7 +90,7 @@ def run_python(snapshot_path: Path, args: dict[str, Any], workdir: Path) -> dict
                     f"SOLVER_LAUNCH_LIMIT_EXCEEDED: max_solver_launches={max_launches} forbids running VSPAEROSweep inside vsp_python."
                 )
             solver_launches += 1
-        return orig_exec(analysis_name)
+        return raw_exec(analysis_name)
 
     vsp.ExecAnalysis = _guarded_exec
     if vsp_mod is not None and orig_mod_exec is not None:
