@@ -427,7 +427,7 @@ def add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0,
 
 
 _WING_PANEL_ALLOWED_KEYS = frozenset({
-    'span', 'root_chord', 'tip_chord', 'sweep_le_deg', 'dihedral_deg', 'twist_deg',
+    'span', 'semi_span', 'root_chord', 'tip_chord', 'sweep_le_deg', 'dihedral_deg', 'twist_deg',
     'twist_location', 'tess_u', 'in_cluster', 'out_cluster', 'rotate_match_dihedral', 'airfoil',
 })
 _WING_PANEL_KEY_HINTS = {
@@ -447,7 +447,9 @@ def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0, p
                     le_cluster=None, te_cluster=None, te_close=None, te_trim=None, te_cap=None):
     """Create a multi-panel wing from contiguous trapezoids and verify its planform.
 
-    Each panel MUST be a dict: `{"span": 4.0, "root_chord": 1.0, "tip_chord": 0.6, "sweep_le_deg": 0.0, "dihedral_deg": 0.0, "twist_deg": 0.0, "airfoil": "2412"}`.
+    Each panel MUST be a dict with `semi_span` (per-side panel span, recommended for `sym='xz'`) OR `span`
+    (FULL-SPAN across both mirrored sides when `sym='xz'`, i.e. `sum(span) == TotalSpan` and `span == 2 * semi_span`):
+    `{"semi_span": 2.0, "root_chord": 1.0, "tip_chord": 0.6, "sweep_le_deg": 0.0, "dihedral_deg": 0.0, "twist_deg": 0.0, "airfoil": "2412"}`.
     Optional per-panel keys (applied to XSec_1+): `in_cluster`, `out_cluster`, `rotate_match_dihedral`, `twist_location`, `tess_u`.
     Accepts `x/y/z` or `position=(x,y,z)`, `rotate_x/y/z` or `rotation=(rx,ry,rz)`.
     Optional wing-level kwargs: `root_twist_deg`, `twist_location`, `cap_root`, `cap_tip`, `cap_tess`, `rotate_match_dihedral`,
@@ -464,7 +466,7 @@ def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0, p
     for index, panel in enumerate(panels):
         if not isinstance(panel, dict):
             raise ValueError(
-                f'panel {index:d} must be a dict like {{"span": 4.0, "root_chord": 1.0, "tip_chord": 0.6, '
+                f'panel {index:d} must be a dict like {{"semi_span": 2.0, "root_chord": 1.0, "tip_chord": 0.6, '
                 f'"sweep_le_deg": 0.0, "dihedral_deg": 0.0, "twist_deg": 0.0, "airfoil": "2412"}}, got {type(panel).__name__}: {panel!r}'
             )
         unknown_keys = sorted(set(panel) - _WING_PANEL_ALLOWED_KEYS)
@@ -475,10 +477,17 @@ def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0, p
                 f"panel {index:d} has unknown keys {unknown_keys}{hint_str}; "
                 f"allowed keys: {sorted(_WING_PANEL_ALLOWED_KEYS)}"
             )
+        has_span = 'span' in panel
+        has_semi = 'semi_span' in panel
+        if has_span and has_semi:
+            raise ValueError(f'panel {index:d} cannot specify both span and semi_span; pass only one')
+        if not has_span and not has_semi:
+            raise ValueError(f'panel {index:d} needs numeric semi_span (per-side) or span (full-span), plus root_chord and tip_chord')
         try:
-            span, root, tip = (float(panel[key]) for key in ('span', 'root_chord', 'tip_chord'))
+            raw_span = float(panel['semi_span']) * planar_div if has_semi else float(panel['span'])
+            span, root, tip = raw_span, float(panel['root_chord']), float(panel['tip_chord'])
         except (KeyError, TypeError, ValueError) as exc:
-            raise ValueError(f'panel {index:d} needs numeric span, root_chord and tip_chord') from exc
+            raise ValueError(f'panel {index:d} needs numeric semi_span/span, root_chord and tip_chord') from exc
         if min(span, root, tip) <= 0 or not all(math.isfinite(v) for v in (span, root, tip)):
             raise ValueError(f'panel {index:d} dimensions must be finite and positive')
         values = {

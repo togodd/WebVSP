@@ -61,7 +61,11 @@ class PythonInput(Strict):
         has_code = self.code is not None
         has_ref = self.script_ref is not None
         if has_code and has_ref:
-            raise ValueError("Provide either code OR script_ref (with optional edits), not both.")
+            if self.edits is not None:
+                raise ValueError("Provide either full code OR script_ref + edits, not both.")
+            # Full code provided alongside stale script_ref without edits: prefer explicit code.
+            self.script_ref = None
+            has_ref = False
         if not has_code and not has_ref:
             raise ValueError("Provide either code or script_ref.")
         if self.edits is not None and not has_ref:
@@ -84,7 +88,7 @@ class PythonReceipt(Strict):
     summary_error: str | None = Field(default=None, max_length=4000)
 
 
-def _load_script_from_ref(tools, script_ref: str) -> str:
+def _load_script_from_ref(tools, script_ref: str) -> tuple[str, str | None]:
     artifact = tools.state.database.get_artifact(script_ref)
     if artifact is None or artifact.project_id != tools.project_id:
         raise ScopeError(
@@ -94,9 +98,11 @@ def _load_script_from_ref(tools, script_ref: str) -> str:
             python_executions=0,
             python_usage_verified=True,
         )
+    meta = artifact.metadata or {}
+    source_ref = str(meta.get("source_ref") or meta.get("derived_from") or "") or None
     if artifact.type == _SCRIPT_DRAFT_TYPE:
         try:
-            return tools.state.artifacts.read_bytes(artifact.content_hash).decode("utf-8")
+            return tools.state.artifacts.read_bytes(artifact.content_hash).decode("utf-8"), source_ref
         except (OSError, UnicodeDecodeError) as exc:
             raise ScopeError(
                 "SCRIPT_REF_UNAVAILABLE",
@@ -105,13 +111,13 @@ def _load_script_from_ref(tools, script_ref: str) -> str:
                 python_executions=0,
                 python_usage_verified=True,
             ) from exc
-    if artifact.type == _CANDIDATE_TYPE and isinstance((artifact.metadata or {}).get("code"), str):
-        return artifact.metadata["code"]
+    if artifact.type == _CANDIDATE_TYPE and isinstance(meta.get("code"), str):
+        return meta["code"], source_ref
     if artifact.type == "native_python_json":
         try:
             payload = json.loads(tools.state.artifacts.read_bytes(artifact.content_hash).decode("utf-8"))
             if isinstance(payload, dict) and isinstance(payload.get("code"), str):
-                return payload["code"]
+                return payload["code"], source_ref
         except (OSError, ValueError):
             pass
     raise ScopeError(
@@ -131,13 +137,23 @@ def _apply_script_edits(base_code: str, edits: list[ScriptEdit], script_ref: str
             needle_first = edit.old.splitlines()[0].strip() if edit.old.splitlines() else edit.old.strip()
             lines = patched.splitlines()
             candidates = difflib.get_close_matches(needle_first, lines, n=3, cutoff=0.45) if needle_first else []
-            hint = f" Closest lines in script: {candidates}" if candidates else ""
+            context_snippets: list[str] = []
+            if candidates:
+                best = candidates[0]
+                for ln_idx, ln_txt in enumerate(lines):
+                    if ln_txt == best:
+                        lo = max(0, ln_idx - 2)
+                        hi = min(len(lines), ln_idx + 3)
+                        context_snippets = [f"L{i + 1}: {lines[i]}" for i in range(lo, hi)]
+                        break
+            hint = f" Closest snippet: {context_snippets}" if context_snippets else (f" Closest lines: {candidates}" if candidates else "")
             raise ScopeError(
                 "SCRIPT_PATCH_FAILED",
                 f"Edit #{idx + 1} did not match any exact substring in script_ref='{script_ref}'.{hint}",
-                f"Inspect exact lines via vsp_inspect(action='artifact', artifact_ref='{script_ref}') or supply exact old text.",
+                f"Copy the exact lines from Closest snippet above, or read full script via vsp_inspect(action='artifact', artifact_ref='{script_ref}', query='code').",
                 script_ref=script_ref,
                 edit_index=idx,
+                closest_lines=context_snippets or candidates,
                 python_executions=0,
                 python_usage_verified=True,
             )
@@ -339,11 +355,23 @@ def _build_model_receipt(
     }
     if len(source_rows) > 48:
         receipt["parts_omitted"] = len(source_rows) - 48
-    wings = [
-        {k: row[k] for k in ("id", "name", "span", "area", "ar", "mac") if k in row}
-        for row in (summary.get("wings") or [])[:8]
-        if isinstance(row, dict)
-    ]
+    wings: list[dict[str, Any]] = []
+    for row in (summary.get("wings") or [])[:8]:
+        if not isinstance(row, dict):
+            continue
+        w_entry: dict[str, Any] = {k: row[k] for k in ("id", "name", "span", "area", "ar", "mac") if k in row}
+        wid = str(row.get("id") or "")
+        rich_w = by_id.get(wid)
+        copies = rich_w.get("copies") if isinstance(rich_w, dict) else None
+        if isinstance(row.get("span"), (int, float)):
+            w_entry["total_span"] = round(float(row["span"]), 4)
+            if copies == 2:
+                w_entry["semi_span"] = round(float(row["span"]) / 2.0, 4)
+        if isinstance(row.get("area"), (int, float)):
+            w_entry["total_area"] = round(float(row["area"]), 4)
+            if copies == 2:
+                w_entry["per_side_area"] = round(float(row["area"]) / 2.0, 4)
+        wings.append(w_entry)
     if wings:
         receipt["wings"] = wings
     cgroups = [
@@ -492,22 +520,36 @@ def _resolve_source_snapshot(tools, snapshot_ref: str):
 
 
 def execute(tools, args: PythonInput, *, api: str = "python"):
-    source, auto_base_ref = _resolve_source_snapshot(tools, args.snapshot_ref)
-    vision_warnings: list[dict[str, str]] = []
-    if auto_base_ref is not None and args.max_solver_launches > 0 and getattr(tools, "runtime", None) is not None:
-        from app.agent3.vision_gate import require_visual_ready
-
-        vision_warnings = require_visual_ready(tools.runtime, tools.project_id, source.content_hash) or []
+    replayed_on_base: str | None = None
+    requested_snapshot_ref = args.snapshot_ref
     if args.script_ref is not None:
-        base_code = _load_script_from_ref(tools, args.script_ref)
+        base_code, script_source_ref = _load_script_from_ref(tools, args.script_ref)
         effective_code = (
             _apply_script_edits(base_code, args.edits, args.script_ref)
             if args.edits
             else base_code
         )
+        # Prevent duplicating geometry when patching a build script: if the caller passed the
+        # output candidate produced by that very script_ref (instead of its original base),
+        # automatically replay the patched script cleanly on the script's original source_ref.
+        if script_source_ref and requested_snapshot_ref not in {"blank", "live", script_source_ref}:
+            snap_art = tools.state.database.get_artifact(requested_snapshot_ref)
+            snap_meta = (snap_art.metadata or {}) if (snap_art is not None and snap_art.project_id == tools.project_id) else {}
+            if snap_meta.get("script_ref") == args.script_ref or (
+                snap_meta.get("derived_from") == script_source_ref and snap_meta.get("source") == "isolated_python"
+            ):
+                requested_snapshot_ref = script_source_ref
+                replayed_on_base = script_source_ref
     else:
         assert args.code is not None
         effective_code = args.code
+
+    source, auto_base_ref = _resolve_source_snapshot(tools, requested_snapshot_ref)
+    vision_warnings: list[dict[str, str]] = []
+    if auto_base_ref is not None and args.max_solver_launches > 0 and getattr(tools, "runtime", None) is not None:
+        from app.agent3.vision_gate import require_visual_ready
+
+        vision_warnings = require_visual_ready(tools.runtime, tools.project_id, source.content_hash) or []
 
     # Persist every script draft before preflight & execution so both errors and successes
     # return a reusable script_ref for tiny incremental edits without resending full code.
@@ -633,7 +675,9 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
     result_data: dict[str, Any] = {
         "candidate_ref": candidate.id,
         **({"base_ref": auto_base_ref} if auto_base_ref else {}),
+        **({"replayed_on_base_snapshot_ref": replayed_on_base} if replayed_on_base else {}),
         "script_ref": draft.id,
+        "script_base_ref": source.id,
         "snapshot_sha256": candidate.content_hash,
         "label": metadata["label"],
         "geometry_count": receipt.geometry_count,

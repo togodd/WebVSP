@@ -170,6 +170,17 @@ def _bind_vspaero_sets(
         vsp.SetIntAnalysisInput(analysis, "ThinGeomSet", [int(thin_set)])
 
 
+def _thin_set_non_lifting_members(thin_set: Any) -> list[str]:
+    if thin_set is None or int(thin_set) < 0:
+        return []
+    out: list[str] = []
+    for gid in vsp.GetGeomSetAtIndex(int(thin_set)):
+        gtype = str(vsp.GetGeomTypeName(gid) or "")
+        if gtype.upper() not in {"WING", "PROP", "PROPELLER"}:
+            out.append(f"{vsp.GetGeomName(gid)} ({gtype})")
+    return out
+
+
 def _read_setup_text(workdir: Path) -> str:
     matches = sorted(workdir.glob("*.vspaero"))
     return matches[0].read_text(encoding="utf-8", errors="replace") if matches else ""
@@ -568,11 +579,19 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
             n_thin = len(vsp.GetGeomSetAtIndex(int(thin_set))) if (thin_set is not None and int(thin_set) >= 0) else 0
             child_names = [vsp.GetResultsName(cid) for cid in child_ids]
             wd_info = _vspaero_workdir_tail(workdir)
+            non_lifting = _thin_set_non_lifting_members(thin_set)
             err_note = f"; vsp_errors={'; '.join(vsp_errs[:4])}" if vsp_errs else ""
+            nl_note = f"; non_lifting_in_thin_set={non_lifting}" if non_lifting else ""
+            nl_fix = (
+                f"ThinGeomSet={thin_set} contains thick/non-lifting bodies {non_lifting} — create a dedicated "
+                "lifting-only set containing ONLY Wing/Tail/Prop geoms and pass it as reference.lifting_set! "
+                if non_lifting
+                else ""
+            )
             raise WorkerDiagnosticError(
                 f"Stability result does not cover every requested alpha ({len(stab_rows)} vs {alpha_n}) "
                 f"[mode={stab_mode}, GeomSet={thick_set} ({n_thick} geoms), ThinGeomSet={thin_set} ({n_thin} geoms), "
-                f"results={child_names[:8]}{err_note}]",
+                f"results={child_names[:8]}{nl_note}{err_note}]",
                 code="VSPAERO_STABILITY_EMPTY",
                 diagnostic={
                     "stage": "vspaero_stability",
@@ -583,6 +602,7 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
                     "geom_set_count": n_thick,
                     "thin_geom_set": thin_set,
                     "thin_geom_set_count": n_thin,
+                    **({"non_lifting_in_thin_set": non_lifting} if non_lifting else {}),
                     "child_results": child_names[:12],
                     "vsp_errors": vsp_errs[:6],
                     "workdir_files": wd_info["files"],
@@ -590,7 +610,7 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
                     "setup_excerpt": setup_text[:500],
                 },
                 next_action=(
-                    "Do NOT repeat the identical vspaero_stability call. Check diagnostic.solver_log_tail, "
+                    f"{nl_fix}Do NOT repeat the identical vspaero_stability call. Check diagnostic.solver_log_tail, "
                     "ThinGeomSet/GeomSet membership, degenerate/zero-chord wing sections, or overlapping surfaces; "
                     "try a single alpha point (e.g. alpha_deg=[2.0]) or lower wake_iterations to isolate solver convergence."
                 ),
@@ -618,10 +638,18 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
         n_thin = len(vsp.GetGeomSetAtIndex(int(thin_set))) if (thin_set is not None and int(thin_set) >= 0) else 0
         child_names = [vsp.GetResultsName(cid) for cid in child_ids]
         wd_info = _vspaero_workdir_tail(workdir)
+        non_lifting = _thin_set_non_lifting_members(thin_set)
         err_note = f"; vsp_errors={'; '.join(vsp_errs[:4])}" if vsp_errs else ""
+        nl_note = f"; non_lifting_in_thin_set={non_lifting}" if non_lifting else ""
+        nl_fix = (
+            f"ThinGeomSet={thin_set} contains thick/non-lifting bodies {non_lifting} — create a dedicated "
+            "lifting-only set containing ONLY Wing/Tail/Prop geoms and pass it as reference.lifting_set! "
+            if non_lifting
+            else ""
+        )
         raise WorkerDiagnosticError(
             f"VSPAERO did not produce any VSPAERO_Polar/VSPAERO_History results "
-            f"(GeomSet={thick_set} [{n_thick} geoms], ThinGeomSet={thin_set} [{n_thin} geoms]{err_note})",
+            f"(GeomSet={thick_set} [{n_thick} geoms], ThinGeomSet={thin_set} [{n_thin} geoms]{nl_note}{err_note})",
             code="VSPAERO_EMPTY_RESULT",
             diagnostic={
                 "stage": "vspaero_sweep",
@@ -629,6 +657,7 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
                 "geom_set_count": n_thick,
                 "thin_geom_set": thin_set,
                 "thin_geom_set_count": n_thin,
+                **({"non_lifting_in_thin_set": non_lifting} if non_lifting else {}),
                 "child_results": child_names[:12],
                 "vsp_errors": vsp_errs[:6],
                 "workdir_files": wd_info["files"],
@@ -636,7 +665,7 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
                 "setup_excerpt": setup_text[:500],
             },
             next_action=(
-                "Verify lifting surfaces are assigned to ThinGeomSet with GeomSet=-1 (or thick GeomSet for panel mode), "
+                f"{nl_fix}Verify lifting surfaces are assigned to ThinGeomSet with GeomSet=-1 (or thick GeomSet for panel mode), "
                 "inspect diagnostic.solver_log_tail, and check for degenerate panels before re-running."
             ),
         )

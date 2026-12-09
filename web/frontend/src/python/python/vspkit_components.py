@@ -981,6 +981,11 @@ def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='
         section = vsp.GetXSec(surface, index)
         if vsp.GetXSecShape(section) != shapes[row['shape']]:
             raise ValueError('Native station shape differs')
+        # Upstream FuselageGeom initializes XSec_0/last with +-45 deg, 0.75 strength skinning tangents
+        # meant for pointed ends; clear them on non-point stations so box/ellipse/open-end lofts do not
+        # balloon outward by ~0.3536 m. Explicit per-station `skinning` is still applied afterward.
+        if kind == 'FUSELAGE' and row['shape'] != 'point' and hasattr(vsp, 'ResetXSecSkinParms'):
+            vsp.ResetXSecSkinParms(section)
         for key, value in row.get('parameters', {}).items():
             _write(section, key, value)
         if kind == 'FUSELAGE':

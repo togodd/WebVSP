@@ -216,7 +216,15 @@ def add_pod(name, length, max_width=None, x=0.0, y=0.0, z=0.0, sym="none", paren
     (px, py, pz), (rx, ry, rz) = _resolve_pose(x, y, z, rotate_x, rotate_y, rotate_z, position=position, rotation=rotation)
     _, symmetry = _symmetry_mask(sym)
     g = _new_geometry("POD", name, parent, symmetry)
-    items = [("Length", "Design", float(length)), ("FineRatio", "Design", float(length) / float(max_width))]
+    # Upstream OpenVSP PodGeom::UpdateSurf() computes rad = len / FineRatio and revolves rad,
+    # so actual max diameter = 2 * rad = 2 * len / FineRatio.
+    fine_ratio = 2.0 * float(length) / float(max_width)
+    if fine_ratio < 1.0 or fine_ratio > 1000.0:
+        raise ValueError(
+            f"Pod length/diameter out of OpenVSP FineRatio bounds [1, 1000] "
+            f"(computed FineRatio={fine_ratio:.3f} for length={length}, diameter={max_width}; require diameter <= 2*length)"
+        )
+    items = [("Length", "Design", float(length)), ("FineRatio", "Design", fine_ratio)]
     for key, value in (
         ("X_Rel_Location", px), ("Y_Rel_Location", py), ("Z_Rel_Location", pz),
         ("X_Rel_Rotation", rx), ("Y_Rel_Rotation", ry), ("Z_Rel_Rotation", rz),

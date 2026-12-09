@@ -176,9 +176,10 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                 },
             )
         elif ledger_prior is not None:
+            l_hit_key = f"ledger:{ledger_mut_key}"
             with repeat_lock:
-                hits = st.cache_hit_counts.get(sig, 0) + 1
-                st.cache_hit_counts[sig] = hits
+                hits = st.cache_hit_counts.get(l_hit_key, 0) + 1
+                st.cache_hit_counts[l_hit_key] = hits
             cached_summary, cached_data = ledger_prior
             if hits >= 2:
                 result = ToolResult(
@@ -237,9 +238,10 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                     },
                 )
         elif py_prior is not None:
+            py_hit_key = f"py:{py_key}"
             with repeat_lock:
-                hits = st.cache_hit_counts.get(sig, 0) + 1
-                st.cache_hit_counts[sig] = hits
+                hits = st.cache_hit_counts.get(py_hit_key, 0) + 1
+                st.cache_hit_counts[py_hit_key] = hits
             prior_cand, prior_changed, prior_stdout, prior_ev_ref, prior_script_ref, prior_render_extras = py_prior
             if hits >= 2:
                 result = ToolResult(
