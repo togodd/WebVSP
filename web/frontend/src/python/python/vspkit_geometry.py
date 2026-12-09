@@ -476,6 +476,10 @@ def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0, p
             )
         if rotate_match_dihedral is None:
             rotate_match_dihedral = False
+            # Preserve OpenVSP's default matched-dihedral behavior on sibling panels that omitted the key.
+            for row in rows:
+                if row['rotate_match_dihedral'] is None:
+                    row['rotate_match_dihedral'] = True
     all_parms = []
     if relative_dihedral is not None:
         all_parms.append(('RelativeDihedralFlag', 'WingGeom', 1.0 if relative_dihedral else 0.0))

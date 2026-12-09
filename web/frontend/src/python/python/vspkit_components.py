@@ -447,7 +447,7 @@ def _apply_chevron(xsec_id, spec):
             _write_parm(_lookup_container_parm(prows, pname, 'Chevron', xsec_id), _finite(spec[k], f'chevron.{k}'))
 
 
-def _apply_chevron_to_stack(geom, chevron):
+def _apply_chevron_to_stack(geom, chevron, *, has_explicit_outlet_lip=False):
     """Apply index-keyed or flat chevron spec to a STACK, avoiding STACK_LOOP closing & XS_POINT traps."""
     if not isinstance(chevron, dict) or not chevron:
         raise TypeError('chevron must be a non-empty dict or {station_idx: dict}')
@@ -468,10 +468,17 @@ def _apply_chevron_to_stack(geom, chevron):
                 raise ValueError(f'Cannot apply chevron to XS_POINT station {idx}')
             _apply_chevron(xs, cspec)
         return
-    # Flat dict: resolve exhaust outlet lip if EngineModel defines one, else last non-point open station.
+    # Flat dict: only query GetEngineOutletLipXSecID when EngineModel actually defines an outlet
+    # (GeomIOType in {ENGINE_GEOM_INLET_OUTLET(2), ENGINE_GEOM_OUTLET(3)}) or caller bound outlet_lip,
+    # because OpenVSP initializes m_EngineOutLipIndex=0 even when GeomIOType==NONE/INLET!
     target_xs = ''
+    io_type = int(round(_get(geom, 'GeomIOType', 'EngineModel') or 0))
+    has_engine_outlet = has_explicit_outlet_lip or io_type in (
+        getattr(vsp, 'ENGINE_GEOM_INLET_OUTLET', 2),
+        getattr(vsp, 'ENGINE_GEOM_OUTLET', 3),
+    )
     get_out_lip = getattr(vsp, 'GetEngineOutletLipXSecID', None)
-    if callable(get_out_lip):
+    if has_engine_outlet and callable(get_out_lip):
         cand = get_out_lip(geom)
         if cand and int(vsp.GetXSecShape(cand)) != int(vsp.XS_POINT):
             target_xs = cand
@@ -1159,7 +1166,7 @@ def add_flow_duct(name, diameter=None, *, kind='BODYOFREVOLUTION', chord=1., thi
                 if callable(getter) and getter(geom) != xs_id:
                     raise ValueError(f'Native engine_xsecs[{role!r}] readback mismatch for XSec {xs_id!r}')
         if chevron:
-            _apply_chevron_to_stack(geom, chevron)
+            _apply_chevron_to_stack(geom, chevron, has_explicit_outlet_lip='outlet_lip' in (engine_xsecs or {}))
         if engine or engine_xsecs or chevron:
             vsp.Update()
         result['engine_stations'] = {vsp.GetParmName(p): vsp.GetParmVal(p) for p in vsp.GetGeomParmIDs(geom)
