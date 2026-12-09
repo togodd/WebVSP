@@ -80,6 +80,7 @@ function BlueprintCalibrationModalBody({ onClose }: { onClose: () => void }) {
         ? 'ft'
         : 'm'
   const setShowBlueprints = useStore((s) => s.setShowBlueprints)
+  const setBlueprintSummary = useStore((s) => s.setBlueprintSummary)
 
   const [activeTab, setActiveTab] = useState<BlueprintViewKey>('top_ortho')
   const [lengthUnit, setLengthUnit] = useState<BlueprintLengthUnit>(modelLengthUnit)
@@ -137,8 +138,15 @@ function BlueprintCalibrationModalBody({ onClose }: { onClose: () => void }) {
             }
           }
           setDrafts(next)
+          setBlueprintSummary({
+            active: true,
+            views: Object.keys(resp.calibration.views),
+            length_unit: resp.calibration.length_unit,
+            consistency_ok: resp.derived?.consistency?.ok,
+          })
         } else {
           setDrafts(defaultDrafts())
+          setBlueprintSummary({ active: false, views: [] })
         }
       })
       .catch((err) => {
@@ -150,7 +158,7 @@ function BlueprintCalibrationModalBody({ onClose }: { onClose: () => void }) {
     return () => {
       cancelled = true
     }
-  }, [projectId])
+  }, [projectId, setBlueprintSummary])
 
   // Load currently selected image for active tab
   const selectedImgMeta = useMemo(
@@ -332,6 +340,12 @@ function BlueprintCalibrationModalBody({ onClose }: { onClose: () => void }) {
       const planes = await buildBlueprintSyncPlanes(projectId, saved, modelLengthUnit)
       await syncBlueprintBackground3Ds(planes)
       setShowBlueprints(true)
+      setBlueprintSummary({
+        active: true,
+        views: Object.keys(views),
+        length_unit: lengthUnit,
+        consistency_ok: saved.derived?.consistency?.ok,
+      })
       setNotice(t('bp.savedApplied', { count: planes.length }))
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -350,6 +364,7 @@ function BlueprintCalibrationModalBody({ onClose }: { onClose: () => void }) {
       await clearManagedBlueprintBackground3Ds(projectId)
       setServerResp(null)
       setDrafts(defaultDrafts())
+      setBlueprintSummary({ active: false, views: [] })
       setNotice(t('bp.clearedNotice'))
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))

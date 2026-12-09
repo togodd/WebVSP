@@ -154,6 +154,22 @@ class PinnedParmIn(BaseModel):
     unit: str | None = Field(default=None, max_length=24)
 
 
+class UiActiveViewIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    name: str = Field(min_length=1, max_length=24)
+    ortho: bool
+    dir: tuple[FiniteScalar, FiniteScalar, FiniteScalar]
+    target: tuple[FiniteScalar, FiniteScalar, FiniteScalar]
+
+
+class UiBlueprintsIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    active: bool
+    views: list[str] = Field(default_factory=list, max_length=4)
+    length_unit: Literal['m', 'ft', 'native'] | None = None
+    consistency_ok: bool | None = None
+
+
 class UiContextIn(BaseModel):
     """Bounded, advisory context captured from the live workbench."""
     model_config = ConfigDict(extra='forbid')
@@ -166,6 +182,8 @@ class UiContextIn(BaseModel):
     active_results: UiResultsIn | None = None
     manual_edit_diff: ManualEditDiffIn | None = None
     pinned_parms: list[PinnedParmIn] | None = Field(default=None, max_length=24)
+    active_view: UiActiveViewIn | None = None
+    blueprints: UiBlueprintsIn | None = None
 
     @model_validator(mode='after')
     def serialized_size(self):
@@ -192,6 +210,7 @@ class TaskBudgetIn(BaseModel):
     expected_version: int = Field(ge=1)
     analysis_limit: int = Field(ge=0, le=50)
     model_limit: int = Field(ge=0, le=500)
+    python_limit: int | None = Field(default=None, ge=0, le=80)
 
 
 class QuestionAnswerIn(BrowserTargetIn):

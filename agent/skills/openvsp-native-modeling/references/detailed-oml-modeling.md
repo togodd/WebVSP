@@ -1,0 +1,82 @@
+# Professional External Aerodynamic OML Modeling (Pure Forward Inside-Out Workflow)
+
+Use this reference when designing a brand-new aircraft from scratch (no 3-view blueprint) or refining an existing concept to professional aerospace OpenVSP 3.55.0 OML quality.
+
+## Stage 0–4 Inside-Out Engineering Workflow
+
+### Stage 0 — Physics Sizing & Propulsion Flow-Path Areas First
+Before adding geometry, compute from the mission spec and `design_ledger`:
+- Wing reference $S_{\text{ref}}$, span $b$, mean aerodynamic chord $\bar{c}$, fuselage volume $V_{\text{fuel}} + V_{\text{payload}}$.
+- Jet / ducted propulsion streamtube areas from design mass flow $\dot{m}$:
+  - Inlet capture area $A_0$, highlight area $A_{\text{hi}}$, throat area $A_{\text{th}}$ with contraction ratio $A_{\text{hi}}/A_{\text{th}} \approx 1.15\text{–}1.25$ (subsonic/transonic) or $1.05\text{–}1.15$ (supersonic).
+  - Nozzle exit area $A_e$ sized for cruise NPR without over-pinching the aft fuselage.
+
+### Stage 1 — Dual-Set Inside-Out Hard Packaging Skeleton
+Always create **two explicit disjoint OpenVSP geometry sets** in the very first build:
+```python
+pkg_ids = [cockpit_vol, radar_vol, weapons_bay, fuel_tank, engine_core, gear_bay]
+pkg_set = vk.geometry_set("Packaging", pkg_ids)
+oml_ids = [fuselage, canopy, main_wing, htail, vtail, inlet_duct, nozzle_duct, fairing]
+oml_set = vk.geometry_set("External_OML", oml_ids)
+```
+Why:
+- `"Packaging"` components guarantee realistic internal volume, pilot sightlines, radar dish diameter, engine core fit, and stowed landing gear clearance — preventing "legitimate-looking but physically hollow/impossible" paper shapes.
+- `vk.configure_vspaero(...)` automatically detects any case-insensitive `"Packaging"` Set, excludes it from `ThinGeomSet`/`GeomSet`, and in `mode="panel"` automatically creates `"WebVSP_External_OML"` so internal packaging NEVER pollutes aerodynamic panels.
+- Pass `exclude_geoms=["Packaging"]` to `vsp_render` for clean external OML / Sears-Haack area ruling, and pass `style="xray", highlight_geoms=["Packaging"]` to inspect packaging fit through the translucent outer skin!
+
+### Stage 2 — Tight Lofting, Skinning, EditCurve & Wing Blending
+Key P2-A `vspkit` primitives (all handle OpenVSP 3.55.0 C++ container/symmetry/spelling traps internally):
+- **`vk.add_loft_body(name, sections, *, geom_type='FUSELAGE'|'STACK', order_policy='monotonic'|'loop'|'free', ...)`**:
+  - Per-station inline `skinning={...}`, `cluster=(fwd, aft)` (applied cleanly on `XSec_i, i >= 1`), `sect_tess_u`, `end_cap_min`/`end_cap_max` (modes `0..4` on Fuselage/Stack), `file_fuse`, and `edit_curve` (`corner_radii` default `0.0`, `sym='none'|'rl'`).
+  - Use `curve_basis=True` on chined/non-circular stealth fuselages so skinning tangents follow real section normals instead of a virtual circle.
+- **`vk.set_xsec_skinning(geom_id, index, *, continuity=None, curve_basis=None, all_sym=None, tb_sym=None, rl_sym=None, angles=None, strengths=None, slews=None, curvatures=None, left=None, right=None, clear=False)`**:
+  - Handles endpoint `XSec_0`/`XSec_last` side mapping, paired Angle/Strength/Slew activation, and C1→C0 `*LR*Eq` cleanup with readback verification.
+- **`vk.add_skin_spine(geom_id, w01, ...)`** & **`vk.convert_xsec_to_edit(geom_id, index)`**:
+  - Use `add_skin_spine` for asymmetric chine/dorsal spine ridges; use `convert_xsec_to_edit` to sculpt custom cross-sections.
+- **`vk.add_multi_wing(...)` & `vk.set_airfoil_modifiers(geom_id, xsec_idx, *, te_close=..., te_trim=..., te_cap=...)`**:
+  - Use `BlendWingSect` (`blend_in`/`blend_out`) for BWB wing-body blending, smooth LERX strakes, and curved blended winglets; keep `strength <= 1.5` to prevent self-intersection.
+  - Wing `end_cap` supports full `0..9` (`ROUND_EXT_END_CAP_*` for smooth rounded wingtips).
+- **Packaging Clearance Verification**:
+  - Run `vk.audit_geometry(pairs=[{"a": pkg, "b": fuselage, "mode": "packaging"}, ...])` AND `vsp_render(snapshot_ref=..., annotations={"length_unit": "m", "view_preset": "detail_4view", "style": "xray", "highlight_geoms": ["Packaging"]})`.
+
+### Stage 3 — Flow-Through Propulsion, Surface Attachment, AdvLink & Area Ruling
+- **Flow-through ducts & nozzles**:
+  - Use `vk.add_flow_duct(...)` (with `engine_xsecs`, `chevron={...}` for serrated stealth/acoustic nozzles) and `vk.add_stack_preset(name, preset, ...)` (`STACK_LOOP` closed nacelles).
+  - For boolean cutout cavities, use `vk.set_negative_volume(cutter_id, enabled=True)` and protrude cutter caps slightly beyond the parent skin (avoid coplanar CSG caps). Never mix `Negative_Volume_Flag` with `EngineModel.GeomIOType != NONE`.
+- **Parametric surface attachment**:
+  - Use `vk.attach_to_surface(child, parent, mode="uv"|"lmn"|"eta"|"rst"|"comp", u=..., w=..., rotate="comp", mirror_with_parent=True)` for pylons, nacelles, belly fairings, wing fences, and antennas.
+  - `rotate="comp"` avoids the OpenVSP `ATTACH_ROT_UV` 90° spanwise twist trap on wings; `mirror_with_parent=True` propagates exact `Sym_Ancestor` + `Sym_Ancestor_Origin_Flag` cleanly across `Fuselage -> Wing -> Pylon -> Nacelle` chains without overlapping copies.
+- **Subsurfaces & parametric coupling**:
+  - Use `vk.add_subsurface(geom_id, kind="rectangle"|"ellipse"|"intersect"|"line", register_wavedrag_flow=...)` for wave-drag flow planes and control/fairing regions.
+  - Bind key master dimensions via `vk.add_adv_link(...)` so resizing span or fuselage length keeps tails/pylons/nacelles attached without breaking; compare fine configuration variants with `vk.add_var_preset(...)`.
+- **Transonic / Supersonic Area Ruling**:
+  - Call `vsp_render(snapshot_ref=..., annotations={"length_unit": "m", "view_preset": "section_sheet", "area_ruling_ref": "sears_haack", "exclude_geoms": ["Packaging"], "audit_level": "detailed"})`.
+  - Inspect `slice_audit` (`max_step_jump_ratio`, `sears_haack_l2_rel_err`, `peak_dev_x`, `open_slice_stations`). Smooth fuselage waisting across the wing-root peak, while remembering closed-form Sears-Haack assumes $A(x_{\max})=0$: **do NOT over-pinch finite-area flow-through jet nozzles near $x_{\max}$**.
+
+### Stage 4 — Microscopic Visual Audit & Clean External OML Analysis
+- Inspect `vsp_render(view_preset="detail_4view", style="shaded_wireframe", exclude_geoms=["Packaging"], audit_level="detailed")` and verify:
+  - `geometry_audit`: zero `detached_parts`, zero unintended `asymmetry_warnings`;
+  - `seam_audit`: zero `floating_seam_count`;
+  - `mesh_quality`: zero `degenerate_triangles`;
+  - `slice_audit`: zero `open_slice_stations` and zero `internal_zero_gaps`.
+- Run `vsp_analyze` passing `oml_set` explicitly so `"Packaging"` never contaminates physics:
+  - `comp_mass`: `options={"mass": {"geom_set": oml_set, ...}}`
+  - `parasite_drag`: `options={"settings": {"GeomSet": oml_set, ...}}`
+  - `wave_drag`: `batch_options={"wave_drag": {"inputs": {"Set": {"type": "int", "values": [oml_set]}, ...}}}`
+  - `vspaero_sweep` / `vspaero_stability`: handled automatically by `vk.configure_vspaero` excluding `"Packaging"`.
+
+---
+
+## Forward External OML Aerodynamic Detail Guidelines (No Blueprint Reference)
+
+Use these physical proportion rules to prevent geometrically valid but aerodynamically unrealistic shapes:
+
+| Regime / Feature | Engineering Target Rule | OpenVSP Realization |
+| :--- | :--- | :--- |
+| **Aft Fuselage / Boattail Closure** | Closure half-angle $\le 12^\circ\text{–}15^\circ$ (prevents base separation drag) | `set_xsec_skinning` aft tangent angles `-8°..-14°`, `strength=0.4..0.7` |
+| **Canopy Windshield & Over-Nose Vision** | Fighter/trainer windshield $28^\circ\text{–}38^\circ$, down-vision $\ge 11^\circ\text{–}15^\circ$; transport $35^\circ\text{–}45^\circ$ | `add_loft_body` bubble canopy with `skinning` C1/C2 crest, `canopy_width < local_fuse_width` |
+| **Nose Cone Fineness $L_n / D$** | Subsonic transport $1.5\text{–}2.2$; transonic/stealth CCA $2.5\text{–}3.5$; supersonic fighter $3.2\text{–}4.5$ | `XS_POINT` nose cap + `set_xsec_skinning(0, angles=...)` + `curve_basis=True` for chines |
+| **Intake Diverter / DSI Offset** | Boundary-layer diverter gap $\approx 0.03\text{–}0.06\,D_{\text{inlet}}$ (or smooth DSI bump) | `add_flow_duct` + `attach_to_surface` with positive offset + `set_negative_volume` cavity |
+| **Wing-Body / Belly Fairing** | Fore/aft fairing extension $0.5\text{–}1.0\,c_{\text{root}}$, width $\approx 1.05\text{–}1.15\,W_{\text{fuse}}$ | Separate lofted `Fuselage` fairing attached via `attach_to_surface(..., mode='lmn')` |
+| **Blended Winglet / Wingtip** | Height $0.10\text{–}0.15\,(b/2)$, smooth cant transition radius $0.25\text{–}0.40\,h_{\text{winglet}}$, tip taper $0.25\text{–}0.45$ | `add_multi_wing` with `BlendWingSect` (`BLEND_ANGLES` -> `BLEND_MATCH_IN_ANGLES`) + `cap_tip='round_ext_min'` |
+| **Trailing-Edge & Control Gaps** | Realistic blunt TE $t_{\text{TE}}/c \approx 0.002\text{–}0.006$ (`te_cap='flat'`/`'round'`) | `set_airfoil_modifiers(..., te_close=..., te_cap=...)` |

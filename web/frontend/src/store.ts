@@ -7,7 +7,19 @@ import { associateWorkspaceModel, clearWorkspaceModelAssociation, reconcileModel
 /** Stable empty list: a selector returning a fresh [] each call re-renders forever. */
 export const NO_GEOMS: GeomNode[] = []
 
-export type DisplayMode = 'shaded' | 'wire' | 'both'
+export type DisplayMode = 'shaded' | 'wire' | 'both' | 'xray'
+export interface ActiveViewSnapshot {
+  name: string
+  ortho: boolean
+  dir: [number, number, number]
+  target: [number, number, number]
+}
+export interface BlueprintUiSummary {
+  active: boolean
+  views: string[]
+  length_unit?: 'm' | 'ft' | 'native'
+  consistency_ok?: boolean
+}
 export type ViewName =
   | 'top' | 'front' | 'left' | 'leftiso' | 'bottom' | 'rear' | 'right' | 'rightiso' | 'fit'
   // the model in the middle of the view, the zoom and direction kept (View > Center, C)
@@ -48,6 +60,10 @@ interface State {
   layout: Layout
   /** Bounding sphere of the shown model, set when the view is fitted. */
   bounds: { center: [number, number, number]; size: [number, number, number]; radius: number } | null
+  /** Last settled active viewport camera snapshot (published on OrbitControls end / view switch). */
+  activeView: ActiveViewSnapshot | null
+  /** Lightweight summary of calibrated project 3-view blueprints for live Agent UI context. */
+  blueprintSummary: BlueprintUiSummary | null
 
   loadTree: () => Promise<void>
   select: (id: string | null) => void
@@ -64,6 +80,8 @@ interface State {
   setLayout: (l: Layout) => void
   setConnected: (c: boolean) => void
   setBounds: (b: State['bounds']) => void
+  setActiveView: (v: ActiveViewSnapshot | null) => void
+  setBlueprintSummary: (b: BlueprintUiSummary | null) => void
   clearError: () => void
 }
 
@@ -83,6 +101,8 @@ export const useStore = create<State>((set, get) => ({
   fitAll: 0,
   ortho: readStorage('webvsp-ortho') === '1',
   bounds: null,
+  activeView: null,
+  blueprintSummary: null,
 
   loadTree: async () => {
     const [tree, types] = await Promise.all([api.model(), get().geomTypes.length ? null : api.geomTypes()])
@@ -176,5 +196,7 @@ export const useStore = create<State>((set, get) => ({
   },
   setConnected: (connected) => set({ connected }),
   setBounds: (bounds) => set({ bounds }),
+  setActiveView: (activeView) => set({ activeView }),
+  setBlueprintSummary: (blueprintSummary) => set({ blueprintSummary }),
   clearError: () => set({ error: null }),
 }))

@@ -37,7 +37,7 @@ ACTIONS = {
 }
 DIRECT = ('vsp_edit', 'vsp_python', 'vsp_analyze', 'vsp_render', 'ask_user')
 DEFAULT_RETRY_TOOLS = ('vsp_inspect', 'vsp_compare')
-CONTEXT_PRESERVE_TOOLS = ('design_ledger', 'ask_user', 'vsp_edit')
+CONTEXT_PRESERVE_TOOLS = ('design_ledger', 'ask_user', 'vsp_edit', 'vsp_render')
 
 
 def provider_tool_schema(tool):

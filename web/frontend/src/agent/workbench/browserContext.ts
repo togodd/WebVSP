@@ -1,7 +1,8 @@
-import { useStore } from '../../store'
+import { useStore, type ActiveViewSnapshot, type BlueprintUiSummary } from '../../store'
 import { agentGeometryInspectV1, callGuarded, engineStatFile } from '../../api/wasmEngine'
 import { useCandidateView } from '../candidateView'
 import { useModelAssociation } from '../../workspace/modelAssociation'
+import { useMirror } from '../../mirror/store'
 import { useViewer } from '../../viewer/store'
 import { bestLdCase, polarRow } from '../../viewer/adb'
 import { peekManualEditDiff, useRelayStore } from '../../domain/relay/relayStore'
@@ -121,6 +122,8 @@ export interface UiContext {
   active_results?: ViewerSummary
   manual_edit_diff?: WireManualEditDiff
   pinned_parms?: WirePinnedParm[]
+  active_view?: ActiveViewSnapshot
+  blueprints?: BlueprintUiSummary
 }
 
 const UI_CONTEXT_LIMIT = 2800
@@ -169,6 +172,35 @@ export async function captureBrowserContext(): Promise<UiContext | undefined> {
   if (mode !== 'current' && snapshot?.candidate_ref) {
     context.active_candidate_ref = snapshot.candidate_ref
     if (!fits()) delete context.active_candidate_ref
+  }
+  if (state.activeView) {
+    context.active_view = {
+      name: boundedString(state.activeView.name, 24),
+      ortho: Boolean(state.activeView.ortho),
+      dir: state.activeView.dir,
+      target: state.activeView.target,
+    }
+    if (!fits()) delete context.active_view
+  }
+  const bpSummary = state.blueprintSummary
+  if (bpSummary?.active) {
+    context.blueprints = {
+      active: true,
+      views: bpSummary.views.slice(0, 4),
+      ...(bpSummary.length_unit ? { length_unit: bpSummary.length_unit } : {}),
+      ...(bpSummary.consistency_ok !== undefined ? { consistency_ok: bpSummary.consistency_ok } : {}),
+    }
+    if (!fits()) delete context.blueprints
+  } else {
+    const bg3ds = useMirror.getState().viewState?.bg3d ?? []
+    const managed = bg3ds.filter((b) => typeof b.file === 'string' && b.file.includes('/.blueprints/'))
+    if (managed.length > 0) {
+      const views = managed
+        .map((b) => (b.file.includes('top_ortho') ? 'top_ortho' : b.file.includes('side_ortho') ? 'side_ortho' : b.file.includes('front_ortho') ? 'front_ortho' : 'ortho'))
+        .slice(0, 4)
+      context.blueprints = { active: true, views }
+      if (!fits()) delete context.blueprints
+    }
   }
 
   const selected = context.selected_geometries[0]

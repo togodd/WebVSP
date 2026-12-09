@@ -214,6 +214,7 @@ export const OUTLINER_ZH: Record<keyof typeof OUTLINER_EN, string> = {
   'vp.displayWire': '线框',
   'vp.displaySolid': '实体',
   'vp.displayBoth': '实体+线',
+  'vp.displayXray': '透视',
   'vp.toggleGridTitle': '开关网格',
   'vp.grid': '网格',
   'vp.layoutAria': '视口分屏布局',

@@ -212,6 +212,7 @@ export const OUTLINER_EN = {
   'vp.displayWire': 'Wire',
   'vp.displaySolid': 'Solid',
   'vp.displayBoth': 'Both',
+  'vp.displayXray': 'X-Ray',
   'vp.toggleGridTitle': 'Toggle grid',
   'vp.grid': 'Grid',
   'vp.layoutAria': 'Viewport layout',

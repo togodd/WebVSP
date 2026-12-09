@@ -27,12 +27,40 @@ const MANAGE_VIEW_TAN_HALF_FOV = Math.tan(THREE.MathUtils.degToRad(35 / 2))
  * Synchronizes OpenVSP native ViewState (COR, ManageView Pan/Zoom/Rot, View Normal To,
  * viewport pixel dimensions, and Measure location-offset clicks) with the active Three.js pane.
  */
-function ViewStateBridge({ active }: { active: boolean }) {
+function ViewStateBridge({ active, viewName, ortho }: { active: boolean; viewName: string; ortho: boolean }) {
   const { camera, controls, gl, size, invalidate, get: getThree } = useThree()
   const viewState = useMirror((s) => s.viewState)
   const prevCor = useRef<string | null>(null)
   const prevCameraSig = useRef<string | null>(null)
   const prevVnSeq = useRef<number>(0)
+
+  // Publish settled active-pane camera snapshot to Zustand ONLY on OrbitControls 'end'
+  // or named view/projection switch (never per-frame) so Agent UI context stays lightweight.
+  useEffect(() => {
+    if (!active) return
+    const ctl = controls as unknown as OrbitControlsImpl | null
+    const round3 = (v: number) => Math.round(v * 1000) / 1000
+    const publish = () => {
+      const target = ctl ? ctl.target : new THREE.Vector3()
+      const offset = camera.position.clone().sub(target)
+      const dir = offset.lengthSq() > 1e-9
+        ? offset.normalize()
+        : new THREE.Vector3(0, 0, 1)
+      if (![dir.x, dir.y, dir.z, target.x, target.y, target.z].every(Number.isFinite)) return
+      useStore.getState().setActiveView({
+        name: viewName || 'custom',
+        ortho,
+        dir: [round3(dir.x), round3(dir.y), round3(dir.z)],
+        target: [round3(target.x), round3(target.y), round3(target.z)],
+      })
+    }
+    publish()
+    if (!ctl) return
+    ctl.addEventListener('end', publish)
+    return () => {
+      ctl.removeEventListener('end', publish)
+    }
+  }, [active, viewName, ortho, camera, controls])
 
   // Keep OpenVSP's MainGLWindow pixel dimensions aligned with the active browser viewport
   // so ManageView Viewport Size & Screenshot defaults match actual browser pixels.
@@ -425,6 +453,7 @@ function BoxSelectDriver({ paneIdx, req }: { paneIdx: number; req: BoxSelectRequ
 export function Scene({
   paneIdx = 0,
   ortho,
+  viewName = 'leftiso',
   request,
   gridPlace,
   active,
@@ -439,6 +468,7 @@ export function Scene({
   ortho: boolean
   /** The pane the keys and G / R act in */
   active: boolean
+  viewName?: string
   request: { name: ViewName; n: number }
   gridPlace: GridPlace
   bgHex?: string
@@ -520,7 +550,7 @@ export function Scene({
         // Fade dense wireframe as the model gets small on screen.
         onFrame={(radii) => paneView.setWireFade(THREE.MathUtils.clamp((14 - radii) / 8, 0, 1))}
       />
-      <ViewStateBridge active={active} />
+      <ViewStateBridge active={active} viewName={viewName} ortho={ortho} />
       <ScreenshotBridge active={active} />
       <BoxSelectDriver paneIdx={paneIdx} req={boxSelectReq} />
       {showGrid && <GroundGrid center={gridPlace.center} size={gridPlace.size} />}

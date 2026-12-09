@@ -325,6 +325,7 @@ export function StudioViewport({ snapshot }: { snapshot: StudioSnapshot }) {
                 <Scene
                   paneIdx={idx}
                   ortho={pane.ortho}
+                  viewName={pane.view}
                   active={active === idx}
                   request={pane.request}
                   gridPlace={gridPlace}
@@ -369,13 +370,27 @@ export function StudioViewport({ snapshot }: { snapshot: StudioSnapshot }) {
         </button>
         <button
           type="button"
-          className={`vp-hud-btn${displayMode === 'wire' ? ' is-active' : ''}`}
+          className={`vp-hud-btn${displayMode === 'wire' || displayMode === 'xray' ? ' is-active' : ''}`}
           title={t('vp.toggleDisplayTitle')}
           onClick={() =>
-            setDisplayMode(displayMode === 'both' ? 'shaded' : displayMode === 'shaded' ? 'wire' : 'both')
+            setDisplayMode(
+              displayMode === 'both'
+                ? 'shaded'
+                : displayMode === 'shaded'
+                  ? 'wire'
+                  : displayMode === 'wire'
+                    ? 'xray'
+                    : 'both',
+            )
           }
         >
-          {displayMode === 'wire' ? t('vp.displayWire') : displayMode === 'shaded' ? t('vp.displaySolid') : t('vp.displayBoth')}
+          {displayMode === 'wire'
+            ? t('vp.displayWire')
+            : displayMode === 'shaded'
+              ? t('vp.displaySolid')
+              : displayMode === 'xray'
+                ? t('vp.displayXray')
+                : t('vp.displayBoth')}
         </button>
         <button
           type="button"

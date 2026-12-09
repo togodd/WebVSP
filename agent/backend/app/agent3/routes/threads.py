@@ -327,18 +327,24 @@ def build_router() -> APIRouter:
         if (
             body.analysis_limit < budget["analysis_used"]
             or body.model_limit < budget["model_used"]
+            or (
+                body.python_limit is not None
+                and body.python_limit < int(budget.get("python_used", 0))
+            )
         ):
             raise HTTPException(
                 status_code=422, detail="Budget cannot be below already consumed usage"
             )
+        updated_budget = {
+            **budget,
+            "analysis_limit": body.analysis_limit,
+            "model_limit": body.model_limit,
+            **({"python_limit": body.python_limit} if body.python_limit is not None else {}),
+        }
         try:
             task = tasks.update(
                 task["id"],
-                budget={
-                    **budget,
-                    "analysis_limit": body.analysis_limit,
-                    "model_limit": body.model_limit,
-                },
+                budget=updated_budget,
                 expected_version=body.expected_version,
             )
         except TaskStateError as error:

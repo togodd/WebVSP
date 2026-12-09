@@ -145,15 +145,39 @@ function applyWireOpacity(
   }
 }
 
+function applyShadeTransparency(
+  mat: THREE.MeshStandardMaterial,
+  transparent: boolean,
+  opacity: number,
+  depthWrite: boolean,
+) {
+  if (mat.transparent !== transparent || mat.depthWrite !== depthWrite) {
+    mat.transparent = transparent
+    mat.depthWrite = depthWrite
+    mat.needsUpdate = true
+  }
+  mat.opacity = opacity
+}
+
 export function GeomMesh({ id }: { id: string }) {
   const invalidate = useThree((state) => state.invalidate)
   const paneView = useContext(PaneViewContext)
   const rev = useStore((s) => s.meshRev[id] ?? 0)
   const selected = useStore((s) => s.tree?.active?.includes(id) ?? false)
+  const displayMode = useStore((s) => s.displayMode)
   // Each geom's own draw type, as set in the Geom Browser (Wire / Hidden / Shade / Texture / None).
   const drawType = useStore((s) => s.geomsById[id]?.drawType ?? 2)
-  const mode: 'wire' | 'hidden' | 'shaded' | 'none' =
+  const nativeMode: 'wire' | 'hidden' | 'shaded' | 'none' =
     drawType === 0 ? 'wire' : drawType === 1 ? 'hidden' : drawType === 4 ? 'none' : 'shaded'
+  const isXray = displayMode === 'xray' && nativeMode !== 'none'
+  const mode: 'wire' | 'hidden' | 'shaded' | 'none' =
+    nativeMode === 'none'
+      ? 'none'
+      : displayMode === 'wire'
+        ? 'wire'
+        : isXray
+          ? 'shaded'
+          : nativeMode
   const [built, setBuilt] = useState<Built | null>(null)
   // Moved by the move gizmo or G / R: drawn moved until the moved geom's mesh arrives.
   const preview = usePreview((s) => (s.ids.includes(id) && (built?.rev ?? 0) <= (s.revs[id] ?? -1) ? s : null))
@@ -270,6 +294,10 @@ export function GeomMesh({ id }: { id: string }) {
       shadeMat.color.copy(selected ? SHADE_SEL : SHADE)
       shadeMat.emissive.set(selected ? '#262626' : '#000000')
     }
+    const wantTransparent = isXray
+    const xrayOpacity = selected ? 0.72 : 0.30
+    const xrayDepthWrite = selected
+    applyShadeTransparency(shadeMat, wantTransparent, wantTransparent ? xrayOpacity : 1, wantTransparent ? xrayDepthWrite : true)
     lineMat.color.copy(selected ? LINE_SEL : mode === 'shaded' ? LINE_ON_SHADE : LINE_WIRE)
     diskMat.color.copy(shadeMat.color)
     diskMat.emissive.copy(shadeMat.emissive)
@@ -279,18 +307,26 @@ export function GeomMesh({ id }: { id: string }) {
       m.shade.color.copy(shadeMat.color)
       m.shade.emissive.copy(shadeMat.emissive)
       if (mode !== 'hidden') m.shade.color.lerp(m.color, selected ? 0.5 : 0.6)
+      applyShadeTransparency(m.shade, wantTransparent, wantTransparent ? xrayOpacity : 1, wantTransparent ? xrayDepthWrite : true)
       m.line.color.copy(mode === 'shaded' ? lineMat.color : m.color)
       if (selected && mode !== 'shaded') m.line.color.lerp(LINE_SEL, 0.35)
     }
     invalidate()
-  }, [mode, selected, shadeMat, lineMat, diskMat, tagMats, matrix, preview, invalidate])
+  }, [mode, isXray, selected, shadeMat, lineMat, diskMat, tagMats, matrix, preview, invalidate])
 
   useFrame(() => {
     // Pure wire mode keeps its lines; over shading they fade out as the model gets small.
-    // Shaded geoms show their wireframe only when selected, as in the FLTK view.
+    // Shaded geoms show their wireframe only when selected (or softly in X-Ray / Both modes).
     const { lineMat: activeLineMat, tagMats: activeTagMats } = frameMatsRef.current
-    const base = mode === 'shaded' ? (selected ? 0.9 : 0) : 1
-    const fade = mode === 'shaded' ? paneView.getWireFade() : 1
+    const base =
+      mode === 'shaded'
+        ? isXray
+          ? selected ? 0.75 : 0.25
+          : displayMode === 'both'
+            ? selected ? 0.9 : 0.45
+            : selected ? 0.9 : 0
+        : 1
+    const fade = mode === 'shaded' && !isXray ? paneView.getWireFade() : 1
     applyWireOpacity(activeLineMat, activeTagMats, base * fade)
   })
 

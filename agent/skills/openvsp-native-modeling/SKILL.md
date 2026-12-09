@@ -1,7 +1,7 @@
 ---
 name: openvsp-native-modeling
-description: Builds native geometry, controls, mass and solver settings.
-version: 6.9.0
+description: Builds native geometry, detailed external OML, controls, mass and solver settings.
+version: 7.0.0
 allowed-tools: []
 ---
 
@@ -42,7 +42,14 @@ Use `workspace(action="freeze_blank")` without a `model_ref`, then **one** compr
 - `vk.add_control_surface(geom_id, name, u_start=0.2, u_end=0.8, chord_frac=0.25, mode="pitch"|"roll"|"yaw"|"elevon"|"ruddervator", gains=None)` (`ruddervator` binds paired V-tail pitch+yaw groups; `gains=[...]` sets explicit per-copy gains for axial `copies > 2`) and `vk.geometry_set(name, members)` → `set_index` (user sets start at 3). `vk.configure_vspaero(mode="vlm")` keeps `PROP` actuator disks in `ThinGeomSet` alongside wings and supports `prop_blades_mode`, `ground_effect_toggle/ground_effect`, `stall_model`, `hover_ramp_flag/hover_ramp`, and unsteady timestep parameters.
 - Multi-aircraft component helpers: `vk.add_flow_duct(..., airfoil="2412"|{"upper":...,"lower":...}, rotation=(rx,ry,rz))`, `vk.add_ducted_rotor(..., axial_fraction=..., axial_offset=..., hub_diameter=...)`, `vk.add_loft_body(..., rotation=..., sections=[..., {"shape":"edit_curve","edit_curve":{"curve_type":"pchip"}}])`, `vk.add_conformal_bay(..., v1_trim=..., v2_trim=..., trim_type="u"|"l"|"eta")`, and `vk.audit_geometry(pairs=[{..., mode:"external"|"packaging"|"swept_volume"}], checks=[{mode:"ground_clearance"|"tail_strike"|"tipback"|"tipover"|"risk_angle"|"visibility", ...}])`.
 - `vk.set_mass_props(geom_id, mass_kg=..., cg=[dx_local, dy_local, dz_local])` → `{copies, total_point_mass, cg, cg_warning?}` (**component-local** offsets from `X_Rel_Location/Y/Z`, NEVER world coords; `mass_kg` is automatically divided across symmetry `copies`).
-- Visual-refinement discipline: after building new/major geometry, call standalone `vsp_render(snapshot_ref=..., annotations={"length_unit": "m"})` once — inspect BOTH the 4-view PNG and its returned deterministic `geometry_audit` (`detached_parts`, `asymmetry_warnings`, `envelope_overhangs`, `width_ratios`, `part_bounds`), consolidate all fixes into **1 (at most 2)** clean rebuilds, then proceed to `vsp_analyze` and optional final `vsp_render(..., annotations={"length_unit": "m", "cg": ..., "neutral_point": ...})`.
+- **Visual-refinement discipline (Dual-Track)**:
+  - **Fast Conceptual Mode** (1–2 rounds): for rapid parametric screening, call standalone `vsp_render(snapshot_ref=..., annotations={"length_unit": "m"})` once, inspect BOTH the 4-view PNG and `geometry_audit`, consolidate fixes in 1 rebuild, then solve.
+  - **Professional Detailed OML Mode** (Pure Forward Zero-to-One Inside-Out Design OR Calibrated 3-View Blueprint Alignment): load `references/detailed-oml-modeling.md` (and `references/blueprint-alignment.md` when calibrated blueprints are active). Follow Stage 0–4 strictly:
+    - **Stage 0**: Derive $S_{\text{ref}}, b, \bar{c}, V_{\text{fuel}}$ and propulsion duct areas ($A_0, A_{\text{th}}, A_{\text{hi}}/A_{\text{th}}\approx 1.15\text{–}1.25, A_e$) before writing geometry.
+    - **Stage 1 (Dual-Set Inside-Out Skeleton)**: ALWAYS separate internal hard packaging envelopes (`pkg_set = vk.geometry_set("Packaging", [...])` for cockpit/human, radar, payload/weapons bay, fuel/battery, engine core, stowed landing gear) from external aerodynamic skin (`oml_set = vk.geometry_set("External_OML", [...])`).
+    - **Stage 2 (Skinning / EditCurve / BlendWingSect Tight OML)**: Wrap fuselage tightly around packaging via `vk.add_loft_body(..., sections=[..., {"skinning": {...}}])` / `vk.set_xsec_skinning` / `vk.add_skin_spine` / `vk.convert_xsec_to_edit`; build blended wings, LERX, and blended winglets via `vk.add_multi_wing` + `vk.set_airfoil_modifiers`; verify zero protrusion using `vsp_render(style="xray", highlight_geoms=["Packaging"])` + `vk.audit_geometry(mode="packaging")`.
+    - **Stage 3 (Flow-Through Propulsion, Surface Attachment & Area Ruling)**: Build flow-through inlets/nozzles with `vk.add_flow_duct` / `vk.add_stack_preset` + `vk.set_negative_volume` + `chevron`, attach pylons/nacelles/fairings cleanly via `vk.attach_to_surface` (inherits parent symmetry cleanly without overlapping duplicates), link master dimensions via `vk.add_adv_link` (and optional `vk.add_var_preset`), and inspect `vsp_render(view_preset="section_sheet", area_ruling_ref="sears_haack", exclude_geoms=["Packaging"])` for transonic/supersonic area ruling.
+    - **Stage 4 (Microscopic Visual Acceptance & Clean External OML Closure)**: Verify `detail_4view` + `shaded_wireframe` + `audit_level="detailed"` (`seam_audit`/`mesh_quality`/`slice_audit`, plus `blueprint_overlay` when calibrated). Pass `oml_set` explicitly to `comp_mass` (`mass.geom_set`), `parasite_drag` (`settings.GeomSet`), and `wave_drag` (`inputs.Set`); `vk.configure_vspaero` automatically excludes the `"Packaging"` Set and allocates `"WebVSP_External_OML"` in panel mode.
 
 ```python
 import openvsp as vsp
@@ -98,4 +105,4 @@ Use `mode="elevon"` for paired pitch/roll; fins use `rotate_x=90, sym="none"`, a
 - For multi-modality analysis on the resulting snapshot, call ONE parallel `vsp_analyze` using `options` + `batch_options`:
   `vsp_analyze(snapshot_ref=..., analyses=["comp_mass","parasite_drag","wave_drag"], options={"analysis":"parasite_drag","mass":{"length_unit":"m","mass_mode":"stored","stored_mass_unit":"kg"},"settings":{"LengthUnit":2,"VelocityUnit":1,"AltLengthUnit":1,"FreestreamPropChoice":0,"Altitude":11000,"Vinf":177.0,"Sref":27.87,"RefFlag":0}}, batch_options={"wave_drag":{"inputs":{"Mach":{"type":"double","values":[1.6]},"Sref":{"type":"double","values":[27.87]}}}})` (always include explicit `Altitude` in meters when `AltLengthUnit=1`, use `VelocityUnit=1` + `Vinf` in m/s for SI buildup or pass `Mach` WITHOUT `VelocityUnit=1` for Mach-unit standalone drag, and pass `Sref` to `wave_drag`!).
 
-References: parameters.md, geometry-patterns.md, component-primitives.md, recipes.md.
+References: parameters.md, geometry-patterns.md, component-primitives.md, recipes.md, detailed-oml-modeling.md, blueprint-alignment.md.
