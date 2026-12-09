@@ -99,6 +99,13 @@ def _unwrap_geom_id(item):
     return item
 
 
+def _geom_type(geom_id):
+    gid = _unwrap_geom_id(geom_id)
+    if not isinstance(gid, str) or not gid:
+        raise ValueError(f'Expected a native geometry ID, got {geom_id!r}')
+    return str(_api("GetGeomTypeName")(gid)).upper()
+
+
 def _geometry_copies(geom_id):
     mains = _api("GetNumMainSurfs")(geom_id)
     total = _api("GetTotalNumSurfs")(geom_id)
@@ -194,6 +201,30 @@ def _parm(container, name, group):
     if not parm:
         raise ValueError(f"native parameter not found: {group}/{name}")
     return parm
+
+
+def _container_parm(container, name, group_prefix=None):
+    """Find a unique native Parm ID inside a container and its sub-containers by name and group prefix.
+
+    OpenVSP sub-containers (XSecCurve_k, Chevron_k, Close_k, Trim_k, Cap_k, SS_Rectangle_k)
+    expose indexed display groups via FindContainerParmIDs where FindParm(xsec, name, group)
+    cannot traverse sub-container boundaries.
+    """
+    matches = []
+    for pid in _api("FindContainerParmIDs")(container):
+        if _api("GetParmName")(pid) != name:
+            continue
+        if group_prefix is not None:
+            dg = _api("GetParmDisplayGroupName")(pid) or ""
+            if dg != group_prefix and not dg.startswith(group_prefix + "_"):
+                continue
+        matches.append(pid)
+    if len(matches) != 1:
+        raise ValueError(
+            f"native parameter {group_prefix or '*'}/{name} in container {container} "
+            f"has {len(matches):d} matches"
+        )
+    return matches[0]
 
 
 def _write_parm(parm, value):

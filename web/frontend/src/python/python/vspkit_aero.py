@@ -134,15 +134,54 @@ def vspaero_settings(keys=None):
     return settings
 
 
-def _classify_vspaero_geometry_types(types):
-    """Split native geometry types into thin lifting/propulsor surfaces and thick bodies."""
+def _classify_vspaero_geometry_types(types, *, negative_ids=None):
+    """Split native geometry types into thin lifting/propulsor surfaces and thick bodies.
+
+    Any geometry in `negative_ids` (Negative_Volume_Flag or ENGINE_MODE_*_NEG_ONLY) is forced
+    out of ThinGeomSet so thin VLM never generates degenerate cross-plates.
+    """
+    neg = set(negative_ids or ())
     thin, thick = [], []
     for geom_id, geom_type in types.items():
-        if str(geom_type).upper() in {'WING', 'PROP', 'PROPELLER', 'DISK'}:
+        if geom_id not in neg and str(geom_type).upper() in {'WING', 'PROP', 'PROPELLER', 'DISK'}:
             thin.append(geom_id)
         else:
             thick.append(geom_id)
     return thin, thick
+
+
+def _all_negative_geom_ids(geom_ids):
+    """Return IDs of geometries whose main surfaces are all CFD_NEGATIVE."""
+    cfd_neg = getattr(vsp, 'CFD_NEGATIVE', 2)
+    get_cfd = getattr(vsp, 'GetGeomVSPSurfCfdType', None)
+    get_n = getattr(vsp, 'GetNumMainSurfs', None)
+    out = set()
+    for gid in geom_ids:
+        if callable(get_cfd) and callable(get_n):
+            try:
+                n_main = int(get_n(gid))
+                if n_main > 0 and all(int(get_cfd(gid, s)) == cfd_neg for s in range(n_main)):
+                    out.add(gid)
+                    continue
+            except Exception:
+                pass
+        flag = _api("FindParm")(gid, "Negative_Volume_Flag", "Negative_Volume_Props")
+        if flag and _api("GetParmVal")(flag) > 0.5:
+            out.add(gid)
+    return out
+
+
+def _packaging_set_members():
+    """Find any user geometry set named 'Packaging' (case-insensitive) for Inside-Out isolation."""
+    first = getattr(vsp, 'SET_FIRST_USER', 3)
+    try:
+        n_sets = int(vsp.GetNumSets())
+    except Exception:
+        return None, set()
+    for idx in range(first, n_sets):
+        if str(vsp.GetSetName(idx)).strip().lower() == 'packaging':
+            return idx, set(vsp.GetGeomSetAtIndex(idx))
+    return None, set()
 
 
 def geometry_set(name, members=()):
@@ -229,19 +268,33 @@ def configure_vspaero(mode=None, **values):
     geometry_sets = None
     automatic_sets = {}
     thin, thick = [], []
-    if selected in {'vlm', 'thin', 'hybrid'} and not explicit_sets:
-        types = {geom_id: vsp.GetGeomTypeName(geom_id) for geom_id in vsp.FindGeoms()}
-        thin, thick = _classify_vspaero_geometry_types(types)
-        if not thin:
-            raise ValueError(
-                "VSPAERO lifting-surface modes require at least one WING; use mode='panel' "
-                'or provide explicit geometry sets for a thick-only model')
-        if thick:
-            automatic_sets['ThinGeomSet'] = ('WebVSP_VLM_Thin', thin)
-            if selected == 'hybrid':
-                automatic_sets['GeomSet'] = ('WebVSP_VLM_Thick', thick)
-        else:
-            geometry_sets = {'strategy': 'thin_only', 'thin': {'set': 0, 'geometries': thin}}
+    pkg_set_idx, pkg_members = _packaging_set_members()
+    negative_ids = set()
+    excluded_packaging = []
+    if selected in {'vlm', 'thin', 'hybrid', 'panel', 'thick'} and not explicit_sets:
+        all_geoms = list(vsp.FindGeoms())
+        excluded_packaging = [gid for gid in all_geoms if gid in pkg_members]
+        external_geoms = [gid for gid in all_geoms if gid not in pkg_members]
+        negative_ids = _all_negative_geom_ids(external_geoms)
+        if selected in {'vlm', 'thin', 'hybrid'}:
+            types = {geom_id: vsp.GetGeomTypeName(geom_id) for geom_id in external_geoms}
+            thin, thick = _classify_vspaero_geometry_types(types, negative_ids=negative_ids)
+            if not thin:
+                raise ValueError(
+                    "VSPAERO lifting-surface modes require at least one WING; use mode='panel' "
+                    'or provide explicit geometry sets for a thick-only model')
+            if thick or excluded_packaging:
+                automatic_sets['ThinGeomSet'] = ('WebVSP_VLM_Thin', thin)
+                if selected == 'hybrid' and thick:
+                    automatic_sets['GeomSet'] = ('WebVSP_VLM_Thick', thick)
+            else:
+                geometry_sets = {'strategy': 'thin_only', 'thin': {'set': 0, 'geometries': thin}}
+        elif selected in {'panel', 'thick'}:
+            thick = external_geoms
+            if excluded_packaging:
+                if not external_geoms:
+                    raise ValueError('All geometries belong to the Packaging set; add external OML geometry first')
+                automatic_sets['GeomSet'] = ('WebVSP_External_OML', external_geoms)
     if mode is not None and not automatic_sets and requests.get('GeomSet') == requests.get('ThinGeomSet'):
         requests['GeomSet' if selected in {'vlm', 'thin', 'hybrid'} else 'ThinGeomSet'] = -1.0
     if _batch_active() and hasattr(vsp, '_batch_execute'):
@@ -292,14 +345,35 @@ def configure_vspaero(mode=None, **values):
     for key, (name, members) in automatic_sets.items():
         requests[key] = _reserve_vspaero_set(name, members)
     if automatic_sets:
-        geometry_sets = {
-            'strategy': 'hybrid' if selected == 'hybrid' else 'thin_only',
-            'thick': {'set': requests['GeomSet'], 'geometries': thick if selected == 'hybrid' else []},
-            'excluded_thick_bodies': [] if selected == 'hybrid' else thick,
-            'reason': ('Explicit thick/thin potential-flow coupling.' if selected == 'hybrid'
-                       else 'Thick-body parasite drag requires ParasiteDrag; use hybrid for coupling.'),
-            'thin': {'set': requests['ThinGeomSet'], 'geometries': thin},
-        }
+        if selected in {'panel', 'thick'}:
+            geometry_sets = {
+                'strategy': 'panel_external_oml',
+                'thick': {'set': requests['GeomSet'], 'geometries': thick},
+                'external_oml_set': int(requests['GeomSet']),
+                'excluded_thick_bodies': [],
+                'reason': 'Auto-excluded internal Packaging set from panel GeomSet.',
+                'thin': {'set': requests['ThinGeomSet'], 'geometries': []},
+            }
+        else:
+            geometry_sets = {
+                'strategy': 'hybrid' if selected == 'hybrid' else 'thin_only',
+                'thick': {'set': requests['GeomSet'], 'geometries': thick if selected == 'hybrid' else []},
+                'excluded_thick_bodies': [] if selected == 'hybrid' else thick,
+                'reason': ('Explicit thick/thin potential-flow coupling.' if selected == 'hybrid'
+                           else 'Thick-body parasite drag requires ParasiteDrag; use hybrid for coupling.'),
+                'thin': {'set': requests['ThinGeomSet'], 'geometries': thin},
+            }
+    if geometry_sets is not None or excluded_packaging or negative_ids:
+        geometry_sets = dict(geometry_sets or {'strategy': selected or 'explicit'})
+        if excluded_packaging:
+            geometry_sets['excluded_packaging'] = excluded_packaging
+            geometry_sets['packaging_set'] = pkg_set_idx
+        if negative_ids:
+            geometry_sets['negative_volume_geoms'] = sorted(negative_ids)
+            geometry_sets['parasite_drag_note'] = (
+                'Negative-volume / *_NEG_ONLY cutters are excluded from ThinGeomSet; '
+                'for external-only ParasiteDrag CD0, pass an External_OML set excluding internal cutters.'
+            )
     actuals = _write_parms_many([(parm, requests[name]) for name, parm in parameters.items()])
     written = dict(zip(parameters.keys(), actuals, strict=False))
     if mode is not None:

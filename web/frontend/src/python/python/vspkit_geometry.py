@@ -20,6 +20,7 @@ from vspkit_bodies import (  # noqa: F401
 )
 from vspkit_core import (
     _api,
+    _container_parm,
     _get,
     _get_many,
     _new_geometry,
@@ -39,16 +40,159 @@ _END_CAP_OPTIONS = {
     'edge': lambda: getattr(vsp, 'EDGE_END_CAP', 3),
     'sharp': lambda: getattr(vsp, 'SHARP_END_CAP', 4),
     'point': lambda: getattr(vsp, 'POINT_END_CAP', 5),
+    'round_ext_none': lambda: getattr(vsp, 'ROUND_EXT_END_CAP_NONE', 6),
+    'round_ext_le': lambda: getattr(vsp, 'ROUND_EXT_END_CAP_LE', 7),
+    'round_ext_te': lambda: getattr(vsp, 'ROUND_EXT_END_CAP_TE', 8),
+    'round_ext_both': lambda: getattr(vsp, 'ROUND_EXT_END_CAP_BOTH', 9),
 }
+_END_CAP_FORCED_STRENGTH = {2: 1.0, 3: 0.0, 6: 1.0, 7: 1.0, 8: 1.0, 9: 1.0}
 
 
-def _resolve_end_cap(cap, label):
+def _resolve_end_cap(cap, label, *, max_code=9):
     if isinstance(cap, int) and not isinstance(cap, bool):
-        return cap
-    key = str(cap).strip().lower()
-    if key not in _END_CAP_OPTIONS:
-        raise ValueError(f"{label} must be one of {sorted(_END_CAP_OPTIONS)} (got {cap!r})")
-    return _END_CAP_OPTIONS[key]()
+        code = cap
+    else:
+        key = str(cap).strip().lower()
+        if key not in _END_CAP_OPTIONS:
+            raise ValueError(f"{label} must be one of {sorted(_END_CAP_OPTIONS)} (got {cap!r})")
+        code = int(_END_CAP_OPTIONS[key]())
+    if not 0 <= code <= max_code:
+        raise ValueError(f"{label} cap code {code} exceeds native limit 0..{max_code}")
+    return code
+
+
+def _end_cap_parms(cap_min=None, cap_max=None, *, kind='WING', cap_tess=None):
+    """Build native EndCap (name, group, value) tuples honoring Geom::UpdateEndCaps rules."""
+    max_code = 9 if str(kind).upper() == 'WING' else 4
+    items = []
+    tess_val = cap_tess
+    for prefix, spec, label in (('CapUMin', cap_min, 'cap_root'), ('CapUMax', cap_max, 'cap_tip')):
+        if spec is None:
+            continue
+        if isinstance(spec, dict):
+            code = _resolve_end_cap(spec.get('type', 'flat'), label, max_code=max_code)
+            items.append((f'{prefix}Option', 'EndCap', code))
+            if spec.get('tess') is not None:
+                tess_val = spec['tess']
+            if code in (0, 1):
+                for bad in ('length', 'offset', 'strength', 'sweep'):
+                    if spec.get(bad) is not None:
+                        raise ValueError(f'{label}.{bad} is ignored by OpenVSP for none/flat end caps')
+                continue
+            if spec.get('length') is not None:
+                items.append((f'{prefix}Length', 'EndCap', float(spec['length'])))
+            if spec.get('offset') is not None:
+                items.append((f'{prefix}Offset', 'EndCap', float(spec['offset'])))
+            if spec.get('sweep') is not None:
+                items.append((f'{prefix}SweepFlag', 'EndCap', 1.0 if spec['sweep'] else 0.0))
+            if spec.get('strength') is not None:
+                val = float(spec['strength'])
+                forced = _END_CAP_FORCED_STRENGTH.get(code)
+                if forced is not None and not math.isclose(val, forced, abs_tol=1e-6):
+                    raise ValueError(
+                        f'{label}.strength={val} is overwritten to {forced} by OpenVSP for cap code {code}; '
+                        'use type="sharp" for custom cap strength'
+                    )
+                if forced is None:
+                    items.append((f'{prefix}Strength', 'EndCap', val))
+        else:
+            items.append((f'{prefix}Option', 'EndCap', _resolve_end_cap(spec, label, max_code=max_code)))
+    if tess_val is not None:
+        if isinstance(tess_val, bool) or not isinstance(tess_val, int) or not 2 <= tess_val <= 51:
+            raise ValueError('cap_tess (shared CapUMinTess) must be an integer in 2..51')
+        items.append(('CapUMinTess', 'EndCap', float(tess_val)))
+    return items
+
+
+def set_airfoil_modifiers(geom_id, *, stations=None, te_close=None, te_trim=None, te_cap=None,
+                          le_close=None, le_trim=None, le_cap=None):
+    """Configure native XSecCurve TE/LE Close, Trim, and Cap airfoil modifiers on a WING.
+
+    Example:
+      vk.set_airfoil_modifiers(wing, te_close={'type': 'skew_both', 'thick_chord': 0.004})
+      vk.set_airfoil_modifiers(wing, te_trim={'type': 'x', 'x_chord': 0.02}, te_cap={'type': 'round'})
+    """
+    from vspkit_core import _unwrap_geom_id
+    gid = _unwrap_geom_id(geom_id)
+    if str(_api('GetGeomTypeName')(gid)).upper() != 'WING':
+        raise ValueError('set_airfoil_modifiers requires a native WING geometry')
+    surf = _api('GetXSecSurf')(gid, 0)
+    n_xsec = _api('GetNumXSec')(surf)
+    if stations is None:
+        idxs = list(range(n_xsec))
+    else:
+        idxs = [int(i) for i in stations]
+        if not idxs or any(not 0 <= i < n_xsec for i in idxs):
+            raise ValueError(f'stations must be within 0..{n_xsec - 1}')
+    close_map = {
+        'none': getattr(vsp, 'CLOSE_NONE', 0),
+        'skew_low': getattr(vsp, 'CLOSE_SKEWLOW', 1),
+        'skew_up': getattr(vsp, 'CLOSE_SKEWUP', 2),
+        'skew_both': getattr(vsp, 'CLOSE_SKEWBOTH', 3),
+        'extrap': getattr(vsp, 'CLOSE_EXTRAP', 4),
+    }
+    trim_map = {
+        'none': getattr(vsp, 'TRIM_NONE', 0),
+        'x': getattr(vsp, 'TRIM_X', 1),
+        'thick': getattr(vsp, 'TRIM_THICK', 2),
+    }
+    written = {}
+    for idx in idxs:
+        xs = _api('GetXSec')(surf, idx)
+        pairs = []
+        for edge, spec in (('TE', te_close), ('LE', le_close)):
+            if not spec:
+                continue
+            if not isinstance(spec, dict):
+                raise TypeError(f'{edge.lower()}_close must be a dict')
+            ctype = close_map.get(str(spec.get('type', 'skew_both')).strip().lower()) if isinstance(spec.get('type', 'skew_both'), str) else int(spec['type'])
+            if ctype is None or not 0 <= ctype <= 4:
+                raise ValueError(f'Unknown {edge}_Close type: {spec.get("type")!r} (allowed: {sorted(close_map)})')
+            pairs.append((_container_parm(xs, f'{edge}_Close_Type', 'Close'), float(ctype)))
+            if 'thick_chord' in spec:
+                pairs.append((_container_parm(xs, f'{edge}_Close_AbsRel', 'Close'), float(getattr(vsp, 'REL', 1))))
+                pairs.append((_container_parm(xs, f'{edge}_Close_Thick_Chord', 'Close'), float(spec['thick_chord'])))
+            elif 'thick' in spec:
+                pairs.append((_container_parm(xs, f'{edge}_Close_AbsRel', 'Close'), float(getattr(vsp, 'ABS', 0))))
+                pairs.append((_container_parm(xs, f'{edge}_Close_Thick', 'Close'), float(spec['thick'])))
+        for edge, spec in (('TE', te_trim), ('LE', le_trim)):
+            if not spec:
+                continue
+            if not isinstance(spec, dict):
+                raise TypeError(f'{edge.lower()}_trim must be a dict')
+            ttype = trim_map.get(str(spec.get('type', 'x')).strip().lower()) if isinstance(spec.get('type', 'x'), str) else int(spec['type'])
+            if ttype is None or not 0 <= ttype <= 2:
+                raise ValueError(f'Unknown {edge}_Trim type: {spec.get("type")!r} (allowed: {sorted(trim_map)})')
+            pairs.append((_container_parm(xs, f'{edge}_Trim_Type', 'Trim'), float(ttype)))
+            if 'x_chord' in spec:
+                pairs.append((_container_parm(xs, f'{edge}_Trim_AbsRel', 'Trim'), float(getattr(vsp, 'REL', 1))))
+                pairs.append((_container_parm(xs, f'{edge}_Trim_X_Chord', 'Trim'), float(spec['x_chord'])))
+            elif 'x' in spec:
+                pairs.append((_container_parm(xs, f'{edge}_Trim_AbsRel', 'Trim'), float(getattr(vsp, 'ABS', 0))))
+                pairs.append((_container_parm(xs, f'{edge}_Trim_X', 'Trim'), float(spec['x'])))
+            if 'thick_chord' in spec:
+                pairs.append((_container_parm(xs, f'{edge}_Trim_AbsRel', 'Trim'), float(getattr(vsp, 'REL', 1))))
+                pairs.append((_container_parm(xs, f'{edge}_Trim_Thick_Chord', 'Trim'), float(spec['thick_chord'])))
+            elif 'thick' in spec:
+                pairs.append((_container_parm(xs, f'{edge}_Trim_AbsRel', 'Trim'), float(getattr(vsp, 'ABS', 0))))
+                pairs.append((_container_parm(xs, f'{edge}_Trim_Thick', 'Trim'), float(spec['thick'])))
+        for edge, spec in (('TE', te_cap), ('LE', le_cap)):
+            if not spec:
+                continue
+            sdict = spec if isinstance(spec, dict) else {'type': spec}
+            cap_code = _resolve_end_cap(sdict.get('type', 'flat'), f'{edge.lower()}_cap', max_code=9)
+            if cap_code == 0:
+                raise ValueError(f'{edge}_Cap_Type requires FLAT..ROUND_EXT (1..9)')
+            pairs.append((_container_parm(xs, f'{edge}_Cap_Type', 'Cap'), float(cap_code)))
+            for k, pname in (('length', f'{edge}_Cap_Length'), ('offset', f'{edge}_Cap_Offset'), ('strength', f'{edge}_Cap_Strength')):
+                if sdict.get(k) is not None:
+                    pairs.append((_container_parm(xs, pname, 'Cap'), float(sdict[k])))
+        if pairs:
+            for pid, val in pairs:
+                _write_parm(pid, val)
+            written[idx] = {vsp.GetParmName(pid): vsp.GetParmVal(pid) for pid, _ in pairs}
+    _api('Update')()
+    return {'geom_id': gid, 'stations': written}
 
 _WING_PANEL_PARAMETER_NAMES = {
     'Span', 'ProjectedSpan', 'Area', 'Root_Chord', 'Tip_Chord', 'Avg_Chord',
@@ -123,11 +267,14 @@ def add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0,
              twist_tip_deg=0.0, airfoil="2412", sym="xz", x=0.0, y=0.0, z=0.0,
              rotate_x=0.0, aspect=None, parent="", projected_span=None, *,
              root_twist_deg=None, twist_location=None, cap_root=None, cap_tip=None,
-             tess_u=None, tess_w=None, rot_n=None, rotate_y=0.0, rotate_z=0.0):
+             cap_tess=None, tess_u=None, tess_w=None, rot_n=None, rotate_y=0.0, rotate_z=0.0,
+             rotate_match_dihedral=None, correct_thickness=None, le_cluster=None, te_cluster=None,
+             te_close=None, te_trim=None, te_cap=None):
     """Create a wing with native span/area, or set its projected span at fixed area.
 
     Supports planar ('none'|'xz'|'xy'|'yz') and axial rotational ('rot_x'|'rot_y'|'rot_z' with rot_n) symmetry,
-    optional root twist, twist pivot location, end caps ('none'|'flat'|'round'|'edge'|'sharp'|'point'), and tessellation.
+    optional root twist, twist pivot location, end caps (str or dict with type/length/offset/strength/sweep/tess),
+    WingGeom clustering/dihedral flags, TE airfoil modifiers, and tessellation.
     """
     if span <= 0 or area <= 0 or taper < 0 or not all(math.isfinite(v) for v in (span, area, taper)):
         raise ValueError('Wing span and area must be positive; taper must be finite and nonnegative')
@@ -156,10 +303,17 @@ def add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0,
         panel_items.append(('Twist', 'XSec_0', float(root_twist_deg)))
     if twist_location is not None:
         panel_items.extend([('Twist_Location', 'XSec_0', float(twist_location)), ('Twist_Location', 'XSec_1', float(twist_location))])
-    if cap_root is not None:
-        panel_items.append(('CapUMinOption', 'EndCap', _resolve_end_cap(cap_root, 'cap_root')))
-    if cap_tip is not None:
-        panel_items.append(('CapUMaxOption', 'EndCap', _resolve_end_cap(cap_tip, 'cap_tip')))
+    panel_items.extend(_end_cap_parms(cap_root, cap_tip, kind='WING', cap_tess=cap_tess))
+    if rotate_match_dihedral is not None:
+        # Upstream OpenVSP WingGeom Parm typo: RotateAirfoilMatchDideralFlag (missing 'h')
+        panel_items.append(('RotateAirfoilMatchDideralFlag', 'WingGeom', 1.0 if rotate_match_dihedral else 0.0))
+    if correct_thickness is not None:
+        # Upstream OpenVSP WingGeom Parm typo: CorrectAirfoilthicknessFlag (lowercase 't')
+        panel_items.append(('CorrectAirfoilthicknessFlag', 'WingGeom', 1.0 if correct_thickness else 0.0))
+    if le_cluster is not None:
+        panel_items.append(('LECluster', 'WingGeom', float(le_cluster)))
+    if te_cluster is not None:
+        panel_items.append(('TECluster', 'WingGeom', float(te_cluster)))
     if tess_u is not None:
         panel_items.append(('SectTess_U', 'XSec_1', int(tess_u)))
     if tess_w is not None:
@@ -181,6 +335,8 @@ def add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0,
         ])
     if airfoil:
         set_airfoil(g, airfoil)
+    if te_close or te_trim or te_cap:
+        set_airfoil_modifiers(g, te_close=te_close, te_trim=te_trim, te_cap=te_cap)
     _api("Update")()
     reads = _get_many(g, [
         ("TotalSpan", "WingGeom"), ("TotalProjectedSpan", "WingGeom"),
@@ -226,12 +382,16 @@ def add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0,
 
 def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0, parent="", *,
                     root_twist_deg=None, twist_location=None, cap_root=None, cap_tip=None,
-                    tess_u=None, tess_w=None, rot_n=None, rotate_y=0.0, rotate_z=0.0):
+                    cap_tess=None, tess_u=None, tess_w=None, rot_n=None, rotate_y=0.0, rotate_z=0.0,
+                    rotate_match_dihedral=None, correct_thickness=None,
+                    relative_dihedral=None, relative_twist=None,
+                    le_cluster=None, te_cluster=None, te_close=None, te_trim=None, te_cap=None):
     """Create a multi-panel wing from contiguous trapezoids and verify its planform.
 
     Each panel MUST be a dict: `{"span": 4.0, "root_chord": 1.0, "tip_chord": 0.6, "sweep_le_deg": 0.0, "dihedral_deg": 0.0, "twist_deg": 0.0, "airfoil": "2412"}`.
-    `span` is total panel span (split across sym="xz" automatically); adjacent panels must match tip_chord == next root_chord.
-    Optional wing-level kwargs: `root_twist_deg`, `twist_location`, `cap_root`, `cap_tip`, `tess_u`, `tess_w`, `rot_n`, `rotate_y`, `rotate_z`.
+    Optional per-panel keys (applied to XSec_1+): `in_cluster`, `out_cluster`, `rotate_match_dihedral`, `twist_location`, `tess_u`.
+    Optional wing-level kwargs: `root_twist_deg`, `twist_location`, `cap_root`, `cap_tip`, `cap_tess`, `rotate_match_dihedral`,
+    `correct_thickness`, `relative_dihedral`, `relative_twist`, `le_cluster`, `te_cluster`, `te_close`, `te_trim`, `te_cap`.
     """
     if not isinstance(panels, (list, tuple)) or not 1 <= len(panels) <= 16:
         raise ValueError('panels must contain 1..16 trapezoids')
@@ -257,6 +417,9 @@ def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0, p
             'twist_deg': float(panel.get('twist_deg', 0.0)),
             'twist_location': panel.get('twist_location', twist_location),
             'tess_u': panel.get('tess_u', tess_u),
+            'in_cluster': panel.get('in_cluster'),
+            'out_cluster': panel.get('out_cluster'),
+            'rotate_match_dihedral': panel.get('rotate_match_dihedral'),
             'airfoil': panel.get('airfoil', '2412'),
         }
         if not all(math.isfinite(values[key]) for key in ('sweep_le_deg', 'dihedral_deg', 'twist_deg')):
@@ -275,6 +438,18 @@ def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0, p
         _api("SetDriverGroup")(g, index + 1, vsp.SPAN_WSECT_DRIVER,
                                vsp.ROOTC_WSECT_DRIVER, vsp.TIPC_WSECT_DRIVER)
     all_parms = []
+    if relative_dihedral is not None:
+        all_parms.append(('RelativeDihedralFlag', 'WingGeom', 1.0 if relative_dihedral else 0.0))
+    if relative_twist is not None:
+        all_parms.append(('RelativeTwistFlag', 'WingGeom', 1.0 if relative_twist else 0.0))
+    if rotate_match_dihedral is not None:
+        all_parms.append(('RotateAirfoilMatchDideralFlag', 'WingGeom', 1.0 if rotate_match_dihedral else 0.0))
+    if correct_thickness is not None:
+        all_parms.append(('CorrectAirfoilthicknessFlag', 'WingGeom', 1.0 if correct_thickness else 0.0))
+    if le_cluster is not None:
+        all_parms.append(('LECluster', 'WingGeom', float(le_cluster)))
+    if te_cluster is not None:
+        all_parms.append(('TECluster', 'WingGeom', float(te_cluster)))
     if root_twist_deg is not None:
         all_parms.append(('Twist', 'XSec_0', float(root_twist_deg)))
     if twist_location is not None:
@@ -294,6 +469,12 @@ def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0, p
             all_parms.append(('Twist_Location', grp, float(row['twist_location'])))
         if row['tess_u'] is not None:
             all_parms.append(('SectTess_U', grp, int(row['tess_u'])))
+        if row['in_cluster'] is not None:
+            all_parms.append(('InCluster', grp, float(row['in_cluster'])))
+        if row['out_cluster'] is not None:
+            all_parms.append(('OutCluster', grp, float(row['out_cluster'])))
+        if row['rotate_match_dihedral'] is not None:
+            all_parms.append(('RotateMatchDideralFlag', grp, 1.0 if row['rotate_match_dihedral'] else 0.0))
     all_parms.extend([
         ('X_Rel_Location', 'XForm', float(x)), ('Y_Rel_Location', 'XForm', float(y)),
         ('Z_Rel_Location', 'XForm', float(z)), ('X_Rel_Rotation', 'XForm', float(rotate_x)),
@@ -302,16 +483,15 @@ def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0, p
         all_parms.append(('Y_Rel_Rotation', 'XForm', float(rotate_y)))
     if rotate_z:
         all_parms.append(('Z_Rel_Rotation', 'XForm', float(rotate_z)))
-    if cap_root is not None:
-        all_parms.append(('CapUMinOption', 'EndCap', _resolve_end_cap(cap_root, 'cap_root')))
-    if cap_tip is not None:
-        all_parms.append(('CapUMaxOption', 'EndCap', _resolve_end_cap(cap_tip, 'cap_tip')))
+    all_parms.extend(_end_cap_parms(cap_root, cap_tip, kind='WING', cap_tess=cap_tess))
     if tess_w is not None:
         all_parms.append(('Tess_W', 'Shape', int(tess_w)))
     _set_many(g, all_parms)
     for index, row in enumerate(rows + [rows[-1]]):
         if row['airfoil']:
             set_airfoil(g, row['airfoil'], stations=[index])
+    if te_close or te_trim or te_cap:
+        set_airfoil_modifiers(g, te_close=te_close, te_trim=te_trim, te_cap=te_cap)
     _api("Update")()
     reads = _get_many(g, [("TotalSpan", "WingGeom"), ("TotalArea", "WingGeom"), ("TotalAR", "WingGeom")])
     actual_span = reads[("WingGeom", "TotalSpan")]

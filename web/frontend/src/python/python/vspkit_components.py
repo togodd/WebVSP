@@ -12,15 +12,25 @@ import re
 from vspkit_aero import add_control_surface
 from vspkit_airfoil import _xyz_rows
 from vspkit_core import (
+    _container_parm,
+    _geom_type,
+    _geometry_copies,
     _get,
     _new_geometry,
+    _parm,
     _parse_symmetry,
     _set,
+    _set_many,
     _unwrap_geom_id,
     _write_parm,
     vsp,
 )
-from vspkit_geometry import add_prop, add_wing_panels, configure_actuator_disk
+from vspkit_geometry import (
+    _end_cap_parms,
+    add_prop,
+    add_wing_panels,
+    configure_actuator_disk,
+)
 
 
 def _finite(value, label, positive=False):
@@ -85,16 +95,552 @@ def _place(geom, xyz, rotation=None):
                 _set(geom, axis + '_Rel_Rotation', 'XForm', val)
 
 
+_BLEND_MODES = {
+    'free': lambda: getattr(vsp, 'BLEND_FREE', 0),
+    'angles': lambda: getattr(vsp, 'BLEND_ANGLES', 1),
+    'match_in_le_trap': lambda: getattr(vsp, 'BLEND_MATCH_IN_LE_TRAP', 2),
+    'match_in_te_trap': lambda: getattr(vsp, 'BLEND_MATCH_IN_TE_TRAP', 3),
+    'match_out_le_trap': lambda: getattr(vsp, 'BLEND_MATCH_OUT_LE_TRAP', 4),
+    'match_out_te_trap': lambda: getattr(vsp, 'BLEND_MATCH_OUT_TE_TRAP', 5),
+    'match_in_angles': lambda: getattr(vsp, 'BLEND_MATCH_IN_ANGLES', 6),
+    'match_le_angles': lambda: getattr(vsp, 'BLEND_MATCH_LE_ANGLES', 7),
+}
+
+_STACK_PRESETS = {
+    'default': lambda: getattr(vsp, 'STACK_PRESET_DEFAULT', 0),
+    'cylinder_endpts': lambda: getattr(vsp, 'STACK_PRESET_CYLINDER_ENDPTS', 1),
+    'cylinder_endcaps': lambda: getattr(vsp, 'STACK_PRESET_CYLINDER_ENDCAPS', 2),
+    'flowthru_outlip': lambda: getattr(vsp, 'STACK_PRESET_FLOWTHRU_OUTLIP_ORIG', 3),
+    'flowthru_inlip': lambda: getattr(vsp, 'STACK_PRESET_FLOWTHRU_INLIP_ORIG', 4),
+    'flowthru_mid': lambda: getattr(vsp, 'STACK_PRESET_FLOWTHRU_MID_ORIG', 5),
+    'both_face_face': lambda: getattr(vsp, 'STACK_PRESET_BOTHFACEFACE', 6),
+    'both_lip_face': lambda: getattr(vsp, 'STACK_PRESET_BOTHLIPFACE', 7),
+    'both_face_lip': lambda: getattr(vsp, 'STACK_PRESET_BOTHFACELIP', 8),
+    'both_lip_lip': lambda: getattr(vsp, 'STACK_PRESET_BOTHLIPLIP', 9),
+    'out_face': lambda: getattr(vsp, 'STACK_PRESET_OUTFACE', 10),
+    'out_lip': lambda: getattr(vsp, 'STACK_PRESET_OUTLIP', 11),
+    'in_face': lambda: getattr(vsp, 'STACK_PRESET_INFACE', 12),
+    'in_lip': lambda: getattr(vsp, 'STACK_PRESET_INLIP', 13),
+    'flowpath_both': lambda: getattr(vsp, 'STACK_PRESET_FLOWPATH_BOTH', 14),
+    'flowpath_in': lambda: getattr(vsp, 'STACK_PRESET_FLOWPATH_IN', 15),
+    'flowpath_out': lambda: getattr(vsp, 'STACK_PRESET_FLOWPATH_OUT', 16),
+}
+
+
+def _side_quad(spec, fallback=(0.0, 0.0, 0.0, 0.0), label='skinning'):
+    """Resolve scalar, 4-sequence [top, right, bottom, left], or side dict without -1e12 copy traps."""
+    if isinstance(spec, (int, float)) and not isinstance(spec, bool):
+        v = _finite(spec, label)
+        return (v, v, v, v)
+    if isinstance(spec, (list, tuple)) and len(spec) == 4:
+        return tuple(_finite(v, label) for v in spec)
+    if isinstance(spec, dict):
+        names = ('top', 'right', 'bottom', 'left')
+        unknown = set(spec) - set(names)
+        if unknown:
+            raise ValueError(f'{label} unknown side keys: {sorted(unknown)} (allowed: {names})')
+        return tuple(
+            _finite(spec[k], f'{label}.{k}') if k in spec else float(fallback[i])
+            for i, k in enumerate(names)
+        )
+    raise ValueError(f'{label} requires a number, 4-tuple [top,right,bottom,left], or dict')
+
+
+def set_xsec_skinning(geom_id, index, *, continuity=None, curve_basis=None,
+                      all_sym=None, tb_sym=None, rl_sym=None,
+                      angles=None, strengths=None, slews=None, curvatures=None,
+                      left=None, right=None, clear=False):
+    """Configure native XSec skinning continuity, tangent angles, strengths, slews, and curvatures.
+
+    Handles OpenVSP 3.55.0 Skinning rules cleanly:
+    - Endpoints (index=0 / last) write via XSEC_BOTH_SIDES (OpenVSP PrepRibs reads Left parms on both ends).
+    - Strength/Slew automatically ensure AngleSet is active so ValidateParms never silently wipes Strength.
+    - Side dicts preserve unspecified sides via readback (avoiding the -1e12 top->right/bottom copy trap).
+    - `clear=True` uses native two-pass `ClearSkinningByID`.
+    """
+    gid = _unwrap_geom_id(geom_id)
+    if gid not in vsp.FindGeoms():
+        raise ValueError(f'Unknown native geometry ID: {gid}')
+    surf = vsp.GetXSecSurf(gid, 0)
+    n_xsec = int(vsp.GetNumXSec(surf))
+    idx = int(index)
+    if not 0 <= idx < n_xsec:
+        raise ValueError(f'XSec index {idx} out of range 0..{n_xsec - 1}')
+    xs = vsp.GetXSec(surf, idx)
+    is_endpoint = idx == 0 or idx == n_xsec - 1
+    if clear:
+        vsp.ClearSkinningByID(xs)
+        vsp.Update()
+        return {
+            'geom_id': gid, 'index': idx, 'xsec_id': xs, 'cleared': True,
+            'continuity': int(vsp.GetXSecContinuity(xs)),
+        }
+    if curve_basis is not None:
+        _write_parm(_container_parm(xs, 'CurveBasis', 'XSec'), 1.0 if curve_basis else 0.0)
+    if continuity is not None:
+        cx = int(continuity)
+        if not 0 <= cx <= 2:
+            raise ValueError('continuity must be 0 (C0), 1 (C1), or 2 (C2)')
+        if is_endpoint and cx > 0:
+            raise ValueError('OpenVSP forces Continuity=0 at nose/tail endpoint stations (index 0 or last)')
+        vsp.SetXSecContinuity(xs, cx)
+
+    side_left = getattr(vsp, 'XSEC_LEFT_SIDE', 1)
+    side_right = getattr(vsp, 'XSEC_RIGHT_SIDE', 2)
+    side_both = getattr(vsp, 'XSEC_BOTH_SIDES', 0)
+
+    def _apply_side(side_code, spec, read_side):
+        if not isinstance(spec, dict):
+            raise TypeError('skinning side spec must be a dict with optional angles/strengths/slews/curvatures')
+        eff_side = side_both if is_endpoint else side_code
+        cur_ang = list(vsp.GetXSecTanAngles(xs, read_side))
+        cur_str = list(vsp.GetXSecTanStrengths(xs, read_side))
+        cur_slw = list(vsp.GetXSecTanSlews(xs, read_side))
+        cur_crv = list(vsp.GetXSecCurvatures(xs, read_side))
+        # ValidateParms overwrites LStrengthSet/LSlewSet from LAngleSet; ensure AngleSet=1 whenever writing strength/slew.
+        if spec.get('angles') is not None:
+            t, r, b, l_v = _side_quad(spec['angles'], cur_ang, 'angles')
+            vsp.SetXSecTanAngles(xs, eff_side, t, r, b, l_v)
+        elif spec.get('strengths') is not None or spec.get('slews') is not None:
+            vsp.SetXSecTanAngles(xs, eff_side, cur_ang[0], cur_ang[1], cur_ang[2], cur_ang[3])
+        if spec.get('strengths') is not None:
+            t, r, b, l_v = _side_quad(spec['strengths'], cur_str, 'strengths')
+            if min(t, r, b, l_v) < 0:
+                raise ValueError('skinning strengths must be nonnegative')
+            vsp.SetXSecTanStrengths(xs, eff_side, t, r, b, l_v)
+        if spec.get('slews') is not None:
+            t, r, b, l_v = _side_quad(spec['slews'], cur_slw, 'slews')
+            vsp.SetXSecTanSlews(xs, eff_side, t, r, b, l_v)
+        if spec.get('curvatures') is not None:
+            t, r, b, l_v = _side_quad(spec['curvatures'], cur_crv, 'curvatures')
+            vsp.SetXSecCurvatures(xs, eff_side, t, r, b, l_v)
+
+    if left is not None or right is not None:
+        if any(x is not None for x in (angles, strengths, slews, curvatures)):
+            raise ValueError('Pass either shared angles/strengths/slews/curvatures OR separate left/right dicts, not both')
+        if is_endpoint and right is not None:
+            raise ValueError('Endpoint stations (index 0 or last) only use one side; pass angles/strengths or left={...}')
+        if left is not None and right is not None and int(vsp.GetXSecContinuity(xs)) >= 1:
+            raise ValueError('Separate left and right tangents require continuity=0 (C0); C1/C2 forces right == left')
+        if left is not None:
+            _apply_side(side_left, left, side_left)
+        if right is not None:
+            _apply_side(side_right, right, side_right)
+    elif any(x is not None for x in (angles, strengths, slews, curvatures)):
+        _apply_side(
+            side_both,
+            {'angles': angles, 'strengths': strengths, 'slews': slews, 'curvatures': curvatures},
+            side_left,
+        )
+
+    for flag_val, pname in ((all_sym, 'AllSym'), (tb_sym, 'TBSym'), (rl_sym, 'RLSym')):
+        if flag_val is not None:
+            _write_parm(_container_parm(xs, pname, 'XSec'), 1.0 if flag_val else 0.0)
+    vsp.Update()
+    return {
+        'geom_id': gid, 'index': idx, 'xsec_id': xs,
+        'continuity': int(vsp.GetXSecContinuity(xs)),
+        'left_angles': [round(float(x), 4) for x in vsp.GetXSecTanAngles(xs, side_left)],
+        'left_strengths': [round(float(x), 4) for x in vsp.GetXSecTanStrengths(xs, side_left)],
+        'right_angles': [round(float(x), 4) for x in vsp.GetXSecTanAngles(xs, side_right)],
+        'right_strengths': [round(float(x), 4) for x in vsp.GetXSecTanStrengths(xs, side_right)],
+    }
+
+
+def add_skin_spine(geom_id, w01, *, name=None, lr_sym=None, tb_sym=None, stations=None):
+    """Add an OpenVSP 3.55.0 custom SkinSpine at curve parameter w01 in (0, 1) (not 0.25/0.5/0.75)."""
+    gid = _unwrap_geom_id(geom_id)
+    w = _finite(w01, 'w01')
+    if not (0.0 < w < 1.0) or any(math.isclose(w, s, abs_tol=1e-4) for s in (0.0, 0.25, 0.5, 0.75, 1.0)):
+        raise ValueError('w01 must lie in (0, 1) and not collide with standard sides 0, 0.25, 0.5, 0.75, 1.0')
+    spine_idx = int(vsp.AddSkinSpine(gid, w))
+    if name:
+        vsp.SetSkinSpineName(gid, spine_idx, str(name))
+    surf = vsp.GetXSecSurf(gid, 0)
+    n_xsec = int(vsp.GetNumXSec(surf))
+    if lr_sym is not None or tb_sym is not None:
+        for i in range(n_xsec):
+            sid = vsp.GetSkinSpineID(vsp.GetXSec(surf, i), spine_idx)
+            if lr_sym is not None:
+                _write_parm(vsp.GetSkinSpineParm(sid, 'LRSym'), 1.0 if lr_sym else 0.0)
+            if tb_sym is not None:
+                _write_parm(vsp.GetSkinSpineParm(sid, 'TBSym'), 1.0 if tb_sym else 0.0)
+    applied = {}
+    for st_idx, spec in (stations or {}).items():
+        i = int(st_idx)
+        if not 0 <= i < n_xsec:
+            raise ValueError(f'SkinSpine station index {i} out of range 0..{n_xsec - 1}')
+        if not isinstance(spec, dict):
+            raise TypeError(f'SkinSpine stations[{i}] must be a dict')
+        xs = vsp.GetXSec(surf, i)
+        sid = vsp.GetSkinSpineID(xs, spine_idx)
+        if 'left' in spec or 'right' in spec:
+            side_pairs = (('L', spec.get('left')), ('R', spec.get('right')))
+        else:
+            side_pairs = (('L', spec), ('R', spec))
+        for prefix, side_spec in side_pairs:
+            if not isinstance(side_spec, dict):
+                continue
+            if 'angle' in side_spec:
+                _write_parm(vsp.GetSkinSpineParm(sid, f'{prefix}AngleSet'), 1.0)
+                _write_parm(vsp.GetSkinSpineParm(sid, f'{prefix}Angle'), _finite(side_spec['angle'], 'angle'))
+            if 'strength' in side_spec:
+                _write_parm(vsp.GetSkinSpineParm(sid, f'{prefix}AngleSet'), 1.0)
+                _write_parm(vsp.GetSkinSpineParm(sid, f'{prefix}Strength'), _finite(side_spec['strength'], 'strength'))
+            if 'slew' in side_spec:
+                _write_parm(vsp.GetSkinSpineParm(sid, f'{prefix}AngleSet'), 1.0)
+                _write_parm(vsp.GetSkinSpineParm(sid, f'{prefix}Slew'), _finite(side_spec['slew'], 'slew'))
+        applied[i] = sid
+    vsp.Update()
+    return {'geom_id': gid, 'spine_index': spine_idx, 'name': vsp.GetSkinSpineName(gid, spine_idx),
+            'w01': w, 'stations': applied}
+
+
+def convert_xsec_to_edit(geom_id, index=0, *, curve_type=None, sym=None):
+    """Convert an existing XSec to XS_EDIT_CURVE and return normalized control points & u vector."""
+    gid = _unwrap_geom_id(geom_id)
+    vsp.ConvertXSecToEdit(gid, int(index))
+    xs = vsp.GetXSec(vsp.GetXSecSurf(gid, 0), int(index))
+    curve_types = {'linear': getattr(vsp, 'LINEAR', 0), 'pchip': getattr(vsp, 'PCHIP', 1), 'cedit': getattr(vsp, 'CEDIT', 2)}
+    if curve_type is not None:
+        ck = str(curve_type).strip().lower()
+        if ck not in curve_types:
+            raise ValueError(f'curve_type must be one of {sorted(curve_types)}')
+        vsp.EditXSecConvertTo(xs, curve_types[ck])
+    if sym is not None:
+        smap = {'none': getattr(vsp, 'SYM_NONE', 0), 'rl': getattr(vsp, 'SYM_RL', 1)}
+        sk = str(sym).strip().lower()
+        if sk not in smap:
+            raise ValueError('EditCurve sym must be "none" or "rl"')
+        _write_parm(_container_parm(xs, 'SymType', 'XSecCurve'), float(smap[sk]))
+    vsp.Update()
+    return {
+        'geom_id': gid, 'index': int(index), 'xsec_id': xs,
+        'u': list(vsp.GetEditXSecUVec(xs)),
+        'points': _xyz_rows(vsp.GetEditXSecCtrlVec(xs, True)),
+    }
+
+
+def _apply_chevron(xsec_id, spec):
+    """Apply native Chevron nozzle parms on an XSec, fixing upstream Left/RightAmplitude name swap."""
+    if not isinstance(spec, dict):
+        raise TypeError('chevron must be a dict')
+    type_map = {
+        'none': getattr(vsp, 'CHEVRON_NONE', 0),
+        'partial': getattr(vsp, 'CHEVRON_PARTIAL', 1),
+        'full': getattr(vsp, 'CHEVRON_FULL', 2),
+    }
+    ctype = spec.get('type', 'full')
+    code = type_map.get(str(ctype).strip().lower()) if isinstance(ctype, str) else int(ctype)
+    if code is None or not 0 <= code <= 2:
+        raise ValueError(f'Unknown chevron type {ctype!r} (allowed: none, partial, full)')
+    _write_parm(_container_parm(xsec_id, 'Chevron_Type', 'Chevron'), float(code))
+    if 'number' in spec:
+        _write_parm(_container_parm(xsec_id, 'Number', 'Chevron'), _finite(spec['number'], 'chevron.number', True))
+    for k, pname in (
+        ('on_duty', 'On_Duty'), ('off_duty', 'Off_Duty'),
+        ('peak_radius', 'Peak_Radius'), ('valley_radius', 'Valley_Radius'),
+    ):
+        if k in spec:
+            _write_parm(_container_parm(xsec_id, pname, 'Chevron'), _finite(spec[k], f'chevron.{k}'))
+    for k, pname in (('all_sym', 'AllSym'), ('tb_sym', 'TBSym'), ('rl_sym', 'RLSym')):
+        if k in spec:
+            _write_parm(_container_parm(xsec_id, pname, 'Chevron'), 1.0 if spec[k] else 0.0)
+    if 'amplitude' in spec:
+        _write_parm(_container_parm(xsec_id, 'AllSym', 'Chevron'), 1.0)
+        _write_parm(_container_parm(xsec_id, 'TopAmplitude', 'Chevron'), _finite(spec['amplitude'], 'chevron.amplitude'))
+    else:
+        has_side = any(k in spec for k in ('top_amplitude', 'bottom_amplitude', 'left_amplitude', 'right_amplitude'))
+        if has_side:
+            if 'all_sym' not in spec:
+                _write_parm(_container_parm(xsec_id, 'AllSym', 'Chevron'), 0.0)
+            if 'tb_sym' not in spec and 'bottom_amplitude' in spec:
+                _write_parm(_container_parm(xsec_id, 'TBSym', 'Chevron'), 0.0)
+            if 'rl_sym' not in spec and ('left_amplitude' in spec or 'right_amplitude' in spec):
+                _write_parm(_container_parm(xsec_id, 'RLSym', 'Chevron'), 0.0)
+        # Upstream XSecCurve.cpp:167-168 swaps LeftAmplitude and RightAmplitude Parm registration!
+        amp_map = (
+            ('top_amplitude', 'TopAmplitude'),
+            ('bottom_amplitude', 'BottomAmplitude'),
+            ('right_amplitude', 'LeftAmplitude'),
+            ('left_amplitude', 'RightAmplitude'),
+        )
+        for k, pname in amp_map:
+            if k in spec:
+                _write_parm(_container_parm(xsec_id, pname, 'Chevron'), _finite(spec[k], f'chevron.{k}'))
+    for k, pname in (
+        ('top_angle', 'Top_Angle'), ('bottom_angle', 'Bottom_Angle'),
+        ('right_angle', 'Right_Angle'), ('left_angle', 'Left_Angle'),
+        ('top_slew', 'Top_Slew'), ('bottom_slew', 'Bottom_Slew'),
+        ('right_slew', 'Right_Slew'), ('left_slew', 'Left_Slew'),
+    ):
+        if k in spec:
+            _write_parm(_container_parm(xsec_id, pname, 'Chevron'), _finite(spec[k], f'chevron.{k}'))
+
+
+def attach_to_surface(child, parent, *, mode='uv', u=None, w=None, l=None, m=0.5, n=0.5, eta=None,
+                      r=None, s=0.5, t=0.5, u_01=True, l_01=True, rotate='comp',
+                      offset=(0.0, 0.0, 0.0), rot_deg=(0.0, 0.0, 0.0), mirror_with_parent=True):
+    """Parametrically attach a child geometry onto a parent surface (UV/LMN/EtaMN/RST/COMP).
+
+    Defaults to `rotate='comp'` so pylons/nacelles/fairings on wings never twist 90 deg along span
+    (unlike ATTACH_ROT_UV). When attaching onto a planar-mirrored parent (e.g., XZ-symmetric WING):
+    - `mirror_with_parent=True` (default): mirrors the child about the parent's symmetry plane using
+      `Sym_Ancestor = parent_anc + 1` (or `0` for Global) and `Sym_Ancestor_Origin_Flag = 0`,
+      creating one symmetric copy per wing side (even across Fuselage->Wing->Pylon->Nacelle chains)
+      and avoiding the default `Sym_Ancestor=1` (Self) bug that overlaps two copies on one wing.
+    - `mirror_with_parent=False`: clears child planar symmetry for single-side asymmetric mounts.
+    """
+    cid = _unwrap_geom_id(child)
+    pid = _unwrap_geom_id(parent)
+    existing = set(vsp.FindGeoms())
+    if not isinstance(cid, str) or not isinstance(pid, str) or cid not in existing or pid not in existing or cid == pid:
+        raise ValueError('attach_to_surface requires two distinct existing native geometry IDs')
+    trans_map = {
+        'none': getattr(vsp, 'ATTACH_TRANS_NONE', 0),
+        'comp': getattr(vsp, 'ATTACH_TRANS_COMP', 1),
+        'uv': getattr(vsp, 'ATTACH_TRANS_UV', 2),
+        'rst': getattr(vsp, 'ATTACH_TRANS_RST', 3),
+        'lmn': getattr(vsp, 'ATTACH_TRANS_LMN', 4),
+        'eta': getattr(vsp, 'ATTACH_TRANS_EtaMN', 5),
+        'etamn': getattr(vsp, 'ATTACH_TRANS_EtaMN', 5),
+    }
+    rot_map = {
+        'none': getattr(vsp, 'ATTACH_ROT_NONE', 0),
+        'comp': getattr(vsp, 'ATTACH_ROT_COMP', 1),
+        'uv': getattr(vsp, 'ATTACH_ROT_UV', 2),
+        'rst': getattr(vsp, 'ATTACH_ROT_RST', 3),
+        'lmn': getattr(vsp, 'ATTACH_ROT_LMN', 4),
+        'eta': getattr(vsp, 'ATTACH_ROT_EtaMN', 5),
+        'etamn': getattr(vsp, 'ATTACH_ROT_EtaMN', 5),
+    }
+    mkey = str(mode).strip().lower()
+    rkey = str(rotate).strip().lower()
+    if mkey not in trans_map:
+        raise ValueError(f'Unknown attach mode {mode!r} (allowed: none, comp, uv, rst, lmn, eta)')
+    if rkey not in rot_map:
+        raise ValueError(f'Unknown attach rotate {rotate!r} (allowed: none, comp, uv, rst, lmn, eta)')
+    ptype = _geom_type(pid)
+    if mkey in ('eta', 'etamn') and ptype != 'WING':
+        raise ValueError(f'Attach mode "eta" requires a WING parent (got {ptype}); use mode="lmn" or "uv" on bodies')
+
+    vsp.SetGeomParent(cid, pid)
+    if vsp.GetGeomParent(cid) != pid:
+        raise ValueError('Native SetGeomParent readback mismatch')
+
+    # OpenVSP attached children do NOT auto-mirror with a mirrored parent, and default Sym_Ancestor=1
+    # mirrors a symmetric child about itself on one side! Mirror about the parent's symmetry plane
+    # (Sym_Ancestor = 0 if parent is Global else parent_anc + 1), or clear sym for single-side mounts.
+    parent_planar = int(round(_get(pid, 'Sym_Planar_Flag', 'Sym') or 0))
+    sym_sync = 'unchanged'
+    if parent_planar and mkey not in ('none', 'comp') and _geom_type(cid) != 'CONFORMAL':
+        if mirror_with_parent:
+            p_anc = int(round(_get(pid, 'Sym_Ancestor', 'Sym') or 1))
+            c_anc = 0 if p_anc == 0 else p_anc + 1
+            _set_many(cid, [
+                ('Sym_Planar_Flag', 'Sym', float(parent_planar)),
+                ('Sym_Ancestor', 'Sym', float(c_anc)),
+                ('Sym_Ancestor_Origin_Flag', 'Sym', 0.0),
+            ])
+            sym_sync = f'mirrored_about_ancestor_{c_anc}'
+        else:
+            _set(cid, 'Sym_Planar_Flag', 'Sym', 0.0)
+            sym_sync = 'cleared_single_side'
+
+    parms = [
+        ('Trans_Attach_Flag', 'Attach', float(trans_map[mkey])),
+        ('Rots_Attach_Flag', 'Attach', float(rot_map[rkey])),
+    ]
+    if mkey == 'uv':
+        u_val = 0.5 if u is None else _finite(u, 'u')
+        w_val = 0.5 if w is None else _finite(w, 'w')
+        parms.append(('U_01', 'Attach', 1.0 if u_01 else 0.0))
+        parms.append(('U_Attach_Location' if u_01 else 'U_Attach_Location0N', 'Attach', u_val))
+        # OpenVSP Attach group names the surface W parameter 'V_Attach_Location'.
+        parms.append(('V_Attach_Location', 'Attach', w_val))
+    elif mkey == 'lmn':
+        l_val = 0.5 if l is None else _finite(l, 'l')
+        parms.extend([
+            ('L_01', 'Attach', 1.0 if l_01 else 0.0),
+            ('L_Attach_Location' if l_01 else 'L_Attach_Location0Len', 'Attach', l_val),
+            ('M_Attach_Location', 'Attach', _finite(m, 'm')),
+            ('N_Attach_Location', 'Attach', _finite(n, 'n')),
+        ])
+    elif mkey in ('eta', 'etamn'):
+        eta_val = 0.5 if eta is None else _finite(eta, 'eta')
+        parms.extend([
+            ('Eta_Attach_Location', 'Attach', eta_val),
+            ('M_Attach_Location', 'Attach', _finite(m, 'm')),
+            ('N_Attach_Location', 'Attach', _finite(n, 'n')),
+        ])
+    elif mkey == 'rst':
+        r_val = 0.5 if r is None else _finite(r, 'r')
+        parms.extend([
+            ('R_01', 'Attach', 1.0),
+            ('R_Attach_Location', 'Attach', r_val),
+            ('S_Attach_Location', 'Attach', _finite(s, 's')),
+            ('T_Attach_Location', 'Attach', _finite(t, 't')),
+        ])
+    _set_many(cid, parms)
+    _place(cid, offset, rot_deg if any(rot_deg) else None)
+    vsp.Update()
+    return {
+        **geometry_readback(cid),
+        'attached_to': pid,
+        'mode': mkey,
+        'rotate': rkey,
+        'sym_sync': sym_sync,
+        'total_surfaces': int(vsp.GetTotalNumSurfs(cid)),
+        'copies': _geometry_copies(cid),
+    }
+
+
+def set_negative_volume(geom_id, enabled=True):
+    """Toggle OpenVSP Negative_Volume_Flag (group 'Negative_Volume_Props') for CSG duct/cavity cutting.
+
+    Raises if EngineModel/GeomIOType != ENGINE_GEOM_NONE because GeomEngine overrides Negative_Volume_Flag.
+    """
+    gid = _unwrap_geom_id(geom_id)
+    if gid not in vsp.FindGeoms():
+        raise ValueError(f'Unknown native geometry ID: {gid}')
+    io_type = _get(gid, 'GeomIOType', 'EngineModel')
+    if enabled and io_type is not None and int(round(io_type)) != getattr(vsp, 'ENGINE_GEOM_NONE', 0):
+        raise ValueError(
+            'OpenVSP ignores Negative_Volume_Flag whenever EngineModel/GeomIOType != ENGINE_GEOM_NONE; '
+            'use EngineModel InletModeType/OutletModeType = *_NEG or *_NEG_ONLY instead, or set GeomIOType=0.'
+        )
+    _set(gid, 'Negative_Volume_Flag', 'Negative_Volume_Props', 1.0 if enabled else 0.0)
+    vsp.Update()
+    cfd_type = int(vsp.GetGeomVSPSurfCfdType(gid, 0)) if vsp.GetNumMainSurfs(gid) > 0 else None
+    return {
+        'geom_id': gid,
+        'negative_volume': bool(enabled),
+        'cfd_type': cfd_type,
+        'note': 'Negative cutters must protrude slightly past outer skin at open ends for clean CompGeom CSG.',
+    }
+
+
+def add_stack_preset(name, preset='flowthru_inlip', *, parent='', position=(0, 0, 0), rotation=None,
+                     sym='none', rot_n=None, engine=None, chevron=None, tess_u=None, tess_w=None):
+    """Create a native STACK initialized via OpenVSP InitStackPreset (flow-through nacelle/inlet/nozzle)."""
+    if isinstance(preset, int) and not isinstance(preset, bool):
+        code = preset
+    else:
+        pk = str(preset).strip().lower()
+        if pk not in _STACK_PRESETS:
+            raise ValueError(f'Unknown stack preset {preset!r} (allowed: {sorted(_STACK_PRESETS)})')
+        code = int(_STACK_PRESETS[pk]())
+    geom = _new('STACK', name, parent, sym, rot_n=rot_n)
+    vsp.InitStackPreset(geom, code)
+    if tess_u is not None:
+        surf = vsp.GetXSecSurf(geom, 0)
+        for i in range(1, int(vsp.GetNumXSec(surf))):
+            _set(geom, 'SectTess_U', f'XSec_{i:d}', int(tess_u))
+    if tess_w is not None:
+        _set(geom, 'Tess_W', 'Shape', int(tess_w))
+    for key, val in (engine or {}).items():
+        _set(geom, key, 'EngineModel', val)
+    if chevron:
+        surf = vsp.GetXSecSurf(geom, 0)
+        n_xs = int(vsp.GetNumXSec(surf))
+        if all(isinstance(k, int) for k in chevron):
+            for idx, cspec in chevron.items():
+                _apply_chevron(vsp.GetXSec(surf, idx), cspec)
+        else:
+            _apply_chevron(vsp.GetXSec(surf, n_xs - 1), chevron)
+    _place(geom, position, rotation)
+    vsp.Update()
+    return {
+        **geometry_readback(geom),
+        'preset': preset,
+        'preset_code': code,
+        'num_xsec': int(vsp.GetNumXSec(vsp.GetXSecSurf(geom, 0))),
+        'engine_stations': {
+            vsp.GetParmName(p): vsp.GetParmVal(p)
+            for p in vsp.GetGeomParmIDs(geom)
+            if vsp.GetParmDisplayGroupName(p) == 'EngineModel'
+        },
+    }
+
+
+def add_subsurface(geom_id, kind='rectangle', *, name=None, surf_index=0, u=0.5, w=0.5,
+                   u_length=0.2, w_length=0.2, theta=0.0, test_type='inside',
+                   const_type=None, const_val=None,
+                   intersect_geom=None, register_wavedrag_flow=False, parameters=None):
+    """Add a native SubSurface (rectangle, ellipse, line, finite_line, intersect) and optional WaveDrag flow tag."""
+    gid = _unwrap_geom_id(geom_id)
+    if gid not in vsp.FindGeoms():
+        raise ValueError(f'Unknown native geometry ID: {gid}')
+    ss_types = {
+        'line': getattr(vsp, 'SS_LINE', 0),
+        'rectangle': getattr(vsp, 'SS_RECTANGLE', 1),
+        'ellipse': getattr(vsp, 'SS_ELLIPSE', 2),
+        'line_array': getattr(vsp, 'SS_LINE_ARRAY', 4),
+        'finite_line': getattr(vsp, 'SS_FINITE_LINE', 5),
+        'intersect': getattr(vsp, 'SS_INTERSECT', 7),
+    }
+    kk = str(kind).strip().lower()
+    if kk not in ss_types:
+        raise ValueError(f'Unknown subsurface kind {kind!r} (allowed: {sorted(ss_types)})')
+    ss_id = vsp.AddSubSurf(gid, int(ss_types[kk]), int(surf_index))
+    if name:
+        vsp.SetSubSurfName(ss_id, str(name))
+    test_map = {'inside': 0.0, 'outside': 1.0, 'none': 2.0}
+    tk = str(test_type).strip().lower()
+    if tk not in test_map:
+        raise ValueError('test_type must be inside, outside, or none')
+    if kk in ('rectangle', 'ellipse'):
+        grp = 'SS_Rectangle' if kk == 'rectangle' else 'SS_Ellipse'
+        for pname, val in (
+            ('Center_U', _finite(u, 'u')), ('Center_W', _finite(w, 'w')),
+            ('U_Length', _finite(u_length, 'u_length', True)),
+            ('W_Length', _finite(w_length, 'w_length', True)),
+            ('Theta', _finite(theta, 'theta')),
+            ('Test_Type', test_map[tk]),
+        ):
+            _write_parm(_container_parm(ss_id, pname, grp), val)
+    elif kk == 'line':
+        if const_type is not None:
+            cmap = {'u': 0.0, 'w': 1.0}
+            ck = str(const_type).strip().lower()
+            if ck not in cmap:
+                raise ValueError('const_type for line subsurface must be "u" or "w"')
+            _write_parm(_container_parm(ss_id, 'Const_Line_Type', 'SubSurface'), cmap[ck])
+        if const_val is not None:
+            _write_parm(_container_parm(ss_id, 'Value_01', 'SubSurface'), 1.0)
+            _write_parm(_container_parm(ss_id, 'Const_Line_Value', 'SubSurface'), _finite(const_val, 'const_val'))
+    elif kk == 'intersect':
+        if not intersect_geom:
+            raise ValueError('kind="intersect" requires intersect_geom=<geom_id>')
+        igid = _unwrap_geom_id(intersect_geom)
+        if igid not in vsp.FindGeoms() or igid == gid:
+            raise ValueError('intersect_geom must be a distinct existing native geometry ID')
+        vsp.SetIntersectSubSurfGeomID(ss_id, igid)
+        vsp.IntersectSubSurf(ss_id)
+    for key, val in (parameters or {}).items():
+        _write(ss_id, key, val)
+    if register_wavedrag_flow:
+        vsp.AddWaveDragFlowSubSurf(ss_id)
+    vsp.Update()
+    return {
+        'geom_id': gid, 'subsurface_id': ss_id, 'kind': kk,
+        'name': vsp.GetSubSurfName(ss_id),
+        'register_wavedrag_flow': bool(register_wavedrag_flow),
+    }
+
+
 def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='',
-                  position=(0, 0, 0), rotation=None, parameters=None, loop=False, sym='none', rot_n=None):
-    """FUSELAGE/STACK station loft, or native procedural COBRA parameters.
+                  position=(0, 0, 0), rotation=None, parameters=None, loop=False, sym='none', rot_n=None,
+                  order_policy=None, cap_min=None, cap_max=None, cap_tess=None, tess_w=None):
+    """FUSELAGE/STACK station loft with Skinning/EditCurve/EndCap/Cluster, or native COBRA parameters.
 
     Each entry in `sections` MUST be a dict (NOT a tuple):
     `[{"x": 0.0, "width": 0.0, "height": 0.0, "shape": "point"}, {"x": 2.0, "width": 1.2, "height": 1.2, "z": -0.05, "shape": "ellipse"}, {"x": 10.0, "width": 0.0, "height": 0.0, "shape": "point"}]`.
-    Supported shapes: point, circle, ellipse, super_ellipse, rounded_rect, general_fuse, edit_curve.
-    Optional per-station keys: y/z (FUSELAGE centerline offsets), y_delta/z_delta (STACK), rx/ry/rz (deg),
-    parameters={native_name: value}, edit_curve={u, points, w, curve_type?:'linear'|'pchip'|'cedit'}.
-    Stations must start at x=0 and end at x=length (except a closed STACK loop).
+    Supported shapes: point, circle, ellipse, super_ellipse, rounded_rect, general_fuse, edit_curve, file_fuse.
+    Optional per-station keys: y/z (FUSELAGE), y_delta/z_delta (STACK), rx/ry/rz (deg),
+    cluster=(fwd, aft) (index >= 1), sect_tess_u (index >= 1), skinning={continuity, curve_basis, angles, strengths, slews, left, right},
+    parameters={native_name: value}, edit_curve={u, points, corner_radii?, r_vec?, sym?:'none'|'rl', curve_type?:'linear'|'pchip'|'cedit'},
+    file_points=[[x, y, z], ...] (clockwise Right->Bottom->Left->Top->Right for shape='file_fuse').
     """
     kind = str(kind).upper()
     if kind not in {'FUSELAGE', 'STACK', 'COBRA'}:
@@ -117,9 +663,13 @@ def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='
         'super_ellipse': vsp.XS_SUPER_ELLIPSE,
         'rounded_rect': vsp.XS_ROUNDED_RECTANGLE,
         'general_fuse': vsp.XS_GENERAL_FUSE,
+        'file_fuse': getattr(vsp, 'XS_FILE_FUSE', 6),
         'edit_curve': vsp.XS_EDIT_CURVE,
     }
     shape_aliases = {'round': 'rounded_rect', 'round_rect': 'rounded_rect', 'rect': 'rounded_rect'}
+    eff_policy = str(order_policy).strip().lower() if order_policy is not None else ('loop' if loop else None)
+    if eff_policy == 'loop':
+        loop = True
     rows = []
     for idx, row in enumerate(sections):
         if not isinstance(row, dict):
@@ -139,20 +689,31 @@ def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='
         x = _finite(row['x'], 'station x')
         if not 0 <= x <= length:
             raise ValueError('station x outside length')
-        width = _finite(row.get('width', 0), 'width', shape != 'point')
-        height = _finite(row.get('height', 0), 'height', shape != 'point')
+        width = _finite(row.get('width', 0), 'width', shape not in ('point', 'file_fuse'))
+        height = _finite(row.get('height', 0), 'height', shape not in ('point', 'file_fuse'))
         if shape == 'circle' and not math.isclose(width, height, rel_tol=1e-4, abs_tol=1e-5):
             shape = 'ellipse'
-        if kind == 'FUSELAGE' and rows and x <= rows[-1]['x']:
-            raise ValueError('FUSELAGE stations require increasing x')
+        if kind == 'FUSELAGE' and eff_policy not in ('loop', 'free') and rows and x <= rows[-1]['x']:
+            raise ValueError('FUSELAGE monotonic stations require increasing x (pass order_policy="free" or "loop" otherwise)')
         rows.append({**row, 'x': x, 'shape': shape, 'width': width, 'height': height})
-    if rows[0]['x'] != 0 or (not loop and rows[-1]['x'] != length):
-        raise ValueError('Loft stations must start at 0 and end at length (except a closed STACK loop)')
-    if loop and (kind != 'STACK' or any(rows[0][key] != rows[-1][key] for key in ('x','width','height','shape'))):
-        raise ValueError('STACK loop must close to the first station')
+    if rows[0]['x'] != 0 or (not loop and eff_policy != 'free' and rows[-1]['x'] != length):
+        raise ValueError('Loft stations must start at 0 and end at length (except a closed loop or free policy)')
+    if loop and any(rows[0][key] != rows[-1][key] for key in ('x', 'width', 'height', 'shape')):
+        raise ValueError('Closed loop loft must close to the first station')
     geom = _new(kind, name, parent, sym, rot_n=rot_n)
     if kind == 'FUSELAGE':
         _set(geom, 'Length', 'Design', length)
+        if eff_policy is not None:
+            fuse_policies = {'monotonic': 0.0, 'loop': 1.0, 'free': 2.0}
+            if eff_policy not in fuse_policies:
+                raise ValueError('FUSELAGE order_policy must be monotonic, loop, or free')
+            _set(geom, 'OrderPolicy', 'Design', fuse_policies[eff_policy])
+    else:
+        if eff_policy is not None:
+            stack_policies = {'free': 0.0, 'loop': 1.0}
+            if eff_policy not in stack_policies:
+                raise ValueError('STACK order_policy must be free or loop')
+            _set(geom, 'OrderPolicy', 'Design', stack_policies[eff_policy])
     surface = vsp.GetXSecSurf(geom, 0)
     while vsp.GetNumXSec(surface) > len(rows):
         vsp.CutXSec(geom, vsp.GetNumXSec(surface)-1)
@@ -163,6 +724,7 @@ def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='
     if vsp.GetNumXSec(surface) != len(rows):
         raise ValueError('Native station count differs')
     stations = []
+    warnings = []
     previous = 0
     curve_types = {
         'linear': getattr(vsp, 'LINEAR', 0),
@@ -188,28 +750,76 @@ def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='
         for rot_key, parm_name in (('rx', 'XRotate'), ('ry', 'YRotate'), ('rz', 'ZRotate')):
             if row.get(rot_key):
                 _write(section, parm_name, _finite(row[rot_key], f'station {rot_key}'))
+        if row.get('cluster') is not None:
+            if index == 0:
+                raise ValueError('FwdCluster/AftCluster only take effect on XSec_1+ (not index 0)')
+            cl = row['cluster']
+            if not isinstance(cl, (list, tuple)) or len(cl) != 2:
+                raise ValueError('station cluster must be a 2-tuple (fwd_cluster, aft_cluster)')
+            _write_parm(_container_parm(section, 'FwdCluster', 'XSec'), _finite(cl[0], 'fwd_cluster', True))
+            _write_parm(_container_parm(section, 'AftCluster', 'XSec'), _finite(cl[1], 'aft_cluster', True))
+        if row.get('sect_tess_u') is not None:
+            if index == 0:
+                raise ValueError('SectTess_U only takes effect on XSec_1+ (not index 0)')
+            _write_parm(_container_parm(section, 'SectTess_U', 'XSec'), float(int(row['sect_tess_u'])))
+        if row['shape'] == 'file_fuse' and row.get('file_points'):
+            fpts = row['file_points']
+            if not isinstance(fpts, (list, tuple)) or len(fpts) < 5:
+                raise ValueError('file_fuse file_points requires >= 5 closed CW XY-plane points (Right->Bottom->Left->Top->Right)')
+            vec_pts = [vsp.vec3d(float(p[0]), float(p[1]), float(p[2]) if len(p) > 2 else 0.0) for p in fpts]
+            vsp.SetXSecPnts(section, vec_pts)
         if row['shape'] == 'edit_curve' and row.get('edit_curve'):
             curve = row['edit_curve']
-            u, pts, weights = curve['u'], curve['points'], curve['w']
+            u, raw_pts = curve['u'], curve['points']
+            pts = [[float(p[0]), float(p[1]), float(p[2]) if len(p) > 2 else 0.0] for p in raw_pts]
+            if 'corner_radii' in curve:
+                radii = list(curve['corner_radii'])
+            elif 'r_vec' in curve:
+                radii = list(curve['r_vec'])
+            elif 'w' in curve:
+                radii = list(curve['w'])
+                if radii and all(math.isclose(float(r), 1.0, abs_tol=1e-6) for r in radii):
+                    warnings.append(
+                        f'sections[{index}].edit_curve["w"] is deprecated and maps to corner_radii (NOT NURBS weights); '
+                        'all-1.0 values fillet every corner by 1.0 unit—pass corner_radii=[0.0]*N for sharp knots.'
+                    )
+                else:
+                    warnings.append(f'sections[{index}].edit_curve["w"] is deprecated; rename to corner_radii.')
+            else:
+                radii = [0.0] * len(u)
             ctype_key = str(curve.get('curve_type', 'linear')).strip().lower()
             if ctype_key not in curve_types:
                 raise ValueError(f'Unsupported edit_curve curve_type {ctype_key!r} (allowed: linear, pchip, cedit)')
-            if not 4 <= len(u) <= 128 or len(u) != len(pts) or len(u) != len(weights):
-                raise ValueError('Editable curve requires 4..128 matched u/points/w')
-            if u[0] != 0 or u[-1] != 1 or any(a >= b for a,b in zip(u,u[1:],strict=False)) or pts[0] != pts[-1]:
+            if not 4 <= len(u) <= 128 or len(u) != len(pts) or len(u) != len(radii):
+                raise ValueError('Editable curve requires 4..128 matched u/points/corner_radii')
+            if u[0] != 0 or u[-1] != 1 or any(a >= b for a, b in zip(u, u[1:], strict=False)) or pts[0] != pts[-1]:
                 raise ValueError('Editable curve must be closed with increasing normalized u')
+            # Default SymType on newly created XS_EDIT_CURVE is SYM_RL (discards 0.25<u<0.75!).
+            # Unless caller explicitly asks for 'rl', use SYM_NONE when full-perimeter points are supplied.
+            sym_req = curve.get('sym')
+            if sym_req is None:
+                has_left = any(0.25 < float(uv) < 0.75 for uv in u)
+                sym_code = getattr(vsp, 'SYM_NONE', 0) if has_left else getattr(vsp, 'SYM_RL', 1)
+            else:
+                smap = {'none': getattr(vsp, 'SYM_NONE', 0), 'rl': getattr(vsp, 'SYM_RL', 1)}
+                sk = str(sym_req).strip().lower()
+                if sk not in smap:
+                    raise ValueError('edit_curve sym must be "none" or "rl"')
+                sym_code = smap[sk]
+            _write_parm(_container_parm(section, 'SymType', 'XSecCurve'), float(sym_code))
             vsp.EditXSecConvertTo(section, curve_types[ctype_key])
-            vec_pts = [vsp.vec3d(float(p[0]), float(p[1]), float(p[2])) for p in pts]
-            vsp.SetEditXSecPnts(section, u, vec_pts, weights)
+            vec_pts = [vsp.vec3d(p[0], p[1], p[2]) for p in pts]
+            vsp.SetEditXSecPnts(section, [float(v) for v in u], vec_pts, [float(r) for r in radii])
             actual = _xyz_rows(vsp.GetEditXSecCtrlVec(section, True))
-            if ctype_key == 'linear':
+            if ctype_key == 'linear' and sym_code == getattr(vsp, 'SYM_NONE', 0):
                 if len(actual) != len(pts):
                     raise ValueError('Native editable point count differs')
-                for a,b in zip(actual,pts, strict=False):
-                    for av,bv in zip(a,b, strict=False): _near(av,bv,'editable point')
+                for a, b in zip(actual, pts, strict=False):
+                    for av, bv in zip(a, b, strict=False):
+                        _near(av, bv, 'editable point')
             elif not actual:
                 raise ValueError('Native editable curve returned no control points')
-        if row['shape'] != 'point':
+        if row['shape'] != 'point' and (row['shape'] != 'file_fuse' or (row['width'] > 0 and row['height'] > 0)):
             vsp.SetXSecWidthHeight(section, row['width'], row['height'])
             vsp.Update()
             _near(vsp.GetXSecWidth(section), row['width'], 'section width')
@@ -218,37 +828,99 @@ def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='
                          'width': vsp.GetXSecWidth(section), 'height': vsp.GetXSecHeight(section),
                          'x': row['x']})
         previous = row['x']
-    if kind == 'STACK':
+    # Apply inline per-station skinning AFTER all XSecs exist so Continuity/ValidateParms sees full loft.
+    for index, row in enumerate(rows):
+        if row.get('skinning'):
+            set_xsec_skinning(geom, index, **row['skinning'])
+    if kind == 'STACK' and eff_policy is None:
         _set(geom, 'OrderPolicy', 'Design', 1 if loop else 0)
-    for key, value in (parameters or {}).items(): _set(geom,key,'Design',value)
+    cap_items = _end_cap_parms(cap_min, cap_max, kind=kind, cap_tess=cap_tess)
+    if tess_w is not None:
+        cap_items.append(('Tess_W', 'Shape', float(int(tess_w))))
+    if cap_items:
+        _set_many(geom, cap_items)
+    for key, value in (parameters or {}).items():
+        _set(geom, key, 'Design', value)
     _place(geom, position, rotation)
-    return {**geometry_readback(geom), 'stations': stations, 'loop': bool(loop)}
+    vsp.Update()
+    out = {**geometry_readback(geom), 'stations': stations, 'loop': bool(loop)}
+    if warnings:
+        out['warnings'] = warnings
+    return out
 
 
 def add_multi_wing(name, panels, *, blends=None, controls=None, parent='', **placement):
-    """One WING with multiple panels, native BlendWingSect modes and control groups.
+    """One WING with multiple panels, validated BlendWingSect modes and control groups.
 
-    Each item in `panels` must be a dict: `{"span": 4.0, "root_chord": 1.0, "tip_chord": 0.7, "sweep_le_deg": 2.0, "dihedral_deg": 3.0, "twist_deg": 0.0, "airfoil": "2412"}` (contiguous tip_chord == next root_chord).
-    `blends` maps station index to `{In/Out}{LE/TE}{Mode/Sweep/Dihedral/Strength}`.
+    Each item in `panels` must be a dict: `{"span": 4.0, "root_chord": 1.0, "tip_chord": 0.7, "sweep_le_deg": 2.0, "dihedral_deg": 3.0, "twist_deg": 0.0, "airfoil": "2412"}`.
+    `blends` maps station index to `{In/Out}{LE/TE}{Mode/Sweep/Dihedral/Strength}` (Mode accepts int 0..7 or string e.g. 'angles', 'match_in_le_trap', 'match_in_angles').
+    Validates OpenVSP BlendWingSect dependency rules and detects any silent ValidateParms mode downgrade.
     `controls` is a list of dicts matching `add_control_surface` kwargs.
     """
     result = add_wing_panels(name, panels, parent=parent, **placement)
     geom = result['geom_id']
+    n_panels = len(panels)
+    valid_keys = {side + edge + suffix for side in ('In', 'Out') for edge in ('LE', 'TE') for suffix in ('Mode', 'Sweep', 'Dihedral', 'Strength')}
+    blend_warnings = []
+    mode_requests = {}
     for index, values in (blends or {}).items():
-        if not 0 <= int(index) <= len(panels): raise ValueError('Blend station out of range')
+        idx = int(index)
+        if not 0 <= idx <= n_panels:
+            raise ValueError('Blend station out of range')
         if not isinstance(values, dict):
             raise TypeError(f'add_multi_wing blends[{index!r}] must be a dict, got {type(values).__name__}')
-        for key,value in values.items():
-            if key not in {side+edge+suffix for side in ('In','Out') for edge in ('LE','TE') for suffix in ('Mode','Sweep','Dihedral','Strength')}:
+        grp = f'XSec_{idx:d}'
+        # Write Mode parms BEFORE Sweep/Dihedral/Strength so OpenVSP enables angle drivers first.
+        mode_items = []
+        val_items = []
+        for key, value in values.items():
+            if key not in valid_keys:
                 raise ValueError('Unknown BlendWingSect parameter ' + key)
-            _set(geom, key, f'XSec_{int(index):d}', value)
+            if key.endswith('Mode'):
+                if isinstance(value, str):
+                    mk = value.strip().lower()
+                    if mk not in _BLEND_MODES:
+                        raise ValueError(f'Unknown BlendWingSect mode {value!r} (allowed: {sorted(_BLEND_MODES)})')
+                    code = int(_BLEND_MODES[mk]())
+                else:
+                    code = int(value)
+                if not 0 <= code <= 7:
+                    raise ValueError(f'BlendWingSect {key}={code} out of range 0..7')
+                if idx == 0 and key.startswith('In') and code != 0:
+                    raise ValueError(f'Root station XSec_0 forces {key}=BLEND_FREE (0)')
+                if idx == n_panels and key.startswith('Out') and code != 0:
+                    raise ValueError(f'Tip station XSec_{n_panels} forces {key}=BLEND_FREE (0)')
+                mode_items.append((key, code))
+                mode_requests[(idx, key)] = code
+            else:
+                fval = _finite(value, key)
+                if key.endswith('Strength') and fval > 1.5:
+                    blend_warnings.append(f'XSec_{idx}/{key}={fval} > 1.5 may cause S-curve self-intersection')
+                val_items.append((key, fval))
+        for key, code in mode_items:
+            vsp.SetParmVal(_parm(geom, key, grp), float(code))
+        vsp.Update()
+        for key, fval in val_items:
+            _set(geom, key, grp, fval)
+    if mode_requests:
+        vsp.Update()
+        for (idx, key), req_code in mode_requests.items():
+            actual = int(round(_get(geom, key, f'XSec_{idx:d}') or 0))
+            if actual != req_code:
+                raise ValueError(
+                    f'BlendWingSect XSec_{idx}/{key} was silently downgraded by OpenVSP from {req_code} to {actual}. '
+                    'Note: MATCH_IN_ANGLES/MATCH_LE_ANGLES require upstream BLEND_ANGLES (1), NOT MATCH_*_TRAP.'
+                )
     bound = []
     for idx, row in enumerate(controls or []):
         if not isinstance(row, dict):
             raise TypeError(f'add_multi_wing controls[{idx:d}] must be a dict of add_control_surface kwargs, got {type(row).__name__}')
         bound.append(add_control_surface(geom, **row))
-    return {**result, 'readback': geometry_readback(geom), 'controls': bound,
-            'set_scope': 'one native WING geom_id; cannot split BlendWingSect into sets'}
+    out = {**result, 'readback': geometry_readback(geom), 'controls': bound,
+           'set_scope': 'one native WING geom_id; cannot split BlendWingSect into sets'}
+    if blend_warnings:
+        out['blend_warnings'] = blend_warnings
+    return out
 
 
 def planar_slices(geom_ids, count=9, axis=(1,0,0), measure_duct=False):
@@ -290,16 +962,54 @@ def planar_slices(geom_ids, count=9, axis=(1,0,0), measure_duct=False):
 
 def add_flow_duct(name, diameter=None, *, kind='BODYOFREVOLUTION', chord=1., thickness_ratio=.08,
                   angle_deg=0., camber=0.0, camber_loc=0.4, airfoil=None, sections=None, length=None,
-                  loop=False, engine=None, slice_count=None, parent='', position=(0,0,0),
-                  rotation=None, sym='none'):
+                  loop=False, engine=None, engine_xsecs=None, chevron=None,
+                  order_policy=None, cap_min=None, cap_max=None, cap_tess=None, tess_w=None,
+                  slice_count=None, parent='', position=(0,0,0), rotation=None, sym='none'):
     kind = kind.upper()
     if kind == 'STACK':
-        result = add_loft_body(name,length,sections,kind='STACK',loop=loop,parent=parent,position=position,rotation=rotation,sym=sym)
+        result = add_loft_body(
+            name, length, sections, kind='STACK', loop=loop, parent=parent,
+            position=position, rotation=rotation, sym=sym, order_policy=order_policy,
+            cap_min=cap_min, cap_max=cap_max, cap_tess=cap_tess, tess_w=tess_w,
+        )
         geom = result['geom_id']
-        for key,value in (engine or {}).items(): _set(geom,key,'EngineModel',value)
+        for key, value in (engine or {}).items():
+            _set(geom, key, 'EngineModel', value)
+        if engine_xsecs:
+            if not isinstance(engine_xsecs, dict):
+                raise TypeError('engine_xsecs must be a dict mapping inlet_face/inlet_lip/outlet_face/outlet_lip to station index or xsec_id')
+            surf = vsp.GetXSecSurf(geom, 0)
+            n_xs = int(vsp.GetNumXSec(surf))
+            xsec_setters = {
+                'inlet_face': vsp.SetEngineInletFaceXSecID,
+                'inlet_lip': vsp.SetEngineInletLipXSecID,
+                'outlet_face': vsp.SetEngineOutletFaceXSecID,
+                'outlet_lip': vsp.SetEngineOutletLipXSecID,
+            }
+            for role, ref in engine_xsecs.items():
+                if role not in xsec_setters:
+                    raise ValueError(f'Unknown engine_xsecs role {role!r} (allowed: {sorted(xsec_setters)})')
+                if isinstance(ref, int) and not isinstance(ref, bool):
+                    if not 0 <= ref < n_xs:
+                        raise ValueError(f'engine_xsecs[{role!r}] index {ref} out of range 0..{n_xs - 1}')
+                    xs_id = vsp.GetXSec(surf, ref)
+                else:
+                    xs_id = str(ref)
+                xsec_setters[role](geom, xs_id)
+        if chevron:
+            surf = vsp.GetXSecSurf(geom, 0)
+            n_xs = int(vsp.GetNumXSec(surf))
+            if all(isinstance(k, int) for k in chevron):
+                for idx, cspec in chevron.items():
+                    _apply_chevron(vsp.GetXSec(surf, idx), cspec)
+            else:
+                _apply_chevron(vsp.GetXSec(surf, n_xs - 1), chevron)
+        if engine or engine_xsecs or chevron:
+            vsp.Update()
         result['engine_stations'] = {vsp.GetParmName(p): vsp.GetParmVal(p) for p in vsp.GetGeomParmIDs(geom)
                                      if vsp.GetParmDisplayGroupName(p) == 'EngineModel'}
-        if slice_count is not None: result['area_estimate'] = planar_slices([geom],slice_count,measure_duct=loop)
+        if slice_count is not None:
+            result['area_estimate'] = planar_slices([geom], slice_count, measure_duct=loop)
         result['area_scope'] = 'No native A0/Amin/Ae on STACK; only explicit PlanarSlice estimates.'
         return result
     if kind not in {'BOR','BODYOFREVOLUTION'}: raise ValueError('Duct kind must be BOR or STACK')

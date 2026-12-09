@@ -43,10 +43,17 @@ from vspkit_components import (  # noqa: F401
     add_joint,
     add_loft_body,
     add_multi_wing,
+    add_skin_spine,
+    add_stack_preset,
+    add_subsurface,
+    attach_to_surface,
     audit_geometry,
+    convert_xsec_to_edit,
     geometry_readback,
     planar_slices,
     pose_joint,
+    set_negative_volume,
+    set_xsec_skinning,
 )
 from vspkit_configuration import (  # noqa: F401
     add_adv_link,
@@ -63,6 +70,7 @@ from vspkit_configuration import (  # noqa: F401
 from vspkit_core import (  # noqa: F401
     _api,
     _batch_active,
+    _geom_type,
     _geometry_copies,
     _get,
     _get_many,
@@ -97,6 +105,7 @@ from vspkit_geometry import (  # noqa: F401
     add_wing,
     add_wing_panels,
     configure_actuator_disk,
+    set_airfoil_modifiers,
     set_mass_props,
     translate_geometry,
 )
