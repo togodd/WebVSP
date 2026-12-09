@@ -95,7 +95,7 @@ DESCRIPTIONS = {
     'design_ledger': 'Ledger: constraints, buildup, Pareto, 2D carpet sweep, NeuralFoil, Class II/V-n, dynamics, performance, rollback.',
     'vsp_python': 'Python (openvsp/vspkit) on snapshot; set max_solver_launches.',
     'vsp_analyze': 'Run single/parallel native analyses on snapshot, or import .polar.',
-    'vsp_render': 'Render 4-view PNG + geometry_audit (detached/asymmetry/overhang) on snapshot_ref. Call after new/major geometry builds and optionally post-analysis with cg/neutral_point; skip minor scalar edits.',
+    'vsp_render': 'Render ortho_4view/detail_4view/section_sheet/blueprint_overlay/custom camera PNG (shaded/shaded_wireframe/xray/silhouette, highlight_geoms, exclude_geoms, area_ruling_ref=sears_haack) + fast/detailed mesh audits on snapshot_ref.',
 }
 
 

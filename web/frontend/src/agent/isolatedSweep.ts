@@ -30,16 +30,35 @@ export async function snapshotVspaeroMeta(bytes: Uint8Array, options: WorkerOpti
 export async function renderIsolatedViews(
   snapshot: Snapshot,
   annotations: import('../viewport/renderEngineeringViews').ViewAnnotations,
-  options: WorkerOptions & { snapshotRef?: string; modelLabel?: string } = {},
+  options: WorkerOptions & {
+    snapshotRef?: string
+    modelLabel?: string
+    tile?: number
+    frameBounds?: { min: [number, number, number]; max: [number, number, number] }
+    alphaBg?: boolean
+  } = {},
 ) {
   const preview = await previewIsolatedDesign(snapshot, options)
   options.signal?.throwIfAborted()
   const partNames: string[] = Array.from({ length: preview.meshes.length }, (_, idx) => `Part ${idx + 1}`)
   const partTypes: string[] = Array.from({ length: preview.meshes.length }, () => '')
+  const partMeta: import('../viewport/renderAuditSlice').PartRenderMeta[] = Array.from(
+    { length: preview.meshes.length },
+    (_, idx) => ({ name: `Part ${idx + 1}`, type: '', sets: [] }),
+  )
   for (const gm of preview.geometry_meshes ?? []) {
     if (typeof gm.mesh_index === 'number' && gm.mesh_index >= 0 && gm.mesh_index < partNames.length) {
       if (gm.name) partNames[gm.mesh_index] = gm.name
       if (gm.type) partTypes[gm.mesh_index] = gm.type
+      partMeta[gm.mesh_index] = {
+        geom_id: gm.geom_id,
+        name: gm.name || partNames[gm.mesh_index],
+        type: gm.type || '',
+        parent_id: gm.parent_id,
+        sets: gm.sets ?? [],
+        is_negative: gm.is_negative,
+        has_mixed_polarity: gm.has_mixed_polarity,
+      }
     }
   }
   const { renderEngineeringViews } = await import('../viewport/renderEngineeringViews')
@@ -48,7 +67,22 @@ export async function renderIsolatedViews(
     model_label: options.modelLabel || snapshot.name || undefined,
     snapshot_sha256: preview.snapshotSha256,
   }
-  const rendered = await renderEngineeringViews(preview.meshes, annotations, 512, preview.control_outlines, [], partNames, provenance, partTypes)
+  const effTile = options.tile ?? annotations.tile ?? (annotations.view_preset === 'section_sheet' ? 768 : 512)
+  const rendered = await renderEngineeringViews(
+    preview.meshes,
+    annotations,
+    effTile,
+    preview.control_outlines,
+    [],
+    partNames,
+    provenance,
+    partTypes,
+    {
+      partMeta,
+      frameBounds: options.frameBounds,
+      alphaBg: options.alphaBg,
+    },
+  )
   const { render_warnings, ...viewResult } = rendered
   return {
     ...viewResult,

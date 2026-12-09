@@ -144,10 +144,15 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
       const name = typeof args.model_name === 'string' ? args.model_name : ''
       if (api === 'engineering_design_render_views') {
         const snapshotRef = typeof args.snapshot_ref === 'string' ? args.snapshot_ref : undefined
+        const reqTile = typeof args.tile === 'number' && Number.isInteger(args.tile) ? args.tile : undefined
+        const frameBounds = args.frame_bounds && typeof args.frame_bounds === 'object'
+          ? (args.frame_bounds as { min: [number, number, number]; max: [number, number, number] })
+          : undefined
+        const alphaBg = Boolean(args.alpha_bg)
         const { bytes: png, ...view } = await renderIsolatedViews(
           { bytes, name },
           args.annotations as import('../viewport/renderEngineeringViews').ViewAnnotations,
-          { signal, snapshotRef, modelLabel: name },
+          { signal, snapshotRef, modelLabel: name, tile: reqTile, frameBounds, alphaBg },
         )
         const encoded = await encode(png)
         return { ...view, image: { name: 'engineering-views.png',

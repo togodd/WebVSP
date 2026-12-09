@@ -387,7 +387,7 @@ def build_attachment_content_blocks(
 def engineering_image_block(state: Any, project_id: str, descriptor: dict) -> dict:
     """Opt-in vision reads only a verified PNG artifact owned by this project."""
     artifact = state.database.get_artifact(descriptor.get('artifact_ref', ''))
-    if artifact is None or artifact.project_id != project_id or artifact.type != 'engineering_views_png':
+    if artifact is None or artifact.project_id != project_id or artifact.type not in ('engineering_views_png', 'visual_diff_overlay_png'):
         raise AttachmentError('IMAGE_SCOPE', 'Engineering image is not owned by this project')
     if artifact.size_bytes > MAX_IMAGE_BYTES:
         raise AttachmentError('IMAGE_SIZE', 'Engineering image exceeds the vision bound')

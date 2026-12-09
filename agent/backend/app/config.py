@@ -162,11 +162,11 @@ def eval_run_id() -> str:
 
 
 def render_context_keep_images() -> int:
-    raw = os.environ.get("WEBVSP_RENDER_CONTEXT_KEEP_IMAGES", "1").strip()
+    raw = os.environ.get("WEBVSP_RENDER_CONTEXT_KEEP_IMAGES", "2").strip()
     try:
         return max(0, min(4, int(raw)))
     except ValueError:
-        return 1
+        return 2
 
 
 def llm_env_values() -> tuple[str, str, str, str | None]:

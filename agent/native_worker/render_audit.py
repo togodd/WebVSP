@@ -1,7 +1,7 @@
-"""Deterministic native geometry audit (zero OpenVSP/PIL dependency).
+"""Deterministic native geometry, seam, mesh-quality, and pure-mesh section-slice audits.
 
-Computes per-surface detached parts, strictly opposite-side lateral asymmetry,
-fuselage overhangs, width ratios, and per-part bounds matching
+Zero OpenVSP/PIL dependency so every geometric audit can be tested and reused identically
+against native sidecar meshes or synthetic test fixtures, matching
 ``web/frontend/src/viewport/renderEngineeringViews.ts`` field-for-field.
 """
 from __future__ import annotations
@@ -42,11 +42,16 @@ def compute_geometry_audit(
     overall_min: np.ndarray,
     overall_max: np.ndarray,
 ) -> dict[str, Any]:
-    """Deterministic geometry audit matching ``renderEngineeringViews.ts`` field-for-field."""
+    """Scale-aware deterministic geometry audit matching ``renderEngineeringViews.ts`` field-for-field."""
     detached_parts: list[dict[str, Any]] = []
     asymmetry_warnings: list[dict[str, Any]] = []
     envelope_overhangs: list[dict[str, Any]] = []
     width_ratios: dict[str, float] = {}
+
+    l_ref = max(float(np.max(overall_max - overall_min)), 1e-6)
+    gap_thresh = max(0.002 * l_ref, 0.01)
+    overhang_thresh = max(0.002 * l_ref, 0.01)
+    sym_center_tol = max(0.002 * l_ref, 0.02)
 
     for i, p in enumerate(parts):
         if len(parts) > 1:
@@ -61,7 +66,7 @@ def compute_geometry_audit(
                 if g < best_gap:
                     best_gap = g
                     nearest = o["name"]
-            if best_gap > 0.05:
+            if best_gap > gap_thresh:
                 detached_parts.append({
                     "name": p["name"],
                     "min_gap_m": _round_n(best_gap, 3),
@@ -70,7 +75,7 @@ def compute_geometry_audit(
         y_min = float(p["min"][1])
         y_max = float(p["max"][1])
         y_center = 0.5 * (y_min + y_max)
-        if abs(y_center) > 0.05 and (y_min > 0.02 or y_max < -0.02):
+        if abs(y_center) > max(0.05, sym_center_tol) and (y_min > sym_center_tol or y_max < -sym_center_tol):
             has_mirror = False
             for j, o in enumerate(parts):
                 if j == i:
@@ -79,9 +84,9 @@ def compute_geometry_audit(
                 o_ymax = float(o["max"][1])
                 o_yc = 0.5 * (o_ymin + o_ymax)
                 on_opposite_side = (
-                    (o_ymax < 0.02 and o_yc < -0.05)
+                    (o_ymax < sym_center_tol and o_yc < -max(0.05, sym_center_tol))
                     if y_center > 0
-                    else (o_ymin > -0.02 and o_yc > 0.05)
+                    else (o_ymin > -sym_center_tol and o_yc > max(0.05, sym_center_tol))
                 )
                 if not on_opposite_side:
                     continue
@@ -100,7 +105,7 @@ def compute_geometry_audit(
         p
         for p in parts
         if any(
-            float(b_min[1]) <= 0.05 and float(b_max[1]) >= -0.05
+            float(b_min[1]) <= max(0.05, sym_center_tol) and float(b_max[1]) >= -max(0.05, sym_center_tol)
             for b_min, b_max in (p.get("surface_boxes") or [(p["min"], p["max"])])
         )
     ]
@@ -137,7 +142,7 @@ def compute_geometry_audit(
                 continue
             aft = max(0.0, float(p["max"][0] - fuse_part["max"][0]))
             fwd = max(0.0, float(fuse_part["min"][0] - p["min"][0]))
-            if aft > 0.15 or fwd > 0.15:
+            if aft > overhang_thresh or fwd > overhang_thresh:
                 envelope_overhangs.append({
                     "name": p["name"],
                     "aft_overhang": _round_n(aft, 3),
@@ -154,14 +159,15 @@ def compute_geometry_audit(
 
     return {
         "part_count": len(parts),
-        "part_names": [p["name"] for p in parts[:16]],
+        "part_names": [p["name"] for p in parts[:24]],
+        "scale_threshold_m": _round_n(gap_thresh, 4),
         "overall_bounds": {
             "min": [_round_n(overall_min[0], 3), _round_n(overall_min[1], 3), _round_n(overall_min[2], 3)],
             "max": [_round_n(overall_max[0], 3), _round_n(overall_max[1], 3), _round_n(overall_max[2], 3)],
         },
-        "detached_parts": detached_parts[:8],
-        "asymmetry_warnings": asymmetry_warnings[:8],
-        "envelope_overhangs": envelope_overhangs[:8],
+        "detached_parts": detached_parts[:12],
+        "asymmetry_warnings": asymmetry_warnings[:12],
+        "envelope_overhangs": envelope_overhangs[:12],
         "width_ratios": width_ratios,
         "part_bounds": [
             {
@@ -170,6 +176,431 @@ def compute_geometry_audit(
                 "y": [_round_n(p["min"][1], 2), _round_n(p["max"][1], 2)],
                 "z": [_round_n(p["min"][2], 2), _round_n(p["max"][2], 2)],
             }
-            for p in parts[:12]
+            for p in parts[:24]
         ],
     }
+
+
+def compute_mesh_quality(parts: list[dict[str, Any]]) -> dict[str, Any]:
+    """Pure-mesh triangle degeneracy and topological open/non-manifold edge counts (zero OpenVSP calls)."""
+    total_tris = 0
+    total_degen = 0
+    total_open = 0
+    total_non_manifold = 0
+    flagged_parts: list[dict[str, Any]] = []
+
+    for p in parts:
+        verts = p["verts"]
+        tris = p["tris"]
+        n_t = int(tris.shape[0])
+        if n_t == 0:
+            continue
+        total_tris += n_t
+        v0 = verts[tris[:, 0]]
+        v1 = verts[tris[:, 1]]
+        v2 = verts[tris[:, 2]]
+        areas = 0.5 * np.linalg.norm(np.cross(v1 - v0, v2 - v0), axis=1)
+        n_degen = int(np.count_nonzero(areas < 1e-10))
+        total_degen += n_degen
+
+        # Weld coincident seam vertices at 1e-4 precision before undirected edge multiplicity counting.
+        q = np.round(verts * 1e4).astype(np.int64)
+        _, inv = np.unique(q, axis=0, return_inverse=True)
+        wt = inv[tris]
+        # Skip collapsed triangles where two welded vertices coincide.
+        non_col = (wt[:, 0] != wt[:, 1]) & (wt[:, 1] != wt[:, 2]) & (wt[:, 0] != wt[:, 2])
+        wt = wt[non_col]
+        n_open = 0
+        n_nm = 0
+        if wt.shape[0] > 0:
+            e01 = np.sort(wt[:, [0, 1]], axis=1)
+            e12 = np.sort(wt[:, [1, 2]], axis=1)
+            e20 = np.sort(wt[:, [2, 0]], axis=1)
+            edges = np.vstack([e01, e12, e20])
+            max_v = int(inv.max()) + 1
+            keys = edges[:, 0].astype(np.int64) * max_v + edges[:, 1].astype(np.int64)
+            _, counts = np.unique(keys, return_counts=True)
+            n_open = int(np.count_nonzero(counts == 1))
+            n_nm = int(np.count_nonzero(counts > 2))
+        total_open += n_open
+        total_non_manifold += n_nm
+        if n_degen > 0 or n_open > 0 or n_nm > 0:
+            flagged_parts.append({
+                "name": p["name"],
+                "triangles": n_t,
+                "degenerate_triangles": n_degen,
+                "open_edges": n_open,
+                "non_manifold_edges": n_nm,
+            })
+
+    return {
+        "total_triangles": total_tris,
+        "degenerate_triangles": total_degen,
+        "open_edges": total_open,
+        "non_manifold_edges": total_non_manifold,
+        "flagged_parts": flagged_parts[:12],
+    }
+
+
+def _subsample_verts(verts: np.ndarray, limit: int = 256) -> np.ndarray:
+    n = int(verts.shape[0])
+    if n <= limit:
+        return verts
+    idx = np.linspace(0, n - 1, limit, dtype=np.int32)
+    return verts[idx]
+
+
+def compute_seam_audit(
+    parts: list[dict[str, Any]],
+    overall_min: np.ndarray,
+    overall_max: np.ndarray,
+) -> dict[str, Any]:
+    """Pure-mesh sampled surface-to-surface proximity audit eliminating AABB-overlap false negatives."""
+    l_ref = max(float(np.max(overall_max - overall_min)), 1e-6)
+    contact_tol = max(0.002 * l_ref, 0.01)
+    float_tol = max(0.005 * l_ref, 0.02)
+    near_aabb = max(0.03 * l_ref, 0.15)
+
+    sampled = [_subsample_verts(p["verts"], 256) for p in parts]
+    by_gid = {str(p.get("geom_id") or ""): i for i, p in enumerate(parts) if p.get("geom_id")}
+    pairs_out: list[dict[str, Any]] = []
+    floating_seams: list[dict[str, Any]] = []
+
+    n = len(parts)
+    for i in range(n):
+        pi = parts[i]
+        pi_boxes = pi.get("surface_boxes") or [(pi["min"], pi["max"])]
+        for j in range(i + 1, n):
+            pj = parts[j]
+            is_pc = (
+                (pi.get("parent_id") and by_gid.get(str(pi.get("parent_id"))) == j)
+                or (pj.get("parent_id") and by_gid.get(str(pj.get("parent_id"))) == i)
+            )
+            pj_boxes = pj.get("surface_boxes") or [(pj["min"], pj["max"])]
+            aabb_gap = _part_gap_3d(pi_boxes, pj_boxes)
+            if not is_pc and aabb_gap > near_aabb:
+                continue
+            va = sampled[i]
+            vb = sampled[j]
+            if va.shape[0] == 0 or vb.shape[0] == 0:
+                continue
+            # Vectorized pairwise squared distance: ||a - b||^2
+            diff = va[:, None, :] - vb[None, :, :]
+            min_surf_dist = float(np.sqrt(np.min(np.sum(diff * diff, axis=2))))
+            aabb_overlaps = aabb_gap <= contact_tol
+            if aabb_overlaps and min_surf_dist > float_tol:
+                status = "floating_seam"
+            elif min_surf_dist <= float_tol:
+                status = "contact"
+            else:
+                status = "near"
+            entry = {
+                "part_a": pi["name"],
+                "part_b": pj["name"],
+                "relation": "parent_child" if is_pc else "adjacent",
+                "aabb_gap": _round_n(aabb_gap, 4),
+                "min_surface_gap": _round_n(min_surf_dist, 4),
+                "status": status,
+            }
+            pairs_out.append(entry)
+            if status == "floating_seam":
+                floating_seams.append(entry)
+
+    pairs_out.sort(key=lambda r: (0 if r["status"] == "floating_seam" else 1, r["min_surface_gap"]))
+    return {
+        "evaluated_pairs": len(pairs_out),
+        "floating_seam_count": len(floating_seams),
+        "floating_seams": floating_seams[:8],
+        "pairs": pairs_out[:16],
+        "scope": "Sampled surface vertex proximity on extracted triangles (<=256 verts/part).",
+    }
+
+
+def _slice_triangles_at_x(verts: np.ndarray, tris: np.ndarray, x_plane: float) -> np.ndarray:
+    """Vectorized triangle intersection with plane X = x_plane -> (K, 2, 2) array of (y, z) segments."""
+    v0 = verts[tris[:, 0]]
+    v1 = verts[tris[:, 1]]
+    v2 = verts[tris[:, 2]]
+    d0 = v0[:, 0] - x_plane
+    d1 = v1[:, 0] - x_plane
+    d2 = v2[:, 0] - x_plane
+    # Tiny deterministic nudge eliminates exact coplanar vertex ambiguity without distorting area.
+    eps = 1e-11
+    d0 = np.where(d0 == 0.0, eps, d0)
+    d1 = np.where(d1 == 0.0, eps, d1)
+    d2 = np.where(d2 == 0.0, eps, d2)
+
+    s0 = d0 > 0.0
+    s1 = d1 > 0.0
+    s2 = d2 > 0.0
+    straddle = ~((s0 == s1) & (s1 == s2))
+    if not np.any(straddle):
+        return np.zeros((0, 2, 2), dtype=np.float64)
+
+    v0, v1, v2 = v0[straddle], v1[straddle], v2[straddle]
+    d0, d1, d2 = d0[straddle], d1[straddle], d2[straddle]
+    s0, s1, s2 = s0[straddle], s1[straddle], s2[straddle]
+
+    # Identify the lone vertex on one side of the plane; the two crossing edges share it.
+    alone0 = (s0 != s1) & (s0 != s2)
+    alone1 = (s1 != s0) & (s1 != s2)
+
+    va = np.where(alone0[:, None], v0, np.where(alone1[:, None], v1, v2))
+    da = np.where(alone0, d0, np.where(alone1, d1, d2))
+    vb = np.where(alone0[:, None], v1, np.where(alone1[:, None], v2, v0))
+    db = np.where(alone0, d1, np.where(alone1, d2, d0))
+    vc = np.where(alone0[:, None], v2, np.where(alone1[:, None], v0, v1))
+    dc = np.where(alone0, d2, np.where(alone1, d0, d1))
+
+    tab = da / (da - db)
+    tac = da / (da - dc)
+    pab = va[:, 1:3] + tab[:, None] * (vb[:, 1:3] - va[:, 1:3])
+    pac = va[:, 1:3] + tac[:, None] * (vc[:, 1:3] - va[:, 1:3])
+    return np.stack([pab, pac], axis=1)
+
+
+def _scanline_even_odd_fill(
+    segs: np.ndarray,
+    y_min: float,
+    dy: float,
+    z_min: float,
+    dz: float,
+    grid_res: int,
+) -> tuple[np.ndarray, bool]:
+    """Rasterize 2D (y, z) segments via exact scanline even-odd parity without infinite open-contour leaks."""
+    mask = np.zeros((grid_res, grid_res), dtype=bool)
+    if segs.shape[0] == 0:
+        return mask, False
+    y0, z0 = segs[:, 0, 0], segs[:, 0, 1]
+    y1, z1 = segs[:, 1, 0], segs[:, 1, 1]
+    # Keep strictly non-horizontal segments
+    non_horiz = np.abs(z1 - z0) > 1e-12
+    if not np.any(non_horiz):
+        return mask, False
+    y0, z0, y1, z1 = y0[non_horiz], z0[non_horiz], y1[non_horiz], z1[non_horiz]
+    # Normalize each segment so z_lo < z_hi
+    swap = z0 > z1
+    z_lo = np.where(swap, z1, z0)
+    z_hi = np.where(swap, z0, z1)
+    y_lo = np.where(swap, y1, y0)
+    y_hi = np.where(swap, y0, y1)
+    inv_dz_seg = 1.0 / (z_hi - z_lo)
+
+    r_lo = np.clip(np.ceil((z_lo - z_min) / dz - 0.5).astype(np.int32), 0, grid_res)
+    r_hi = np.clip(np.ceil((z_hi - z_min) / dz - 0.5).astype(np.int32), 0, grid_res)
+    active = r_hi > r_lo
+    if not np.any(active):
+        return mask, False
+
+    z_centers = z_min + (np.arange(grid_res, dtype=np.float64) + 0.5) * dz
+    inv_dy = 1.0 / dy
+    open_detected = False
+
+    # Build active-row range bounds for fast row iteration
+    min_row = int(r_lo[active].min())
+    max_row = int(r_hi[active].max())
+    z_lo_a = z_lo[active]
+    y_lo_a = y_lo[active]
+    y_hi_a = y_hi[active]
+    inv_dz_a = inv_dz_seg[active]
+    r_lo_a = r_lo[active]
+    r_hi_a = r_hi[active]
+
+    for row in range(min_row, max_row):
+        hit = (r_lo_a <= row) & (row < r_hi_a)
+        if not np.any(hit):
+            continue
+        zr = z_centers[row]
+        t = (zr - z_lo_a[hit]) * inv_dz_a[hit]
+        ys = y_lo_a[hit] + t * (y_hi_a[hit] - y_lo_a[hit])
+        ys.sort()
+        n_cross = ys.size
+        if n_cross % 2 != 0:
+            open_detected = True
+        # Pair strictly consecutive [y0, y1], [y2, y3] ... so odd crossings NEVER fill to infinity!
+        pair_count = n_cross // 2
+        if pair_count == 0:
+            continue
+        c0 = np.clip(np.floor((ys[0 : 2 * pair_count : 2] - y_min) * inv_dy).astype(np.int32), 0, grid_res)
+        c1 = np.clip(np.ceil((ys[1 : 2 * pair_count : 2] - y_min) * inv_dy).astype(np.int32), 0, grid_res)
+        for a, b in zip(c0.tolist(), c1.tolist(), strict=False):
+            if b > a:
+                mask[row, a:b] = True
+    return mask, open_detected
+
+
+def compute_section_slices(
+    parts: list[dict[str, Any]],
+    *,
+    n_stations: int = 32,
+    grid_res: int = 512,
+    area_ruling_ref: str = "none",
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Pure-mesh N-station anisotropic 512x512 scanline union-minus-negative A(x) + Sears-Haack reference.
+
+    Returns ``(slice_audit, slice_plot_data)``.
+    """
+    overall_min = np.min(np.vstack([p["min"] for p in parts]), axis=0)
+    overall_max = np.max(np.vstack([p["max"] for p in parts]), axis=0)
+    x_min = float(overall_min[0])
+    x_max = float(overall_max[0])
+    length = x_max - x_min
+
+    mixed_parts = [p["name"] for p in parts if p.get("has_mixed_polarity")]
+    if not math.isfinite(length) or length <= 1e-9:
+        empty_audit: dict[str, Any] = {
+            "station_count": 0,
+            "length": 0.0,
+            "volume_est": 0.0,
+            "max_area": 0.0,
+            "max_step_jump_ratio": 0.0,
+            "open_slice_stations": [],
+            "internal_zero_gaps": [],
+            "sears_haack": None,
+            **({"mixed_polarity_parts": mixed_parts} if mixed_parts else {}),
+        }
+        return empty_audit, {"xs": [], "areas": [], "sh_areas": None, "stations": [], "x_min": x_min, "x_max": x_max}
+
+    xs = [x_min + (k + 0.5) / n_stations * length for k in range(n_stations)]
+    areas: list[float] = []
+    open_stations: list[float] = []
+    station_plots: list[dict[str, Any]] = []
+
+    for x_pos in xs:
+        part_segs: list[tuple[int, bool, np.ndarray]] = []
+        all_pts_list: list[np.ndarray] = []
+        for p_idx, p in enumerate(parts):
+            if float(p["min"][0]) > x_pos or float(p["max"][0]) < x_pos:
+                continue
+            segs = _slice_triangles_at_x(p["verts"], p["tris"], x_pos)
+            if segs.shape[0] > 0:
+                is_neg = bool(p.get("is_negative"))
+                part_segs.append((p_idx, is_neg, segs))
+                all_pts_list.append(segs.reshape(-1, 2))
+        if not all_pts_list:
+            areas.append(0.0)
+            station_plots.append({"x": x_pos, "area": 0.0, "segments": []})
+            continue
+        all_pts = np.vstack(all_pts_list)
+        y_lo = float(all_pts[:, 0].min())
+        y_hi = float(all_pts[:, 0].max())
+        z_lo = float(all_pts[:, 1].min())
+        z_hi = float(all_pts[:, 1].max())
+        span_y = y_hi - y_lo
+        span_z = z_hi - z_lo
+        if span_y <= 1e-12 or span_z <= 1e-12:
+            areas.append(0.0)
+            if span_y > 1e-12 or span_z > 1e-12:
+                open_stations.append(_round_n(x_pos, 3))
+            station_plots.append({"x": x_pos, "area": 0.0, "segments": [(p_i, is_n, s) for p_i, is_n, s in part_segs]})
+            continue
+        # Tight per-station anisotropic viewport (2% pad) mapped onto 512x512 -> resolves thin wingtips!
+        pad_y = 0.02 * span_y
+        pad_z = 0.02 * span_z
+        vy0, vy1 = y_lo - pad_y, y_hi + pad_y
+        vz0, vz1 = z_lo - pad_z, z_hi + pad_z
+        dy = (vy1 - vy0) / grid_res
+        dz = (vz1 - vz0) / grid_res
+        pos_mask = np.zeros((grid_res, grid_res), dtype=bool)
+        neg_mask = np.zeros((grid_res, grid_res), dtype=bool)
+        st_open = False
+        for _, is_neg, segs in part_segs:
+            pmask, was_open = _scanline_even_odd_fill(segs, vy0, dy, vz0, dz, grid_res)
+            if was_open:
+                st_open = True
+            if is_neg:
+                neg_mask |= pmask
+            else:
+                pos_mask |= pmask
+        net_mask = pos_mask & (~neg_mask)
+        area_k = float(np.count_nonzero(net_mask)) * dy * dz
+        areas.append(area_k)
+        if st_open:
+            open_stations.append(_round_n(x_pos, 3))
+        station_plots.append({"x": x_pos, "area": area_k, "segments": part_segs})
+
+    # Trapezoidal volume integration with zero end boundaries at x_min and x_max.
+    x_full = [x_min, *xs, x_max]
+    a_full = [0.0, *areas, 0.0]
+    volume = float(sum(0.5 * (a_full[i] + a_full[i + 1]) * (x_full[i + 1] - x_full[i]) for i in range(len(x_full) - 1)))
+    max_area = max(areas) if areas else 0.0
+    max_area_x = xs[areas.index(max_area)] if areas and max_area > 0 else x_min
+
+    # Detect abrupt step jumps & internal zero-area gaps.
+    max_step_ratio = 0.0
+    max_step_x = None
+    if max_area > 1e-12:
+        for k in range(len(areas) - 1):
+            step = abs(areas[k + 1] - areas[k]) / max_area
+            if step > max_step_ratio:
+                max_step_ratio = step
+                max_step_x = 0.5 * (xs[k] + xs[k + 1])
+
+    nz_indices = [k for k, a in enumerate(areas) if a > 1e-9]
+    internal_zero_gaps: list[float] = []
+    if len(nz_indices) >= 2:
+        for k in range(nz_indices[0] + 1, nz_indices[-1]):
+            if areas[k] <= 1e-9:
+                internal_zero_gaps.append(_round_n(xs[k], 3))
+
+    # Optional closed-form Sears-Haack ideal reference envelope for transonic/supersonic area ruling.
+    sh_areas: list[float] | None = None
+    sh_summary: dict[str, Any] | None = None
+    if area_ruling_ref == "sears_haack":
+        if length > 1e-9 and volume > 1e-12:
+            sh_areas = []
+            coeff = (16.0 * volume) / (3.0 * math.pi * length)
+            for x_pos in xs:
+                xi = max(-1.0, min(1.0, 2.0 * (x_pos - x_min) / length - 1.0))
+                sh_areas.append(coeff * ((1.0 - xi * xi) ** 1.5))
+            a_arr = np.asarray(areas, dtype=np.float64)
+            s_arr = np.asarray(sh_areas, dtype=np.float64)
+            denom = float(np.linalg.norm(s_arr))
+            l2_rel = float(np.linalg.norm(a_arr - s_arr) / denom) if denom > 1e-12 else 0.0
+            dev = a_arr - s_arr
+            peak_idx = int(np.argmax(np.abs(dev)))
+            peak_sh = max(float(s_arr.max()), 1e-12)
+            sh_summary = {
+                "sears_haack_l2_rel_err": _round_n(l2_rel, 4),
+                "peak_dev_x": _round_n(xs[peak_idx], 3),
+                "peak_dev_ratio": _round_n(float(dev[peak_idx]) / peak_sh, 4),
+                "sh_max_area": _round_n(float(s_arr.max()), 4),
+                "note": (
+                    "Closed-form Sears-Haack assumes A(x_max)=0; flow-through jet nozzles have finite "
+                    "exit streamtube area near x_max—do not over-pinch the nozzle to chase zero area."
+                ),
+            }
+        else:
+            sh_summary = None
+
+    slice_audit: dict[str, Any] = {
+        "station_count": n_stations,
+        "length": _round_n(length, 3),
+        "volume_est": _round_n(volume, 4),
+        "max_area": _round_n(max_area, 4),
+        "max_area_x": _round_n(max_area_x, 3),
+        "max_step_jump_ratio": _round_n(max_step_ratio, 4),
+        **({"max_step_x": _round_n(max_step_x, 3)} if max_step_x is not None else {}),
+        "open_slice_stations": open_stations[:12],
+        "internal_zero_gaps": internal_zero_gaps[:8],
+        **({"sears_haack": sh_summary} if area_ruling_ref == "sears_haack" else {}),
+        **({
+            "mixed_polarity_parts": mixed_parts,
+            "mixed_polarity_hint": (
+                "Mixed positive+negative GeomEngine parts cannot split inner/outer faces in OBJ; "
+                "prefer closed STACK_LOOP or separate positive nacelle + *_NEG_ONLY cutter."
+            ),
+        } if mixed_parts else {}),
+    }
+    plot_data = {
+        "xs": xs,
+        "areas": areas,
+        "sh_areas": sh_areas,
+        "stations": station_plots,
+        "x_min": x_min,
+        "x_max": x_max,
+        "volume": volume,
+        "max_area": max_area,
+        "sears_haack": sh_summary,
+    }
+    return slice_audit, plot_data

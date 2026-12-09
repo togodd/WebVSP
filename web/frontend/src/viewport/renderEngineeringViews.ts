@@ -1,11 +1,41 @@
-/** Deterministic orthographic engineering views of native VSPM tessellation. */
+/** Deterministic orthographic, detail 3/4, X-Ray, wireframe, & section-sheet renderer for native VSPM tessellation. */
 import * as THREE from 'three'
-import { decodeMesh } from '../api/mesh'
+import { decodeMesh, gridLineIndices } from '../api/mesh'
+import {
+  computeGeometryAudit,
+  computeMeshQuality,
+  computeSeamAudit,
+  computeSectionSlices,
+  drawSectionSheetCanvas,
+  type AuditedPartMesh,
+  type GeometryAuditSummary,
+  type PartRenderMeta,
+} from './renderAuditSlice'
 import { isSoftwareWebGL } from './renderPolicy'
+
+export type { GeometryAuditSummary, PartRenderMeta }
+
+export interface CameraSpec {
+  azimuth_deg: number
+  elevation_deg: number
+  roll_deg?: number
+}
 
 export interface ViewAnnotations {
   length_unit: 'm' | 'ft' | 'native'
   silhouette_view?: 'top_ortho' | 'side_ortho' | 'front_ortho'
+  view_preset?: 'ortho_4view' | 'detail_4view' | 'section_sheet' | 'blueprint_overlay'
+  camera?: CameraSpec
+  style?: 'shaded' | 'shaded_wireframe' | 'xray' | 'silhouette'
+  highlight_geoms?: string[]
+  exclude_geoms?: string[]
+  area_ruling_ref?: 'none' | 'sears_haack'
+  show_feature_lines?: boolean
+  show_xsecs?: boolean
+  tile?: 512 | 768 | 1024
+  audit_level?: 'fast' | 'detailed'
+  blueprint_ref?: string
+  highlight_diff?: boolean
   cg?: [number, number, number]
   neutral_point?: [number, number, number]
   focus_geoms?: string[]
@@ -17,149 +47,62 @@ export interface RenderProvenance {
   snapshot_sha256?: string
 }
 
-export interface GeometryAuditSummary {
-  part_count: number
-  part_names: string[]
-  overall_bounds: { min: [number, number, number]; max: [number, number, number] }
-  detached_parts: { name: string; min_gap_m: number; nearest: string }[]
-  asymmetry_warnings: { name: string; y_center: number; side: '+Y' | '-Y'; hint: string }[]
-  envelope_overhangs: { name: string; aft_overhang: number; fwd_overhang: number }[]
-  width_ratios: Record<string, number>
-  part_bounds: { name: string; x: [number, number]; y: [number, number]; z: [number, number] }[]
+export interface ViewFrameDescriptor {
+  view_type: string
+  tx: number
+  ty: number
+  tile_px: number
+  center: [number, number, number]
+  half: number
+  x_axis: [number, number, number]
+  y_axis: [number, number, number]
 }
 
-function roundN(v: number, digits = 3): number {
-  const f = 10 ** digits
-  return Math.round(v * f) / f
+export interface RenderExtraOptions {
+  partMeta?: PartRenderMeta[]
+  frameBounds?: { min: [number, number, number]; max: [number, number, number] }
+  alphaBg?: boolean
 }
 
-function boxGap3D(a: THREE.Box3, b: THREE.Box3): number {
-  const dx = Math.max(0, b.min.x - a.max.x, a.min.x - b.max.x)
-  const dy = Math.max(0, b.min.y - a.max.y, a.min.y - b.max.y)
-  const dz = Math.max(0, b.min.z - a.max.z, a.min.z - b.max.z)
-  return Math.hypot(dx, dy, dz)
+const PALETTE = ['#527f9c', '#ad684d', '#62865a', '#8669a6', '#aa872f', '#487f80', '#b55d78', '#5c6f82', '#3d8b6e', '#8c6d46']
+const HIGHLIGHT_PALETTE = ['#e11d48', '#ea580c', '#d97706', '#059669', '#2563eb', '#7c3aed']
+
+interface ViewDef {
+  view_type: string
+  name: string
+  dir: [number, number, number]
+  up: [number, number, number]
+  roll?: number
 }
 
-function partGap3D(a: THREE.Box3[], b: THREE.Box3[]): number {
-  let best = Infinity
-  for (const sa of a) {
-    if (sa.isEmpty()) continue
-    for (const sb of b) {
-      if (sb.isEmpty()) continue
-      const g = boxGap3D(sa, sb)
-      if (g < best) best = g
-    }
-  }
-  return best
-}
-
-function computeGeometryAudit(
-  partBoxes: { name: string; type?: string; box: THREE.Box3; surfaceBoxes: THREE.Box3[] }[],
-  overall: THREE.Box3,
-): GeometryAuditSummary {
-  const valid = partBoxes.filter(p => !p.box.isEmpty())
-  const detached_parts: GeometryAuditSummary['detached_parts'] = []
-  const asymmetry_warnings: GeometryAuditSummary['asymmetry_warnings'] = []
-  const envelope_overhangs: GeometryAuditSummary['envelope_overhangs'] = []
-  const width_ratios: Record<string, number> = {}
-
-  for (let i = 0; i < valid.length; i++) {
-    const p = valid[i]
-    if (valid.length > 1) {
-      let bestGap = Infinity
-      let nearest = ''
-      for (let j = 0; j < valid.length; j++) {
-        if (i === j) continue
-        const g = partGap3D(p.surfaceBoxes, valid[j].surfaceBoxes)
-        if (g < bestGap) {
-          bestGap = g
-          nearest = valid[j].name
-        }
-      }
-      if (bestGap > 0.05) {
-        detached_parts.push({ name: p.name, min_gap_m: roundN(bestGap, 3), nearest })
-      }
-    }
-    const yMin = p.box.min.y
-    const yMax = p.box.max.y
-    const yCenter = (yMin + yMax) / 2
-    // Strictly one-sided off-center part: check whether a counterpart mirrors it strictly on the opposite side of Y=0.
-    if (Math.abs(yCenter) > 0.05 && (yMin > 0.02 || yMax < -0.02)) {
-      const hasMirror = valid.some((o, j) => {
-        if (j === i) return false
-        const oYc = (o.box.min.y + o.box.max.y) / 2
-        const onOppositeSide = yCenter > 0
-          ? (o.box.max.y < 0.02 && oYc < -0.05)
-          : (o.box.min.y > -0.02 && oYc > 0.05)
-        if (!onOppositeSide) return false
-        return Math.abs(oYc + yCenter) < Math.max(0.25, 0.15 * Math.abs(yCenter))
-      })
-      if (!hasMirror) {
-        asymmetry_warnings.push({
-          name: p.name,
-          y_center: roundN(yCenter, 3),
-          side: yCenter > 0 ? '+Y' : '-Y',
-          hint: 'Single-sided off-center part (no mirror copy on opposite side); pass sym="xz" if paired.',
-        })
-      }
-    }
-  }
-
-  // Primary centerline fuselage for overhang & width-ratio checks (never pick a Wing on flying-wing / BWB configs)
-  const centerlineParts = valid.filter(p => p.surfaceBoxes.some(s => s.min.y <= 0.05 && s.max.y >= -0.05))
-  const isWingType = (p: { type?: string }) => (p.type ?? '').toUpperCase() === 'WING'
-  const isBodyType = (p: { type?: string }) => /^(FUSELAGE|POD|STACK|BODY)$/i.test(p.type ?? '')
-  const nonWingCenterline = centerlineParts.filter(p => !isWingType(p))
-  const fusePart =
-    nonWingCenterline.find(p => /^fuselage$|^body$|^机身$/i.test(p.name))
-    ?? nonWingCenterline
-      .filter(p => /fuse|body|hull|机身/i.test(p.name) && !/canopy|cockpit|intake|inlet|chin|座舱|进气/i.test(p.name))
-      .sort((a, b) => (b.box.max.x - b.box.min.x) - (a.box.max.x - a.box.min.x))[0]
-    ?? nonWingCenterline
-      .filter(p => isBodyType(p) && !/canopy|cockpit|intake|inlet|chin|座舱|进气/i.test(p.name))
-      .sort((a, b) => (b.box.max.x - b.box.min.x) - (a.box.max.x - a.box.min.x))[0]
-    ?? (nonWingCenterline.every(p => !p.type)
-      ? [...nonWingCenterline]
-          .filter(p => !/wing|tail|fin|stab|canard|rudder|翼|尾/i.test(p.name))
-          .sort((a, b) => (b.box.max.x - b.box.min.x) - (a.box.max.x - a.box.min.x))[0]
-      : undefined)
-
-  if (fusePart) {
-    const fuseWidth = fusePart.box.max.y - fusePart.box.min.y
-    for (const p of valid) {
-      if (p === fusePart) continue
-      const aft = Math.max(0, p.box.max.x - fusePart.box.max.x)
-      const fwd = Math.max(0, fusePart.box.min.x - p.box.min.x)
-      if (aft > 0.15 || fwd > 0.15) {
-        envelope_overhangs.push({ name: p.name, aft_overhang: roundN(aft, 3), fwd_overhang: roundN(fwd, 3) })
-      }
-      if (fuseWidth > 1e-3 && /canopy|cockpit|bubble|座舱/i.test(p.name)) {
-        width_ratios.canopy_to_fuselage_width = roundN((p.box.max.y - p.box.min.y) / fuseWidth, 3)
-      }
-      if (fuseWidth > 1e-3 && /intake|inlet|chin|进气/i.test(p.name)) {
-        width_ratios.intake_to_fuselage_width = roundN((p.box.max.y - p.box.min.y) / fuseWidth, 3)
-      }
-    }
-  }
-
+function cameraFromAngles(azimuthDeg: number, elevationDeg: number, rollDeg = 0): { dir: [number, number, number]; up: [number, number, number]; roll: number } {
+  const az = (azimuthDeg * Math.PI) / 180
+  const el = (elevationDeg * Math.PI) / 180
+  const ce = Math.cos(el)
   return {
-    part_count: valid.length,
-    part_names: valid.map(p => p.name).slice(0, 16),
-    overall_bounds: {
-      min: [roundN(overall.min.x, 3), roundN(overall.min.y, 3), roundN(overall.min.z, 3)],
-      max: [roundN(overall.max.x, 3), roundN(overall.max.y, 3), roundN(overall.max.z, 3)],
-    },
-    detached_parts: detached_parts.slice(0, 8),
-    asymmetry_warnings: asymmetry_warnings.slice(0, 8),
-    envelope_overhangs: envelope_overhangs.slice(0, 8),
-    width_ratios,
-    part_bounds: valid.slice(0, 12).map(p => ({
-      name: p.name,
-      x: [roundN(p.box.min.x, 2), roundN(p.box.max.x, 2)],
-      y: [roundN(p.box.min.y, 2), roundN(p.box.max.y, 2)],
-      z: [roundN(p.box.min.z, 2), roundN(p.box.max.z, 2)],
-    })),
+    dir: [-ce * Math.cos(az), ce * Math.sin(az), Math.sin(el)],
+    up: Math.abs(elevationDeg) > 89 ? [-1, 0, 0] : [0, 0, 1],
+    roll: rollDeg,
   }
+}
+
+const ORTHO_VIEWS: ViewDef[] = [
+  { view_type: 'top_ortho', name: 'TOP · X/Y · nose −X up', dir: [0, 0, 1], up: [-1, 0, 0] },
+  { view_type: 'side_ortho', name: 'SIDE · X/Z', dir: [0, -1, 0], up: [0, 0, 1] },
+  { view_type: 'front_ortho', name: 'FRONT · Y/Z', dir: [-1, 0, 0], up: [0, 0, 1] },
+  { view_type: 'isometric', name: 'ISOMETRIC', dir: [1, -1, 1], up: [0, 0, 1] },
+]
+
+const DETAIL_VIEWS: ViewDef[] = [
+  { view_type: 'front_34', name: 'FRONT 3/4 · az −35° el 18°', ...cameraFromAngles(-35, 18) },
+  { view_type: 'rear_34', name: 'REAR 3/4 · az 145° el 20°', ...cameraFromAngles(145, 20) },
+  { view_type: 'belly_34', name: 'BELLY 3/4 · az −40° el −25°', ...cameraFromAngles(-40, -25) },
+  { view_type: 'front_ortho', name: 'FRONT · Y/Z', dir: [-1, 0, 0], up: [0, 0, 1] },
+]
+
+function matchPartSelector(part: { name: string; sets: string[] }, wanted: Set<string>): boolean {
+  if (wanted.has(part.name.toLowerCase())) return true
+  return part.sets.some(s => wanted.has(s.trim().toLowerCase()))
 }
 
 let sharedRenderer: THREE.WebGLRenderer | undefined
@@ -171,6 +114,7 @@ function engineeringRenderer(): THREE.WebGLRenderer {
   if (sharedRenderer) return sharedRenderer
   sharedSoftware = isSoftwareWebGL()
   const renderer = new THREE.WebGLRenderer({
+    alpha: true,
     antialias: !sharedSoftware,
     preserveDrawingBuffer: true,
     powerPreference: sharedSoftware ? 'low-power' : 'high-performance',
@@ -193,64 +137,339 @@ function releaseEngineeringRenderer() {
   }, 60_000)
 }
 
-export async function renderEngineeringViews(buffers: ArrayBuffer[], annotations: ViewAnnotations, tile = 512,
-  controls: { segments: [number,number,number][] }[] = [], baseBuffers: ArrayBuffer[] = [], partNames: string[] = [],
-  provenance?: RenderProvenance, partTypes: string[] = []) {
-  if (!Number.isInteger(tile) || tile < 256 || tile > 1024) throw new Error('View tile must be 256–1024 pixels')
+export async function renderEngineeringViews(
+  buffers: ArrayBuffer[],
+  annotations: ViewAnnotations,
+  tile = 512,
+  controls: { geometry_id?: string; segments: [number, number, number][] }[] = [],
+  baseBuffers: ArrayBuffer[] = [],
+  partNames: string[] = [],
+  provenance?: RenderProvenance,
+  partTypes: string[] = [],
+  extra: RenderExtraOptions = {},
+) {
+  const silhouette = annotations.silhouette_view
+  const viewPreset = annotations.view_preset ?? 'ortho_4view'
+  const cameraSpec = annotations.camera
+  const style = silhouette ? 'silhouette' : (annotations.style ?? 'shaded')
+  const areaRulingRef = annotations.area_ruling_ref ?? 'none'
+  const auditLevel = annotations.audit_level ?? 'fast'
+  const alphaBg = Boolean(extra.alphaBg)
+  const showFeatureLines = annotations.show_feature_lines ?? (style !== 'silhouette')
+  const showXsecs = annotations.show_xsecs ?? (style === 'shaded_wireframe')
+
+  let views: ViewDef[]
+  let isSingleView = false
+  if (silhouette) {
+    views = [ORTHO_VIEWS[{ top_ortho: 0, side_ortho: 1, front_ortho: 2 }[silhouette]]]
+    isSingleView = true
+  } else if (cameraSpec) {
+    const cam = cameraFromAngles(cameraSpec.azimuth_deg, cameraSpec.elevation_deg, cameraSpec.roll_deg ?? 0)
+    views = [{
+      view_type: 'custom_camera',
+      name: `CAMERA · az ${Math.round(cameraSpec.azimuth_deg)}° el ${Math.round(cameraSpec.elevation_deg)}°`,
+      ...cam,
+    }]
+    isSingleView = true
+  } else if (viewPreset === 'detail_4view') {
+    views = DETAIL_VIEWS
+  } else if (viewPreset === 'section_sheet') {
+    views = []
+    isSingleView = true
+  } else {
+    views = ORTHO_VIEWS
+  }
+
+  const renderWarnings: string[] = []
+  let effTile = tile
+  if (!Number.isInteger(effTile) || effTile < 256 || effTile > 1024) throw new Error('View tile must be 256–1024 pixels')
+  if (!isSingleView && effTile > 768) {
+    renderWarnings.push(`Clamped 2x2 grid tile from ${effTile} to 768 px to stay within 1536x1536 budget.`)
+    effTile = 768
+  }
+
+  // Filter exclude_geoms (part name OR OpenVSP Set name) BEFORE bounds, rendering, and audits.
+  const allMeta: PartRenderMeta[] = buffers.map((_, idx) => {
+    const m = extra.partMeta?.[idx]
+    return {
+      geom_id: m?.geom_id,
+      name: (m?.name || partNames[idx] || '').trim() || `Part ${idx + 1}`,
+      type: m?.type || partTypes[idx] || undefined,
+      parent_id: m?.parent_id,
+      sets: m?.sets ?? [],
+      is_negative: Boolean(m?.is_negative),
+      has_mixed_polarity: Boolean(m?.has_mixed_polarity),
+    }
+  })
+
+  let activeIndices = buffers.map((_, idx) => idx)
+  if (Array.isArray(annotations.exclude_geoms) && annotations.exclude_geoms.length > 0) {
+    const exclTokens = annotations.exclude_geoms.map(n => n.trim().toLowerCase()).filter(Boolean)
+    const exclSet = new Set(exclTokens)
+    const matchedTokens = new Set<string>()
+    activeIndices = []
+    for (let idx = 0; idx < allMeta.length; idx++) {
+      const m = allMeta[idx]
+      const hitName = exclSet.has(m.name.toLowerCase())
+      const hitSets = (m.sets ?? []).map(s => s.trim().toLowerCase()).filter(s => exclSet.has(s))
+      if (hitName || hitSets.length > 0) {
+        if (hitName) matchedTokens.add(m.name.toLowerCase())
+        for (const hs of hitSets) matchedTokens.add(hs)
+      } else {
+        activeIndices.push(idx)
+      }
+    }
+    const unmatched = exclTokens.filter(t => !matchedTokens.has(t))
+    if (unmatched.length > 0) {
+      renderWarnings.push(`exclude_geoms matched no geometry or set: ${unmatched.join(', ')}.`)
+    }
+    if (activeIndices.length === 0) {
+      throw new Error('All geometries were excluded by exclude_geoms; nothing remains to render.')
+    }
+  }
+
+  const activeGeomIds = new Set(activeIndices.map(i => allMeta[i].geom_id).filter(Boolean) as string[])
+  const activeControls = activeGeomIds.size > 0
+    ? controls.filter(c => !c.geometry_id || activeGeomIds.has(c.geometry_id))
+    : controls
+
+  // Decode VSPM meshes once to build AuditedPartMesh records (shared by WebGL, section_sheet & detailed audits).
+  let totalVertices = 0
+  const decodedActive = activeIndices.map(origIdx => ({
+    origIdx,
+    meta: allMeta[origIdx],
+    decoded: decodeMesh(buffers[origIdx]),
+  }))
+
+  const auditedParts: AuditedPartMesh[] = decodedActive.map(({ meta, decoded }) => {
+    const box = new THREE.Box3()
+    const surfaceBoxes: THREE.Box3[] = []
+    let vLen = 0
+    let iLen = 0
+    for (const surf of decoded) {
+      if (!surf.positions.length) continue
+      const nVerts = surf.positions.length / 3
+      totalVertices += nVerts
+      if (totalVertices > 500_000 || !surf.positions.every(Number.isFinite) || !surf.normals.every(Number.isFinite) || surf.indices.some(i => i >= nVerts)) {
+        throw new Error('Invalid or oversized native view mesh')
+      }
+      vLen += surf.positions.length
+      iLen += surf.indices.length || nVerts
+    }
+    const verts = new Float32Array(vLen)
+    const tris = new Uint32Array(iLen)
+    let vOff = 0
+    let iOff = 0
+    for (const surf of decoded) {
+      if (!surf.positions.length) continue
+      const nVerts = surf.positions.length / 3
+      const baseV = vOff / 3
+      verts.set(surf.positions, vOff)
+      vOff += surf.positions.length
+      const sBox = new THREE.Box3()
+      for (let k = 0; k < surf.positions.length; k += 3) {
+        sBox.expandByPoint(new THREE.Vector3(surf.positions[k], surf.positions[k + 1], surf.positions[k + 2]))
+      }
+      if (!sBox.isEmpty()) {
+        surfaceBoxes.push(sBox)
+        box.union(sBox)
+      }
+      if (surf.indices.length) {
+        for (let k = 0; k < surf.indices.length; k++) tris[iOff++] = surf.indices[k] + baseV
+      } else {
+        for (let k = 0; k < nVerts; k++) tris[iOff++] = k + baseV
+      }
+    }
+    return {
+      geom_id: meta.geom_id,
+      name: meta.name,
+      type: meta.type,
+      parent_id: meta.parent_id,
+      sets: meta.sets ?? [],
+      is_negative: Boolean(meta.is_negative),
+      has_mixed_polarity: Boolean(meta.has_mixed_polarity),
+      box,
+      surfaceBoxes,
+      verts,
+      tris,
+    }
+  })
+
+  const bounds = new THREE.Box3()
+  for (const p of auditedParts) if (!p.box.isEmpty()) bounds.union(p.box)
+  if (bounds.isEmpty()) throw new Error('No finite geometry to render')
+
+  const geometry_audit = computeGeometryAudit(auditedParts, bounds)
+  let seam_audit: ReturnType<typeof computeSeamAudit> | undefined
+  let mesh_quality: ReturnType<typeof computeMeshQuality> | undefined
+  let slice_audit: Record<string, unknown> | undefined
+  let slicePlotData: ReturnType<typeof computeSectionSlices>['plotData'] | undefined
+
+  if (auditLevel === 'detailed' || viewPreset === 'section_sheet') {
+    const sliced = computeSectionSlices(auditedParts, bounds, { nStations: 32, gridRes: 512, areaRulingRef })
+    slice_audit = sliced.sliceAudit
+    slicePlotData = sliced.plotData
+  }
+  if (auditLevel === 'detailed') {
+    mesh_quality = computeMeshQuality(auditedParts)
+    seam_audit = computeSeamAudit(auditedParts, bounds)
+  }
+
+  // Section-sheet fast path (pure Canvas2D, zero WebGL context needed!)
+  if (viewPreset === 'section_sheet') {
+    const output = document.createElement('canvas')
+    output.width = output.height = effTile
+    const ctx = output.getContext('2d')
+    if (!ctx) throw new Error('Engineering view canvas unavailable')
+    drawSectionSheetCanvas(ctx, slicePlotData!, annotations.length_unit, effTile, provenance)
+    const blob = await new Promise<Blob>((resolve, reject) =>
+      output.toBlob(value => (value ? resolve(value) : reject(new Error('PNG encoding failed'))), 'image/png'),
+    )
+    const extent = bounds.getSize(new THREE.Vector3())
+    const half = Math.max(extent.length() / 2, 1e-6) * 1.22
+    const raw = (2 * half) / 8, magnitude = 10 ** Math.floor(Math.log10(raw))
+    const spacing = [1, 2, 5, 10].find(value => value * magnitude >= raw)! * magnitude
+    return {
+      bytes: new Uint8Array(await blob.arrayBuffer()),
+      width: effTile,
+      height: effTile,
+      bounds: { min: bounds.min.toArray(), max: bounds.max.toArray() },
+      grid_spacing: spacing,
+      length_unit: annotations.length_unit,
+      view_frames: [] as ViewFrameDescriptor[],
+      geometry_audit,
+      ...(seam_audit ? { seam_audit } : {}),
+      ...(mesh_quality ? { mesh_quality } : {}),
+      ...(slice_audit ? { slice_audit } : {}),
+      render_warnings: renderWarnings,
+    }
+  }
+
+  // Highlight set for X-Ray opaque interior highlighting
+  const highlightSet = new Set<number>()
+  const highlightNames = new Set<string>()
+  if (Array.isArray(annotations.highlight_geoms) && annotations.highlight_geoms.length > 0) {
+    const hiWanted = new Set(annotations.highlight_geoms.map(n => n.trim().toLowerCase()).filter(Boolean))
+    auditedParts.forEach((p, idx) => {
+      if (matchPartSelector(p, hiWanted)) {
+        highlightSet.add(idx)
+        highlightNames.add(p.name.toLowerCase())
+      }
+    })
+    if (highlightSet.size === 0) {
+      renderWarnings.push(`highlight_geoms matched no active geometry (${annotations.highlight_geoms.join(', ')}).`)
+    }
+  }
+
   const renderer = engineeringRenderer()
   const scene = new THREE.Scene()
-  const silhouette = annotations.silhouette_view
-  scene.background = new THREE.Color(silhouette ? '#ffffff' : '#f5f7fa')
+  scene.background = alphaBg ? null : new THREE.Color(style === 'silhouette' ? '#ffffff' : '#f5f7fa')
   scene.add(new THREE.HemisphereLight(0xffffff, 0x64748b, 2.8))
   const light = new THREE.DirectionalLight(0xffffff, 2)
   light.position.set(2, -3, 5)
   scene.add(light)
-  const palette = ['#527f9c', '#ad684d', '#62865a', '#8669a6', '#aa872f', '#487f80', '#b55d78', '#5c6f82', '#3d8b6e', '#8c6d46']
-  const materials = buffers.map((_, index) => silhouette
-    ? new THREE.MeshBasicMaterial({ color: '#000000', side: THREE.DoubleSide })
-    : sharedSoftware
-    ? new THREE.MeshLambertMaterial({ color: palette[index % palette.length], side: THREE.DoubleSide })
-    : new THREE.MeshStandardMaterial({ color: palette[index % palette.length], side: THREE.DoubleSide, roughness: .8 }))
-  const baseMaterial = new THREE.MeshBasicMaterial({ color: '#79838d', wireframe: true, transparent: true, opacity: .28, depthWrite: false })
-  const geometries: THREE.BufferGeometry[] = []
+
+  let hiColorSlot = 0
+  const materials: THREE.Material[] = auditedParts.map((_, idx) => {
+    if (style === 'silhouette') {
+      return new THREE.MeshBasicMaterial({ color: '#000000', side: THREE.DoubleSide })
+    }
+    if (style === 'xray') {
+      if (highlightSet.has(idx)) {
+        const col = HIGHLIGHT_PALETTE[hiColorSlot++ % HIGHLIGHT_PALETTE.length]
+        return sharedSoftware
+          ? new THREE.MeshLambertMaterial({ color: col, side: THREE.DoubleSide, depthTest: true, depthWrite: true })
+          : new THREE.MeshStandardMaterial({ color: col, side: THREE.DoubleSide, roughness: 0.65, depthTest: true, depthWrite: true })
+      }
+      return sharedSoftware
+        ? new THREE.MeshLambertMaterial({ color: PALETTE[idx % PALETTE.length], side: THREE.DoubleSide, transparent: true, opacity: 0.32, depthTest: true, depthWrite: false })
+        : new THREE.MeshStandardMaterial({ color: PALETTE[idx % PALETTE.length], side: THREE.DoubleSide, roughness: 0.8, transparent: true, opacity: 0.32, depthTest: true, depthWrite: false })
+    }
+    return sharedSoftware
+      ? new THREE.MeshLambertMaterial({ color: PALETTE[idx % PALETTE.length], side: THREE.DoubleSide })
+      : new THREE.MeshStandardMaterial({ color: PALETTE[idx % PALETTE.length], side: THREE.DoubleSide, roughness: 0.8 })
+  })
+  const baseMaterial = new THREE.MeshBasicMaterial({ color: '#79838d', wireframe: true, transparent: true, opacity: 0.28, depthWrite: false })
   const controlMaterial = new THREE.LineBasicMaterial({ color: '#e87916', depthTest: false })
-  const renderWarnings: string[] = []
+  const featureMaterial = new THREE.LineBasicMaterial({
+    color: style === 'shaded_wireframe' ? '#0f172a' : '#1e293b',
+    transparent: true,
+    opacity: style === 'shaded_wireframe' ? 0.9 : 0.55,
+    depthTest: style !== 'xray',
+  })
+  const xsecMaterial = new THREE.LineBasicMaterial({
+    color: '#334155',
+    transparent: true,
+    opacity: 0.48,
+    depthTest: style !== 'xray',
+  })
+  const geometries: THREE.BufferGeometry[] = []
+
   try {
-    let vertices = 0
-    const partBoxes: { name: string; type?: string; box: THREE.Box3; surfaceBoxes: THREE.Box3[] }[] = buffers.map((_, idx) => ({
-      name: (partNames[idx] || '').trim() || `Part ${idx + 1}`,
-      type: partTypes[idx] || undefined,
-      box: new THREE.Box3(),
-      surfaceBoxes: [],
-    }))
-    for (const [part, buffer] of [...buffers,...baseBuffers].entries()) for (const surface of decodeMesh(buffer)) {
-      if (!surface.positions.length) continue
-      vertices += surface.positions.length / 3
-      if (vertices > 500_000 || !surface.positions.every(Number.isFinite) || !surface.normals.every(Number.isFinite) || surface.indices.some(index => index >= surface.positions.length / 3)) throw new Error('Invalid or oversized native view mesh')
-      const geometry = new THREE.BufferGeometry()
-      geometries.push(geometry)
-      geometry.setAttribute('position', new THREE.BufferAttribute(surface.positions, 3))
-      geometry.setAttribute('normal', new THREE.BufferAttribute(surface.normals, 3))
-      if (surface.indices.length) geometry.setIndex(new THREE.BufferAttribute(surface.indices, 1))
-      const mesh = new THREE.Mesh(geometry, part < buffers.length ? materials[part] : baseMaterial)
-      scene.add(mesh)
-      if (part < buffers.length) {
-        const surfBox = new THREE.Box3().setFromObject(mesh)
-        if (!surfBox.isEmpty()) {
-          partBoxes[part].surfaceBoxes.push(surfBox)
-          partBoxes[part].box.union(surfBox)
+    for (let idx = 0; idx < decodedActive.length; idx++) {
+      const { decoded } = decodedActive[idx]
+      const isHi = highlightSet.has(idx)
+      for (const surface of decoded) {
+        if (!surface.positions.length) continue
+        const geometry = new THREE.BufferGeometry()
+        geometries.push(geometry)
+        geometry.setAttribute('position', new THREE.BufferAttribute(surface.positions, 3))
+        geometry.setAttribute('normal', new THREE.BufferAttribute(surface.normals, 3))
+        if (surface.indices.length) geometry.setIndex(new THREE.BufferAttribute(surface.indices, 1))
+        const mesh = new THREE.Mesh(geometry, materials[idx])
+        if (style === 'xray') mesh.renderOrder = isHi ? 0 : 2
+        scene.add(mesh)
+
+        if (showXsecs && style !== 'silhouette') {
+          const lineIdx = gridLineIndices(surface.nu, surface.nw)
+          if (lineIdx.length > 0) {
+            const xGeo = new THREE.BufferGeometry()
+            geometries.push(xGeo)
+            xGeo.setAttribute('position', new THREE.BufferAttribute(surface.positions, 3))
+            xGeo.setIndex(new THREE.BufferAttribute(lineIdx, 1))
+            const xLines = new THREE.LineSegments(xGeo, xsecMaterial)
+            xLines.renderOrder = 4
+            scene.add(xLines)
+          }
         }
       }
+      if (showFeatureLines && style !== 'silhouette' && decoded.features && decoded.features.length >= 6) {
+        const fGeo = new THREE.BufferGeometry()
+        geometries.push(fGeo)
+        fGeo.setAttribute('position', new THREE.BufferAttribute(decoded.features, 3))
+        const fLines = new THREE.LineSegments(fGeo, featureMaterial)
+        fLines.renderOrder = 5
+        scene.add(fLines)
+      }
     }
-    const bounds = new THREE.Box3()
-    for (const item of scene.children) if (item instanceof THREE.Mesh) bounds.expandByObject(item)
-    const geometry_audit = computeGeometryAudit(partBoxes, bounds)
+
+    for (const buffer of baseBuffers) {
+      for (const surface of decodeMesh(buffer)) {
+        if (!surface.positions.length) continue
+        const geometry = new THREE.BufferGeometry()
+        geometries.push(geometry)
+        geometry.setAttribute('position', new THREE.BufferAttribute(surface.positions, 3))
+        geometry.setAttribute('normal', new THREE.BufferAttribute(surface.normals, 3))
+        if (surface.indices.length) geometry.setIndex(new THREE.BufferAttribute(surface.indices, 1))
+        const mesh = new THREE.Mesh(geometry, baseMaterial)
+        scene.add(mesh)
+        bounds.expandByObject(mesh)
+      }
+    }
+
+    // Framing: explicit frameBounds (P2-C union) > focus_geoms > overall bounds
     let framingBounds = bounds
-    if (Array.isArray(annotations.focus_geoms) && annotations.focus_geoms.length > 0) {
+    if (extra.frameBounds && extra.frameBounds.min.length === 3 && extra.frameBounds.max.length === 3) {
+      const fb = new THREE.Box3(
+        new THREE.Vector3(...extra.frameBounds.min),
+        new THREE.Vector3(...extra.frameBounds.max),
+      )
+      if (!fb.isEmpty()) framingBounds = fb
+    } else if (Array.isArray(annotations.focus_geoms) && annotations.focus_geoms.length > 0) {
       const wanted = new Set(annotations.focus_geoms.map(n => n.trim().toLowerCase()).filter(Boolean))
       const focused = new THREE.Box3()
-      for (const p of partBoxes) {
-        if (!p.box.isEmpty() && wanted.has(p.name.toLowerCase())) focused.union(p.box)
+      for (const p of auditedParts) {
+        if (!p.box.isEmpty() && matchPartSelector(p, wanted)) focused.union(p.box)
       }
       if (!focused.isEmpty()) {
         framingBounds = focused
@@ -258,8 +477,9 @@ export async function renderEngineeringViews(buffers: ArrayBuffer[], annotations
         renderWarnings.push(`focus_geoms matched no geometry (${annotations.focus_geoms.join(', ')}); framed full model instead.`)
       }
     }
+
     let controlPoints = 0
-    for (const control of silhouette ? [] : controls) {
+    for (const control of (style === 'silhouette' || alphaBg) ? [] : activeControls) {
       const points = control.segments.flat()
       controlPoints += control.segments.length
       if (controlPoints > 100000 || control.segments.length % 2 || !points.every(Number.isFinite)) throw new Error('Invalid native control outlines')
@@ -270,118 +490,153 @@ export async function renderEngineeringViews(buffers: ArrayBuffer[], annotations
       lines.renderOrder = 10
       scene.add(lines)
     }
-    const center = framingBounds.getCenter(new THREE.Vector3()), extent = framingBounds.getSize(new THREE.Vector3())
+
+    const center = framingBounds.getCenter(new THREE.Vector3())
+    const extent = framingBounds.getSize(new THREE.Vector3())
     const radius = extent.length() / 2
     const sceneRadius = bounds.getSize(new THREE.Vector3()).length() / 2
     if (!Number.isFinite(radius) || radius <= 0 || !Number.isFinite(sceneRadius) || sceneRadius <= 0) throw new Error('No finite geometry to render')
     const camRadius = Math.max(radius, sceneRadius)
+
     const output = document.createElement('canvas')
-    output.width = output.height = silhouette ? tile : tile * 2
+    output.width = output.height = isSingleView ? effTile : effTile * 2
     const ctx = output.getContext('2d')
     if (!ctx) throw new Error('Engineering view canvas unavailable')
-    renderer.setSize(tile, tile, false)
+    if (alphaBg) ctx.clearRect(0, 0, output.width, output.height)
+    renderer.setSize(effTile, effTile, false)
+    renderer.setClearColor(0x000000, alphaBg ? 0 : 1)
+
     const half = radius * 1.22
     const camera = new THREE.OrthographicCamera(-half, half, half, -half, camRadius / 100, camRadius * 20)
-    const allViews = [
-      { name: 'TOP · X/Y · nose −X up', dir: [0,0,1], up: [-1,0,0] },
-      { name: 'SIDE · X/Z', dir: [0,-1,0], up: [0,0,1] },
-      { name: 'FRONT · Y/Z', dir: [-1,0,0], up: [0,0,1] },
-      { name: 'ISOMETRIC', dir: [1,-1,1], up: [0,0,1] },
-    ]
-    const views = silhouette ? [allViews[{ top_ortho: 0, side_ortho: 1, front_ortho: 2 }[silhouette]]] : allViews
-    // 1/2/5 grid intervals, with the exact scale written into every tile.
-    const raw = 2 * half / 8, magnitude = 10 ** Math.floor(Math.log10(raw))
-    const spacing = [1,2,5,10].find(value => value * magnitude >= raw)! * magnitude
-    const gridPixels = spacing / (2 * half) * tile
+    const raw = (2 * half) / 8, magnitude = 10 ** Math.floor(Math.log10(raw))
+    const spacing = [1, 2, 5, 10].find(value => value * magnitude >= raw)! * magnitude
+    const gridPixels = (spacing / (2 * half)) * effTile
+    const view_frames: ViewFrameDescriptor[] = []
+    const stampTileIndex = isSingleView ? 0 : 1
+
     for (const [index, view] of views.entries()) {
-      const x = index % 2 * tile, y = Math.floor(index / 2) * tile
-      camera.up.fromArray(view.up)
-      camera.position.copy(center).add(new THREE.Vector3().fromArray(view.dir).normalize().multiplyScalar(camRadius * 5))
+      const x = (index % 2) * effTile, y = Math.floor(index / 2) * effTile
+      const dirVec = new THREE.Vector3(...view.dir).normalize()
+      const upVec = new THREE.Vector3(...view.up).normalize()
+      if (view.roll) {
+        upVec.applyAxisAngle(dirVec, (view.roll * Math.PI) / 180)
+      }
+      camera.up.copy(upVec)
+      camera.position.copy(center).addScaledVector(dirVec, camRadius * 5)
       camera.lookAt(center)
       camera.updateMatrixWorld()
+      renderer.clear()
       renderer.render(scene, camera)
       ctx.drawImage(renderer.domElement, x, y)
-      if (silhouette) continue
+
+      const xAxis = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0).normalize()
+      const yAxis = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1).normalize()
+      view_frames.push({
+        view_type: view.view_type,
+        tx: x,
+        ty: y,
+        tile_px: effTile,
+        center: [center.x, center.y, center.z],
+        half,
+        x_axis: [xAxis.x, xAxis.y, xAxis.z],
+        y_axis: [yAxis.x, yAxis.y, yAxis.z],
+      })
+
+      if (style === 'silhouette' || alphaBg) continue
       ctx.save()
-      ctx.beginPath(); ctx.rect(x,y,tile,tile); ctx.clip()
+      ctx.beginPath(); ctx.rect(x, y, effTile, effTile); ctx.clip()
       ctx.strokeStyle = 'rgba(90,110,130,.18)'
       ctx.lineWidth = 1
-      for (let offset = tile / 2 % gridPixels; offset < tile; offset += gridPixels) {
-        ctx.beginPath(); ctx.moveTo(x + offset,y); ctx.lineTo(x + offset,y + tile); ctx.stroke()
-        ctx.beginPath(); ctx.moveTo(x,y + offset); ctx.lineTo(x + tile,y + offset); ctx.stroke()
+      for (let offset = (effTile / 2) % gridPixels; offset < effTile; offset += gridPixels) {
+        ctx.beginPath(); ctx.moveTo(x + offset, y); ctx.lineTo(x + offset, y + effTile); ctx.stroke()
+        ctx.beginPath(); ctx.moveTo(x, y + offset); ctx.lineTo(x + effTile, y + offset); ctx.stroke()
       }
       ctx.font = '14px sans-serif'; ctx.fillStyle = '#162333'
       ctx.fillText(view.name, x + 16, y + 24)
       ctx.font = '12px sans-serif'
-      ctx.fillText(`grid ${spacing.toPrecision(3)} ${annotations.length_unit}`, x + 16, y + tile - 16)
+      ctx.fillText(`grid ${spacing.toPrecision(3)} ${annotations.length_unit}`, x + 16, y + effTile - 16)
       let annotationRow = 0
       for (const [label, point, color] of [['CG', annotations.cg, '#ca3c28'], ['NP', annotations.neutral_point, '#7c3aed']] as const) {
         if (!point) continue
         if (point.length !== 3 || !point.every(Number.isFinite)) throw new Error('View annotation must have three finite native coordinates')
         const projected = new THREE.Vector3(...point).project(camera)
-        const px = x + (projected.x + 1) * tile / 2, py = y + (1 - projected.y) * tile / 2
+        const px = x + ((projected.x + 1) * effTile) / 2, py = y + ((1 - projected.y) * effTile) / 2
         ctx.fillStyle = color
-        ctx.beginPath(); ctx.arc(px,py,5,0,2*Math.PI); ctx.fill()
-        const lx = x + tile - 108, ly = y + 48 + annotationRow++ * 22
+        ctx.beginPath(); ctx.arc(px, py, 5, 0, 2 * Math.PI); ctx.fill()
+        const lx = x + effTile - 108, ly = y + 48 + annotationRow++ * 22
         ctx.strokeStyle = color
         ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(lx - 6, ly - 4); ctx.stroke()
         ctx.fillStyle = '#f5f7fa'; ctx.fillRect(lx - 4, ly - 14, 108, 20)
         ctx.fillStyle = color; ctx.fillText(`${label} (provided)`, lx, ly)
       }
-      // Project the native axes with the same camera, including end-on directions.
-      const ox = x + tile - 70, oy = y + tile - 65
-      for (const [label, axis, color] of [['+X', [1,0,0], '#b93a36'], ['+Y', [0,1,0], '#39713c'], ['+Z', [0,0,1], '#295ea4']] as const) {
+      const ox = x + effTile - 70, oy = y + effTile - 65
+      for (const [label, axis, color] of [['+X', [1, 0, 0], '#b93a36'], ['+Y', [0, 1, 0], '#39713c'], ['+Z', [0, 0, 1], '#295ea4']] as const) {
         const direction = new THREE.Vector3(...axis).transformDirection(camera.matrixWorldInverse)
         const dx = direction.x * 32, dy = -direction.y * 32
         ctx.strokeStyle = color; ctx.fillStyle = color
         if (Math.hypot(dx, dy) < 2) {
-          ctx.beginPath(); ctx.arc(ox, oy, 4, 0, Math.PI*2); ctx.stroke()
+          ctx.beginPath(); ctx.arc(ox, oy, 4, 0, Math.PI * 2); ctx.stroke()
           ctx.fillText(`${label} ${direction.z < 0 ? '⊗' : '⊙'}`, ox + 8, oy + 14)
         } else {
           const angle = Math.atan2(dy, dx)
-          ctx.beginPath(); ctx.moveTo(ox,oy); ctx.lineTo(ox+dx,oy+dy)
-          ctx.moveTo(ox+dx-7*Math.cos(angle-.5),oy+dy-7*Math.sin(angle-.5)); ctx.lineTo(ox+dx,oy+dy)
-          ctx.lineTo(ox+dx-7*Math.cos(angle+.5),oy+dy-7*Math.sin(angle+.5)); ctx.stroke()
-          ctx.fillText(label, ox+dx+4, oy+dy-4)
+          ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(ox + dx, oy + dy)
+          ctx.moveTo(ox + dx - 7 * Math.cos(angle - 0.5), oy + dy - 7 * Math.sin(angle - 0.5)); ctx.lineTo(ox + dx, oy + dy)
+          ctx.lineTo(ox + dx - 7 * Math.cos(angle + 0.5), oy + dy - 7 * Math.sin(angle + 0.5)); ctx.stroke()
+          ctx.fillText(label, ox + dx + 4, oy + dy - 4)
         }
       }
-      for (let part = 0; part < Math.min(buffers.length, 12); part++) {
-        ctx.fillStyle = palette[part % palette.length]; ctx.fillRect(x+16, y+44+part*16, 10, 10)
-        const rawLabel = (partNames[part] || '').trim() || `Part ${part+1}`
-        const label = rawLabel.length > 22 ? `${rawLabel.slice(0, 21)}…` : rawLabel
-        ctx.fillStyle = '#162333'; ctx.fillText(label, x+32, y+53+part*16)
+      let legendHiSlot = 0
+      for (let part = 0; part < Math.min(auditedParts.length, 12); part++) {
+        const pName = auditedParts[part].name
+        const isHi = style === 'xray' && highlightNames.has(pName.toLowerCase())
+        ctx.fillStyle = isHi ? HIGHLIGHT_PALETTE[legendHiSlot++ % HIGHLIGHT_PALETTE.length] : PALETTE[part % PALETTE.length]
+        ctx.fillRect(x + 16, y + 44 + part * 16, 10, 10)
+        const baseLabel = pName.length > 22 ? `${pName.slice(0, 21)}…` : pName
+        ctx.fillStyle = '#162333'; ctx.fillText(isHi ? `★ ${baseLabel}` : baseLabel, x + 32, y + 53 + part * 16)
       }
-      if (baseBuffers.length) { ctx.fillStyle = '#536171'; ctx.fillText('Base: gray wireframe · Candidate: solid', x+16, y+tile-34) }
-      if (index === 1 && provenance && (provenance.model_label || provenance.snapshot_ref || provenance.snapshot_sha256)) {
+      if (baseBuffers.length) { ctx.fillStyle = '#536171'; ctx.fillText('Base: gray wireframe · Candidate: solid', x + 16, y + effTile - 34) }
+      if (index === stampTileIndex && provenance && (provenance.model_label || provenance.snapshot_ref || provenance.snapshot_sha256)) {
         const tagParts: string[] = []
         if (provenance.model_label) tagParts.push(provenance.model_label.slice(0, 18))
         if (provenance.snapshot_ref) tagParts.push(`ref:${provenance.snapshot_ref.slice(0, 8)}`)
         if (provenance.snapshot_sha256) tagParts.push(`sha:${provenance.snapshot_sha256.slice(0, 8)}`)
         let stamp = tagParts.join(' · ')
         ctx.font = '11px monospace'
-        const maxStampWidth = Math.max(80, tile - 124)
+        const maxStampWidth = Math.max(80, effTile - 124)
         while (stamp.length > 8 && ctx.measureText(stamp).width > maxStampWidth) {
           stamp = `${stamp.slice(0, -2)}…`
         }
         const tw = Math.min(ctx.measureText(stamp).width, maxStampWidth)
         ctx.fillStyle = 'rgba(245,247,250,0.88)'
-        ctx.fillRect(x + tile - tw - 18, y + 8, tw + 12, 18)
+        ctx.fillRect(x + effTile - tw - 18, y + 8, tw + 12, 18)
         ctx.fillStyle = '#334155'
-        ctx.fillText(stamp, x + tile - tw - 12, y + 21, maxStampWidth)
+        ctx.fillText(stamp, x + effTile - tw - 12, y + 21, maxStampWidth)
       }
       ctx.restore()
-      ctx.strokeStyle = '#cbd5e1'; ctx.strokeRect(x + .5,y + .5,tile - 1,tile - 1)
+      ctx.strokeStyle = '#cbd5e1'; ctx.strokeRect(x + 0.5, y + 0.5, effTile - 1, effTile - 1)
     }
-    const blob = await new Promise<Blob>((resolve,reject) => output.toBlob(value => value ? resolve(value) : reject(new Error('PNG encoding failed')), 'image/png'))
-    return { bytes: new Uint8Array(await blob.arrayBuffer()), width: output.width, height: output.height,
-      bounds: { min: bounds.min.toArray(), max: bounds.max.toArray() }, grid_spacing: spacing, length_unit: annotations.length_unit,
+    const blob = await new Promise<Blob>((resolve, reject) => output.toBlob(value => value ? resolve(value) : reject(new Error('PNG encoding failed')), 'image/png'))
+    return {
+      bytes: new Uint8Array(await blob.arrayBuffer()),
+      width: output.width,
+      height: output.height,
+      bounds: { min: bounds.min.toArray(), max: bounds.max.toArray() },
+      grid_spacing: spacing,
+      length_unit: annotations.length_unit,
+      view_frames,
       geometry_audit,
+      ...(seam_audit ? { seam_audit } : {}),
+      ...(mesh_quality ? { mesh_quality } : {}),
+      ...(slice_audit ? { slice_audit } : {}),
       render_warnings: renderWarnings,
-      ...(silhouette ? { view_type: silhouette } : {}) }
+      ...(silhouette ? { view_type: silhouette } : {}),
+    }
   } finally {
     for (const geometry of geometries) geometry.dispose()
     for (const material of materials) material.dispose()
     controlMaterial.dispose()
+    featureMaterial.dispose()
+    xsecMaterial.dispose()
     baseMaterial.dispose()
     releaseEngineeringRenderer()
   }

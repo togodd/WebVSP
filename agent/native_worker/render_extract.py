@@ -1,4 +1,4 @@
-"""Native OpenVSP mesh, surface-box, and SS_CONTROL extraction for 4-view rendering."""
+"""Native OpenVSP mesh, surface-box, polarity, feature/XSec lines, and SS_CONTROL extraction."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -10,6 +10,7 @@ import openvsp as vsp
 MAX_VERTICES = 500_000
 MAX_GEOMS = 64
 MAX_CONTROL_POINTS = 100_000
+MAX_LINE_SEGMENTS = 60_000
 
 
 def parse_obj(path: Path, *, max_verts: int = MAX_VERTICES) -> tuple[np.ndarray, np.ndarray]:
@@ -73,7 +74,7 @@ def _sample_control_patch(
     return out
 
 
-def _extract_control_segments(geom_ids: list[str]) -> list[tuple[np.ndarray, np.ndarray]]:
+def extract_control_segments(geom_ids: list[str]) -> list[tuple[np.ndarray, np.ndarray]]:
     """Sample native SS_CONTROL boundaries honoring LE_Flag and Surf_Type across every copy."""
     segments: list[tuple[np.ndarray, np.ndarray]] = []
     total_pts = 0
@@ -144,6 +145,150 @@ def _extract_control_segments(geom_ids: list[str]) -> list[tuple[np.ndarray, np.
     return segments
 
 
+def _extract_feature_segments(gid: str, budget: int) -> np.ndarray:
+    """Extract mirrored native feature line segments (N, 2, 3) via vsp.MirrorFeatureLines."""
+    empty = np.zeros((0, 2, 3), dtype=np.float64)
+    if budget <= 0 or not callable(getattr(vsp, "MirrorFeatureLines", None)):
+        return empty
+    try:
+        raw = vsp.MirrorFeatureLines(gid)
+    except Exception:
+        return empty
+    n_pts = len(raw) - (len(raw) % 2)
+    if n_pts < 2:
+        return empty
+    arr = np.empty((n_pts, 3), dtype=np.float64)
+    for i in range(n_pts):
+        p = raw[i]
+        arr[i, 0] = p.x()
+        arr[i, 1] = p.y()
+        arr[i, 2] = p.z()
+    segs = arr.reshape(-1, 2, 3)
+    finite_mask = np.all(np.isfinite(segs), axis=(1, 2))
+    len_sq = np.sum((segs[:, 1, :] - segs[:, 0, :]) ** 2, axis=1)
+    keep = finite_mask & (len_sq > 1e-12)
+    segs = segs[keep]
+    if segs.shape[0] > budget:
+        segs = segs[:budget]
+    return segs
+
+
+def _extract_xsec_segments(gid: str, budget: int) -> np.ndarray:
+    """Extract native U-station cross-section rings and key W curves (N, 2, 3) via GetUWTess01 + CompVecPnt01."""
+    empty = np.zeros((0, 2, 3), dtype=np.float64)
+    if budget <= 0:
+        return empty
+    if not (callable(getattr(vsp, "GetUWTess01", None)) and callable(getattr(vsp, "CompVecPnt01", None))):
+        return empty
+    try:
+        n_surfs = max(1, int(vsp.GetTotalNumSurfs(gid)))
+    except Exception:
+        return empty
+    chunks: list[np.ndarray] = []
+    used = 0
+    for s_idx in range(n_surfs):
+        if used >= budget:
+            break
+        try:
+            u_tess, w_tess = vsp.GetUWTess01(gid, s_idx)
+        except Exception:
+            continue
+        u_list = [float(u) for u in u_tess]
+        w_list = [float(w) for w in w_tess]
+        if len(u_list) < 2 or len(w_list) < 2:
+            continue
+        # Subsample dense U stations so rings remain crisp and fast (max ~20 rings per surface).
+        u_step = max(1, len(u_list) // 18)
+        u_indices = list(range(0, len(u_list), u_step))
+        if (len(u_list) - 1) not in u_indices:
+            u_indices.append(len(u_list) - 1)
+        u_sub = [u_list[i] for i in u_indices]
+        # Query all U-ring points in one CompVecPnt01 batch call per surface!
+        u_query = []
+        w_query = []
+        for u_val in u_sub:
+            u_query.extend([u_val] * len(w_list))
+            w_query.extend(w_list)
+        try:
+            pts = vsp.CompVecPnt01(gid, s_idx, u_query, w_query)
+        except Exception:
+            continue
+        nu, nw = len(u_sub), len(w_list)
+        if len(pts) != nu * nw:
+            continue
+        grid = np.empty((nu, nw, 3), dtype=np.float64)
+        for idx, p in enumerate(pts):
+            r, c = divmod(idx, nw)
+            grid[r, c, 0] = p.x()
+            grid[r, c, 1] = p.y()
+            grid[r, c, 2] = p.z()
+        # U-rings (constant U along W)
+        p0 = grid[:, :-1, :].reshape(-1, 3)
+        p1 = grid[:, 1:, :].reshape(-1, 3)
+        segs = np.stack([p0, p1], axis=1)
+        # Plus 4 cardinal W longitudinal curves (0, 0.25, 0.5, 0.75) along U
+        w_pick = sorted({0, nw // 4, nw // 2, (3 * nw) // 4, nw - 1})
+        if nu >= 2 and w_pick:
+            sub_g = grid[:, w_pick, :]
+            lp0 = sub_g[:-1, :, :].reshape(-1, 3)
+            lp1 = sub_g[1:, :, :].reshape(-1, 3)
+            segs = np.concatenate([segs, np.stack([lp0, lp1], axis=1)], axis=0)
+        finite_mask = np.all(np.isfinite(segs), axis=(1, 2))
+        len_sq = np.sum((segs[:, 1, :] - segs[:, 0, :]) ** 2, axis=1)
+        segs = segs[finite_mask & (len_sq > 1e-12)]
+        rem = budget - used
+        if segs.shape[0] > rem:
+            segs = segs[:rem]
+        if segs.shape[0] > 0:
+            chunks.append(segs)
+            used += int(segs.shape[0])
+    return np.concatenate(chunks, axis=0) if chunks else empty
+
+
+def _geom_set_membership(scratch_set: int) -> dict[str, list[str]]:
+    """Map geom_id -> lowercase user set names (excluding temporary scratch_set)."""
+    mapping: dict[str, list[str]] = {}
+    first = int(getattr(vsp, "SET_FIRST_USER", 3))
+    try:
+        n_sets = int(vsp.GetNumSets())
+    except Exception:
+        return mapping
+    for s_idx in range(first, n_sets):
+        if s_idx == scratch_set:
+            continue
+        try:
+            sname = str(vsp.GetSetName(s_idx) or "").strip()
+            if not sname:
+                continue
+            members = list(vsp.GetGeomSetAtIndex(s_idx))
+        except Exception:
+            continue
+        for gid in members:
+            mapping.setdefault(gid, []).append(sname)
+    return mapping
+
+
+def _geom_polarity(gid: str) -> tuple[bool, bool]:
+    """Return (is_all_negative, has_mixed_polarity) via GetGeomVSPSurfCfdType across all main surfaces."""
+    cfd_neg = int(getattr(vsp, "CFD_NEGATIVE", 1))
+    try:
+        n_main = int(vsp.GetNumMainSurfs(gid))
+        if n_main > 0:
+            types = [int(vsp.GetGeomVSPSurfCfdType(gid, s)) for s in range(n_main)]
+            all_neg = all(t == cfd_neg for t in types)
+            any_neg = any(t == cfd_neg for t in types)
+            return all_neg, (any_neg and not all_neg)
+    except Exception:
+        pass
+    try:
+        pid = vsp.FindParm(gid, "Negative_Volume_Flag", "Negative_Volume_Props")
+        if pid and float(vsp.GetParmVal(pid)) > 0.5:
+            return True, False
+    except Exception:
+        pass
+    return False, False
+
+
 def _native_surface_boxes(
     gid: str, fallback_min: np.ndarray, fallback_max: np.ndarray
 ) -> list[tuple[np.ndarray, np.ndarray]]:
@@ -166,9 +311,13 @@ def _native_surface_boxes(
     return boxes or [(fallback_min, fallback_max)]
 
 
-def extract_parts(workdir: Path) -> tuple[list[dict[str, Any]], list[tuple[np.ndarray, np.ndarray]]]:
-    """Export each native geometry to triangulated meshes and extract SS_CONTROL outlines."""
-    # Match browser collectGeometryMeshes() (vsp::FindGeoms()) so part_count/audit match 1:1.
+def extract_parts(
+    workdir: Path,
+    *,
+    extract_features: bool = False,
+    extract_xsecs: bool = False,
+) -> tuple[list[dict[str, Any]], list[tuple[np.ndarray, np.ndarray]]]:
+    """Export each native geometry to triangulated meshes plus metadata, feature/XSec lines & controls."""
     all_geoms = list(vsp.FindGeoms())
     if not all_geoms:
         raise ValueError("No finite geometry to render")
@@ -176,10 +325,14 @@ def extract_parts(workdir: Path) -> tuple[list[dict[str, Any]], list[tuple[np.nd
         raise ValueError(f"Model exceeds render limit of {MAX_GEOMS} geometries")
 
     scratch_set = vsp.GetNumSets() - 1
+    set_membership = _geom_set_membership(scratch_set)
     for other in all_geoms:
         vsp.SetSetFlag(other, scratch_set, False)
     parts: list[dict[str, Any]] = []
     total_verts = 0
+    feat_budget = MAX_LINE_SEGMENTS if extract_features else 0
+    xsec_budget = MAX_LINE_SEGMENTS if extract_xsecs else 0
+
     for idx, gid in enumerate(all_geoms):
         before = set(vsp.FindGeoms())
         vsp.SetSetFlag(gid, scratch_set, True)
@@ -204,19 +357,34 @@ def extract_parts(workdir: Path) -> tuple[list[dict[str, Any]], list[tuple[np.nd
             geom_type = str(vsp.GetGeomTypeName(gid) or "")
         except Exception:
             geom_type = ""
+        try:
+            parent_id = str(vsp.GetGeomParent(gid) or "")
+        except Exception:
+            parent_id = ""
+        is_negative, has_mixed_polarity = _geom_polarity(gid)
+        feat_segs = _extract_feature_segments(gid, feat_budget) if extract_features else np.zeros((0, 2, 3), dtype=np.float64)
+        feat_budget = max(0, feat_budget - int(feat_segs.shape[0]))
+        xsec_segs = _extract_xsec_segments(gid, xsec_budget) if extract_xsecs else np.zeros((0, 2, 3), dtype=np.float64)
+        xsec_budget = max(0, xsec_budget - int(xsec_segs.shape[0]))
         v_min = verts.min(axis=0)
         v_max = verts.max(axis=0)
         parts.append({
             "geom_id": gid,
             "name": raw_name,
             "type": geom_type,
+            "parent_id": parent_id,
+            "sets": set_membership.get(gid, []),
+            "is_negative": is_negative,
+            "has_mixed_polarity": has_mixed_polarity,
             "verts": verts,
             "tris": tris,
             "min": v_min,
             "max": v_max,
             "surface_boxes": _native_surface_boxes(gid, v_min, v_max),
+            "feature_segments": feat_segs,
+            "xsec_segments": xsec_segs,
         })
     if not parts:
         raise ValueError("No finite geometry to render")
-    controls = _extract_control_segments([p["geom_id"] for p in parts])
+    controls = extract_control_segments([p["geom_id"] for p in parts])
     return parts, controls

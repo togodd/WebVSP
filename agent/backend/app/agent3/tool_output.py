@@ -19,11 +19,23 @@ _PROTECTED = {'ok','summary','code','effect_state','durability_status','candidat
               'digest','batch','evidence_map','wall_ms','model_summary','summary_error','geometry','section_id','sections','section_semantics',
               'semantic_summary','vehicle_summary','dimensions','drivers','airfoils','controls','sets','missing',
               'ambiguous_parameter_names','unmatched_parameter_names','next_action',
-              'has_adv_links','configuration_counts','adv_link_readback','task_budget','effect_note'}
+              'has_adv_links','configuration_counts','adv_link_readback','task_budget','effect_note',
+              'geometry_audit','seam_audit','mesh_quality','slice_audit','blueprint_diff'}
 _EXACT = ('evidence_map', 'wall_ms', 'semantic_summary', 'vehicle_summary', 'geometry', 'section_id', 'sections',
           'section_semantics', 'dimensions', 'drivers', 'airfoils', 'controls', 'sets', 'missing',
           'ambiguous_parameter_names', 'unmatched_parameter_names', 'next_action',
-          'has_adv_links', 'configuration_counts')
+          'has_adv_links', 'configuration_counts',
+          'seam_audit', 'mesh_quality', 'slice_audit', 'blueprint_diff')
+
+
+def _compact_geometry_audit(audit: dict) -> dict:
+    """Keep all audit flags intact while capping verbose part_bounds to 12 entries under truncation."""
+    out = dict(audit)
+    pbounds = out.get('part_bounds')
+    if isinstance(pbounds, list) and len(pbounds) > 12:
+        out['part_bounds'] = pbounds[:12]
+        out['part_bounds_omitted'] = len(pbounds) - 12
+    return out
 
 
 def _compact_adv_link_readback(items: list) -> list[dict]:
@@ -589,6 +601,10 @@ def project_output(payload: dict, limit: int = MAX_TOOL_MESSAGE_BYTES) -> tuple[
                 result.setdefault('data', {})['digest'] = original['digest']
             if isinstance(original.get('model_summary'), dict):
                 result['data']['model_summary'] = _compact_model_summary(original['model_summary'])
+            if isinstance(original.get('geometry_audit'), dict):
+                compact_ga = _compact_geometry_audit(original['geometry_audit'])
+                if size(compact_ga) <= 3200:
+                    result['data']['geometry_audit'] = compact_ga
             if isinstance(original.get('adv_link_readback'), list):
                 compact_links = _compact_adv_link_readback(original['adv_link_readback'])
                 if compact_links and size(compact_links) <= 2000:
@@ -622,6 +638,7 @@ def project_output(payload: dict, limit: int = MAX_TOOL_MESSAGE_BYTES) -> tuple[
         priority = ('code','effect_state','durability_status','candidate_ref','base_ref','model_ref','run_id',
                     'snapshot_sha256','artifact_ref','artifact_id','python_evidence','solver_launches','stdout',
                     'has_adv_links','configuration_counts','adv_link_readback',
+                    'geometry_audit','seam_audit','mesh_quality','slice_audit','blueprint_diff',
                     'semantic_summary','vehicle_summary','geometries','geometry','section_id','next_action',
                     'parameters','evidence','digest','batch','model_summary','report', *_EXACT)
         for key in dict.fromkeys((*priority, *data)):
@@ -641,6 +658,8 @@ def project_output(payload: dict, limit: int = MAX_TOOL_MESSAGE_BYTES) -> tuple[
                 value = _compact_analysis_batch(value, 1)
             if key == 'model_summary' and isinstance(value, dict):
                 value = _compact_model_summary(value)
+            if key == 'geometry_audit' and isinstance(value, dict):
+                value = _compact_geometry_audit(value)
             options = (value, compact(value, 1, 160)) if key != 'stdout' or short_stdout is None else (value,)
             for option in options:
                 if size({**result, 'data': {**selected, key: option}}) <= budget:

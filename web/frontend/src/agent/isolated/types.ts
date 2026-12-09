@@ -320,6 +320,10 @@ export interface IsolatedGeometryMesh {
   name: string
   type: string
   mesh_index: number
+  parent_id?: string
+  sets?: string[]
+  is_negative?: boolean
+  has_mixed_polarity?: boolean
 }
 
 export interface IsolatedDesignPreview {

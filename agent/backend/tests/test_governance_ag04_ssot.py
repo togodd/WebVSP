@@ -64,7 +64,7 @@ def test_config_validation_and_live_env_reads(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setenv("WEBVSP_RENDER_CONTEXT_KEEP_IMAGES", "-2")
     assert config.render_context_keep_images() == 0
     monkeypatch.setenv("WEBVSP_RENDER_CONTEXT_KEEP_IMAGES", "bad")
-    assert config.render_context_keep_images() == 1
+    assert config.render_context_keep_images() == 2
 
     monkeypatch.setenv("WEBVSP_HOUSEKEEPING_INTERVAL_S", "inf")
     assert config.housekeeping_interval_s() == 21600.0

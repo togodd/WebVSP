@@ -63,11 +63,31 @@ def append_runtime_context(request, text: str, *, extra_blocks: list[dict[str, A
     )
 
 
-def _latest_render_image_blocks(messages: Any, image_block: Any, keep_last_k: int) -> list[dict[str, Any]]:
-    """Build multimodal image blocks only for fresh, non-stale vsp_render calls in the active turn.
+def _extract_tool_data(msg: ToolMessage) -> dict[str, Any] | None:
+    art = getattr(msg, "artifact", None)
+    data = art.get("data") if isinstance(art, dict) and art.get("ok") is not False else None
+    if isinstance(data, dict):
+        return data
+    if isinstance(msg.content, str):
+        try:
+            parsed = json.loads(msg.content)
+            if isinstance(parsed, dict) and parsed.get("ok") is not False and isinstance(parsed.get("data"), dict):
+                return parsed["data"]
+        except ValueError:
+            return None
+    return None
 
-    Avoids burning uncached vision tokens across later unrelated steps or showing a stale
-    pre-edit render after a newer vsp_edit/vsp_python mutation has already been produced.
+
+def _latest_render_image_blocks(messages: Any, image_block: Any, keep_last_k: int) -> list[dict[str, Any]]:
+    """Build multimodal image blocks for fresh vsp_render & vision.run overlays in the active turn.
+
+    Three explicit before/after comparison rules (never hallucinate from stale pre-edit renders):
+    (a) 0 renders after the latest geometry mutation -> return [] (never show a stale image alone).
+    (b) >= 2 fresh renders after the latest mutation (or no pre-edit render, or keep_last_k == 1)
+        -> keep the latest ``keep_last_k`` post-edit renders.
+    (c) Exactly 1 fresh render after the latest mutation and ``keep_last_k >= 2`` and a pre-edit
+        render exists -> attach [pre_edit_last, post_edit_latest] with explicit
+        ``[BEFORE-EDIT / STALE ...]`` and ``[AFTER-EDIT / CURRENT ...]`` tags.
     """
     if not image_block or keep_last_k <= 0:
         return []
@@ -81,7 +101,8 @@ def _latest_render_image_blocks(messages: Any, image_block: Any, keep_last_k: in
             break
     turn_msgs = msg_list[turn_start:]
 
-    descriptors: list[tuple[int, dict[str, Any], str]] = []
+    # Each entry: (msg_idx, descriptor_dict, meta_dict)
+    entries: list[tuple[int, dict[str, Any], dict[str, str]]] = []
     latest_mutation_idx = -1
     for idx, msg in enumerate(turn_msgs):
         if not isinstance(msg, ToolMessage):
@@ -94,49 +115,81 @@ def _latest_render_image_blocks(messages: Any, image_block: Any, keep_last_k: in
             if not isinstance(adata, dict) or adata.get("snapshot_unchanged") is not True:
                 latest_mutation_idx = idx
             continue
-        if tname != "vsp_render":
-            continue
-        data = art.get("data") if isinstance(art, dict) and art.get("ok") is not False else None
-        if not isinstance(data, dict):
-            if isinstance(msg.content, str):
-                try:
-                    parsed = json.loads(msg.content)
-                    if isinstance(parsed, dict) and parsed.get("ok") is not False and isinstance(parsed.get("data"), dict):
-                        data = parsed["data"]
-                except ValueError:
-                    data = None
-        if not isinstance(data, dict):
-            continue
-        view_img = data.get("view_image")
-        if not isinstance(view_img, dict) or not view_img.get("artifact_ref"):
-            continue
-        ident = data.get("model_identity") if isinstance(data.get("model_identity"), dict) else {}
-        label = ident.get("label") or "unknown"
-        snap_ref = ident.get("snapshot_ref") or data.get("snapshot_ref") or "unknown"
-        short_sha = ident.get("short_sha") or str(data.get("snapshot_sha256") or "")[:8]
-        art_ref = str(view_img.get("artifact_ref") or "")
-        tag = (
-            f"[ATTACHED 4-VIEW RENDER IMAGE -> model='{label}', snapshot_ref='{snap_ref}', "
-            f"sha256='{short_sha}', artifact_ref='{art_ref}'. Only this image matches snapshot_ref='{snap_ref}'.]"
+        if tname == "vsp_render":
+            data = _extract_tool_data(msg)
+            if not isinstance(data, dict):
+                continue
+            view_img = data.get("view_image")
+            if not isinstance(view_img, dict) or not view_img.get("artifact_ref"):
+                continue
+            ident = data.get("model_identity") if isinstance(data.get("model_identity"), dict) else {}
+            entries.append((idx, view_img, {
+                "kind": "RENDER IMAGE",
+                "label": str(ident.get("label") or "unknown"),
+                "snap_ref": str(ident.get("snapshot_ref") or data.get("snapshot_ref") or "unknown"),
+                "short_sha": str(ident.get("short_sha") or str(data.get("snapshot_sha256") or "")[:8]),
+                "art_ref": str(view_img.get("artifact_ref") or ""),
+            }))
+        elif tname in {"knowledge", "vision.run"}:
+            data = _extract_tool_data(msg)
+            if not isinstance(data, dict):
+                continue
+            views_list = data.get("views")
+            if not isinstance(views_list, list):
+                continue
+            snap_ref = str(data.get("snapshot_ref") or data.get("candidate_ref") or "unknown")
+            short_sha = str(data.get("snapshot_sha256") or "")[:8]
+            for vrow in views_list:
+                if not isinstance(vrow, dict):
+                    continue
+                oref = vrow.get("overlay_artifact_ref")
+                if not isinstance(oref, str) or not oref.strip():
+                    continue
+                vtype = str(vrow.get("view_type") or "overlay")
+                entries.append((idx, {"artifact_ref": oref}, {
+                    "kind": f"VISION DIFF OVERLAY ({vtype})",
+                    "label": vtype,
+                    "snap_ref": snap_ref,
+                    "short_sha": short_sha,
+                    "art_ref": oref,
+                }))
+    if not entries:
+        return []
+
+    def _ai_after(msg_idx: int) -> int:
+        return sum(1 for later in turn_msgs[msg_idx + 1:] if isinstance(later, AIMessage))
+
+    post_edit = [e for e in entries if e[0] > latest_mutation_idx and _ai_after(e[0]) <= 2]
+    if not post_edit:
+        # Branch (a): 0 post-edit renders -> never feed a stale pre-edit render alone.
+        return []
+
+    pre_edit = [e for e in entries if latest_mutation_idx >= 0 and e[0] < latest_mutation_idx]
+
+    def _format_tag(meta: dict[str, str], prefix: str = "") -> str:
+        lead = f"{prefix} " if prefix else ""
+        return (
+            f"[{lead}{meta['kind']} -> model='{meta['label']}', snapshot_ref='{meta['snap_ref']}', "
+            f"sha256='{meta['short_sha']}', artifact_ref='{meta['art_ref']}'. "
+            f"Only this image matches snapshot_ref='{meta['snap_ref']}'.]"
         )
-        descriptors.append((idx, view_img, tag))
-    if not descriptors:
-        return []
-    # Keep only renders newer than the latest geometry mutation and within 1 AI turn after the render.
-    fresh: list[tuple[dict[str, Any], str]] = []
-    for idx, view_img, tag in descriptors:
-        if idx < latest_mutation_idx:
-            continue
-        ai_after = sum(1 for later in turn_msgs[idx + 1:] if isinstance(later, AIMessage))
-        if ai_after > 1:
-            continue
-        fresh.append((view_img, tag))
-    if not fresh:
-        return []
+
+    selected: list[tuple[dict[str, Any], str]] = []
+    if len(post_edit) == 1 and keep_last_k >= 2 and pre_edit:
+        # Branch (c): 1 post-edit render + K>=2 + pre-edit render exists -> explicit BEFORE / AFTER pair.
+        _, pre_desc, pre_meta = pre_edit[-1]
+        _, post_desc, post_meta = post_edit[0]
+        selected.append((pre_desc, _format_tag(pre_meta, "BEFORE-EDIT / STALE")))
+        selected.append((post_desc, _format_tag(post_meta, "AFTER-EDIT / CURRENT")))
+    else:
+        # Branch (b): >=2 post-edit renders (or K==1, or no pre-edit render).
+        for _, desc, meta in post_edit[-keep_last_k:]:
+            selected.append((desc, _format_tag(meta, "ATTACHED")))
+
     blocks: list[dict[str, Any]] = []
-    for view_img, tag in fresh[-keep_last_k:]:
+    for desc, tag in selected:
         try:
-            img = image_block(view_img)
+            img = image_block(desc)
         except Exception:
             continue
         if not isinstance(img, dict):
