@@ -906,7 +906,8 @@ def draw_overlays(
         if provenance.get("snapshot_sha256"):
             tag_parts.append(f"sha:{provenance['snapshot_sha256'][:8]}")
         stamp = " · ".join(tag_parts)
-        max_stamp_w = max(80, tile - 124)
+        lbl_bbox = draw.textbbox((14, 12), label, font=font_title)
+        max_stamp_w = max(80, tile - int(lbl_bbox[2]) - 28)
         bbox = draw.textbbox((0, 0), stamp, font=font_mono)
         while len(stamp) > 8 and (bbox[2] - bbox[0]) > max_stamp_w:
             stamp = f"{stamp[:-2]}…"

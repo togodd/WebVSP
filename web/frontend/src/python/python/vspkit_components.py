@@ -183,7 +183,14 @@ def set_xsec_skinning(geom_id, index, *, continuity=None, curve_basis=None,
     if continuity is not None:
         if isinstance(continuity, bool):
             raise ValueError('continuity must be 0 (C0), 1 (C1), or 2 (C2)')
-        cx = int(continuity)
+        if isinstance(continuity, str):
+            c_norm = continuity.strip().upper()
+            cmap = {'C0': 0, 'C1': 1, 'C2': 2, '0': 0, '1': 1, '2': 2}
+            if c_norm not in cmap:
+                raise ValueError('continuity must be 0 (C0), 1 (C1), or 2 (C2)')
+            cx = cmap[c_norm]
+        else:
+            cx = int(continuity)
         if not 0 <= cx <= 2:
             raise ValueError('continuity must be 0 (C0), 1 (C1), or 2 (C2)')
         if is_endpoint and cx > 0:
@@ -192,7 +199,7 @@ def set_xsec_skinning(geom_id, index, *, continuity=None, curve_basis=None,
 
     cur_cont = int(vsp.GetXSecContinuity(xs))
     # Dropping C1/C2 -> C0 leaves *LR*Eq flags set in OpenVSP XSec::ValidateParms, silently clobbering right side.
-    if cur_cont == 0 and (continuity == 0 or left is not None or right is not None):
+    if cur_cont == 0 and ((continuity is not None and cx == 0) or left is not None or right is not None):
         for side_p in ('Top', 'Right', 'Bottom', 'Left'):
             for eq_p in ('Angle', 'Strength', 'Slew', 'Curve'):
                 pname = f'{side_p}LR{eq_p}Eq'
@@ -999,10 +1006,19 @@ def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='
         if row.get('skinning'):
             set_xsec_skinning(geom, index, **row['skinning'])
     cap_items = _end_cap_parms(cap_min, cap_max, kind=kind, cap_tess=cap_tess)
-    if tess_w is not None:
-        cap_items.append(('Tess_W', 'Shape', float(int(tess_w))))
     if cap_items:
         _set_many(geom, cap_items)
+    if tess_w is not None:
+        # OpenVSP quantizes Fuselage/Stack Tess_W to 4*k+1 (e.g. 48 -> 49); accept snapped readback cleanly.
+        req_tw = max(5, int(round(_finite(tess_w, 'tess_w', True))))
+        pid_tw = vsp.GetParm(geom, 'Tess_W', 'Shape')
+        if not pid_tw:
+            raise ValueError('Missing native Shape/Tess_W parameter')
+        vsp.SetParmVal(pid_tw, float(req_tw))
+        vsp.Update()
+        got_tw = vsp.GetParmVal(pid_tw)
+        if not math.isfinite(got_tw) or abs(got_tw - req_tw) > 4.0:
+            raise ValueError(f'native readback mismatch for Shape/Tess_W: requested {req_tw}, got {got_tw}')
     for key, value in (parameters or {}).items():
         _set(geom, key, 'Design', value)
     _place(geom, position, rotation)
@@ -1133,8 +1149,14 @@ def add_flow_duct(name, diameter=None, *, kind='BODYOFREVOLUTION', chord=1., thi
                   slice_count=None, parent='', position=(0,0,0), rotation=None, sym='none'):
     kind = kind.upper()
     if kind == 'STACK':
+        eff_length = length
+        if eff_length is None and isinstance(sections, (list, tuple)) and sections:
+            xs_vals = [float(s['x']) for s in sections if isinstance(s, dict) and 'x' in s]
+            if xs_vals:
+                span_x = max(xs_vals) - min(xs_vals)
+                eff_length = max(xs_vals) if max(xs_vals) > 0 else span_x
         result = add_loft_body(
-            name, length, sections, kind='STACK', loop=loop, parent=parent,
+            name, eff_length, sections, kind='STACK', loop=loop, parent=parent,
             position=position, rotation=rotation, sym=sym, order_policy=order_policy,
             cap_min=cap_min, cap_max=cap_max, cap_tess=cap_tess, tess_w=tess_w,
         )

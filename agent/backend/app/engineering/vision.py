@@ -64,7 +64,7 @@ def _min_pool_downsample(gray: np.ndarray, target_h: int, target_w: int) -> np.n
 
 
 def _strip_border_frames(raw_dark: np.ndarray) -> np.ndarray:
-    """Remove drawing borders, title-block frames, and edge rules without erasing tightly-cropped aircraft."""
+    """Remove drawing borders, concentric frames, title blocks, and detached straight dimension rules."""
     h, w = raw_dark.shape
     if h < 8 or w < 8:
         return raw_dark
@@ -73,7 +73,8 @@ def _strip_border_frames(raw_dark: np.ndarray) -> np.ndarray:
     comp, n_comp = label(cleaned, structure=struct8)
     if n_comp <= 0:
         return cleaned
-    band = 3
+    # Scale border band to catch 1-3% inset single/double CAD borders & panel dividers on 2000-4000px sheets.
+    band = max(4, min(14, int(round(0.032 * min(w, h)))))
     for cid in range(1, n_comp + 1):
         m = comp == cid
         ys, xs = np.nonzero(m)
@@ -83,6 +84,11 @@ def _strip_border_frames(raw_dark: np.ndarray) -> np.ndarray:
         y0, y1 = int(ys.min()), int(ys.max())
         bw = x1 - x0 + 1
         bh = y1 - y0 + 1
+        fill_density = float(xs.size) / max(float(bw * bh), 1.0)
+        # Detached razor-thin straight horizontal/vertical dimension bars or centerlines anywhere in crop.
+        if min(bw, bh) <= 4 and max(bw, bh) >= max(24, int(0.22 * max(w, h))) and max(bw, bh) >= 18 * max(min(bw, bh), 1):
+            cleaned[m] = False
+            continue
         touch_l = x0 <= band
         touch_r = x1 >= w - 1 - band
         touch_t = y0 <= band
@@ -92,9 +98,12 @@ def _strip_border_frames(raw_dark: np.ndarray) -> np.ndarray:
             continue
         in_border_band = (xs <= band) | (xs >= w - 1 - band) | (ys <= band) | (ys >= h - 1 - band)
         border_frac = float(np.count_nonzero(in_border_band)) / float(xs.size)
-        fill_density = float(xs.size) / max(float(bw * bh), 1.0)
-        # Outer drawing border / title-block box: hugs >=2 edges with >=45% of its pixels inside border band.
-        if n_edges >= 2 and border_frac >= 0.45 and (bw >= 0.55 * w or bh >= 0.55 * h) and fill_density < 0.25:
+        # Outer drawing border / double frame / title-block box hugging >=2 edges.
+        if n_edges >= 2 and border_frac >= 0.40 and (bw >= 0.50 * w or bh >= 0.50 * h) and fill_density < 0.25:
+            cleaned[m] = False
+            continue
+        # Corner title-block box hugging two adjacent borders (compact rectangular hollow frame in corner).
+        if n_edges >= 2 and border_frac >= 0.22 and bw <= 0.45 * w and bh <= 0.35 * h and fill_density < 0.30:
             cleaned[m] = False
             continue
         # Thin straight axis-aligned edge rule / frame divider near any border.
@@ -215,7 +224,9 @@ def extract_blueprint_mask(
         # 4) Drop small detached text/dimension-arrow clusters;
         # 5) Open-contour leak guard (filled_area / bbox_area < 0.06 -> contour_confidence='low').
         strokes = stripped_probe
-        close_r = max(2, min(4, int(round(max(wh, ww) / 160.0))))
+        # When block min-pooling already downsampled a hi-res CAD sheet, radius 2 closes stroke
+        # gaps cleanly without bridging nearby dimension lines/annotations into wingtips.
+        close_r = 2 if scale_factor < 1.0 else max(2, min(3, int(round(max(wh, ww) / 200.0))))
         closed = binary_closing(strokes, structure=_disk_struct(close_r))
         filled_all = binary_fill_holes(closed)
 
