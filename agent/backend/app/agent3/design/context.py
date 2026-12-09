@@ -117,9 +117,15 @@ class ContextTools:
             if isinstance(diag_obj, dict):
                 log_tail = str(diag_obj.get("solver_log_tail") or "").strip()
                 if log_tail and "solver_log_tail" not in message and code.startswith("VSPAERO"):
-                    tail_line = " | ".join(ln.strip() for ln in log_tail.splitlines()[-4:] if ln.strip())[-260:]
+                    lines = [ln.strip() for ln in log_tail.splitlines() if ln.strip()]
+                    hot = [
+                        ln for ln in lines
+                        if any(tok in ln for tok in ("Error Code:", "Warning:", "Invalid", "NaN", "Fatal", "failed", "Exception", "cannot"))
+                    ]
+                    picked = list(dict.fromkeys((hot[:3] if hot else []) + lines[-2:]))
+                    tail_line = " | ".join(picked)[-320:]
                     if tail_line:
-                        message = bounded_error_detail(f"{message} [solver log: {tail_line}]", 560)
+                        message = bounded_error_detail(f"{message} [solver log: {tail_line}]", 620)
             if api in {'python', 'study'} and effect == 'no_change' and type(result.get('solver_launches')) is int \
                     and 0 <= result['solver_launches'] <= 40:
                 structured.setdefault('solver_launches', result['solver_launches'])

@@ -35,6 +35,7 @@ _PARASITE_ALIASES = {
     "Alt": "Altitude",
     "alt": "Altitude",
     "altitude": "Altitude",
+    "altitude_m": "Altitude",
     "alt_m": "Altitude",
     "Hinf": "Altitude",
     "sref": "Sref",
@@ -206,17 +207,28 @@ def normalize_option_entry(entry: dict[str, Any], analysis_name: str | None = No
         out["inputs"] = {k: _wrap_native_input(v, expected_type=_expected_input_type(kind, k)) for k, v in out["inputs"].items()}
 
     if kind in ("parasite_drag", "vspaero_sweep", "vspaero_stability"):
-        hoisted = {k: out.pop(k) for k in list(out) if k in _TOP_LEVEL_SETTINGS}
+        hoist_keys = _TOP_LEVEL_SETTINGS | (set(_PARASITE_ALIASES) if kind == "parasite_drag" else set())
+        hoisted = {k: out.pop(k) for k in list(out) if k in hoist_keys}
         if hoisted:
             merged = dict(out.get("settings") or {}) if isinstance(out.get("settings"), dict) else {}
             for k, v in hoisted.items():
                 merged.setdefault(k, v)
             out["settings"] = merged
     if kind == "parasite_drag" and isinstance(out.get("settings"), dict):
+        len_unit_str = {"mm": 0, "cm": 1, "m": 2, "in": 3, "ft": 4}
+        alt_unit_str = {"ft": 0, "m": 1}
         raw_pd = dict(out["settings"])
         pd_norm: dict[str, Any] = {}
         for k, v in raw_pd.items():
             canonical = _PARASITE_ALIASES.get(k, k)
+            if canonical == "LengthUnit" and isinstance(v, str):
+                mapped = len_unit_str.get(v.strip().lower())
+                if mapped is not None:
+                    v = mapped
+            elif canonical == "AltLengthUnit" and isinstance(v, str):
+                mapped = alt_unit_str.get(v.strip().lower())
+                if mapped is not None:
+                    v = mapped
             if canonical in pd_norm and pd_norm[canonical] != v:
                 raise ValueError(f"Conflicting settings aliases for {canonical}")
             pd_norm[canonical] = v
@@ -240,6 +252,10 @@ def normalize_option_entry(entry: dict[str, Any], analysis_name: str | None = No
 
     if kind in ("vspaero_sweep", "vspaero_stability") and isinstance(out.get("settings"), dict):
         raw_s = dict(out["settings"])
+        if "stability_mode" in raw_s and isinstance(raw_s["stability_mode"], str):
+            sm_val = raw_s.pop("stability_mode").strip().lower()
+            if kind == "vspaero_stability" and "stability_mode" not in out:
+                out["stability_mode"] = sm_val
         s: dict[str, Any] = {}
         for k, v in raw_s.items():
             canonical = _VSPAERO_SETTING_ALIASES.get(k, k)

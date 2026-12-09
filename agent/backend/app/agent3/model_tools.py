@@ -342,28 +342,32 @@ def _wire_schema(name, raw):
             }
         schema['properties']['operations']['items'] = flattened
     if name == 'vsp_analyze':
-        # Expose high-frequency nested fields concisely; full modality contract remains in vsp_inspect(action='contract').
+        # Expose high-frequency nested fields matching NativeOptions accurately; full contract in vsp_inspect(action='contract').
         schema['properties']['options'] = {'type': ['object', 'null'], 'properties': {
             'analysis': definitions['NativeOptions']['properties']['analysis'],
             'mode_id': {'type': 'string'},
+            'stability_mode': {'type': 'string', 'enum': ['6dof', 'pitch', 'adjoint', 'roll_rate', 'pitch_rate', 'yaw_rate']},
             'conditions': {
                 'type': 'object',
                 'properties': {
-                    'alpha_deg': {'anyOf': [{'type': 'number'}, {'type': 'array', 'items': {'type': 'number'}}]},
-                    'beta_deg': {'anyOf': [{'type': 'number'}, {'type': 'array', 'items': {'type': 'number'}}]},
-                    'mach': {'anyOf': [{'type': 'number'}, {'type': 'array', 'items': {'type': 'number'}}]},
-                    'reynolds': {'anyOf': [{'type': 'number'}, {'type': 'array', 'items': {'type': 'number'}}]},
-                    'vinf': {'type': 'number'}, 'altitude_m': {'type': 'number'},
+                    'alpha_start_deg': {'type': 'number'},
+                    'alpha_end_deg': {'type': 'number'},
+                    'alpha_points': {'type': 'integer'},
+                },
+                'required': ['alpha_start_deg', 'alpha_end_deg', 'alpha_points'],
+            },
+            'flight_grid': {
+                'type': 'object',
+                'properties': {
+                    'beta_deg': {'type': 'array', 'items': {'type': 'number'}},
+                    'mach': {'type': 'array', 'items': {'type': 'number'}},
+                    'reynolds': {'type': 'array', 'items': {'type': 'number'}},
                 },
             },
             'settings': {
                 'type': 'object',
-                'properties': {
-                    'stability_mode': {'type': 'string'}, 'wake_iterations': {'type': 'integer'},
-                    'geom_set': {'type': 'integer'}, 'thin_geom_set': {'type': 'integer'},
-                    'sref': {'type': 'number'}, 'bref': {'type': 'number'}, 'cref': {'type': 'number'},
-                    'xcg': {'type': 'number'}, 'ycg': {'type': 'number'}, 'zcg': {'type': 'number'},
-                },
+                'description': 'Numeric native settings (VSPAERO: GeomSet, ThinGeomSet, RefFlag, Sref, bref, cref, Xcg, Ycg, Zcg, MachStart, BetaStart, ReCref, Vinf, Rho, WakeNumIter, NumWakeNodes, Symmetry; ParasiteDrag: LengthUnit[2=m], VelocityUnit[1=m/s], AltLengthUnit[1=m], FreestreamPropChoice[0=ISA], Altitude, Vinf, Mach, Sref, GeomSet).',
+                'additionalProperties': {'type': 'number'},
             },
             'mass': {
                 'type': 'object',

@@ -73,6 +73,16 @@ def _check_uniform_grid(axis: str, vals: list[Any]) -> list[float]:
     return nums
 
 
+def _nonempty_set_summary() -> str:
+    parts: list[str] = []
+    for idx in range(vsp.GetNumSets()):
+        ids = list(vsp.GetGeomSetAtIndex(idx))
+        if ids:
+            sname = vsp.GetSetName(idx) or f"Set_{idx}"
+            parts.append(f"{idx}:{sname}({len(ids)})")
+    return ", ".join(parts[:10])
+
+
 def _validate_geom_sets(thick_set: int | None, thin_set: int | None) -> None:
     num_sets = vsp.GetNumSets()
     for label, idx in (("GeomSet", thick_set), ("ThinGeomSet", thin_set)):
@@ -83,10 +93,18 @@ def _validate_geom_sets(thick_set: int | None, thin_set: int | None) -> None:
     thick_ids = set(vsp.GetGeomSetAtIndex(int(thick_set))) if (thick_set is not None and int(thick_set) >= 0) else set()
     thin_ids = set(vsp.GetGeomSetAtIndex(int(thin_set))) if (thin_set is not None and int(thin_set) >= 0) else set()
     if thick_set is not None and thin_set is not None and not thick_ids and not thin_ids:
-        raise ValueError(f"EMPTY_GEOM_SET: both GeomSet={thick_set} and ThinGeomSet={thin_set} are empty")
+        raise ValueError(
+            f"EMPTY_GEOM_SET: both GeomSet={thick_set} and ThinGeomSet={thin_set} are empty. "
+            f"Nonempty sets: [{_nonempty_set_summary()}]."
+        )
     overlap = thick_ids & thin_ids
     if overlap:
-        raise ValueError(f"OVERLAPPING_GEOM_SETS: {len(overlap)} geometry(s) appear in both GeomSet and ThinGeomSet")
+        raise ValueError(
+            f"OVERLAPPING_GEOM_SETS: GeomSet={thick_set} and ThinGeomSet={thin_set} share {len(overlap)} geometry(s). "
+            f"Nonempty sets: [{_nonempty_set_summary()}]. "
+            "For thin VLM on lifting surfaces only, pass settings.GeomSet=-1 and settings.ThinGeomSet=<lifting set index >= 3>; "
+            "for thick Panel mode on all bodies, pass settings.GeomSet=0 and settings.ThinGeomSet=-1."
+        )
 
 
 def _collect_vspaero_products(workdir: Path) -> list[dict[str, Any]]:
@@ -210,6 +228,12 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
         thick_set, thin_set = resolve_mode(mode_id)
     else:
         thick_set, thin_set = geom_set_ov, thin_set_ov
+        # When caller explicitly selects ONLY one geometry set without a Mode, disable the
+        # opposing default set (-1) so OpenVSP never silently double-meshes SET_ALL as both thick & thin.
+        if thick_set is not None and int(thick_set) >= 0 and thin_set is None:
+            thin_set = -1
+        elif thin_set is not None and int(thin_set) >= 0 and thick_set is None:
+            thick_set = -1
 
     vsp_container = vspaero_settings_container()
     if vsp_container:
@@ -249,6 +273,9 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
         set_analysis_input("VSPAEROComputeGeometry", "Symmetry", normalized["Symmetry"])
     geom_inputs = {k: (v[0] if isinstance(v, list) and len(v) == 1 else v)
                    for k, v in collect_analysis_inputs("VSPAEROComputeGeometry").items()}
+    eff_thick = int(geom_inputs["GeomSet"]) if isinstance(geom_inputs.get("GeomSet"), (int, float)) else None
+    eff_thin = int(geom_inputs["ThinGeomSet"]) if isinstance(geom_inputs.get("ThinGeomSet"), (int, float)) else None
+    _validate_geom_sets(eff_thick, eff_thin)
     vsp.ExecAnalysis("VSPAEROComputeGeometry")
 
     vsp.SetAnalysisInputDefaults("VSPAEROSweep")
