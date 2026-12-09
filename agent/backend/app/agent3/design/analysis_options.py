@@ -364,12 +364,21 @@ def _parse_flow_alpha(flow: FlowSpec) -> dict[str, Any] | None:
         return {"alpha_start_deg": a, "alpha_end_deg": a, "alpha_points": 1}
     if isinstance(flow.alpha_deg, list) and flow.alpha_deg:
         vals = [float(v) for v in flow.alpha_deg if isinstance(v, (int, float)) and not isinstance(v, bool)]
-        if len(vals) != len(flow.alpha_deg):
+        if len(vals) != len(flow.alpha_deg) or any(not math.isfinite(v) for v in vals):
             raise ValueError("flow.alpha_deg entries must be finite numbers")
         if len(vals) == 1:
             return {"alpha_start_deg": vals[0], "alpha_end_deg": vals[0], "alpha_points": 1}
-        if vals[-1] <= vals[0]:
-            raise ValueError("flow.alpha_deg list must be strictly increasing")
+        if any(b <= a for a, b in zip(vals, vals[1:], strict=False)):
+            raise ValueError(
+                "flow.alpha_deg list must be strictly increasing uniform points (e.g. [-2, 0, 2, 4, 6]); "
+                "use alpha_start_deg/alpha_end_deg/alpha_points for explicit range+count."
+            )
+        step = (vals[-1] - vals[0]) / (len(vals) - 1)
+        if any(abs(v - (vals[0] + i * step)) > max(1e-5, 1e-4 * abs(step)) for i, v in enumerate(vals)):
+            raise ValueError(
+                "flow.alpha_deg list must be uniformly spaced (VSPAERO takes a uniform alpha grid); "
+                "use alpha_start_deg/alpha_end_deg/alpha_points."
+            )
         return {"alpha_start_deg": vals[0], "alpha_end_deg": vals[-1], "alpha_points": min(41, len(vals))}
     return None
 
@@ -432,26 +441,45 @@ def _apply_declarative_flow_and_reference(
             cm_entry["mass"] = {**cm_mass, **existing_mass}
             bopts["comp_mass"] = cm_entry
 
-    # 2) Populate parasite_drag settings from flow + reference
+    # 2) Populate parasite_drag settings from flow + reference (preserving explicit caller overrides)
     if "parasite_drag" in requested:
-        pd_defaults: dict[str, Any] = {"LengthUnit": 2, "VelocityUnit": 1, "AltLengthUnit": 1, "FreestreamPropChoice": 0}
+        shared_settings_raw = opts.get("settings") if isinstance(opts.get("settings"), dict) else {}
+        if analyses is None and opts.get("analysis") == "parasite_drag":
+            existing = dict(shared_settings_raw)
+        else:
+            pd_entry_init = dict(bopts.get("parasite_drag") or {})
+            existing = dict(pd_entry_init.get("settings") or {}) if isinstance(pd_entry_init.get("settings"), dict) else {}
+        explicit_pd_keys = set(existing) | {k for k in shared_settings_raw if k in _PARASITE_KNOWN_KEYS or k in _PARASITE_ALIASES}
+        caller_uses_mach_or_rel = bool(
+            {"Mach", "mach", "Re_L", "re_l"} & explicit_pd_keys
+            or existing.get("FreestreamPropChoice") == 5
+            or shared_settings_raw.get("FreestreamPropChoice") == 5
+        )
+        pd_defaults: dict[str, Any] = {"LengthUnit": 2, "AltLengthUnit": 1, "FreestreamPropChoice": 0}
+        if not caller_uses_mach_or_rel:
+            pd_defaults["VelocityUnit"] = 1
         if flow is not None:
-            pd_defaults["Altitude"] = float(flow.altitude_m)
-            if derived_vinf is not None:
+            flow_has_explicit_alt = isinstance(flow_raw, dict) and "altitude_m" in flow_raw
+            if flow_has_explicit_alt or not ({"Altitude", "Alt", "alt", "altitude", "altitude_m", "alt_m", "Hinf"} & explicit_pd_keys):
+                pd_defaults["Altitude"] = float(flow.altitude_m)
+            if derived_vinf is not None and not caller_uses_mach_or_rel and not ({"Vinf", "vinf"} & explicit_pd_keys):
                 pd_defaults["Vinf"] = round(derived_vinf, 6)
         if ref is not None:
-            if ref.sref is not None:
+            if ref.sref is not None and not ({"Sref", "sref", "ref_area", "RefArea", "S_ref"} & explicit_pd_keys):
                 pd_defaults["Sref"] = float(ref.sref)
                 pd_defaults["RefFlag"] = 0
-            if ref.oml_set is not None:
+            if ref.oml_set is not None and not ({"GeomSet", "geom_set"} & explicit_pd_keys):
                 pd_defaults["GeomSet"] = int(ref.oml_set)
         if analyses is None and opts.get("analysis") == "parasite_drag":
-            existing = dict(opts.get("settings") or {}) if isinstance(opts.get("settings"), dict) else {}
             opts["settings"] = {**pd_defaults, **existing}
         else:
+            # Propagate explicit shared parasite_drag keys (e.g. Vinf, Altitude, Sref) above flow defaults!
+            shared_pd_explicit = {
+                k: v for k, v in shared_settings_raw.items()
+                if k in (_PARASITE_KNOWN_KEYS - {"GeomSet", "UseModeFlag"}) or k in _PARASITE_ALIASES
+            }
             pd_entry = dict(bopts.get("parasite_drag") or {})
-            existing = dict(pd_entry.get("settings") or {}) if isinstance(pd_entry.get("settings"), dict) else {}
-            pd_entry["settings"] = {**pd_defaults, **existing}
+            pd_entry["settings"] = {**pd_defaults, **shared_pd_explicit, **existing}
             bopts["parasite_drag"] = pd_entry
 
     # 3) Populate wave_drag inputs from flow + reference
@@ -507,6 +535,8 @@ def _apply_declarative_flow_and_reference(
                 vs_defaults["Xcg"], vs_defaults["Ycg"], vs_defaults["Zcg"] = ref.cg[0], ref.cg[1], ref.cg[2]
             if ref.lifting_set is not None:
                 vs_defaults["ThinGeomSet"] = int(ref.lifting_set)
+                # Ensure thin-only VLM parity in Browser WASM (which does not auto-clear default GeomSet).
+                vs_defaults["GeomSet"] = -1
         existing_s = dict(opts.get("settings") or {}) if isinstance(opts.get("settings"), dict) else {}
         if vs_defaults:
             opts["settings"] = {**vs_defaults, **existing_s}

@@ -375,16 +375,23 @@ def execute(tools, args: AnalyzeInput):
             elif opt.analysis == "parasite_drag":
                 fs = digest.get("freestream") if isinstance(digest.get("freestream"), dict) else {}
                 eff = digest.get("effective_inputs") if isinstance(digest.get("effective_inputs"), dict) else {}
-                for src_key, dst_key in (("vinf", "Vinf"), ("mach", "MachStart"), ("rho", "Rho"), ("re_l", "Re_L")):
-                    val = fs.get(src_key)
-                    if isinstance(val, (int, float)) and not isinstance(val, bool) and val > 0:
-                        p1_flow[dst_key] = float(val)
-                for eff_key, dst_key in (("Vinf", "Vinf"), ("Mach", "MachStart"), ("Density", "Rho"), ("Re_L", "Re_L"), ("Sref", "Sref")):
-                    if dst_key not in p1_flow and eff_key in eff:
-                        raw_v = eff[eff_key]
-                        v0 = raw_v[0] if isinstance(raw_v, list) and raw_v else raw_v
-                        if isinstance(v0, (int, float)) and not isinstance(v0, bool) and v0 > 0:
-                            p1_flow[dst_key] = float(v0)
+                lu_raw = eff.get("LengthUnit")
+                vu_raw = eff.get("VelocityUnit")
+                lu_v = lu_raw[0] if isinstance(lu_raw, list) and lu_raw else lu_raw
+                vu_v = vu_raw[0] if isinstance(vu_raw, list) and vu_raw else vu_raw
+                # Only propagate ParasiteDrag freestream into VSPAERO when SI units (m, m/s) are active.
+                is_si_pd = (lu_v in (None, 2)) and (vu_v in (None, 1))
+                if is_si_pd:
+                    for src_key, dst_key in (("vinf", "Vinf"), ("mach", "MachStart"), ("rho", "Rho"), ("re_l", "Re_L")):
+                        val = fs.get(src_key)
+                        if isinstance(val, (int, float)) and not isinstance(val, bool) and val > 0:
+                            p1_flow[dst_key] = float(val)
+                    for eff_key, dst_key in (("Vinf", "Vinf"), ("Mach", "MachStart"), ("Density", "Rho"), ("Re_L", "Re_L"), ("Sref", "Sref")):
+                        if dst_key not in p1_flow and eff_key in eff:
+                            raw_v = eff[eff_key]
+                            v0 = raw_v[0] if isinstance(raw_v, list) and raw_v else raw_v
+                            if isinstance(v0, (int, float)) and not isinstance(v0, bool) and v0 > 0:
+                                p1_flow[dst_key] = float(v0)
 
         auto_cg_requested = args.reference is not None and args.reference.cg == "auto_from_mass"
         updated_phase2: list[NativeOptions] = []
@@ -392,7 +399,7 @@ def execute(tools, args: AnalyzeInput):
             if opt.analysis in {"vspaero_sweep", "vspaero_stability"}:
                 s = dict(opt.settings or {})
                 changed = False
-                if p1_cg is not None and (auto_cg_requested or not all(k in s for k in ("Xcg", "Ycg", "Zcg"))):
+                if p1_cg is not None and (auto_cg_requested or not any(k in s for k in ("Xcg", "Ycg", "Zcg"))):
                     s["Xcg"], s["Ycg"], s["Zcg"] = p1_cg[0], p1_cg[1], p1_cg[2]
                     dag_injected["cg"] = [round(v, 5) for v in p1_cg]
                     changed = True

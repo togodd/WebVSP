@@ -297,6 +297,7 @@ class LedgerService:
         def edit(ledger: dict) -> None:
             if auto_baseline is not None:
                 ledger["baseline"] = auto_baseline
+                invalidate(ledger, {"geometry"})
                 upsert_tree_node(
                     ledger,
                     candidate_ref=auto_baseline["snapshot_ref"],

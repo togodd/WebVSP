@@ -458,8 +458,27 @@ def _resolve_source_snapshot(tools, snapshot_ref: str):
             raise ScopeError("BASE_CREATE_FAILED", "Could not create blank base snapshot.", "Retry workspace(action='freeze_blank').")
         return tools.project_snapshot(str(base_id)), str(base_id)
     if ref == "live":
-        from .request_schemas import Snapshot
+        from .operation_schemas import Snapshot
 
+        registry = getattr(tools, "registry", None)
+        runtime = getattr(tools, "runtime", None)
+        has_live = (
+            (registry is None or registry.get("design_snapshot") is not None)
+            and (
+                runtime is None
+                or (
+                    runtime.has_live_browser()
+                    if hasattr(runtime, "has_live_browser")
+                    else bool(getattr(runtime, "_browser_session", None))
+                )
+            )
+        )
+        if not has_live:
+            raise ScopeError(
+                "BROWSER_UNAVAILABLE",
+                "No live WebVSP browser tab is bound for snapshot_ref='live'.",
+                "Use snapshot_ref='blank' (default) or pass an existing candidate_ref when running headless.",
+            )
         res = tools.snapshot(Snapshot())
         base_id = (res.data or {}).get("base_ref") if getattr(res, "data", None) else None
         if not base_id:
@@ -474,6 +493,11 @@ def _resolve_source_snapshot(tools, snapshot_ref: str):
 
 def execute(tools, args: PythonInput, *, api: str = "python"):
     source, auto_base_ref = _resolve_source_snapshot(tools, args.snapshot_ref)
+    vision_warnings: list[dict[str, str]] = []
+    if auto_base_ref is not None and args.max_solver_launches > 0 and getattr(tools, "runtime", None) is not None:
+        from app.agent3.vision_gate import require_visual_ready
+
+        vision_warnings = require_visual_ready(tools.runtime, tools.project_id, source.content_hash) or []
     if args.script_ref is not None:
         base_code = _load_script_from_ref(tools, args.script_ref)
         effective_code = (
@@ -643,6 +667,7 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
         "artifact": _descriptor(candidate),
         "analysis_status": "not_run",
         "runtime_scope": "Fresh native snapshot and Python globals; imported modules persist within this Agent run.",
+        **({"vision_warnings": vision_warnings, "visual_alignment_status": "warning"} if vision_warnings else {}),
     }
     if api == "python" and args.render is not None and receipt.geometry_count > 0:
         from .render_tool import RenderInput

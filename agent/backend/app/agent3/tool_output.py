@@ -25,13 +25,14 @@ _PROTECTED = {'ok','summary','code','effect_state','durability_status','candidat
               'geometry_audit','seam_audit','mesh_quality','slice_audit','blueprint_diff',
               'vision_warnings','visual_alignment_status','storage_scope',
               'script_ref','errors','error_count','model_receipt','anomalies','diagnostic',
-              'did_you_mean','action_schema','view_image','render_summary','render_error','dag_injected'}
+              'did_you_mean','action_schema','view_image','model_identity','render_summary','render_error','dag_injected'}
 _EXACT = ('evidence_map', 'wall_ms', 'semantic_summary', 'vehicle_summary', 'geometry', 'section_id', 'sections',
           'section_semantics', 'dimensions', 'drivers', 'airfoils', 'controls', 'sets', 'missing',
           'ambiguous_parameter_names', 'unmatched_parameter_names', 'next_action',
           'has_adv_links', 'configuration_counts',
           'seam_audit', 'mesh_quality', 'slice_audit', 'blueprint_diff',
-          'script_ref', 'errors', 'anomalies', 'diagnostic', 'did_you_mean', 'action_schema', 'view_image', 'dag_injected')
+          'script_ref', 'errors', 'anomalies', 'diagnostic', 'did_you_mean', 'action_schema',
+          'view_image', 'model_identity', 'dag_injected')
 
 
 def _compact_geometry_audit(audit: dict) -> dict:
@@ -642,7 +643,9 @@ def project_output(payload: dict, limit: int = MAX_TOOL_MESSAGE_BYTES) -> tuple[
     selected = {}
     if isinstance(data, dict):
         priority = ('code','effect_state','durability_status','candidate_ref','script_ref','base_ref','model_ref','run_id',
-                    'snapshot_sha256','artifact_ref','artifact_id','python_evidence','solver_launches','stdout',
+                    'snapshot_sha256','artifact_ref','artifact_id','view_image','model_identity','render_summary','render_error',
+                    'python_evidence','solver_launches','stdout',
+                    'did_you_mean','action_schema','dag_injected',
                     'errors','error_count','diagnostic','anomalies','model_receipt',
                     'has_adv_links','configuration_counts','adv_link_readback',
                     'geometry_audit','seam_audit','mesh_quality','slice_audit','blueprint_diff',

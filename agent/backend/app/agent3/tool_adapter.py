@@ -30,7 +30,7 @@ class BreakerState:
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self.repeat_failures: dict[str, tuple[int, str]] = {}
-        self.python_code_runs: dict[tuple[str, str, str], tuple[str, bool, str, str, str]] = {}
+        self.python_code_runs: dict[tuple[str, str, str], tuple[str, bool, str, str, str, dict[str, Any]]] = {}
         self.analyze_successes: dict[str, tuple[str, dict[str, Any]]] = {}
         self.ledger_mutation_successes: dict[str, tuple[str, dict[str, Any]]] = {}
 
@@ -104,17 +104,19 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
         py_key: tuple[str, str, str] | None = None
         if canon_name == "vsp_python":
             snap_ref = str(canon_args.get("snapshot_ref") or "blank")
-            render_sig = json.dumps(
-                {"r": canon_args.get("render"), "ro": canon_args.get("render_options")},
-                sort_keys=True,
-                ensure_ascii=False,
-                default=str,
-            )
-            if isinstance(canon_args.get("code"), str):
-                py_key = (snap_ref, f"code:{render_sig}", canon_args["code"].strip())
-            elif isinstance(canon_args.get("script_ref"), str):
-                edits_sig = json.dumps(canon_args.get("edits") or [], sort_keys=True, ensure_ascii=False, default=str)
-                py_key = (snap_ref, f"patch:{render_sig}", f"{canon_args['script_ref']}:{edits_sig}")
+            # Never cache against mutable "live" tab state.
+            if snap_ref != "live":
+                render_sig = json.dumps(
+                    {"r": canon_args.get("render"), "ro": canon_args.get("render_options")},
+                    sort_keys=True,
+                    ensure_ascii=False,
+                    default=str,
+                )
+                if isinstance(canon_args.get("code"), str):
+                    py_key = (snap_ref, f"code:{render_sig}", canon_args["code"].strip())
+                elif isinstance(canon_args.get("script_ref"), str):
+                    edits_sig = json.dumps(canon_args.get("edits") or [], sort_keys=True, ensure_ascii=False, default=str)
+                    py_key = (snap_ref, f"patch:{render_sig}", f"{canon_args['script_ref']}:{edits_sig}")
         ledger_mut_key = None
         if canon_name.startswith("ledger_") and canon_name not in {"ledger_get", "ledger_compare_nodes"}:
             norm_ledger = {k: v for k, v in canon_args.items() if k != "version"}
@@ -160,7 +162,7 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                 },
             )
         elif py_prior is not None:
-            prior_cand, prior_changed, prior_stdout, prior_ev_ref, prior_script_ref = py_prior
+            prior_cand, prior_changed, prior_stdout, prior_ev_ref, prior_script_ref, prior_render_extras = py_prior
             state_note = (
                 "created a modified model candidate"
                 if prior_changed
@@ -179,6 +181,7 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                     "cache_hit": True,
                     "candidate_ref": prior_cand,
                     **({"script_ref": prior_script_ref} if prior_script_ref else {}),
+                    **prior_render_extras,
                     "snapshot_changed": prior_changed,
                     "snapshot_unchanged": not prior_changed,
                     **({"stdout": prior_stdout} if prior_stdout else {}),
@@ -236,7 +239,21 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                         ev_desc = result.data.get("python_evidence")
                         ev_ref = str(ev_desc["artifact_ref"]) if isinstance(ev_desc, dict) and ev_desc.get("artifact_ref") else ""
                         s_ref = str(result.data.get("script_ref") or "")
-                        python_code_runs[py_key] = (cand_ref, snap_changed, stdout_snip, ev_ref, s_ref)
+                        render_extras = {
+                            k: result.data[k]
+                            for k in (
+                                "view_image",
+                                "model_identity",
+                                "render_summary",
+                                "geometry_audit",
+                                "seam_audit",
+                                "mesh_quality",
+                                "slice_audit",
+                                "blueprint_diff",
+                            )
+                            if result.data.get(k) is not None
+                        }
+                        python_code_runs[py_key] = (cand_ref, snap_changed, stdout_snip, ev_ref, s_ref, render_extras)
                     if spec.name in {"vsp_edit", "vsp_python", "vsp_analyze"}:
                         ledger_mutation_successes.clear()
                     if ledger_mut_key:

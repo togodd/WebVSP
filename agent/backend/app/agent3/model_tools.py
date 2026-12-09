@@ -178,13 +178,24 @@ def compact_schema(schema, *, outline=False):
     return result
 
 
+def _shape_key(schema):
+    if not isinstance(schema, dict):
+        return schema
+    return {k: _shape_key(v) for k, v in schema.items() if k not in {'description', 'default'}}
+
+
 def _merge_property(previous, value):
     if previous is None or previous == value:
         return value
+    if _shape_key(previous) == _shape_key(value):
+        return previous
     variants = previous.get('anyOf', [previous]) if previous.keys() == {'anyOf'} else [previous]
+    seen_shapes = [_shape_key(v) for v in variants]
     for candidate in value.get('anyOf', [value]) if value.keys() == {'anyOf'} else [value]:
-        if candidate not in variants:
+        cand_shape = _shape_key(candidate)
+        if cand_shape not in seen_shapes:
             variants = [*variants, candidate]
+            seen_shapes.append(cand_shape)
     if len(variants) == 1:
         return variants[0]
     return compact_schema({'anyOf': variants}, outline=True)
@@ -459,7 +470,7 @@ def _wire_schema(name, raw):
         if 'flow' in schema['properties']:
             schema['properties']['flow'] = {
                 'type': ['object', 'null'],
-                'description': 'Declarative ISA flow (altitude_m, vinf_m_s|mach, alpha_deg|[a0,a1,n], beta_deg, wake_iter).',
+                'description': 'Declarative ISA flow (altitude_m, vinf_m_s|mach, alpha_deg [scalar or uniform list], alpha_start_deg/alpha_end_deg/alpha_points, beta_deg, wake_iter).',
                 'properties': {
                     'altitude_m': {'type': 'number', 'default': 0.0},
                     'vinf_m_s': {'type': ['number', 'null']},
@@ -498,7 +509,7 @@ def _wire_schema(name, raw):
                             ('options', 'object'), ('airfoil', 'object'), ('loads', 'object'),
                             ('dynamics', 'object'), ('performance', 'object'), ('sweep', 'object')):
             if field in schema['properties']:
-                schema['properties'][field] = {'type': [kind, 'null']} if field in ('specs', 'load_cases', 'mission', 'vehicle_profile', 'study', 'candidates', 'options', 'dynamics', 'loads', 'sweep') else {'type': kind}
+                schema['properties'][field] = {'type': [kind, 'null']} if field in ('specs', 'load_cases', 'mission', 'evidence', 'vehicle_profile', 'study', 'candidates', 'options', 'dynamics', 'loads', 'sweep') else {'type': kind}
     reachable = _reachable_definitions(schema, definitions)
     if reachable:
         schema['$defs'] = reachable
@@ -737,15 +748,19 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
             raise ToolError('Select a declared action and pass its fields at the top level.', code='INVALID_ACTION')
         target = choices[action]
         arguments = {key: value for key, value in call.arguments.items() if key != 'action'}
-        if call.name == 'vsp_inspect' and action == 'model':
-            if isinstance(arguments.get('snapshot_ref'), str) and 'candidate_ref' not in arguments:
-                arguments['candidate_ref'] = arguments.pop('snapshot_ref')
-            if isinstance(arguments.get('candidate_ref'), str) and arguments['candidate_ref'].strip():
-                action, target = 'candidate', choices['candidate']
-            elif isinstance(arguments.get('geometry_id'), str) and arguments['geometry_id'].strip():
-                action, target = 'geometry', choices['geometry']
-            else:
-                action, target = 'live', choices['live']
+        if call.name == 'vsp_inspect' and action in {'model', 'candidate'}:
+            snap_val = arguments.pop('snapshot_ref', None)
+            has_cand = isinstance(arguments.get('candidate_ref'), str) and bool(arguments['candidate_ref'].strip())
+            if not has_cand and isinstance(snap_val, str) and snap_val.strip():
+                arguments['candidate_ref'] = snap_val.strip()
+                has_cand = True
+            if action == 'model':
+                if has_cand:
+                    action, target = 'candidate', choices['candidate']
+                elif isinstance(arguments.get('geometry_id'), str) and arguments['geometry_id'].strip():
+                    action, target = 'geometry', choices['geometry']
+                else:
+                    action, target = 'live', choices['live']
         if target == 'model_inspect':
             if isinstance(arguments.get('geometry_id'), str) and arguments['geometry_id'].strip():
                 action, target = 'geometry', choices['geometry']
@@ -776,6 +791,12 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
         contract += f', action_name="{action}"'
     spec = registry.get(target)
     if spec is None:
+        if call.name == 'vsp_inspect' and target in {'model_inspect', 'geometry_inspect'}:
+            raise ToolError(
+                'No live browser tab is bound in headless mode; pass snapshot_ref or candidate_ref to vsp_inspect(action="model").',
+                code='BROWSER_UNAVAILABLE',
+                next_action='Call vsp_inspect(action="model", snapshot_ref=<candidate_ref>) or vsp_inspect(action="candidates").',
+            )
         raise ToolError('This action requires a browser-bound run.', code='ACTION_UNAVAILABLE')
     _repair_inspection_scope(target, arguments)
     if target == 'ledger_rollback' and 'baseline_ref' not in arguments and isinstance(arguments.get('candidate_ref'), str):
@@ -790,7 +811,12 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
             if not raw_name.lower().endswith('.vsp3'):
                 raw_name = f'{raw_name}.vsp3'
             arguments['path'] = raw_name if '/' in raw_name else f'/work/{raw_name}'
+    coercion_schema = spec.parameters
     allowed = list(spec.parameters.get('properties', {}))
+    if target == 'vsp_render':
+        wire_render = _wire_schema('vsp_render', spec.parameters)
+        coercion_schema = {**spec.parameters, 'properties': {**wire_render.get('properties', {}), **spec.parameters.get('properties', {})}}
+        allowed = list(dict.fromkeys([*allowed, *wire_render.get('properties', {})]))
     required = spec.parameters.get('required', [])
     if target == 'vsp_analyze':
         from app.agent3.design.analysis_normalize import normalize_option_entry
@@ -813,7 +839,7 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
                 required=required,
                 allowed_fields=allowed,
             ) from error
-    arguments = _coerce_wire_arguments(spec.parameters, arguments)
+    arguments = _coerce_wire_arguments(coercion_schema, arguments)
     extra = arguments.keys() - set(allowed)
     sibling_fields = [f"{sibling}: {', '.join(sorted(extra & registered.parameters.get('properties', {}).keys()))}"
                       for sibling, private in (choices or {}).items() if private != target

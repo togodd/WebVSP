@@ -91,7 +91,9 @@ class DesignTools(
             try:
                 vision_warnings: list[dict[str, str]] = []
                 if (name == "vsp_analyze" and validated.polar_path is None) or (
-                    name == "vsp_python" and validated.max_solver_launches > 0
+                    name == "vsp_python"
+                    and validated.max_solver_launches > 0
+                    and validated.snapshot_ref not in {"blank", "live"}
                 ):
                     from app.agent3.vision_gate import require_visual_ready
 

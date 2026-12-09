@@ -416,3 +416,105 @@ def test_tier0_vspkit_card_ssot_bounded():
     assert "vk.add_multi_wing(" in card
     assert "SYM_XZ=2" in card
     assert len(card.encode("utf-8")) < 3200
+
+
+def test_opt3_review_fixes_p0_and_p1():
+    from app.agent3.design.common import ScopeError
+    from app.agent3.tool_adapter import BreakerState, _tool_from_spec
+
+    # 1) P0 #1: snapshot_ref="live" in headless raises BROWSER_UNAVAILABLE (not ImportError or NATIVE_WORKER_UNAVAILABLE)
+    headless_tools = SimpleNamespace(
+        registry=Registry(),
+        runtime=SimpleNamespace(has_live_browser=lambda: False),
+        project_id="p1",
+    )
+    with pytest.raises(ScopeError) as live_exc:
+        run_python(headless_tools, PythonInput(snapshot_ref="live", code="x = 1\n"))
+    assert live_exc.value.code == "BROWSER_UNAVAILABLE"
+
+    # 2) P1 #3: tool_adapter cache hit preserves inline view_image and skips caching for snapshot_ref="live"
+    calls = []
+
+    class _Reg:
+        def get(self, name):
+            return ToolSpec(
+                name=name, description="py", family="design", effect="artifact",
+                parameters={
+                    "type": "object",
+                    "properties": {"snapshot_ref": {"type": "string"}, "code": {"type": "string"}, "render": {"type": "string"}},
+                },
+            )
+
+        def has_validator(self, name):
+            return False
+
+        def execute(self, call, thread_id):
+            calls.append(call.arguments)
+            return ToolResult(
+                call_id=call.id, ok=True, summary="ok",
+                data={
+                    "candidate_ref": f"cand_{len(calls)}",
+                    "script_ref": "scr_1",
+                    "view_image": {"artifact_ref": "img_cached_1", "type": "engineering_views_png"},
+                    "model_identity": {"label": "M", "snapshot_ref": "cand_1", "short_sha": "12345678"},
+                },
+            )
+
+    breaker = BreakerState()
+    st = _tool_from_spec(
+        ToolSpec(name="vsp_python", description="py", family="design", effect="artifact"),
+        _Reg(), "t1", breaker=breaker, vision_enabled=True,
+    )
+    st.func(snapshot_ref="blank", code="x = 1", render="detail_4view")
+    text2, art2 = st.func(snapshot_ref="blank", code="x = 1", render="detail_4view")
+    assert len(calls) == 1
+    assert art2["data"]["view_image"]["artifact_ref"] == "img_cached_1"
+    # Mutable "live" must NOT hit cache
+    st.func(snapshot_ref="live", code="x = 1")
+    st.func(snapshot_ref="live", code="x = 1")
+    assert len(calls) == 3
+
+    # 3) P1 #4: read-only vsp_python (snapshot_unchanged=True) with inline view_image surfaces image
+    ro_data = {
+        "candidate_ref": "cand_ro", "snapshot_unchanged": True, "snapshot_sha256": "deadbeef" * 8,
+        "view_image": {"artifact_ref": "img_ro_1", "type": "engineering_views_png"},
+    }
+    msgs = [
+        HumanMessage(content="inspect"),
+        ToolMessage(content=json.dumps({"ok": True, "data": ro_data}), name="vsp_python", tool_call_id="tc_ro", artifact={"ok": True, "data": ro_data}),
+    ]
+    blocks = _latest_render_image_blocks(msgs, lambda d: {"type": "image_url", "ref": d["artifact_ref"]}, 2)
+    assert any(b.get("ref") == "img_ro_1" for b in blocks if isinstance(b, dict))
+
+    # 4) P1 #5 & #6: non-uniform flow.alpha_deg rejected; lifting_set sets GeomSet=-1
+    with pytest.raises(ValueError, match="uniformly spaced"):
+        AnalyzeInput.model_validate({
+            "snapshot_ref": "c1",
+            "analyses": ["vspaero_sweep"],
+            "flow": {"altitude_m": 0, "vinf_m_s": 50, "alpha_deg": [-2, 0, 5]},
+        })
+    an_ls = AnalyzeInput.model_validate({
+        "snapshot_ref": "c1",
+        "analyses": ["vspaero_sweep"],
+        "flow": {"altitude_m": 0, "vinf_m_s": 50, "alpha_deg": [0, 2, 4]},
+        "reference": {"sref": 10.0, "bref": 8.0, "cref": 1.25, "lifting_set": 5},
+    })
+    assert an_ls.resolved()[0].settings["GeomSet"] == -1
+    assert an_ls.resolved()[0].settings["ThinGeomSet"] == 5
+
+    # 5) P1 #8: vsp_inspect(action="model") handles candidate_ref=None & headless BROWSER_UNAVAILABLE
+    reg = Registry()
+    reg.register(
+        ToolSpec(
+            name="design_candidate_inspect", family="design", description="Inspect",
+            parameters={"type": "object", "properties": {"candidate_ref": {"type": "string"}}, "required": ["candidate_ref"], "additionalProperties": False},
+            effect="read", approval="auto",
+        ),
+        lambda args: ToolResult(call_id="", ok=True, summary="ok", data={}),
+    )
+    resolved = resolve_call(reg, ToolCall(name="vsp_inspect", arguments={"action": "model", "snapshot_ref": "cand_9", "candidate_ref": None}))
+    assert resolved.name == "design_candidate_inspect" and resolved.arguments == {"candidate_ref": "cand_9"}
+    with pytest.raises(ToolError) as headless_inspect_exc:
+        resolve_call(reg, ToolCall(name="vsp_inspect", arguments={"action": "model"}))
+    assert headless_inspect_exc.value.data["code"] == "BROWSER_UNAVAILABLE"
+
