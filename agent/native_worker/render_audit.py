@@ -242,12 +242,203 @@ def compute_mesh_quality(parts: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def _subsample_verts(verts: np.ndarray, limit: int = 256) -> np.ndarray:
-    n = int(verts.shape[0])
-    if n <= limit:
-        return verts
-    idx = np.linspace(0, n - 1, limit, dtype=np.int32)
-    return verts[idx]
+def _select_overlap_tris(
+    verts: np.ndarray,
+    tris: np.ndarray,
+    box_min: np.ndarray,
+    box_max: np.ndarray,
+    limit: int = 512,
+) -> np.ndarray:
+    """Return (K, 3, 3) triangle vertices whose triangle AABB intersects [box_min, box_max]."""
+    if tris.shape[0] == 0:
+        return np.zeros((0, 3, 3), dtype=np.float64)
+    tri_v = verts[tris]  # (T, 3, 3)
+    t_min = tri_v.min(axis=1)
+    t_max = tri_v.max(axis=1)
+    mask = np.all(t_min <= box_max, axis=1) & np.all(t_max >= box_min, axis=1)
+    hits = tri_v[mask]
+    if hits.shape[0] > limit:
+        idx = np.linspace(0, hits.shape[0] - 1, limit, dtype=np.int32)
+        hits = hits[idx]
+    return hits
+
+
+def _segments_intersect_tris_batch(
+    p0: np.ndarray,
+    p1: np.ndarray,
+    tv0: np.ndarray,
+    tv1: np.ndarray,
+    tv2: np.ndarray,
+) -> bool:
+    """Vectorized paired Moller-Trumbore segment [p0, p1] vs triangle (tv0, tv1, tv2)."""
+    if p0.shape[0] == 0:
+        return False
+    d = p1 - p0
+    e1 = tv1 - tv0
+    e2 = tv2 - tv0
+    h = np.cross(d, e2)
+    det = np.einsum("ij,ij->i", e1, h)
+    valid = np.abs(det) > 1e-12
+    if not np.any(valid):
+        return False
+    p0, d, tv0, e1, e2, h, det = (
+        p0[valid], d[valid], tv0[valid], e1[valid], e2[valid], h[valid], det[valid],
+    )
+    inv_det = 1.0 / det
+    s = p0 - tv0
+    u = np.einsum("ij,ij->i", s, h) * inv_det
+    m = (u >= -1e-7) & (u <= 1.0 + 1e-7)
+    if not np.any(m):
+        return False
+    s, d, e1, e2, inv_det, u = s[m], d[m], e1[m], e2[m], inv_det[m], u[m]
+    q = np.cross(s, e1)
+    v = np.einsum("ij,ij->i", d, q) * inv_det
+    m2 = (v >= -1e-7) & ((u + v) <= 1.0 + 1e-7)
+    if not np.any(m2):
+        return False
+    t = np.einsum("ij,ij->i", e2[m2], q[m2]) * inv_det[m2]
+    return bool(np.any((t >= -1e-7) & (t <= 1.0 + 1e-7)))
+
+
+def _tris_intersect(ta: np.ndarray, tb: np.ndarray) -> bool:
+    """Detect whether any triangle in ta (Na,3,3) intersects any triangle in tb (Nb,3,3)."""
+    if ta.shape[0] == 0 or tb.shape[0] == 0:
+        return False
+    a_min = ta.min(axis=1)
+    a_max = ta.max(axis=1)
+    b_min = tb.min(axis=1)
+    b_max = tb.max(axis=1)
+    ov = np.all(a_min[:, None, :] <= b_max[None, :, :], axis=2) & np.all(a_max[:, None, :] >= b_min[None, :, :], axis=2)
+    ia, ib = np.nonzero(ov)
+    if ia.size == 0:
+        return False
+    if ia.size > 24_000:
+        pick = np.linspace(0, ia.size - 1, 24_000, dtype=np.int32)
+        ia, ib = ia[pick], ib[pick]
+    a_sub = ta[ia]
+    b_sub = tb[ib]
+    # Test all 3 edges of A against B, and all 3 edges of B against A.
+    for e_s, e_e in ((0, 1), (1, 2), (2, 0)):
+        if _segments_intersect_tris_batch(a_sub[:, e_s, :], a_sub[:, e_e, :], b_sub[:, 0, :], b_sub[:, 1, :], b_sub[:, 2, :]):
+            return True
+    for e_s, e_e in ((0, 1), (1, 2), (2, 0)):
+        if _segments_intersect_tris_batch(b_sub[:, e_s, :], b_sub[:, e_e, :], a_sub[:, 0, :], a_sub[:, 1, :], a_sub[:, 2, :]):
+            return True
+    return False
+
+
+def _point_inside_mesh(pt: np.ndarray, verts: np.ndarray, tris: np.ndarray) -> bool:
+    """Even-odd +X perturbed ray parity test against all mesh triangles."""
+    if tris.shape[0] == 0:
+        return False
+    tri_v = verts[tris]
+    # Slightly irrational direction avoids axis-aligned mesh edge/vertex hits.
+    d = np.array([1.0, 1.3729e-5, 2.9173e-5], dtype=np.float64)
+    v0, v1, v2 = tri_v[:, 0, :], tri_v[:, 1, :], tri_v[:, 2, :]
+    e1 = v1 - v0
+    e2 = v2 - v0
+    h = np.cross(d, e2)
+    det = np.einsum("ij,ij->i", e1, h)
+    valid = np.abs(det) > 1e-12
+    if not np.any(valid):
+        return False
+    v0, e1, e2, h, det = v0[valid], e1[valid], e2[valid], h[valid], det[valid]
+    inv_det = 1.0 / det
+    s = pt[None, :] - v0
+    u = np.einsum("ij,ij->i", s, h) * inv_det
+    m = (u >= 0.0) & (u <= 1.0)
+    if not np.any(m):
+        return False
+    s, e1, e2, inv_det, u = s[m], e1[m], e2[m], inv_det[m], u[m]
+    q = np.cross(s, e1)
+    v = np.einsum("j,ij->i", d, q) * inv_det
+    m2 = (v >= 0.0) & ((u + v) <= 1.0)
+    if not np.any(m2):
+        return False
+    t = np.einsum("ij,ij->i", e2[m2], q[m2]) * inv_det[m2]
+    hits = int(np.count_nonzero(t > 1e-9))
+    return (hits % 2) == 1
+
+
+def _min_points_to_tris_dist(pts: np.ndarray, tri_v: np.ndarray) -> float:
+    """Exact minimum Euclidean distance from points (P,3) to triangles (T,3,3) via Ericson Voronoi regions."""
+    if pts.shape[0] == 0 or tri_v.shape[0] == 0:
+        return float("inf")
+    if pts.shape[0] > 128:
+        pts = pts[np.linspace(0, pts.shape[0] - 1, 128, dtype=np.int32)]
+    a = tri_v[:, 0, :]  # (T, 3)
+    b = tri_v[:, 1, :]
+    c = tri_v[:, 2, :]
+    ab = b - a
+    ac = c - a
+    best_sq = float("inf")
+    # Broadcast in chunks of 32 points to keep peak memory tiny.
+    for start in range(0, pts.shape[0], 32):
+        p = pts[start : start + 32, None, :]  # (C, 1, 3)
+        ap = p - a[None, :, :]  # (C, T, 3)
+        d1 = np.einsum("ijk,jk->ij", ap, ab)
+        d2 = np.einsum("ijk,jk->ij", ap, ac)
+
+        bp = p - b[None, :, :]
+        d3 = np.einsum("ijk,jk->ij", bp, ab)
+        d4 = np.einsum("ijk,jk->ij", bp, ac)
+
+        cp = p - c[None, :, :]
+        d5 = np.einsum("ijk,jk->ij", cp, ab)
+        d6 = np.einsum("ijk,jk->ij", cp, ac)
+
+        vc = d1 * d4 - d3 * d2
+        vb = d5 * d2 - d1 * d6
+        va = d3 * d6 - d5 * d4
+
+        # Start with face interior projection, then overwrite Voronoi vertex/edge regions cleanly.
+        denom_face = va + vb + vc
+        safe_face = np.where(np.abs(denom_face) > 1e-18, denom_face, 1.0)
+        wf_v = vb / safe_face
+        wf_w = vc / safe_face
+        closest = a[None, :, :] + wf_v[:, :, None] * ab[None, :, :] + wf_w[:, :, None] * ac[None, :, :]
+
+        # Edge BC
+        m_bc = (va <= 0.0) & ((d4 - d3) >= 0.0) & ((d5 - d6) >= 0.0)
+        if np.any(m_bc):
+            bc_den = (d4 - d3) + (d5 - d6)
+            w_bc = (d4 - d3) / np.where(np.abs(bc_den) > 1e-18, bc_den, 1.0)
+            p_bc = b[None, :, :] + w_bc[:, :, None] * (c - b)[None, :, :]
+            closest = np.where(m_bc[:, :, None], p_bc, closest)
+        # Edge AC
+        m_ac = (vb <= 0.0) & (d2 >= 0.0) & (d6 <= 0.0)
+        if np.any(m_ac):
+            ac_den = d2 - d6
+            w_ac = d2 / np.where(np.abs(ac_den) > 1e-18, ac_den, 1.0)
+            p_ac = a[None, :, :] + w_ac[:, :, None] * ac[None, :, :]
+            closest = np.where(m_ac[:, :, None], p_ac, closest)
+        # Edge AB
+        m_ab = (vc <= 0.0) & (d1 >= 0.0) & (d3 <= 0.0)
+        if np.any(m_ab):
+            ab_den = d1 - d3
+            v_ab = d1 / np.where(np.abs(ab_den) > 1e-18, ab_den, 1.0)
+            p_ab = a[None, :, :] + v_ab[:, :, None] * ab[None, :, :]
+            closest = np.where(m_ab[:, :, None], p_ab, closest)
+        # Vertex C
+        m_c = (d6 >= 0.0) & (d5 <= d6)
+        if np.any(m_c):
+            closest = np.where(m_c[:, :, None], c[None, :, :], closest)
+        # Vertex B
+        m_b = (d3 >= 0.0) & (d4 <= d3)
+        if np.any(m_b):
+            closest = np.where(m_b[:, :, None], b[None, :, :], closest)
+        # Vertex A
+        m_a = (d1 <= 0.0) & (d2 <= 0.0)
+        if np.any(m_a):
+            closest = np.where(m_a[:, :, None], a[None, :, :], closest)
+
+        diff = p - closest
+        d2_min = float(np.min(np.einsum("ijk,ijk->ij", diff, diff)))
+        if d2_min < best_sq:
+            best_sq = d2_min
+            if best_sq <= 1e-16:
+                return 0.0
+    return math.sqrt(max(0.0, best_sq))
 
 
 def compute_seam_audit(
@@ -255,13 +446,12 @@ def compute_seam_audit(
     overall_min: np.ndarray,
     overall_max: np.ndarray,
 ) -> dict[str, Any]:
-    """Pure-mesh sampled surface-to-surface proximity audit eliminating AABB-overlap false negatives."""
+    """Pure-mesh triangle-intersection, containment & point-to-triangle surface proximity audit."""
     l_ref = max(float(np.max(overall_max - overall_min)), 1e-6)
     contact_tol = max(0.002 * l_ref, 0.01)
     float_tol = max(0.005 * l_ref, 0.02)
     near_aabb = max(0.03 * l_ref, 0.15)
 
-    sampled = [_subsample_verts(p["verts"], 256) for p in parts]
     by_gid = {str(p.get("geom_id") or ""): i for i, p in enumerate(parts) if p.get("geom_id")}
     pairs_out: list[dict[str, Any]] = []
     floating_seams: list[dict[str, Any]] = []
@@ -280,14 +470,50 @@ def compute_seam_audit(
             aabb_gap = _part_gap_3d(pi_boxes, pj_boxes)
             if not is_pc and aabb_gap > near_aabb:
                 continue
-            va = sampled[i]
-            vb = sampled[j]
-            if va.shape[0] == 0 or vb.shape[0] == 0:
+            va_all, ta_all = pi["verts"], pi["tris"]
+            vb_all, tb_all = pj["verts"], pj["tris"]
+            if va_all.shape[0] == 0 or vb_all.shape[0] == 0 or ta_all.shape[0] == 0 or tb_all.shape[0] == 0:
                 continue
-            # Vectorized pairwise squared distance: ||a - b||^2
-            diff = va[:, None, :] - vb[None, :, :]
-            min_surf_dist = float(np.sqrt(np.min(np.sum(diff * diff, axis=2))))
+
+            # Overlap/proximity box expanded to guarantee facing faces on both parts are included.
+            pad = max(aabb_gap, 0.0) + float_tol + 1e-4
+            ov_min = np.maximum(pi["min"], pj["min"]) - pad
+            ov_max = np.minimum(pi["max"], pj["max"]) + pad
+            ta_ov = _select_overlap_tris(va_all, ta_all, ov_min, ov_max, limit=512)
+            tb_ov = _select_overlap_tris(vb_all, tb_all, ov_min, ov_max, limit=512)
+            if ta_ov.shape[0] == 0:
+                ta_ov = va_all[ta_all[: min(256, ta_all.shape[0])]]
+            if tb_ov.shape[0] == 0:
+                tb_ov = vb_all[tb_all[: min(256, tb_all.shape[0])]]
+
             aabb_overlaps = aabb_gap <= contact_tol
+            contact_kind: str | None = None
+            if aabb_overlaps and _tris_intersect(ta_ov, tb_ov):
+                min_surf_dist = 0.0
+                contact_kind = "intersecting"
+            elif (
+                aabb_gap <= 1e-9
+                and np.all(pi["min"] >= pj["min"] - 1e-6)
+                and np.all(pi["max"] <= pj["max"] + 1e-6)
+                and _point_inside_mesh(va_all[0], vb_all, tb_all)
+            ):
+                min_surf_dist = 0.0
+                contact_kind = "enclosed"
+            elif (
+                aabb_gap <= 1e-9
+                and np.all(pj["min"] >= pi["min"] - 1e-6)
+                and np.all(pj["max"] <= pi["max"] + 1e-6)
+                and _point_inside_mesh(vb_all[0], va_all, ta_all)
+            ):
+                min_surf_dist = 0.0
+                contact_kind = "enclosed"
+            else:
+                pts_a = ta_ov.reshape(-1, 3)
+                pts_b = tb_ov.reshape(-1, 3)
+                d_ab = _min_points_to_tris_dist(pts_a, tb_ov)
+                d_ba = _min_points_to_tris_dist(pts_b, ta_ov)
+                min_surf_dist = min(d_ab, d_ba)
+
             if aabb_overlaps and min_surf_dist > float_tol:
                 status = "floating_seam"
             elif min_surf_dist <= float_tol:
@@ -301,6 +527,7 @@ def compute_seam_audit(
                 "aabb_gap": _round_n(aabb_gap, 4),
                 "min_surface_gap": _round_n(min_surf_dist, 4),
                 "status": status,
+                **({"contact_kind": contact_kind} if contact_kind else {}),
             }
             pairs_out.append(entry)
             if status == "floating_seam":
@@ -312,7 +539,7 @@ def compute_seam_audit(
         "floating_seam_count": len(floating_seams),
         "floating_seams": floating_seams[:8],
         "pairs": pairs_out[:16],
-        "scope": "Sampled surface vertex proximity on extracted triangles (<=256 verts/part).",
+        "scope": "Triangle-triangle intersection, containment & point-to-triangle proximity on extracted meshes.",
     }
 
 
@@ -456,7 +683,7 @@ def compute_section_slices(
             "max_step_jump_ratio": 0.0,
             "open_slice_stations": [],
             "internal_zero_gaps": [],
-            "sears_haack": None,
+            **({"sears_haack": None} if area_ruling_ref == "sears_haack" else {}),
             **({"mixed_polarity_parts": mixed_parts} if mixed_parts else {}),
         }
         return empty_audit, {"xs": [], "areas": [], "sh_areas": None, "stations": [], "x_min": x_min, "x_max": x_max}

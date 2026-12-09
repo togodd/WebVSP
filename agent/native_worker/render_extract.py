@@ -181,8 +181,10 @@ def _extract_xsec_segments(gid: str, budget: int) -> np.ndarray:
     if not (callable(getattr(vsp, "GetUWTess01", None)) and callable(getattr(vsp, "CompVecPnt01", None))):
         return empty
     try:
-        n_surfs = max(1, int(vsp.GetTotalNumSurfs(gid)))
+        n_surfs = int(vsp.GetTotalNumSurfs(gid))
     except Exception:
+        return empty
+    if n_surfs <= 0:
         return empty
     chunks: list[np.ndarray] = []
     used = 0
@@ -295,9 +297,11 @@ def _native_surface_boxes(
     """Read exact per-copy world AABBs from OpenVSP so symmetric copies never merge across Y=0."""
     boxes: list[tuple[np.ndarray, np.ndarray]] = []
     try:
-        n_surfs = max(1, int(vsp.GetTotalNumSurfs(gid)))
+        n_surfs = int(vsp.GetTotalNumSurfs(gid))
     except Exception:
         n_surfs = 0
+    if n_surfs <= 0:
+        return [(fallback_min, fallback_max)]
     for s_idx in range(n_surfs):
         try:
             lo = vsp.GetGeomBBoxMin(gid, s_idx, True)
@@ -316,8 +320,10 @@ def extract_parts(
     *,
     extract_features: bool = False,
     extract_xsecs: bool = False,
+    exclude_geoms: list[str] | None = None,
+    warnings_out: list[str] | None = None,
 ) -> tuple[list[dict[str, Any]], list[tuple[np.ndarray, np.ndarray]]]:
-    """Export each native geometry to triangulated meshes plus metadata, feature/XSec lines & controls."""
+    """Export each non-excluded native geometry to triangulated meshes plus metadata, feature/XSec lines & controls."""
     all_geoms = list(vsp.FindGeoms())
     if not all_geoms:
         raise ValueError("No finite geometry to render")
@@ -326,6 +332,33 @@ def extract_parts(
 
     scratch_set = vsp.GetNumSets() - 1
     set_membership = _geom_set_membership(scratch_set)
+
+    # Pre-filter exclude_geoms (by geometry name OR user Set name, case-insensitive) BEFORE OBJ export/budgets.
+    active_geoms = all_geoms
+    if isinstance(exclude_geoms, list) and exclude_geoms:
+        excl_tokens = [str(item).strip().lower() for item in exclude_geoms if str(item).strip()]
+        excl_set = set(excl_tokens)
+        matched_tokens: set[str] = set()
+        kept_geoms: list[str] = []
+        for idx, gid in enumerate(all_geoms):
+            g_name = (vsp.GetGeomName(gid) or "").strip() or f"Part {idx + 1}"
+            g_name_lo = g_name.lower()
+            g_sets_lo = {str(s).strip().lower() for s in set_membership.get(gid, ())}
+            hit_name = g_name_lo in excl_set
+            hit_sets = g_sets_lo & excl_set
+            if hit_name or hit_sets:
+                if hit_name:
+                    matched_tokens.add(g_name_lo)
+                matched_tokens.update(hit_sets)
+            else:
+                kept_geoms.append(gid)
+        unmatched = [tok for tok in excl_tokens if tok not in matched_tokens]
+        if unmatched and warnings_out is not None:
+            warnings_out.append(f"exclude_geoms matched no geometry or set: {', '.join(unmatched)}.")
+        if not kept_geoms:
+            raise ValueError("All geometries were excluded by exclude_geoms; nothing remains to render.")
+        active_geoms = kept_geoms
+
     for other in all_geoms:
         vsp.SetSetFlag(other, scratch_set, False)
     parts: list[dict[str, Any]] = []
@@ -333,7 +366,7 @@ def extract_parts(
     feat_budget = MAX_LINE_SEGMENTS if extract_features else 0
     xsec_budget = MAX_LINE_SEGMENTS if extract_xsecs else 0
 
-    for idx, gid in enumerate(all_geoms):
+    for idx, gid in enumerate(active_geoms):
         before = set(vsp.FindGeoms())
         vsp.SetSetFlag(gid, scratch_set, True)
         obj_path = workdir / f"_render_part_{idx}.obj"
@@ -358,7 +391,8 @@ def extract_parts(
         except Exception:
             geom_type = ""
         try:
-            parent_id = str(vsp.GetGeomParent(gid) or "")
+            raw_parent = str(vsp.GetGeomParent(gid) or "").strip()
+            parent_id = "" if raw_parent in ("", "NONE") else raw_parent
         except Exception:
             parent_id = ""
         is_negative, has_mixed_polarity = _geom_polarity(gid)

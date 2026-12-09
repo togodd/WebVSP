@@ -130,16 +130,26 @@ def execute(tools, args: RenderInput):
         'short_sha': source.content_hash[:8],
         **({'part_count': part_count, 'part_names': part_names} if part_count is not None else {}),
     }
-    warnings = [*tile_warnings, *receipt.warnings][:16]
+    warnings = [*tile_warnings, *receipt.warnings]
+    eff_preset = (
+        'custom_camera'
+        if args.annotations.camera is not None and not args.annotations.silhouette_view
+        else (args.annotations.view_preset or 'ortho_4view')
+    )
+    if eff_preset == 'blueprint_overlay' and not args.annotations.silhouette_view:
+        warnings.append(
+            'blueprint_overlay compositing requires calibrated project blueprints (wired in P2-C); rendered ortho_4view fallback.'
+        )
+        eff_preset = 'ortho_4view'
+    warnings = warnings[:16]
     artifact = tools.save('engineering_views_png', data, {
         'source_ref': source.id, 'snapshot_sha256': source.content_hash, 'model_label': label,
         'annotations': ann_dump, 'name': 'engineering-views.png',
         'view_type': receipt.view_type, 'bounds': receipt.bounds, 'length_unit': receipt.length_unit,
     }, source.id)
-    preset_tag = args.annotations.view_preset or ('custom_camera' if args.annotations.camera else 'ortho_4view')
-    style_tag = args.annotations.style or ('silhouette' if args.annotations.silhouette_view else 'shaded')
+    style_tag = 'silhouette' if args.annotations.silhouette_view else (args.annotations.style or 'shaded')
     summary = (
-        f"Rendered native {preset_tag} ({style_tag}) PNG for model '{label}' "
+        f"Rendered native {eff_preset} ({style_tag}) PNG for model '{label}' "
         f"(snapshot_ref={source.id}, sha={source.content_hash[:8]})"
     )
     flags: list[str] = []

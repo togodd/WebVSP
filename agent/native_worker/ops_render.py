@@ -23,7 +23,7 @@ from native_worker.render_audit import (
     compute_seam_audit,
     compute_section_slices,
 )
-from native_worker.render_extract import extract_control_segments, extract_parts
+from native_worker.render_extract import extract_parts
 from native_worker.render_raster import (
     camera_basis,
     camera_from_angles,
@@ -179,40 +179,15 @@ def run_render_views(snapshot_sha: str, args: dict[str, Any], workdir: Path) -> 
         tile = 768
 
     need_lines = (view_preset != "section_sheet") and (style != "silhouette")
-    all_parts, all_controls = extract_parts(
+    raw_exclude = annotations.get("exclude_geoms")
+    exclude_list = raw_exclude if isinstance(raw_exclude, list) and raw_exclude else None
+    parts, controls = extract_parts(
         workdir,
         extract_features=need_lines and show_feature_lines,
         extract_xsecs=need_lines and show_xsecs,
+        exclude_geoms=exclude_list,
+        warnings_out=warnings,
     )
-
-    # Filter exclude_geoms (matching part names OR OpenVSP Set names like "Packaging") BEFORE bounds/render/audit.
-    parts = all_parts
-    controls = all_controls
-    exclude = annotations.get("exclude_geoms")
-    if isinstance(exclude, list) and exclude:
-        excl_tokens = [str(item).strip().lower() for item in exclude if str(item).strip()]
-        excl_set = set(excl_tokens)
-        matched_tokens: set[str] = set()
-        kept: list[dict[str, Any]] = []
-        for p in all_parts:
-            p_name = p["name"].lower()
-            p_sets = {str(s).strip().lower() for s in (p.get("sets") or ())}
-            hit_name = p_name in excl_set
-            hit_sets = p_sets & excl_set
-            if hit_name or hit_sets:
-                if hit_name:
-                    matched_tokens.add(p_name)
-                matched_tokens.update(hit_sets)
-            else:
-                kept.append(p)
-        unmatched = [tok for tok in excl_tokens if tok not in matched_tokens]
-        if unmatched:
-            warnings.append(f"exclude_geoms matched no geometry or set: {', '.join(unmatched)}.")
-        if not kept:
-            raise ValueError("All geometries were excluded by exclude_geoms; nothing remains to render.")
-        if len(kept) != len(all_parts):
-            parts = kept
-            controls = extract_control_segments([p["geom_id"] for p in parts])
 
     overall_min = np.min(np.vstack([p["min"] for p in parts]), axis=0)
     overall_max = np.max(np.vstack([p["max"] for p in parts]), axis=0)
@@ -247,12 +222,24 @@ def run_render_views(snapshot_sha: str, args: dict[str, Any], workdir: Path) -> 
     # Framing bounds: explicit frame_bounds (P2-C blueprint_overlay union) > focus_geoms > overall_bounds.
     frame_min, frame_max = overall_min.copy(), overall_max.copy()
     raw_fb = args.get("frame_bounds")
+    used_fb = False
     if isinstance(raw_fb, dict) and isinstance(raw_fb.get("min"), list) and isinstance(raw_fb.get("max"), list):
-        fb_lo = np.asarray(raw_fb["min"], dtype=np.float64)
-        fb_hi = np.asarray(raw_fb["max"], dtype=np.float64)
-        if fb_lo.shape == (3,) and fb_hi.shape == (3,) and np.all(np.isfinite(fb_lo)) and np.all(np.isfinite(fb_hi)) and np.all(fb_lo <= fb_hi):
-            frame_min, frame_max = fb_lo, fb_hi
-    else:
+        try:
+            fb_lo = np.asarray(raw_fb["min"], dtype=np.float64)
+            fb_hi = np.asarray(raw_fb["max"], dtype=np.float64)
+            if (
+                fb_lo.shape == (3,)
+                and fb_hi.shape == (3,)
+                and np.all(np.isfinite(fb_lo))
+                and np.all(np.isfinite(fb_hi))
+                and np.all(fb_lo <= fb_hi)
+                and float(np.linalg.norm(fb_hi - fb_lo)) > 1e-9
+            ):
+                frame_min, frame_max = fb_lo, fb_hi
+                used_fb = True
+        except (TypeError, ValueError):
+            pass
+    if not used_fb:
         focus = annotations.get("focus_geoms")
         if isinstance(focus, list) and focus:
             wanted = {str(item).strip().lower() for item in focus if str(item).strip()}
@@ -373,6 +360,7 @@ def run_render_views(snapshot_sha: str, args: dict[str, Any], workdir: Path) -> 
                     font_mono,
                     stamp_tile_index=stamp_idx,
                     highlight_names=highlight_names if style == "xray" else None,
+                    highlight_indices=highlight_indices if style == "xray" else None,
                 )
 
     buf = io.BytesIO()

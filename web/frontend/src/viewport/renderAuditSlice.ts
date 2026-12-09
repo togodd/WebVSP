@@ -60,6 +60,7 @@ export interface SeamPairEntry {
   aabb_gap: number
   min_surface_gap: number
   status: 'contact' | 'near' | 'floating_seam'
+  contact_kind?: 'intersecting' | 'enclosed'
 }
 
 export interface SeamAudit {
@@ -308,17 +309,239 @@ export function computeMeshQuality(parts: AuditedPartMesh[]): MeshQualityAudit {
   }
 }
 
-function subsampleVerts(verts: Float32Array, limit = 256): Float32Array {
-  const n = Math.floor(verts.length / 3)
-  if (n <= limit) return verts
-  const out = new Float32Array(limit * 3)
-  for (let i = 0; i < limit; i++) {
-    const src = Math.floor((i * (n - 1)) / (limit - 1))
-    out[i * 3] = verts[src * 3]
-    out[i * 3 + 1] = verts[src * 3 + 1]
-    out[i * 3 + 2] = verts[src * 3 + 2]
+interface OverlapTris {
+  /** Flat array of length count * 9: [v0x,v0y,v0z, v1x,v1y,v1z, v2x,v2y,v2z, ...] */
+  coords: Float64Array
+  /** Flat per-tri AABB of length count * 6: [minx,miny,minz, maxx,maxy,maxz, ...] */
+  boxes: Float64Array
+  count: number
+}
+
+function selectOverlapTris(
+  verts: Float32Array,
+  tris: Uint32Array,
+  minX: number, minY: number, minZ: number,
+  maxX: number, maxY: number, maxZ: number,
+  limit = 512,
+): OverlapTris {
+  const nTris = Math.floor(tris.length / 3)
+  const hitIndices: number[] = []
+  for (let t = 0; t < nTris; t++) {
+    const i0 = tris[t * 3] * 3
+    const i1 = tris[t * 3 + 1] * 3
+    const i2 = tris[t * 3 + 2] * 3
+    const x0 = verts[i0], y0 = verts[i0 + 1], z0 = verts[i0 + 2]
+    const x1 = verts[i1], y1 = verts[i1 + 1], z1 = verts[i1 + 2]
+    const x2 = verts[i2], y2 = verts[i2 + 1], z2 = verts[i2 + 2]
+    const tMinX = Math.min(x0, x1, x2), tMaxX = Math.max(x0, x1, x2)
+    if (tMinX > maxX || tMaxX < minX) continue
+    const tMinY = Math.min(y0, y1, y2), tMaxY = Math.max(y0, y1, y2)
+    if (tMinY > maxY || tMaxY < minY) continue
+    const tMinZ = Math.min(z0, z1, z2), tMaxZ = Math.max(z0, z1, z2)
+    if (tMinZ > maxZ || tMaxZ < minZ) continue
+    hitIndices.push(t)
   }
-  return out
+  const useAllFallback = hitIndices.length === 0 && nTris > 0
+  const srcCount = useAllFallback ? Math.min(256, nTris) : Math.min(limit, hitIndices.length)
+  const coords = new Float64Array(srcCount * 9)
+  const boxes = new Float64Array(srcCount * 6)
+  for (let k = 0; k < srcCount; k++) {
+    const t = useAllFallback
+      ? k
+      : hitIndices.length <= limit
+      ? hitIndices[k]
+      : hitIndices[Math.floor((k * (hitIndices.length - 1)) / (srcCount - 1))]
+    const i0 = tris[t * 3] * 3
+    const i1 = tris[t * 3 + 1] * 3
+    const i2 = tris[t * 3 + 2] * 3
+    const x0 = verts[i0], y0 = verts[i0 + 1], z0 = verts[i0 + 2]
+    const x1 = verts[i1], y1 = verts[i1 + 1], z1 = verts[i1 + 2]
+    const x2 = verts[i2], y2 = verts[i2 + 1], z2 = verts[i2 + 2]
+    const o = k * 9
+    coords[o] = x0; coords[o + 1] = y0; coords[o + 2] = z0
+    coords[o + 3] = x1; coords[o + 4] = y1; coords[o + 5] = z1
+    coords[o + 6] = x2; coords[o + 7] = y2; coords[o + 8] = z2
+    const b = k * 6
+    boxes[b] = Math.min(x0, x1, x2); boxes[b + 1] = Math.min(y0, y1, y2); boxes[b + 2] = Math.min(z0, z1, z2)
+    boxes[b + 3] = Math.max(x0, x1, x2); boxes[b + 4] = Math.max(y0, y1, y2); boxes[b + 5] = Math.max(z0, z1, z2)
+  }
+  return { coords, boxes, count: srcCount }
+}
+
+function segmentIntersectsTri(
+  p0x: number, p0y: number, p0z: number,
+  p1x: number, p1y: number, p1z: number,
+  v0x: number, v0y: number, v0z: number,
+  v1x: number, v1y: number, v1z: number,
+  v2x: number, v2y: number, v2z: number,
+): boolean {
+  const dx = p1x - p0x, dy = p1y - p0y, dz = p1z - p0z
+  const e1x = v1x - v0x, e1y = v1y - v0y, e1z = v1z - v0z
+  const e2x = v2x - v0x, e2y = v2y - v0y, e2z = v2z - v0z
+  const hx = dy * e2z - dz * e2y
+  const hy = dz * e2x - dx * e2z
+  const hz = dx * e2y - dy * e2x
+  const det = e1x * hx + e1y * hy + e1z * hz
+  if (Math.abs(det) <= 1e-12) return false
+  const invDet = 1 / det
+  const sx = p0x - v0x, sy = p0y - v0y, sz = p0z - v0z
+  const u = (sx * hx + sy * hy + sz * hz) * invDet
+  if (u < -1e-7 || u > 1 + 1e-7) return false
+  const qx = sy * e1z - sz * e1y
+  const qy = sz * e1x - sx * e1z
+  const qz = sx * e1y - sy * e1x
+  const v = (dx * qx + dy * qy + dz * qz) * invDet
+  if (v < -1e-7 || u + v > 1 + 1e-7) return false
+  const t = (e2x * qx + e2y * qy + e2z * qz) * invDet
+  return t >= -1e-7 && t <= 1 + 1e-7
+}
+
+function trisIntersect(ta: OverlapTris, tb: OverlapTris): boolean {
+  const ac = ta.coords, ab = ta.boxes
+  const bc = tb.coords, bb = tb.boxes
+  let tested = 0
+  for (let a = 0; a < ta.count; a++) {
+    const ab0 = a * 6
+    const aMinX = ab[ab0], aMinY = ab[ab0 + 1], aMinZ = ab[ab0 + 2]
+    const aMaxX = ab[ab0 + 3], aMaxY = ab[ab0 + 4], aMaxZ = ab[ab0 + 5]
+    const ao = a * 9
+    const ax0 = ac[ao], ay0 = ac[ao + 1], az0 = ac[ao + 2]
+    const ax1 = ac[ao + 3], ay1 = ac[ao + 4], az1 = ac[ao + 5]
+    const ax2 = ac[ao + 6], ay2 = ac[ao + 7], az2 = ac[ao + 8]
+    for (let b = 0; b < tb.count; b++) {
+      const bb0 = b * 6
+      if (aMinX > bb[bb0 + 3] || aMaxX < bb[bb0] || aMinY > bb[bb0 + 4] || aMaxY < bb[bb0 + 1] || aMinZ > bb[bb0 + 5] || aMaxZ < bb[bb0 + 2]) {
+        continue
+      }
+      if (++tested > 24000) return false
+      const bo = b * 9
+      const bx0 = bc[bo], by0 = bc[bo + 1], bz0 = bc[bo + 2]
+      const bx1 = bc[bo + 3], by1 = bc[bo + 4], bz1 = bc[bo + 5]
+      const bx2 = bc[bo + 6], by2 = bc[bo + 7], bz2 = bc[bo + 8]
+      if (
+        segmentIntersectsTri(ax0, ay0, az0, ax1, ay1, az1, bx0, by0, bz0, bx1, by1, bz1, bx2, by2, bz2)
+        || segmentIntersectsTri(ax1, ay1, az1, ax2, ay2, az2, bx0, by0, bz0, bx1, by1, bz1, bx2, by2, bz2)
+        || segmentIntersectsTri(ax2, ay2, az2, ax0, ay0, az0, bx0, by0, bz0, bx1, by1, bz1, bx2, by2, bz2)
+        || segmentIntersectsTri(bx0, by0, bz0, bx1, by1, bz1, ax0, ay0, az0, ax1, ay1, az1, ax2, ay2, az2)
+        || segmentIntersectsTri(bx1, by1, bz1, bx2, by2, bz2, ax0, ay0, az0, ax1, ay1, az1, ax2, ay2, az2)
+        || segmentIntersectsTri(bx2, by2, bz2, bx0, by0, bz0, ax0, ay0, az0, ax1, ay1, az1, ax2, ay2, az2)
+      ) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
+function pointInsideMesh(px: number, py: number, pz: number, verts: Float32Array, tris: Uint32Array): boolean {
+  const nTris = Math.floor(tris.length / 3)
+  const dx = 1.0, dy = 1.3729e-5, dz = 2.9173e-5
+  let hits = 0
+  for (let t = 0; t < nTris; t++) {
+    const i0 = tris[t * 3] * 3
+    const i1 = tris[t * 3 + 1] * 3
+    const i2 = tris[t * 3 + 2] * 3
+    const v0x = verts[i0], v0y = verts[i0 + 1], v0z = verts[i0 + 2]
+    const e1x = verts[i1] - v0x, e1y = verts[i1 + 1] - v0y, e1z = verts[i1 + 2] - v0z
+    const e2x = verts[i2] - v0x, e2y = verts[i2 + 1] - v0y, e2z = verts[i2 + 2] - v0z
+    const hx = dy * e2z - dz * e2y
+    const hy = dz * e2x - dx * e2z
+    const hz = dx * e2y - dy * e2x
+    const det = e1x * hx + e1y * hy + e1z * hz
+    if (Math.abs(det) <= 1e-12) continue
+    const invDet = 1 / det
+    const sx = px - v0x, sy = py - v0y, sz = pz - v0z
+    const u = (sx * hx + sy * hy + sz * hz) * invDet
+    if (u < 0 || u > 1) continue
+    const qx = sy * e1z - sz * e1y
+    const qy = sz * e1x - sx * e1z
+    const qz = sx * e1y - sy * e1x
+    const v = (dx * qx + dy * qy + dz * qz) * invDet
+    if (v < 0 || u + v > 1) continue
+    const dist = (e2x * qx + e2y * qy + e2z * qz) * invDet
+    if (dist > 1e-9) hits++
+  }
+  return (hits % 2) === 1
+}
+
+function pointToTriDistSq(
+  px: number, py: number, pz: number,
+  ax: number, ay: number, az: number,
+  bx: number, by: number, bz: number,
+  cx: number, cy: number, cz: number,
+): number {
+  const abx = bx - ax, aby = by - ay, abz = bz - az
+  const acx = cx - ax, acy = cy - ay, acz = cz - az
+  const apx = px - ax, apy = py - ay, apz = pz - az
+  const d1 = abx * apx + aby * apy + abz * apz
+  const d2 = acx * apx + acy * apy + acz * apz
+  if (d1 <= 0 && d2 <= 0) return apx * apx + apy * apy + apz * apz
+
+  const bpx = px - bx, bpy = py - by, bpz = pz - bz
+  const d3 = abx * bpx + aby * bpy + abz * bpz
+  const d4 = acx * bpx + acy * bpy + acz * bpz
+  if (d3 >= 0 && d4 <= d3) return bpx * bpx + bpy * bpy + bpz * bpz
+
+  const vc = d1 * d4 - d3 * d2
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+    const v = d1 / (d1 - d3)
+    const dx = px - (ax + v * abx), dy = py - (ay + v * aby), dz = pz - (az + v * abz)
+    return dx * dx + dy * dy + dz * dz
+  }
+
+  const cpx = px - cx, cpy = py - cy, cpz = pz - cz
+  const d5 = abx * cpx + aby * cpy + abz * cpz
+  const d6 = acx * cpx + acy * cpy + acz * cpz
+  if (d6 >= 0 && d5 <= d6) return cpx * cpx + cpy * cpy + cpz * cpz
+
+  const vb = d5 * d2 - d1 * d6
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+    const w = d2 / (d2 - d6)
+    const dx = px - (ax + w * acx), dy = py - (ay + w * acy), dz = pz - (az + w * acz)
+    return dx * dx + dy * dy + dz * dz
+  }
+
+  const va = d3 * d6 - d5 * d4
+  if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) {
+    const w = (d4 - d3) / ((d4 - d3) + (d5 - d6))
+    const dx = px - (bx + w * (cx - bx)), dy = py - (by + w * (cy - by)), dz = pz - (bz + w * (cz - bz))
+    return dx * dx + dy * dy + dz * dz
+  }
+
+  const denom = va + vb + vc
+  const inv = Math.abs(denom) > 1e-18 ? 1 / denom : 0
+  const v = vb * inv, w = vc * inv
+  const dx = px - (ax + abx * v + acx * w)
+  const dy = py - (ay + aby * v + acy * w)
+  const dz = pz - (az + abz * v + acz * w)
+  return dx * dx + dy * dy + dz * dz
+}
+
+function minOverlapVertsToTrisDist(src: OverlapTris, dst: OverlapTris): number {
+  const totalPts = src.count * 3
+  if (totalPts === 0 || dst.count === 0) return Infinity
+  const nSample = Math.min(128, totalPts)
+  const dc = dst.coords
+  let bestSq = Infinity
+  for (let k = 0; k < nSample; k++) {
+    const pIdx = totalPts <= 128 ? k : Math.floor((k * (totalPts - 1)) / (nSample - 1))
+    const po = pIdx * 3
+    const px = src.coords[po], py = src.coords[po + 1], pz = src.coords[po + 2]
+    for (let t = 0; t < dst.count; t++) {
+      const o = t * 9
+      const d2 = pointToTriDistSq(
+        px, py, pz,
+        dc[o], dc[o + 1], dc[o + 2],
+        dc[o + 3], dc[o + 4], dc[o + 5],
+        dc[o + 6], dc[o + 7], dc[o + 8],
+      )
+      if (d2 < bestSq) {
+        bestSq = d2
+        if (bestSq <= 1e-16) return 0
+      }
+    }
+  }
+  return Math.sqrt(Math.max(0, bestSq))
 }
 
 export function computeSeamAudit(parts: AuditedPartMesh[], overall: THREE.Box3): SeamAudit {
@@ -326,7 +549,6 @@ export function computeSeamAudit(parts: AuditedPartMesh[], overall: THREE.Box3):
   const contactTol = Math.max(0.002 * lRef, 0.01)
   const floatTol = Math.max(0.005 * lRef, 0.02)
   const nearAabb = Math.max(0.03 * lRef, 0.15)
-  const sampled = parts.map(p => subsampleVerts(p.verts, 256))
   const byGid = new Map<string, number>()
   parts.forEach((p, idx) => { if (p.geom_id) byGid.set(p.geom_id, idx) })
 
@@ -339,22 +561,44 @@ export function computeSeamAudit(parts: AuditedPartMesh[], overall: THREE.Box3):
       const isPc = (pi.parent_id && byGid.get(pi.parent_id) === j) || (pj.parent_id && byGid.get(pj.parent_id) === i)
       const aabbGap = partGap3D(pi.surfaceBoxes, pj.surfaceBoxes)
       if (!isPc && aabbGap > nearAabb) continue
-      const va = sampled[i]
-      const vb = sampled[j]
-      const na = Math.floor(va.length / 3)
-      const nb = Math.floor(vb.length / 3)
-      if (na === 0 || nb === 0) continue
-      let bestSq = Infinity
-      for (let a = 0; a < na; a++) {
-        const ax = va[a * 3], ay = va[a * 3 + 1], az = va[a * 3 + 2]
-        for (let b = 0; b < nb; b++) {
-          const dx = ax - vb[b * 3], dy = ay - vb[b * 3 + 1], dz = az - vb[b * 3 + 2]
-          const d2 = dx * dx + dy * dy + dz * dz
-          if (d2 < bestSq) bestSq = d2
-        }
-      }
-      const minSurfGap = Math.sqrt(bestSq)
+      if (pi.verts.length < 3 || pj.verts.length < 3 || pi.tris.length < 3 || pj.tris.length < 3) continue
+
+      const pad = Math.max(aabbGap, 0) + floatTol + 1e-4
+      const ovMinX = Math.max(pi.box.min.x, pj.box.min.x) - pad
+      const ovMinY = Math.max(pi.box.min.y, pj.box.min.y) - pad
+      const ovMinZ = Math.max(pi.box.min.z, pj.box.min.z) - pad
+      const ovMaxX = Math.min(pi.box.max.x, pj.box.max.x) + pad
+      const ovMaxY = Math.min(pi.box.max.y, pj.box.max.y) + pad
+      const ovMaxZ = Math.min(pi.box.max.z, pj.box.max.z) + pad
+      const taOv = selectOverlapTris(pi.verts, pi.tris, ovMinX, ovMinY, ovMinZ, ovMaxX, ovMaxY, ovMaxZ, 512)
+      const tbOv = selectOverlapTris(pj.verts, pj.tris, ovMinX, ovMinY, ovMinZ, ovMaxX, ovMaxY, ovMaxZ, 512)
+
       const aabbOverlaps = aabbGap <= contactTol
+      let minSurfGap: number
+      let contactKind: 'intersecting' | 'enclosed' | undefined
+      if (aabbOverlaps && trisIntersect(taOv, tbOv)) {
+        minSurfGap = 0
+        contactKind = 'intersecting'
+      } else if (
+        aabbGap <= 1e-9
+        && pi.box.min.x >= pj.box.min.x - 1e-6 && pi.box.min.y >= pj.box.min.y - 1e-6 && pi.box.min.z >= pj.box.min.z - 1e-6
+        && pi.box.max.x <= pj.box.max.x + 1e-6 && pi.box.max.y <= pj.box.max.y + 1e-6 && pi.box.max.z <= pj.box.max.z + 1e-6
+        && pointInsideMesh(pi.verts[0], pi.verts[1], pi.verts[2], pj.verts, pj.tris)
+      ) {
+        minSurfGap = 0
+        contactKind = 'enclosed'
+      } else if (
+        aabbGap <= 1e-9
+        && pj.box.min.x >= pi.box.min.x - 1e-6 && pj.box.min.y >= pi.box.min.y - 1e-6 && pj.box.min.z >= pi.box.min.z - 1e-6
+        && pj.box.max.x <= pi.box.max.x + 1e-6 && pj.box.max.y <= pi.box.max.y + 1e-6 && pj.box.max.z <= pi.box.max.z + 1e-6
+        && pointInsideMesh(pj.verts[0], pj.verts[1], pj.verts[2], pi.verts, pi.tris)
+      ) {
+        minSurfGap = 0
+        contactKind = 'enclosed'
+      } else {
+        minSurfGap = Math.min(minOverlapVertsToTrisDist(taOv, tbOv), minOverlapVertsToTrisDist(tbOv, taOv))
+      }
+
       const status: SeamPairEntry['status'] = aabbOverlaps && minSurfGap > floatTol
         ? 'floating_seam'
         : minSurfGap <= floatTol
@@ -367,6 +611,7 @@ export function computeSeamAudit(parts: AuditedPartMesh[], overall: THREE.Box3):
         aabb_gap: roundN(aabbGap, 4),
         min_surface_gap: roundN(minSurfGap, 4),
         status,
+        ...(contactKind ? { contact_kind: contactKind } : {}),
       }
       pairs.push(entry)
       if (status === 'floating_seam') floating.push(entry)
@@ -378,7 +623,7 @@ export function computeSeamAudit(parts: AuditedPartMesh[], overall: THREE.Box3):
     floating_seam_count: floating.length,
     floating_seams: floating.slice(0, 8),
     pairs: pairs.slice(0, 16),
-    scope: 'Sampled surface vertex proximity on extracted triangles (<=256 verts/part).',
+    scope: 'Triangle-triangle intersection, containment & point-to-triangle proximity on extracted meshes.',
   }
 }
 
@@ -699,6 +944,10 @@ export function drawSectionSheetCanvas(
     ctx.fillStyle = '#475569'
     ctx.font = '12px sans-serif'
     ctx.fillText(`Y: [${yLo.toFixed(2)}, ${yHi.toFixed(2)}] ${lengthUnit}   Z: [${zLo.toFixed(2)}, ${zHi.toFixed(2)}] ${lengthUnit}   (Blue=Nose → Red=Tail)`, padL, splitY - 12)
+  } else {
+    ctx.fillStyle = '#64748b'
+    ctx.font = '12px sans-serif'
+    ctx.fillText('No cross-section intersections', padL, Math.floor(splitY / 2))
   }
 
   if (provenance && (provenance.model_label || provenance.snapshot_ref || provenance.snapshot_sha256)) {
@@ -784,6 +1033,22 @@ export function drawSectionSheetCanvas(
       ctx.strokeStyle = '#dc2626'
       ctx.lineWidth = 2
       ctx.stroke()
+      const shMeta = plotData.searsHaack
+      if (shMeta && typeof shMeta.peak_dev_x === 'number' && typeof shMeta.peak_dev_ratio === 'number') {
+        const pxPeak = pL + ((shMeta.peak_dev_x - plotData.xMin) / spanX) * pw
+        ctx.setLineDash([3, 3])
+        ctx.strokeStyle = 'rgba(220,38,38,0.65)'
+        ctx.lineWidth = 1
+        ctx.beginPath(); ctx.moveTo(pxPeak, pT); ctx.lineTo(pxPeak, pB); ctx.stroke()
+        ctx.setLineDash([])
+        const sign = shMeta.peak_dev_ratio >= 0 ? '+' : ''
+        const lbl = `peak Δ=${sign}${(shMeta.peak_dev_ratio * 100).toFixed(0)}% @ x=${shMeta.peak_dev_x.toFixed(2)}`
+        ctx.font = '11px monospace'
+        const tw = ctx.measureText(lbl).width
+        const lx = Math.max(pL + 4, Math.min(size - pR - tw - 4, pxPeak + 4))
+        ctx.fillStyle = '#b91c1c'
+        ctx.fillText(lbl, lx, pT + 14)
+      }
       ctx.restore()
     }
   }

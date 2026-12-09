@@ -109,11 +109,22 @@ def _latest_render_image_blocks(messages: Any, image_block: Any, keep_last_k: in
             continue
         tname = getattr(msg, "name", None)
         art = getattr(msg, "artifact", None)
-        art_ok = not isinstance(art, dict) or art.get("ok") is not False
-        if tname in {"vsp_edit", "vsp_python"} and art_ok:
-            adata = art.get("data") if isinstance(art, dict) else None
-            if not isinstance(adata, dict) or adata.get("snapshot_unchanged") is not True:
-                latest_mutation_idx = idx
+        if tname in {"vsp_edit", "vsp_python"}:
+            payload: dict[str, Any] | None = art if isinstance(art, dict) else None
+            if payload is None and isinstance(msg.content, str):
+                try:
+                    parsed = json.loads(msg.content)
+                    if isinstance(parsed, dict):
+                        payload = parsed
+                except ValueError:
+                    payload = None
+            if isinstance(payload, dict):
+                if payload.get("ok") is False:
+                    continue
+                adata = payload.get("data")
+                if isinstance(adata, dict) and adata.get("snapshot_unchanged") is True:
+                    continue
+            latest_mutation_idx = idx
             continue
         if tname == "vsp_render":
             data = _extract_tool_data(msg)
@@ -137,7 +148,12 @@ def _latest_render_image_blocks(messages: Any, image_block: Any, keep_last_k: in
             views_list = data.get("views")
             if not isinstance(views_list, list):
                 continue
-            snap_ref = str(data.get("snapshot_ref") or data.get("candidate_ref") or "unknown")
+            snap_ref = str(
+                data.get("snapshot_ref")
+                or data.get("candidate_ref")
+                or data.get("best_candidate_ref")
+                or "unknown"
+            )
             short_sha = str(data.get("snapshot_sha256") or "")[:8]
             for vrow in views_list:
                 if not isinstance(vrow, dict):
@@ -174,27 +190,35 @@ def _latest_render_image_blocks(messages: Any, image_block: Any, keep_last_k: in
             f"Only this image matches snapshot_ref='{meta['snap_ref']}'.]"
         )
 
-    selected: list[tuple[dict[str, Any], str]] = []
-    if len(post_edit) == 1 and keep_last_k >= 2 and pre_edit:
-        # Branch (c): 1 post-edit render + K>=2 + pre-edit render exists -> explicit BEFORE / AFTER pair.
-        _, pre_desc, pre_meta = pre_edit[-1]
-        _, post_desc, post_meta = post_edit[0]
-        selected.append((pre_desc, _format_tag(pre_meta, "BEFORE-EDIT / STALE")))
-        selected.append((post_desc, _format_tag(post_meta, "AFTER-EDIT / CURRENT")))
-    else:
-        # Branch (b): >=2 post-edit renders (or K==1, or no pre-edit render).
-        for _, desc, meta in post_edit[-keep_last_k:]:
-            selected.append((desc, _format_tag(meta, "ATTACHED")))
-
-    blocks: list[dict[str, Any]] = []
-    for desc, tag in selected:
+    def _safe_load(desc: dict[str, Any]) -> dict[str, Any] | None:
         try:
             img = image_block(desc)
         except Exception:
+            return None
+        return img if isinstance(img, dict) else None
+
+    blocks: list[dict[str, Any]] = []
+    if len(post_edit) == 1 and keep_last_k >= 2 and pre_edit:
+        # Branch (c): load AFTER-EDIT first so a failed load never leaks BEFORE-EDIT / STALE alone!
+        _, post_desc, post_meta = post_edit[0]
+        post_img = _safe_load(post_desc)
+        if post_img is None:
+            return []
+        _, pre_desc, pre_meta = pre_edit[-1]
+        pre_img = _safe_load(pre_desc)
+        if pre_img is not None:
+            blocks.append({"type": "text", "text": _format_tag(pre_meta, "BEFORE-EDIT / STALE")})
+            blocks.append(pre_img)
+        blocks.append({"type": "text", "text": _format_tag(post_meta, "AFTER-EDIT / CURRENT")})
+        blocks.append(post_img)
+        return blocks
+
+    # Branch (b): >=2 post-edit renders (or K==1, or no pre-edit render).
+    for _, desc, meta in post_edit[-keep_last_k:]:
+        img = _safe_load(desc)
+        if img is None:
             continue
-        if not isinstance(img, dict):
-            continue
-        blocks.append({"type": "text", "text": tag})
+        blocks.append({"type": "text", "text": _format_tag(meta, "ATTACHED")})
         blocks.append(img)
     return blocks
 

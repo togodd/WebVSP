@@ -347,13 +347,11 @@ export async function renderEngineeringViews(
 
   // Highlight set for X-Ray opaque interior highlighting
   const highlightSet = new Set<number>()
-  const highlightNames = new Set<string>()
   if (Array.isArray(annotations.highlight_geoms) && annotations.highlight_geoms.length > 0) {
     const hiWanted = new Set(annotations.highlight_geoms.map(n => n.trim().toLowerCase()).filter(Boolean))
     auditedParts.forEach((p, idx) => {
       if (matchPartSelector(p, hiWanted)) {
         highlightSet.add(idx)
-        highlightNames.add(p.name.toLowerCase())
       }
     })
     if (highlightSet.size === 0) {
@@ -378,16 +376,16 @@ export async function renderEngineeringViews(
       if (highlightSet.has(idx)) {
         const col = HIGHLIGHT_PALETTE[hiColorSlot++ % HIGHLIGHT_PALETTE.length]
         return sharedSoftware
-          ? new THREE.MeshLambertMaterial({ color: col, side: THREE.DoubleSide, depthTest: true, depthWrite: true })
-          : new THREE.MeshStandardMaterial({ color: col, side: THREE.DoubleSide, roughness: 0.65, depthTest: true, depthWrite: true })
+          ? new THREE.MeshLambertMaterial({ color: col, side: THREE.DoubleSide, depthTest: true, depthWrite: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 })
+          : new THREE.MeshStandardMaterial({ color: col, side: THREE.DoubleSide, roughness: 0.65, depthTest: true, depthWrite: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 })
       }
       return sharedSoftware
         ? new THREE.MeshLambertMaterial({ color: PALETTE[idx % PALETTE.length], side: THREE.DoubleSide, transparent: true, opacity: 0.32, depthTest: true, depthWrite: false })
         : new THREE.MeshStandardMaterial({ color: PALETTE[idx % PALETTE.length], side: THREE.DoubleSide, roughness: 0.8, transparent: true, opacity: 0.32, depthTest: true, depthWrite: false })
     }
     return sharedSoftware
-      ? new THREE.MeshLambertMaterial({ color: PALETTE[idx % PALETTE.length], side: THREE.DoubleSide })
-      : new THREE.MeshStandardMaterial({ color: PALETTE[idx % PALETTE.length], side: THREE.DoubleSide, roughness: 0.8 })
+      ? new THREE.MeshLambertMaterial({ color: PALETTE[idx % PALETTE.length], side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 })
+      : new THREE.MeshStandardMaterial({ color: PALETTE[idx % PALETTE.length], side: THREE.DoubleSide, roughness: 0.8, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 })
   })
   const baseMaterial = new THREE.MeshBasicMaterial({ color: '#79838d', wireframe: true, transparent: true, opacity: 0.28, depthWrite: false })
   const controlMaterial = new THREE.LineBasicMaterial({ color: '#e87916', depthTest: false })
@@ -459,12 +457,20 @@ export async function renderEngineeringViews(
 
     // Framing: explicit frameBounds (P2-C union) > focus_geoms > overall bounds
     let framingBounds = bounds
-    if (extra.frameBounds && extra.frameBounds.min.length === 3 && extra.frameBounds.max.length === 3) {
-      const fb = new THREE.Box3(
-        new THREE.Vector3(...extra.frameBounds.min),
-        new THREE.Vector3(...extra.frameBounds.max),
+    const rawFb = extra.frameBounds
+    const validFb = Boolean(
+      rawFb
+      && Array.isArray(rawFb.min) && rawFb.min.length === 3
+      && Array.isArray(rawFb.max) && rawFb.max.length === 3
+      && rawFb.min.every(Number.isFinite) && rawFb.max.every(Number.isFinite)
+      && rawFb.min[0] <= rawFb.max[0] && rawFb.min[1] <= rawFb.max[1] && rawFb.min[2] <= rawFb.max[2]
+      && Math.hypot(rawFb.max[0] - rawFb.min[0], rawFb.max[1] - rawFb.min[1], rawFb.max[2] - rawFb.min[2]) > 1e-9,
+    )
+    if (validFb && rawFb) {
+      framingBounds = new THREE.Box3(
+        new THREE.Vector3(...rawFb.min),
+        new THREE.Vector3(...rawFb.max),
       )
-      if (!fb.isEmpty()) framingBounds = fb
     } else if (Array.isArray(annotations.focus_geoms) && annotations.focus_geoms.length > 0) {
       const wanted = new Set(annotations.focus_geoms.map(n => n.trim().toLowerCase()).filter(Boolean))
       const focused = new THREE.Box3()
@@ -588,7 +594,7 @@ export async function renderEngineeringViews(
       let legendHiSlot = 0
       for (let part = 0; part < Math.min(auditedParts.length, 12); part++) {
         const pName = auditedParts[part].name
-        const isHi = style === 'xray' && highlightNames.has(pName.toLowerCase())
+        const isHi = style === 'xray' && highlightSet.has(part)
         ctx.fillStyle = isHi ? HIGHLIGHT_PALETTE[legendHiSlot++ % HIGHLIGHT_PALETTE.length] : PALETTE[part % PALETTE.length]
         ctx.fillRect(x + 16, y + 44 + part * 16, 10, 10)
         const baseLabel = pName.length > 22 ? `${pName.slice(0, 21)}…` : pName

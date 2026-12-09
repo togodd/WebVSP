@@ -87,10 +87,12 @@ def camera_basis(
     x_axis = np.cross(up, z_axis)
     x_norm = float(np.linalg.norm(x_axis))
     if x_norm <= 1e-9:
-        # Gimbal fallback when looking straight along +/-Z
-        fallback_up = np.array([-1.0, 0.0, 0.0], dtype=np.float64)
-        x_axis = np.cross(fallback_up, z_axis)
-        x_norm = float(np.linalg.norm(x_axis))
+        # Gimbal fallback when view_dir is parallel to up_vec (e.g. +/-Z or +/-X).
+        for fallback_up in (np.array([-1.0, 0.0, 0.0], dtype=np.float64), np.array([0.0, 1.0, 0.0], dtype=np.float64)):
+            x_axis = np.cross(fallback_up, z_axis)
+            x_norm = float(np.linalg.norm(x_axis))
+            if x_norm > 1e-9:
+                break
     x_axis /= x_norm
     y_axis = np.cross(z_axis, x_axis)
     if roll_deg:
@@ -577,8 +579,8 @@ def _draw_depth_tested_lines(
         if steps > tile * 2:
             steps = tile * 2
         ts = np.linspace(0.0, 1.0, steps + 1, dtype=np.float64)
-        px = np.clip(np.rint(cx0 + ts * (cx1 - cx0)).astype(np.int32), 0, tile - 1)
-        py = np.clip(np.rint(cy0 + ts * (cy1 - cy0)).astype(np.int32), 0, tile - 1)
+        px = np.clip(np.floor(cx0 + ts * (cx1 - cx0)).astype(np.int32), 0, tile - 1)
+        py = np.clip(np.floor(cy0 + ts * (cy1 - cy0)).astype(np.int32), 0, tile - 1)
         pz = (cz0 + ts * (cz1 - cz0)).astype(np.float32)
         if depth_test:
             vis = (pz + z_bias) >= z_buf[py, px]
@@ -589,10 +591,14 @@ def _draw_depth_tested_lines(
             color_buf[py, px] = rgba[:3]
             alpha_buf[py, px] = 255
         else:
-            dst = color_buf[py, px].astype(np.float32)
-            blended = np.clip(np.rint(dst * inv_la + line_rgb * la), 0, 255).astype(np.uint8)
-            color_buf[py, px] = blended
-            alpha_buf[py, px] = np.maximum(alpha_buf[py, px], int(round(la * 255)))
+            # Exact straight-RGBA Porter-Duff OVER (preserves straight RGB over transparent & X-Ray backgrounds).
+            dst_rgb = color_buf[py, px].astype(np.float32)
+            dst_a = alpha_buf[py, px].astype(np.float32) * (1.0 / 255.0)
+            out_a = la + dst_a * inv_la
+            safe_a = np.maximum(out_a, 1e-6)
+            out_rgb = (line_rgb[None, :] * la + dst_rgb * (dst_a * inv_la)[:, None]) / safe_a[:, None]
+            color_buf[py, px] = np.clip(np.rint(out_rgb), 0, 255).astype(np.uint8)
+            alpha_buf[py, px] = np.clip(np.rint(out_a * 255.0), 0, 255).astype(np.uint8)
 
 
 def rasterize_tile(
@@ -790,6 +796,7 @@ def draw_overlays(
     *,
     stamp_tile_index: int = 1,
     highlight_names: set[str] | None = None,
+    highlight_indices: set[int] | None = None,
 ) -> None:
     """Composite grid, control outlines, annotations, axes triad, legend, and provenance stamp onto a tile."""
     overlay = Image.new("RGBA", (tile, tile), (0, 0, 0, 0))
@@ -872,7 +879,11 @@ def draw_overlays(
     # 6. Part legend (top-left, max 12 parts)
     hi_slot = 0
     for part_i, raw_name in enumerate(part_names[:12]):
-        is_hi = bool(highlight_names and raw_name.lower() in highlight_names)
+        is_hi = (
+            (part_i in highlight_indices)
+            if highlight_indices is not None
+            else bool(highlight_names and raw_name.lower() in highlight_names)
+        )
         if is_hi:
             swatch = hex_to_rgba(HIGHLIGHT_HEX[hi_slot % len(HIGHLIGHT_HEX)])
             hi_slot += 1
