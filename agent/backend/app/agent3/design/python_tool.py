@@ -150,6 +150,11 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
         **({"has_adv_links": True} if metadata.get("has_adv_links") else {}),
         "stdout": receipt.stdout, "value": receipt.value, "profile": receipt.profile,
         "solver_launches": receipt.solver_launches,
+        **(
+            {"python_executions": 0, "python_usage_verified": True}
+            if unchanged and (receipt.solver_launches or 0) == 0
+            else {}
+        ),
         "snapshot_unchanged": unchanged,
         **(
             {

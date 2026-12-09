@@ -35,10 +35,16 @@ class ContextTools:
             not getattr(self.runtime, "_browser_session", None)
             or not getattr(self.runtime, "_browser_run", None)
         ):
+            if getattr(executor, "mode", None) == "native":
+                raise ScopeError(
+                    "NATIVE_WORKER_UNAVAILABLE",
+                    "Native OpenVSP sidecar is unreachable or does not support this operation.",
+                    "Check the native-worker sidecar health or switch WEBVSP_ENGINE_EXECUTOR=auto.",
+                )
             raise ScopeError(
-                "HOST_OFFLINE",
-                "A WebVSP browser bound to this run is required.",
-                "Send the request from the project tab with the model open.",
+                "BROWSER_UNAVAILABLE",
+                "No live WebVSP browser tab is bound to this headless run.",
+                "Use isolated native tools (vsp_python, vsp_edit, vsp_render, vsp_analyze, workspace save_candidate).",
             )
         effect = "unknown" if mutates else "no_change"
         try:
@@ -298,9 +304,9 @@ class ContextTools:
             self.runtime, "_browser_run", None
         ):
             raise ScopeError(
-                "HOST_OFFLINE",
-                "A WebVSP browser bound to this run is required.",
-                "Send the request from the project tab with the model open.",
+                "BROWSER_UNAVAILABLE",
+                "No live WebVSP browser tab is bound to this headless run.",
+                "Use isolated candidate tools (workspace freeze_blank, vsp_python, vsp_inspect candidate).",
             )
         result = self.runtime.browser_call("engineering_model_inspect", {})
         try:

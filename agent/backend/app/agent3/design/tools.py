@@ -89,14 +89,22 @@ class DesignTools(
                     )
                 )
             try:
+                vision_warnings: list[dict[str, str]] = []
                 if (name == "vsp_analyze" and validated.polar_path is None) or (
                     name == "vsp_python" and validated.max_solver_launches > 0
                 ):
                     from app.agent3.vision_gate import require_visual_ready
 
                     source = self.project_snapshot(validated.snapshot_ref)
-                    require_visual_ready(self.runtime, self.project_id, source.content_hash)
-                return handler(validated)
+                    vision_warnings = require_visual_ready(self.runtime, self.project_id, source.content_hash) or []
+                result = handler(validated)
+                if vision_warnings and isinstance(result.data, dict):
+                    result.data = {
+                        **result.data,
+                        "vision_warnings": vision_warnings,
+                        "visual_alignment_status": "warning",
+                    }
+                return result
             except ScopeError as error:
                 return _failure(error)
 
@@ -129,7 +137,7 @@ class DesignTools(
                 next_action="Pass the frozen ID as candidate_ref, keeping geometry_id or parameter_names as needed.",
             )
 
-    def register_all(self):
+    def register_all(self, *, include_live_browser: bool = True):
         from .analysis_options import AnalyzeInput
         from .analysis_tool import execute as analyze_native
         from .python_tool import PythonInput
@@ -137,22 +145,23 @@ class DesignTools(
         from .render_tool import RenderInput
         from .render_tool import execute as render_views
 
-        self.register(
-            "model_open", ModelOpen, self.open_model,
-            "Load a workspace .vsp3 into the live model.",
-            family="model", effect="write", host="page", approval="once",
-        )
-        self.register(
-            "model_inspect", ModelInspect, self.inspect_model,
-            "Inspect live model hierarchy, selection, and sets.",
-            family="model", effect="read", host="page",
-        )
-        self.register(
-            "geometry_inspect", GeometryInspect, self.inspect_geometry,
-            "Read live geometry sections and parameters.",
-            family="model", effect="read", host="page",
-            validator=self.validate_live_geometry,
-        )
+        if include_live_browser:
+            self.register(
+                "model_open", ModelOpen, self.open_model,
+                "Load a workspace .vsp3 into the live model.",
+                family="model", effect="write", host="page", approval="once",
+            )
+            self.register(
+                "model_inspect", ModelInspect, self.inspect_model,
+                "Inspect live model hierarchy, selection, and sets.",
+                family="model", effect="read", host="page",
+            )
+            self.register(
+                "geometry_inspect", GeometryInspect, self.inspect_geometry,
+                "Read live geometry sections and parameters.",
+                family="model", effect="read", host="page",
+                validator=self.validate_live_geometry,
+            )
         self.register(
             "artifact_get", ArtifactGet, self.open_artifact,
             "Read a project artifact by range or dotted JSON path.",
@@ -173,11 +182,12 @@ class DesignTools(
             "Run openvsp/vspkit/numpy/scipy on a frozen snapshot in isolation.",
             host="page", effect="artifact", approval="auto", timeout_s=300,
         )
-        self.register(
-            "design_snapshot", Snapshot, self.snapshot,
-            "Freeze the current open model into an immutable base.",
-            host="page", effect="artifact",
-        )
+        if include_live_browser:
+            self.register(
+                "design_snapshot", Snapshot, self.snapshot,
+                "Freeze the current open model into an immutable base.",
+                host="page", effect="artifact",
+            )
         self.register(
             "design_new_base", NewBase, self.new_base,
             "Create an empty frozen vehicle base for a new design.",
@@ -203,14 +213,22 @@ class DesignTools(
             "Read a frozen candidate geometry tree, sections, and parameters.",
             host="page", effect="read",
         )
-        self.register(
-            "design_candidate_apply", ApplyCandidate, self.apply,
-            "Apply an approved candidate to the live model.",
-            host="page", effect="write", approval="once",
-        )
+        if include_live_browser:
+            self.register(
+                "design_candidate_apply", ApplyCandidate, self.apply,
+                "Apply an approved candidate to the live model.",
+                host="page", effect="write", approval="once",
+            )
 
 
 def register_design_tools(
-    registry: Registry, runtime: Any, project_id: str, browser_call: Callable | None = None
+    registry: Registry,
+    runtime: Any,
+    project_id: str,
+    browser_call: Callable | None = None,
+    *,
+    include_live_browser: bool = True,
 ) -> None:
-    DesignTools(registry, runtime, project_id, browser_call).register_all()
+    DesignTools(registry, runtime, project_id, browser_call).register_all(
+        include_live_browser=include_live_browser
+    )

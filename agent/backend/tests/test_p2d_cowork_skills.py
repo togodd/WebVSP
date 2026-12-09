@@ -61,11 +61,11 @@ def test_ui_context_accepts_active_view_and_blueprints_with_strict_bounds() -> N
 
 
 def test_task_budget_optional_python_limit_and_default_preserved(tmp_path) -> None:
-    assert RunBudget().python_limit == 24
+    assert RunBudget().python_limit == 120
     assert TaskBudgetIn(expected_version=1, analysis_limit=32, model_limit=96).python_limit is None
-    assert TaskBudgetIn(expected_version=1, analysis_limit=32, model_limit=96, python_limit=60).python_limit == 60
+    assert TaskBudgetIn(expected_version=1, analysis_limit=32, model_limit=96, python_limit=180).python_limit == 180
     with pytest.raises(ValidationError):
-        TaskBudgetIn(expected_version=1, analysis_limit=32, model_limit=96, python_limit=81)
+        TaskBudgetIn(expected_version=1, analysis_limit=32, model_limit=96, python_limit=241)
 
     app = create_app(Settings(home=tmp_path))
     with TestClient(app) as client:
@@ -82,19 +82,19 @@ def test_task_budget_optional_python_limit_and_default_preserved(tmp_path) -> No
         assert task is not None
         assert task["budget"]["python_used"] == 10
 
-        # Raising python_limit to 48 succeeds
+        # Adjusting python_limit to 160 succeeds
         ok_resp = client.patch(
             f"/api/agent3/threads/{tid}/engineering-task/budget",
             json={
                 "expected_version": task["version"],
-                "analysis_limit": 32,
-                "model_limit": 96,
-                "python_limit": 48,
+                "analysis_limit": 64,
+                "model_limit": 160,
+                "python_limit": 160,
             },
         )
         assert ok_resp.status_code == 200, ok_resp.text
         updated = ok_resp.json()["task"]
-        assert updated["budget"]["python_limit"] == 48
+        assert updated["budget"]["python_limit"] == 160
 
         # Lowering python_limit below python_used (10) returns 422
         bad_resp = client.patch(

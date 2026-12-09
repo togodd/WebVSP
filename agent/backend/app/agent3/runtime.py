@@ -32,6 +32,12 @@ class Runtime:
         self.store = store
         self.registry = Registry()
 
+    def has_live_browser(self) -> bool:
+        return bool(getattr(self, "_browser_binding", False))
+
+    def has_isolated_engine(self) -> bool:
+        return bool(getattr(self, "_browser_binding", False))
+
     # ------------------------------------------------------------ cancellation
 
     def current_cancel(self):

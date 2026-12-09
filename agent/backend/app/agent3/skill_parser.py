@@ -8,7 +8,8 @@ from pathlib import Path
 from typing import Any
 
 NAME = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
-MAX_INLINE_BODY_BYTES = 24_000
+MAX_SKILL_FILE_BYTES = 512_000
+MAX_INLINE_BODY_BYTES = MAX_SKILL_FILE_BYTES
 MAX_DESCRIPTION_CHARS = 300
 
 ALLOWED_SUFFIXES = {".md", ".txt", ".json", ".yaml", ".yml", ".csv", ".py"}
@@ -236,7 +237,7 @@ def list_references(skill_dir: Path) -> list[str]:
     )
 
 
-def load_reference(skill_dir: Path, relative: str, *, max_bytes: int = 12_000) -> dict[str, Any]:
+def load_reference(skill_dir: Path, relative: str, *, max_bytes: int = MAX_SKILL_FILE_BYTES) -> dict[str, Any]:
     name = Path(relative)
     if name.is_absolute() or ".." in name.parts:
         raise ValueError("Skill reference must stay inside references/")

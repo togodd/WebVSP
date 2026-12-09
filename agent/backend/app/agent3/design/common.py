@@ -28,6 +28,8 @@ _ROUTE_ERRORS = {
     "QUERY_LIMIT": "Use explicit station coordinates or a narrower read; the engine did not scan the entire requested scope.",
     "SESSION_CLOSED": "Reconnect the project's browser and read the model again.",
     "HOST_OFFLINE": "Reconnect the project's browser and read the model again.",
+    "BROWSER_UNAVAILABLE": "This run has no live browser tab; use isolated native tools (vsp_python/vsp_edit/vsp_render/vsp_analyze/workspace save_candidate).",
+    "NATIVE_WORKER_UNAVAILABLE": "The native OpenVSP sidecar is unreachable; check the sidecar service or reconnect a browser tab.",
     "INVALID_ARGUMENT": "Check the requested geometry and section IDs.",
     "INVALID_HOST_RESPONSE": "Read the target again and check the connected browser's engineering adapter version.",
     "UNSUPPORTED_OPERATION": "Choose a browser-supported read.",

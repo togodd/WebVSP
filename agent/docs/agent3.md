@@ -96,13 +96,14 @@ transient read/model retries, progress, durable task usage, context editing, sum
 final review and audit. Tool failures are model-visible observations. Unknown write
 outcomes and deterministic refusals are not automatically repeated.
 
-Large tool history is cleared at `WEBVSP_CONTEXT_EDIT_TOKENS` (default 85,000 tokens) while
-retaining the 10 most recent tool uses (preserving core ledger/edit/analyze/inspect/workspace
-tools); summary starts at `WEBVSP_CONTEXT_TOKENS` (default 110,000 tokens) while retaining
-`WEBVSP_CONTEXT_KEEP` (default 24 messages). Task state retains an evidence ledger beyond prose
-compaction. Pending draft answers survive suspension; final review may request one
-text-only repair. A review or explanation returns text/citations without creating files
-or models unless the user requested those effects.
+History stays strictly append-only (preserving provider KV prefix caching) until
+summarization triggers at `WEBVSP_CONTEXT_TOKENS` (default 110,000 tokens) while retaining
+`WEBVSP_CONTEXT_KEEP` (default 20 messages) with `trim_tokens_to_summarize=None` so full
+prior context is summarized without truncation. Task state and the trailing `<working_set>`
+retain active candidates, geometry IDs, script refs, and evidence beyond prose compaction.
+Pending draft answers survive suspension; final review may request one text-only repair.
+A review or explanation returns text/citations without creating files or models unless the
+user requested those effects.
 
 Usage is reserved before work. `vsp_python` declares an explicit native solver-launch budget
 (`max_solver_launches`, default zero); multi-modality `vsp_analyze` batches and solver calls

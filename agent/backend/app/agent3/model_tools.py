@@ -14,7 +14,7 @@ from jsonschema import Draft202012Validator
 from langchain.agents.middleware import AgentMiddleware
 from pydantic import ValidationError
 
-from app.agent3.models import HARD_STRIP_TOKENS, ToolCall, ToolSpec
+from app.agent3.models import ToolCall, ToolSpec
 from app.agent3.tools import ToolError
 
 ACTIONS = {
@@ -55,36 +55,12 @@ def provider_tool_schema(tool):
         'description': tool.description, 'parameters': deepcopy(schema)}}
 
 
-# Only hard-strip single-purpose tools on severe terminal error loops; multi-action facades
-# (vsp_inspect, workspace, design_ledger) stay available so other actions remain usable while
-# BreakerState blocks identical retries at the per-action level.
-_HARD_STRIP_TOOLS = {'vsp_python', 'vsp_edit', 'vsp_analyze'}
-
-
 class ProviderSchemaMiddleware(AgentMiddleware):
     """Keep provider tool schemas byte-identical across turns to preserve KV prefix cache."""
 
     def wrap_model_call(self, request, handler):
         tools = [provider_tool_schema(tool) for tool in request.tools]
-        blocked = set()
-        recent = list(getattr(request, 'messages', None) or [])[-4:]
-        for msg in recent:
-            if getattr(msg, 'type', None) == 'tool':
-                text = str(getattr(msg, 'content', '') or '')
-                tname = getattr(msg, 'name', None)
-                if tname in _HARD_STRIP_TOOLS and any(tok in text for tok in HARD_STRIP_TOKENS):
-                    blocked.add(tname)
-        updated = request.override(tools=tools)
-        if blocked:
-            from app.agent3.agent_context import append_runtime_context
-
-            names = ', '.join(sorted(blocked))
-            updated = append_runtime_context(
-                updated,
-                f'Runtime circuit-breaker notice: {names} hit a repeated-failure or churn guard. '
-                'Do NOT call it with identical arguments; inspect diagnostics, pivot to another tool, or report verified results.',
-            )
-        return handler(updated)
+        return handler(request.override(tools=tools))
 
 DESCRIPTIONS = {
     'vsp_inspect': 'Inspect models, parms, python_api, contracts, artifacts.',

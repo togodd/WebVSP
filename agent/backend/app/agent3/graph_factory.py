@@ -21,7 +21,6 @@ from app.agent3.malformed_calls import (
 from app.agent3.model_factory import _to_langchain_model
 from app.agent3.model_tools import (
     ACTIONS,
-    CONTEXT_PRESERVE_TOOLS,
     DEFAULT_RETRY_TOOLS,
     model_specs,
     resolve_call,
@@ -42,7 +41,6 @@ from app.agent3.tools import exposed_name
 from app.agent3.trace import TraceStepMiddleware
 from app.agent3.workspace_save_guard import SAVE_TOOL, WorkspaceSaveGuard
 from app.config import (
-    context_edit_tokens,
     context_keep_messages,
     context_tokens,
     trace_audit_enabled,
@@ -80,7 +78,9 @@ def build_agent(self, thread: Any, project_id: str, token: Any = None) -> tuple[
     run_id = getattr(self, "_run_id", None)
     audit = RunAudit(self.store, thread.id, run_id) if run_id and trace_audit_enabled() else None
     if audit is not None:
-        audit.emit("runtime_ready", tool_count=len(specs), browser_bound=bool(getattr(self, "_browser_binding", False)))
+        has_browser = self.has_live_browser() if hasattr(self, "has_live_browser") else bool(getattr(self, "_browser_binding", False))
+        has_isolated = self.has_isolated_engine() if hasattr(self, "has_isolated_engine") else bool(getattr(self, "_browser_binding", False))
+        audit.emit("runtime_ready", tool_count=len(specs), browser_bound=has_browser, isolated_engine=has_isolated)
     receipts = self.store.run_tool_results(thread.id, run_id, SAVE_TOOL) if run_id else ()
     self._workspace_save_guard = WorkspaceSaveGuard(getattr(self, "_request_text", ""), receipts)
     from app.agent3.media import engineering_image_block
@@ -191,9 +191,12 @@ def build_agent(self, thread: Any, project_id: str, token: Any = None) -> tuple[
     ))
     def retryable(error: BaseException) -> bool:
         text = str(error)
-        # Stale/revision/write/render-artifact outcomes are deterministic and must never be retried.
-        return not any(code in text for code in ("STALE_BASE", "UNKNOWN_EFFECT", "NON_READ_NO_RETRY",
-                                                 "APPROVAL", "Cancelled", "cancelled"))
+        # Stale/revision/write/render-artifact/offline outcomes are deterministic and must never be retried.
+        return not any(code in text for code in (
+            "STALE_BASE", "UNKNOWN_EFFECT", "NON_READ_NO_RETRY",
+            "APPROVAL", "Cancelled", "cancelled",
+            "HOST_OFFLINE", "BROWSER_UNAVAILABLE", "NATIVE_WORKER_UNAVAILABLE",
+        ))
 
     # The connection's retry policy decides the scope. Writes never retry, whatever
     # the setting: a repeated write can duplicate a workspace or solver effect.
@@ -213,26 +216,19 @@ def build_agent(self, thread: Any, project_id: str, token: Any = None) -> tuple[
     # Compaction is LangChain's own middleware: it summarizes older messages when
     # the thread nears the token budget and keeps the recent tail intact.
 
-    # Keep a substantial working set before compacting. Deep engineering runs
-    # across complex .vsp3 models routinely reach 55k-80k tokens before final
-    # ledger closure; compacting at 60k erased completed analysis/save state.
+    # Keep history strictly append-only until SummarizationMiddleware compacts at
+    # high water mark so provider KV prefix caching stays intact across turns.
+    # Pass trim_tokens_to_summarize=None so LangChain does not silently discard
+    # history above its 4,000-token default before summarizing.
     trigger_tokens = context_tokens()
     keep_messages = context_keep_messages()
-    from langchain.agents.middleware import ClearToolUsesEdit, ContextEditingMiddleware
-    middleware.append(ContextEditingMiddleware(edits=[ClearToolUsesEdit(
-        trigger=context_edit_tokens(),
-        keep=8, clear_tool_inputs=True,
-        # Preserve the design/evidence ledger and compact edits; clear bulky older
-        # tool outputs AND inputs (e.g. 10 KB vsp_python scripts) to bound context
-        # and prevent copy-paste repetition loops while keeping the last 8 intact.
-        exclude_tools=list(CONTEXT_PRESERVE_TOOLS),
-        placeholder="[Earlier observation cleared; retrieve a bounded page for the same reference if needed.]",
-    )]))
     from langchain_core.runnables import RunnableLambda
     middleware.append(SummarizationMiddleware(
-        model=model, summarizer=RunnableLambda(lambda messages: budget.summarize(model, messages)),
+        model=model,
+        summarizer=RunnableLambda(lambda messages: budget.summarize(model, messages)),
         trigger=("tokens", trigger_tokens),
         keep=("messages", keep_messages),
+        trim_tokens_to_summarize=None,
     ))
     # Place audit after guards: a native approval rejection or replay is not a
     # handler dispatch. Model attempts are observed inside LangChain model retry.

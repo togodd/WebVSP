@@ -88,7 +88,7 @@ class Registry:
             result.duration_ms = round((time.perf_counter() - started) * 1000, 1)
             return result
         except Exception as error:  # noqa: BLE001 - reported to the model as an observation
-            return ToolResult(call_id=call.id, ok=False, error=str(error)[:800],
+            return ToolResult(call_id=call.id, ok=False, error=str(error)[:2000],
                               data=error.data if isinstance(error, ToolError) else None,
                               duration_ms=round((time.perf_counter() - started) * 1000, 1))
 

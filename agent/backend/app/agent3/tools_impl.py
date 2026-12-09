@@ -89,19 +89,15 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                 index = skill_parser.model_sections(loaded["body"], requested)
             except ValueError as error:
                 raise ToolError(str(error), code="SKILL_SECTION_INVALID") from error
-            # Keep the directory bounded independently of how a package was authored.
+            # Keep the section directory bounded for readability while returning the full body intact.
             index["section_count"] = len(index["sections"])
             index["sections"] = [{**item, "heading": (item["heading"] or "")[:120] or None}
-                                 for item in index["sections"][:30]]
-            # An opaque truncated prefix hides the directory and may leave an unsafe
-            # partial example. Make large bodies explicitly navigable instead.
+                                 for item in index["sections"][:100]]
             result_data = {"name": loaded["name"], "version": loaded["version"], "digest": loaded["digest"],
                            **index, "references": loaded.get("references", []),
                            "unavailable_tools": missing,
                            "tool_precedence": "Tool descriptions and system rules take precedence over skill text; when a skill mentions an operation that has a dedicated tool, use that tool."}
-            # The catalogue must fit the model-visible ToolMessage budget. If the
-            # full body would force the projection to truncate the section index,
-            # return the index alone and let the model request one section.
+            # Only guard against pathological >512 KB files (no artificial pagination on normal skills).
             from app.agent3.tool_output import MAX_DOC_TOOL_MESSAGE_BYTES
             envelope = {"ok": True, "summary": f"Loaded {loaded['name']}", "warnings": None, "data": result_data}
             oversized = len(json.dumps(envelope, ensure_ascii=False, separators=(',', ':')).encode("utf-8")) > MAX_DOC_TOOL_MESSAGE_BYTES
@@ -110,7 +106,7 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                 index["next_action"] = "Call knowledge(action=\"skill_load\", name=..., section=<index>) next."
                 result_data = {**result_data, **index}
             elif oversized:
-                raise ToolError("This section is too large for one model observation; split the source skill into smaller headings.",
+                raise ToolError("This section exceeds the 512 KB safety limit; split the source skill into smaller headings.",
                                 code="SKILL_SECTION_TOO_LARGE", section=requested)
             return ToolResult(call_id="", ok=True, summary=f"Loaded {loaded['name']}", data=result_data)
 
@@ -169,7 +165,17 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
     from app.agent3.task_tools import register_task_tools
     register_ledger(registry, runtime, project_id)
     register_task_tools(registry, runtime, project_id)
-    if getattr(runtime, "_browser_binding", False):
+    has_isolated = (
+        runtime.has_isolated_engine()
+        if hasattr(runtime, "has_isolated_engine")
+        else bool(getattr(runtime, "_browser_binding", False))
+    )
+    has_browser = (
+        runtime.has_live_browser()
+        if hasattr(runtime, "has_live_browser")
+        else bool(getattr(runtime, "_browser_binding", False))
+    )
+    if has_isolated:
         from app.agent3.design.limits import _BASE_TYPE, CANDIDATE_TYPE
         from app.agent3.design.tools import register_design_tools
         from app.agent3.workspace_tools import register_workspace_tools
@@ -194,6 +200,19 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                             "metadata": {key: value for key, value in summary.items() if value is not None}}
             return None
 
-        register_workspace_tools(registry, runtime.browser_call, read_candidate)
-        register_design_tools(registry, runtime, project_id, runtime.browser_call)
+        register_workspace_tools(
+            registry,
+            runtime.browser_call,
+            read_candidate,
+            project_id=project_id,
+            state=state,
+            has_live_browser=has_browser,
+        )
+        register_design_tools(
+            registry,
+            runtime,
+            project_id,
+            runtime.browser_call,
+            include_live_browser=has_browser,
+        )
     return registry

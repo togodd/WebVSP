@@ -32,24 +32,9 @@ EventType = Literal[
 
 Effect = Literal["read", "write", "execute", "network", "model", "artifact"]
 
-# Canonical circuit-breaker error tokens shared by tool_adapter, task_middleware, and model_tools.
+# Canonical circuit-breaker error tokens shared by tool_adapter and task_middleware.
 LOOP_BLOCK_TOKENS: tuple[str, ...] = (
     "REPEATED_FAILURE_BLOCKED",
-    "DUPLICATE_PYTHON_SCRIPT",
-    "DUPLICATE_ANALYSIS_SKIPPED",
-    "DUPLICATE_ARTIFACT_READ",
-    "DUPLICATE_NOOP_EDIT_BLOCKED",
-    "REPEATED_PYTHON_ERROR_BLOCKED",
-    "SWEEP_CONVERGENCE_CHURN_BLOCKED",
-    "DUPLICATE_INSPECT_BLOCKED",
-    "DUPLICATE_LEDGER_MUTATION_BLOCKED",
-    "DUPLICATE_PYTHON_API_BLOCKED",
-    "MISSING_ARTIFACT_BLOCKED",
-)
-HARD_STRIP_TOKENS: tuple[str, ...] = (
-    "REPEATED_PYTHON_ERROR_BLOCKED",
-    "DUPLICATE_NOOP_EDIT_BLOCKED",
-    "SWEEP_CONVERGENCE_CHURN_BLOCKED",
 )
 BREAKER_CODES: tuple[str, ...] = (*LOOP_BLOCK_TOKENS, "TASK_BUDGET")
 

@@ -175,7 +175,7 @@ def _latest_render_image_blocks(messages: Any, image_block: Any, keep_last_k: in
     def _ai_after(msg_idx: int) -> int:
         return sum(1 for later in turn_msgs[msg_idx + 1:] if isinstance(later, AIMessage))
 
-    post_edit = [e for e in entries if e[0] > latest_mutation_idx and _ai_after(e[0]) <= 2]
+    post_edit = [e for e in entries if e[0] > latest_mutation_idx and _ai_after(e[0]) <= 5]
     if not post_edit:
         # Branch (a): 0 post-edit renders -> never feed a stale pre-edit render alone.
         return []
@@ -262,6 +262,83 @@ def ledger_brief(state: Any, project_id: str) -> str:
     return "Project ledger: " + json.dumps(summary, ensure_ascii=False)
 
 
+def working_set_brief(state: Any, project_id: str) -> str:
+    """Compact deterministic working set (~<=2.2 KB) injected in trailing runtime context."""
+    database = getattr(state, "database", None)
+    if database is None or not project_id:
+        return ""
+    try:
+        artifacts = database.list_artifacts(project_id)
+    except Exception:
+        return ""
+    if not artifacts:
+        return ""
+
+    candidates = []
+    latest_geoms: dict[str, str] = {}
+    latest_script_ref: str | None = None
+    verified_evidence: dict[str, Any] = {}
+    saved_files: list[str] = []
+
+    for item in reversed(artifacts):
+        atype = str(getattr(item, "type", "") or "")
+        meta = getattr(item, "metadata", None) or {}
+        if atype in {"design_candidate_vsp3", "design_base_vsp3"}:
+            if len(candidates) < 5:
+                candidates.append({
+                    "ref": item.id,
+                    "label": str(meta.get("label") or ("blank" if atype == "design_base_vsp3" else "candidate"))[:60],
+                    **({"from": meta["derived_from"]} if meta.get("derived_from") else {}),
+                    **({"geoms": meta["geometry_count"]} if isinstance(meta.get("geometry_count"), int) else {}),
+                })
+            if not latest_geoms and isinstance(meta.get("geometries"), list):
+                for row in meta["geometries"][:40]:
+                    if isinstance(row, dict) and row.get("id"):
+                        gname = str(row.get("name") or row["id"])[:48]
+                        latest_geoms[gname] = str(row["id"])
+        elif atype in {"python_script_draft", "native_python_json"} and latest_script_ref is None:
+            latest_script_ref = item.id
+        elif atype == "workspace_saved_vsp3" and len(saved_files) < 6:
+            spath = str(meta.get("path") or "")
+            if spath and spath not in saved_files:
+                saved_files.append(spath)
+        elif atype.startswith("native_") and atype.endswith("_json") and atype != "native_python_json":
+            analysis_key = str(meta.get("analysis") or atype.removeprefix("native_").removesuffix("_json"))
+            if analysis_key not in verified_evidence and len(verified_evidence) < 8:
+                snap = str(meta.get("source_ref") or getattr(item, "parent_artifact_id", None) or "")
+                verified_evidence[analysis_key] = (
+                    {"artifact_ref": item.id, "snapshot_ref": snap} if snap else item.id
+                )
+
+    payload: dict[str, Any] = {}
+    if candidates:
+        payload["latest_candidates"] = candidates
+    if latest_geoms:
+        payload["active_geometries"] = latest_geoms
+    if latest_script_ref:
+        payload["latest_script_ref"] = latest_script_ref
+    if verified_evidence:
+        payload["verified_evidence"] = verified_evidence
+    if saved_files:
+        payload["saved_workspace_files"] = saved_files
+    if not payload:
+        return ""
+
+    def _encode(obj: dict[str, Any]) -> str:
+        return json.dumps(obj, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
+
+    encoded = _encode(payload)
+    if len(encoded.encode("utf-8")) > 2100 and "active_geometries" in payload:
+        # Trim oldest geometry entries first if an unusually large model exceeds 2.1 KB.
+        trimmed = dict(list(payload["active_geometries"].items())[:24])
+        payload["active_geometries"] = trimmed
+        encoded = _encode(payload)
+    if len(encoded.encode("utf-8")) > 2100 and "latest_candidates" in payload:
+        payload["latest_candidates"] = payload["latest_candidates"][:3]
+        encoded = _encode(payload)
+    return f"<working_set>\n{encoded}\n</working_set>"
+
+
 class AgentContextMiddleware(AgentMiddleware):
     """Preserve native middleware blocks and append only bounded per-turn data."""
 
@@ -317,17 +394,32 @@ class AgentContextMiddleware(AgentMiddleware):
     def wrap_model_call(self, request, handler):
         owner, thread = self.owner, self.thread
         hosts = getattr(owner.state, "hosts", None)
-        connected = bool(hosts and hosts.session(getattr(owner, "_browser_session", None)))
+        has_browser = (
+            owner.has_live_browser()
+            if hasattr(owner, "has_live_browser")
+            else bool(hosts and hosts.session(getattr(owner, "_browser_session", None)))
+        )
+        executor = getattr(owner, "_executor", None)
+        has_native = bool(executor is not None and getattr(executor, "native", None) is not None and getattr(executor, "mode", "browser") != "browser")
+        if has_browser and has_native:
+            exec_line = "Execution: live_browser + native_sidecar."
+        elif has_browser:
+            exec_line = "Execution: live_browser."
+        elif has_native:
+            exec_line = "Execution: headless_native (isolated OpenVSP sidecar + server project workspace; no live browser tab)."
+        else:
+            exec_line = "Execution: disconnected (no browser tab or native sidecar)."
         task = owner.tasks.current(thread.id)
         manual_block = ""
         if self.manual_edits and not self._manual_edits_sent:
             manual_block = self.manual_edits
             self._manual_edits_sent = True
         context = "\n".join(filter(None, [
-            f"Browser: {'connected' if connected else 'disconnected'}.",
+            exec_line,
             owner._memory_block(thread.project_id),
             ledger_brief(owner.state, thread.project_id),
             task_brief(task),
+            working_set_brief(owner.state, thread.project_id),
             self.pinned_block,
             manual_block,
             self.ui_selection,

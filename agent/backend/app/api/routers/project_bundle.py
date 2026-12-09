@@ -45,6 +45,15 @@ def build_router() -> APIRouter:
         project_name = str(domain_tables["projects"][0].get("name") or "project")
 
         ws_entries: dict[str, bytes] = {}
+        try:
+            server_ws_root = state.settings.project_workspace_dir(project_id)
+            if server_ws_root.is_dir():
+                for fp in sorted(server_ws_root.rglob("*")):
+                    if fp.is_file() and not fp.is_symlink() and not fp.name.startswith(".webvsp_tmp_"):
+                        rel = fp.relative_to(server_ws_root).as_posix()
+                        ws_entries[rel] = fp.read_bytes()
+        except ValueError:
+            pass
         live_model_name: str | None = None
         live_model_bytes: bytes | None = None
         if workspace_zip is not None:

@@ -168,7 +168,7 @@ class RoutingEngineExecutor:
                 if self.mode == "native":
                     raise ToolError(
                         "Native OpenVSP sidecar is required (WEBVSP_ENGINE_EXECUTOR=native) but unreachable.",
-                        code="HOST_OFFLINE",
+                        code="NATIVE_WORKER_UNAVAILABLE",
                         effect_state="no_change",
                         next_action="Start the native-worker sidecar or switch WEBVSP_ENGINE_EXECUTOR=auto.",
                     ) from error

@@ -71,7 +71,7 @@ class RunCoordinator(EventProjector, RunInterrupts, TurnMessages, Runtime):
         self._previous_terminal_task_id = (
             previous["id"] if previous and previous["status"] in {"completed", "stopped"} else None
         )
-        if replay or self.store.run_host(run.id):
+        if replay or self.store.run_host(run.id) or self.has_isolated_engine():
             self.bind_browser(thread, run.id)
         config = {"configurable": {"thread_id": thread.id}}
         try:

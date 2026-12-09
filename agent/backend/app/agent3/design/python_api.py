@@ -34,7 +34,7 @@ def _catalogue():
         return {
             "name": exported,
             "signature": f"{exported}({ast.unparse(node.args)})",
-            "description": cleaned[:650],
+            "description": cleaned[:1200],
         }
 
     def resolve_module(stem: str, raw_modules: dict[str, ast.Module], cache: dict[str, dict[str, ast.FunctionDef]], visiting: set[str]) -> dict[str, ast.FunctionDef]:
@@ -114,7 +114,7 @@ def inspect_python_api(args):
                     if hits:
                         scored.append((-hits, not any(name.casefold().startswith(tok) for tok in tokens), name))
                 names = [name for _, _, name in sorted(scored)]
-    limit = 32 if args["module"] == "vspkit" else 12
+    limit = 128 if args["module"] == "vspkit" else 32
     result = {"module": args["module"], "matches": [catalogue[name] for name in names[:limit]], "total": len(names)}
     if not names and args["module"] == "vspkit":
         result["available_names"] = sorted(catalogue)

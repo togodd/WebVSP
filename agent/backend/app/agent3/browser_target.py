@@ -37,6 +37,13 @@ def call_browser(state: Any, session_id: str | None, project_id: str, run_id: st
                  api: str, args: dict, cancel: Any = None) -> Any:
     if cancel is not None and cancel.is_set():
         raise Cancelled(f"{api} cancelled before dispatch")
+    if not session_id:
+        raise ToolError(
+            "No live WebVSP browser tab is bound to this headless run.",
+            code="BROWSER_UNAVAILABLE",
+            effect_state="no_change",
+            next_action="Use isolated native tools (vsp_python, vsp_edit, vsp_render, vsp_analyze, workspace save_candidate).",
+        )
     connection = state.hosts.session(session_id)
     if connection is None:
         raise ToolError("Open WebVSP in the target tab and send the request there.", code="HOST_OFFLINE",

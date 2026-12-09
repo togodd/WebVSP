@@ -208,9 +208,9 @@ class TurnIn(BrowserTargetIn):
 
 class TaskBudgetIn(BaseModel):
     expected_version: int = Field(ge=1)
-    analysis_limit: int = Field(ge=0, le=50)
+    analysis_limit: int = Field(ge=0, le=120)
     model_limit: int = Field(ge=0, le=500)
-    python_limit: int | None = Field(default=None, ge=0, le=80)
+    python_limit: int | None = Field(default=None, ge=0, le=240)
 
 
 class QuestionAnswerIn(BrowserTargetIn):
@@ -258,7 +258,7 @@ class SkillCreateIn(BaseModel):
     project_id: str
     name: str = Field(min_length=2, max_length=64)
     description: str = Field(min_length=1, max_length=300)
-    body: str = Field(min_length=1, max_length=24000)
+    body: str = Field(min_length=1, max_length=512_000)
     auto_enable: bool = True
 
 

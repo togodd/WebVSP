@@ -25,7 +25,7 @@ def _actionable_location(text: str) -> str:
     return ' at ' + ' -> '.join(f'{fname}:{line} ({fn})' for fname, line, fn in picked)
 
 
-def bounded_error_detail(error, limit=400):
+def bounded_error_detail(error, limit=1500):
     text = str(error)
     if len(text) <= limit:
         return text

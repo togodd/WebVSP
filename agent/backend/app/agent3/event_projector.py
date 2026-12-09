@@ -220,7 +220,11 @@ class EventProjector:
                     ok = status != "error" and not content.startswith("Tool failed") and (not isinstance(artifact, dict) or artifact.get("ok") is not False)
                     if not ok and isinstance(data, dict):
                         code = (data.get("error") or {}).get("code") if isinstance(data.get("error"), dict) else data.get("code")
-                        if code in {"HOST_OFFLINE", "ISOLATED_INTERRUPTED"}:
+                        had_browser = bool(
+                            getattr(self, "_started_with_browser", False)
+                            or getattr(self, "_browser_session", None)
+                        )
+                        if had_browser and code in {"HOST_OFFLINE", "ISOLATED_INTERRUPTED"}:
                             if code == "ISOLATED_INTERRUPTED":
                                 self._interrupted_run = run.id
                             task = self.tasks.current(thread.id)

@@ -33,15 +33,15 @@ class Stage(Schema):
 
 
 class RunBudget(Schema):
-    analysis_limit: int = Field(default=32, ge=0)
+    analysis_limit: int = Field(default=64, ge=0)
     analysis_used: int = Field(default=0, ge=0)
-    model_limit: int = Field(default=96, ge=0)
+    model_limit: int = Field(default=160, ge=0)
     model_used: int = Field(default=0, ge=0)
-    tool_limit: int = Field(default=160, ge=0)
+    tool_limit: int = Field(default=400, ge=0)
     tool_used: int = Field(default=0, ge=0)
-    python_limit: int = Field(default=24, ge=0)
+    python_limit: int = Field(default=120, ge=0)
     python_used: int = Field(default=0, ge=0)
-    solver_limit: int = Field(default=160, ge=0)
+    solver_limit: int = Field(default=240, ge=0)
     solver_used: int = Field(default=0, ge=0)
     prompt_token_limit: int = Field(default_factory=task_prompt_token_limit, ge=0)
     prompt_tokens_used: int = Field(default=0, ge=0)

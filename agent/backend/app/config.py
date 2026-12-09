@@ -49,6 +49,12 @@ class Settings:
     def jobs_dir(self) -> Path:
         return self.home / "jobs"
 
+    def project_workspace_dir(self, project_id: str) -> Path:
+        safe_id = project_id.strip()
+        if not safe_id or "/" in safe_id or "\\" in safe_id or safe_id in {".", ".."} or "\0" in safe_id:
+            raise ValueError("Invalid project_id for workspace directory")
+        return self.home / "projects" / safe_id / "workspace"
+
     def ensure(self) -> Settings:
         for path in (self.home, self.artifacts_dir, self.knowledge_dir, self.jobs_dir):
             path.mkdir(parents=True, exist_ok=True)
@@ -105,16 +111,12 @@ def context_tokens() -> int:
     return _int_env("WEBVSP_CONTEXT_TOKENS", 110000, minimum=1000)
 
 
-def context_edit_tokens() -> int:
-    return _int_env("WEBVSP_CONTEXT_EDIT_TOKENS", 40000, minimum=1000)
-
-
 def task_prompt_token_limit() -> int:
-    return _int_env("WEBVSP_TASK_PROMPT_TOKEN_LIMIT", 2_000_000, minimum=10_000)
+    return _int_env("WEBVSP_TASK_PROMPT_TOKEN_LIMIT", 8_000_000, minimum=10_000)
 
 
 def context_keep_messages() -> int:
-    return _int_env("WEBVSP_CONTEXT_KEEP", 24, minimum=1)
+    return _int_env("WEBVSP_CONTEXT_KEEP", 20, minimum=1)
 
 
 def trace_audit_enabled() -> bool:

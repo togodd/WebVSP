@@ -5,7 +5,7 @@ import json
 from typing import Any
 
 MAX_TOOL_MESSAGE_BYTES = 12_000
-MAX_DOC_TOOL_MESSAGE_BYTES = 16_000
+MAX_DOC_TOOL_MESSAGE_BYTES = 512_000
 def is_document_response(tool: str, arguments: dict) -> bool:
     """Classify resolved tools and equivalent public audit call names."""
     if tool == 'skill.load':
@@ -20,7 +20,8 @@ _PROTECTED = {'ok','summary','code','effect_state','durability_status','candidat
               'semantic_summary','vehicle_summary','dimensions','drivers','airfoils','controls','sets','missing',
               'ambiguous_parameter_names','unmatched_parameter_names','next_action',
               'has_adv_links','configuration_counts','adv_link_readback','task_budget','effect_note',
-              'geometry_audit','seam_audit','mesh_quality','slice_audit','blueprint_diff'}
+              'geometry_audit','seam_audit','mesh_quality','slice_audit','blueprint_diff',
+              'vision_warnings','visual_alignment_status','storage_scope'}
 _EXACT = ('evidence_map', 'wall_ms', 'semantic_summary', 'vehicle_summary', 'geometry', 'section_id', 'sections',
           'section_semantics', 'dimensions', 'drivers', 'airfoils', 'controls', 'sets', 'missing',
           'ambiguous_parameter_names', 'unmatched_parameter_names', 'next_action',

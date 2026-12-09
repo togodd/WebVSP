@@ -324,8 +324,10 @@ def test_latest_render_image_blocks_three_branches_and_vision_overlay() -> None:
     assert "snapshot_ref='snap_best'" in blocks_b[2]["text"]
     assert "BEFORE-EDIT" not in blocks_b[0]["text"]
 
-    # Expiry: >2 AIMessage turns after render drops stale renders
-    msgs_exp = [HumanMessage(content="x"), _render_msg("snap1", "art1"), AIMessage(content="1"), AIMessage(content="2"), AIMessage(content="3")]
+    # Expiry: <=5 AIMessage turns stays alive, >5 AIMessage turns after render drops stale renders
+    msgs_alive = [HumanMessage(content="x"), _render_msg("snap1", "art1"), *[AIMessage(content=str(i)) for i in range(5)]]
+    assert len(_latest_render_image_blocks(msgs_alive, fake_img, keep_last_k=2)) == 2
+    msgs_exp = [*msgs_alive, AIMessage(content="6")]
     assert _latest_render_image_blocks(msgs_exp, fake_img, keep_last_k=2) == []
 
     # Branch (c) fault safety: if post-edit image load fails, NEVER leak BEFORE-EDIT / STALE alone!
