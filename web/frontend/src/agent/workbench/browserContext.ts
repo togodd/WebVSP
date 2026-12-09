@@ -209,7 +209,7 @@ export async function captureBrowserContext(projectId?: string | null): Promise<
     }
   } else {
     const bg3ds = useMirror.getState().viewState?.bg3d ?? []
-    const safePid = projectId ? projectId.replace(/[^A-Za-z0-9_-]/g, '_') : null
+    const safePid = projectId ? (projectId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'proj') : null
     const prefix = safePid ? `/.blueprints/${safePid}_` : '/.blueprints/'
     const managed = bg3ds.filter((b) => typeof b.file === 'string' && b.file.includes(prefix))
     if (managed.length > 0) {

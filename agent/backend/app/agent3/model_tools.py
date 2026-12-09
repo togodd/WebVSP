@@ -286,10 +286,9 @@ def _wire_schema(name, raw):
                         'properties': {
                             'azimuth_deg': {'type': 'number'},
                             'elevation_deg': {'type': 'number'},
-                            'zoom': {'type': 'number'},
-                            'target': {'type': ['array', 'null']},
-                            'projection': {'type': 'string', 'enum': ['ortho', 'persp']},
+                            'roll_deg': {'type': 'number'},
                         },
+                        'required': ['azimuth_deg', 'elevation_deg'],
                     },
                     'style': {'type': ['string', 'null'], 'enum': ['shaded', 'shaded_wireframe', 'xray', 'silhouette']},
                     'highlight_geoms': {'type': ['array', 'null']},
