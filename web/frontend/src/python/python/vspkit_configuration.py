@@ -28,7 +28,11 @@ def adv_links():
 
 
 def add_adv_link(name, inputs, outputs, code):
-    """Build and verify an OpenVSP AngelScript link between existing parameter IDs."""
+    """Build and verify an OpenVSP AngelScript link between existing parameter IDs.
+
+    Pass `inputs={var_name: parm_id}`, `outputs={var_name: parm_id}` (obtain IDs via `vsp.GetParm(gid, parm, group)`),
+    and AngelScript `code` e.g. `'xw = 0.37 * l;'`.
+    """
     if not name or not isinstance(code, str) or not code.strip() or len(code) > 4096:
         raise ValueError("Provide a link name and 1..4096 characters of native code")
     if not inputs or not outputs or len(inputs) + len(outputs) > 24 or inputs.keys() & outputs.keys():
