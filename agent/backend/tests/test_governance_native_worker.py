@@ -363,13 +363,13 @@ def test_capabilities_ssot_matches_provider_and_respects_overrides(monkeypatch):
     assert capabilities("deepseek-v4.1-flash")["vision"] is True
     assert capabilities("unknown-local-model")["vision"] is False
 
-    # Explicit catalog entry can disable a recognized model or enable a custom one.
+    # Explicit catalog entry can disable a recognized model or enable a custom one (even when base_url=None).
     monkeypatch.setenv(
         "WEBVSP_AGENT_MODEL_CAPABILITIES",
         json.dumps({"deepseek-v4.1-flash": {"vision": False}, "custom-vlm": {"vision": True}}),
     )
-    assert capabilities("deepseek-v4.1-flash")["vision"] is False
-    assert capabilities("custom-vlm")["vision"] is True
+    assert capabilities("deepseek-v4.1-flash", base_url=None)["vision"] is False
+    assert capabilities(" custom-vlm ", base_url=None)["vision"] is True
 
     # Global WEBVSP_AGENT_VISION env override still takes highest precedence.
     monkeypatch.setenv("WEBVSP_AGENT_VISION", "1")
@@ -378,12 +378,75 @@ def test_capabilities_ssot_matches_provider_and_respects_overrides(monkeypatch):
     assert capabilities("custom-vlm")["vision"] is False
 
 
-def test_ledger_projection_preserves_performance_regime_analysis_and_loads_weight():
-    """Large multi-domain ledgers must retain performance.regime_analysis and loads_weight within byte budget."""
+def test_ops_inspect_omits_semantic_summary_when_parameter_names_requested(monkeypatch):
+    """Parameter-filtered candidate inspection must omit semantic_summary to match strict host receipt schema."""
+    from native_worker import ops_inspect
+
+    class _StubVsp:
+        GetGeomParmIDs = staticmethod(lambda _gid: ["P1"])
+
+    monkeypatch.setattr(ops_inspect, "vsp", _StubVsp)
+    monkeypatch.setattr(
+        ops_inspect,
+        "geom_tree",
+        lambda: [{"id": "G1", "name": "MainWing", "type": "WING", "parent": "", "origin": [0.0, 0.0, 0.0]}],
+    )
+    monkeypatch.setattr(ops_inspect, "get_surfaces", lambda _gid: [])
+    monkeypatch.setattr(
+        ops_inspect,
+        "parm_info",
+        lambda _pid: {
+            "id": "P1", "name": "Span", "group": "XSec_1", "groupName": "XSec", "value": 3.2, "active": True,
+        },
+    )
+    monkeypatch.setattr(ops_inspect, "_semantic_summary", lambda _g, _cat, _ids: {"span": 3.2})
+
+    full = ops_inspect.run_inspect("a" * 64, {"query": {"geometry_id": "G1"}})
+    assert full["semantic_summary"] == {"span": 3.2}
+
+    filtered = ops_inspect.run_inspect(
+        "a" * 64, {"query": {"geometry_id": "G1", "parameter_names": ["Span"]}}
+    )
+    assert "semantic_summary" not in filtered
+    assert len(filtered["parameters"]) == 1
+
+
+def test_ledger_projection_exercises_ultra_compact_and_tier6_focus():
+    """Tiers 5 (ultra_compact) and 6 (focus_active) must preserve active & headline sections within byte budget."""
     import json
 
-    from app.agent3.tool_output import MAX_TOOL_MESSAGE_BYTES, project_output
+    from app.agent3.tool_output import (
+        MAX_TOOL_MESSAGE_BYTES,
+        _compact_plot_section,
+        project_output,
+    )
 
+    # Direct verification that ultra_compact drops prose/applicability/fidelity/priors even when strip_prose=True.
+    compacted = _compact_plot_section(
+        {
+            "status": "verified",
+            "fidelity": {"domain": "perf", "method": "ISA1976"},
+            "priors": [{"card_id": "P1"}],
+            "applicability": {"applicable": True, "status": "supported"},
+            "inputs_used": {"mtow_kg": 2300.0},
+            "power_curve": [{"v": i} for i in range(12)],
+            "regime_analysis": {
+                "transonic_korn": {"m_dd": 0.888, "fidelity": {"method": "Korn"}},
+            },
+        },
+        strip_prose=True,
+        ultra_compact=True,
+    )
+    assert "fidelity" not in compacted
+    assert "priors" not in compacted
+    assert "applicability" not in compacted
+    assert "inputs_used" not in compacted
+    assert compacted["power_curve_count"] == 12
+    assert "fidelity" not in compacted["regime_analysis"]["transonic_korn"]
+    assert compacted["regime_analysis"]["transonic_korn"]["m_dd"] == 0.888
+
+    # Construct a genuinely oversized multi-domain ledger (~40 KB raw, >12 KB even after Tiers 1-4)
+    # so Tier 5/6 (focus_active + _condense_inactive_section) are actually exercised.
     heavy_ledger = {
         "version": 4,
         "recommendation_blocked": False,
@@ -398,10 +461,37 @@ def test_ledger_projection_preserves_performance_regime_analysis_and_loads_weigh
         },
         "baseline": {"snapshot_ref": "snap_1", "snapshot_sha256": "a" * 64, "decision_note": "x" * 350},
         "mission": {"segments": [{"name": f"seg{i}", "detail": "d" * 200} for i in range(6)]},
+        "constraint_envelope": {
+            "status": "pass",
+            "propulsion_type": "fuel",
+            "cd0": 0.0134,
+            "hover": {"hover_feasible": True, "hover_power_weight_w_n": 18.5},
+            "wing_loading_pa": [1500.0 + i * 50.0 for i in range(12)],
+            "required_thrust_weight": [0.22 + i * 0.01 for i in range(12)],
+            "feasible": [True] * 10 + [False, False],
+            "curves": [{"name": f"c{i}", "cl": [0.2] * 12} for i in range(10)],
+            "assumptions": {"cl_max": 1.1, "notes": "k" * 800},
+            "priors": [{"card_id": f"SC{i}", "text": "s" * 500} for i in range(2)],
+            "fidelity": {"domain": "constraint_screening", "method": "Raymer", "assumptions": ["a" * 300] * 2},
+        },
+        "mission_closure": {
+            "status": "pass",
+            "propulsion_type": "fuel",
+            "engine_type": "jet",
+            "fuel_required_kg": 378.0,
+            "fuel_available_after_reserve_kg": 510.0,
+            "fuel_margin_kg": 132.0,
+            "range_km": 1682.0,
+            "combat_radius_km": 841.0,
+            "segments": [{"segment": f"leg{i}", "fuel_kg": 80.0, "notes": "m" * 180} for i in range(6)],
+            "cases": [{"name": f"case{i}", "detail": "c" * 300} for i in range(6)],
+            "fidelity": {"domain": "mission_closure", "method": "Breguet", "assumptions": ["m" * 300] * 2},
+        },
         "buildup": {
             "status": "verified",
             "mass": {"mass_kg": 2300.0, "cg": [3.05, 0.0, 0.03], "components": [{"id": f"c{i}", "mass": 100} for i in range(12)]},
-            "stability": {"status": "verified", "neutral_point": 3.36, "static_margin_at_aft_cg": 0.252, "notes": "n" * 1800},
+            "stability": {"status": "verified", "neutral_point": 3.36, "static_margin_at_aft_cg": 0.252, "notes": "n" * 2400},
+            "drag": {"total": 0.0152, "parasite": 0.0134, "induced": 0.0018, "notes": "d" * 1600},
             "spanwise_profile": [{"y": i * 0.3, "cl": 0.2} for i in range(20)],
             "fidelity": {"domain": "buildup", "method": "VSPAERO", "assumptions": ["a" * 300] * 3},
         },
@@ -410,6 +500,7 @@ def test_ledger_projection_preserves_performance_regime_analysis_and_loads_weigh
             "class2_weights": {
                 "breakdown_kg": {"wing": 86.2, "fuselage": 52.0, "htail": 0.0, "vtail": 39.8, "empty_total": 684.0},
                 "vspkit_mass_plan": [{"name": f"part{i}", "mass_kg": 50.0} for i in range(10)],
+                "detail_table": {"note": "w" * 1500},
             },
             "vn_envelope": {
                 "status": "pass",
@@ -423,7 +514,8 @@ def test_ledger_projection_preserves_performance_regime_analysis_and_loads_weigh
         },
         "dynamics": {
             "status": "verified",
-            "longitudinal": {"all_roots_stable": True, "matrix_A": [[0.1] * 4 for _ in range(4)]},
+            "longitudinal": {"all_roots_stable": True, "matrix_A": [[0.1] * 4 for _ in range(4)], "notes": "l" * 1600},
+            "lateral_directional": {"notes": "d" * 1600},
             "trim": {"status": "pass", "points": [{"v": 100 + i * 10, "delta_deg": -2.0} for i in range(15)]},
             "fidelity": {"domain": "dynamics", "method": "4DOF", "assumptions": ["c" * 300] * 3},
         },
@@ -440,14 +532,38 @@ def test_ledger_projection_preserves_performance_regime_analysis_and_loads_weigh
         "closure_checklist": [{"domain": f"d{i}", "status": "pass", "detail": "ok" * 20} for i in range(8)],
     }
 
-    for action in ("performance", "loads_weight", "get"):
+    # Action="screen" must enter Tier 6 and preserve its own constraint_envelope + mission_closure core fields
+    # while condensing inactive buildup/dynamics/loads_weight.
+    out_screen, trunc_screen = project_output(
+        {"ok": True, "summary": "Project engineering ledger (screen)", "data": heavy_ledger},
+        limit=MAX_TOOL_MESSAGE_BYTES,
+    )
+    assert trunc_screen is True and len(out_screen.encode("utf-8")) <= MAX_TOOL_MESSAGE_BYTES
+    screen_data = json.loads(out_screen)["data"]
+    assert screen_data["constraint_envelope"]["cd0"] == 0.0134
+    assert screen_data["constraint_envelope"]["wing_loading_pa"][0] == 1500.0
+    assert screen_data["mission_closure"]["combat_radius_km"] == 841.0
+    assert "stability" not in screen_data["buildup"] and screen_data["buildup"]["static_margin_at_aft_cg"] == 0.252
+    assert "longitudinal" not in screen_data["dynamics"] and screen_data["dynamics"]["longitudinal_stable"] is True
+
+    # Action="performance", "loads_weight", "buildup", and "get" at Tier 6 must each preserve active details
+    # and keep headline summaries (including regime_analysis, loads_weight breakdown, and mission_closure).
+    for action in ("performance", "loads_weight", "buildup", "get"):
         out_str, truncated = project_output(
-            {"ok": True, "summary": f"Project engineering ledger ({action})", "data": heavy_ledger}
+            {"ok": True, "summary": f"Project engineering ledger ({action})", "data": heavy_ledger},
+            limit=MAX_TOOL_MESSAGE_BYTES,
         )
-        assert truncated is True
-        assert len(out_str.encode("utf-8")) <= MAX_TOOL_MESSAGE_BYTES
+        assert truncated is True and len(out_str.encode("utf-8")) <= MAX_TOOL_MESSAGE_BYTES
         data = json.loads(out_str)["data"]
         assert data["performance"]["regime_analysis"]["transonic_korn"]["m_dd"] == 0.888
         lw = data["loads_weight"]
         breakdown = lw.get("breakdown_kg") or (lw.get("class2_weights") or {}).get("breakdown_kg")
         assert breakdown["htail"] == 0.0 and breakdown["vtail"] == 39.8
+        assert data["constraint_envelope"]["cd0"] == 0.0134
+        assert data["mission_closure"]["fuel_margin_kg"] == 132.0
+        if action == "get":
+            # Consistent condensation: buildup must also be condensed on action="get" at Tier 6.
+            assert "stability" not in data["buildup"] and data["buildup"]["neutral_point"] == 3.36
+        elif action == "buildup":
+            assert data["buildup"]["stability"]["neutral_point"] == 3.36
+            assert data["mission_closure"]["combat_radius_km"] == 841.0

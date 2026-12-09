@@ -27,21 +27,24 @@ def infer_model_capabilities(model_id: str) -> list[str]:
     return result
 
 
-def capabilities(model: str, base_url: str = "") -> dict[str, bool]:
+def capabilities(model: str, base_url: str | None = "") -> dict[str, bool]:
     raw_catalog, override = model_capabilities_env()
-    vision = "vision" in infer_model_capabilities(model)
+    model_key = (model or "").strip()
+    base_key = (base_url or "").strip().rstrip("/")
+    vision = "vision" in infer_model_capabilities(model_key)
     try:
         catalog = json.loads(raw_catalog)
         if isinstance(catalog, dict):
-            key = base_url.rstrip("/") + "|" + model
+            key = f"{base_key}|{model_key}"
             if key in catalog and isinstance(catalog[key], dict) and "vision" in catalog[key]:
                 vision = catalog[key]["vision"] is True
-            elif model in catalog and isinstance(catalog[model], dict) and "vision" in catalog[model]:
-                vision = catalog[model]["vision"] is True
+            elif model_key in catalog and isinstance(catalog[model_key], dict) and "vision" in catalog[model_key]:
+                vision = catalog[model_key]["vision"] is True
     except (ValueError, AttributeError, TypeError):
         pass
-    if override in {"0", "1"}:
-        vision = override == "1"
+    override_val = (override or "").strip()
+    if override_val in {"0", "1"}:
+        vision = override_val == "1"
     return {"vision": vision}
 
 

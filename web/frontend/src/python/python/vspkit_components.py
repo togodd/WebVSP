@@ -16,6 +16,7 @@ from vspkit_core import (
     _new_geometry,
     _parse_symmetry,
     _set,
+    _unwrap_geom_id,
     _write_parm,
     vsp,
 )
@@ -458,14 +459,14 @@ def pose_joint(joint, pose):
 
 def add_conformal(name, parent, offset=0.05):
     """Create a native inward-offset envelope with the parent's surface topology."""
-    parent = parent['geom_id'] if isinstance(parent, dict) and isinstance(parent.get('geom_id'), str) else parent
+    parent = _unwrap_geom_id(parent)
     return _conformal(name, parent, offset, None)
 
 
 def add_conformal_bay(name, parent, offset=.05, u_range=(.2,.8), *, v1_trim=None, v2_trim=None, trim_type='u'):
     """Create a native inward-offset envelope trimmed to the requested U (or L/Eta) and optional V1/V2 intervals."""
-    parent = parent['geom_id'] if isinstance(parent, dict) and isinstance(parent.get('geom_id'), str) else parent
-    if parent not in vsp.FindGeoms() or _finite(offset, 'offset') <= 0:
+    parent = _unwrap_geom_id(parent)
+    if not isinstance(parent, str) or parent not in vsp.FindGeoms() or _finite(offset, 'offset') <= 0:
         raise ValueError('Internal bay requires a native parent and positive native inward offset')
     if not isinstance(u_range, (list, tuple)) or len(u_range) != 2:
         raise ValueError('u_range must be a 2-tuple (min, max)')
@@ -605,9 +606,8 @@ def _general_geometry_check(spec, existing_geoms):
     try:
         _write(case, 'IntererenceCheckType', _GENERAL_CHECK_MODES[mode_key]())
         if spec.get('primary_geom_id'):
-            raw_pid = spec['primary_geom_id']
-            pid = raw_pid['geom_id'] if isinstance(raw_pid, dict) and isinstance(raw_pid.get('geom_id'), str) else raw_pid
-            if pid not in existing_geoms:
+            pid = _unwrap_geom_id(spec['primary_geom_id'])
+            if not isinstance(pid, str) or pid not in existing_geoms:
                 raise ValueError(f'Unknown primary_geom_id: {pid}')
             _write(case, 'PrimaryType', vsp.GEOM_TARGET)
             vsp.SetGeometryAnalysisPrimaryGeomID(case, pid)
@@ -615,9 +615,8 @@ def _general_geometry_check(spec, existing_geoms):
             _write(case, 'PrimaryType', getattr(vsp, 'SET_TARGET', 0))
             _write(case, 'PrimarySet', int(spec['primary_set']))
         if spec.get('secondary_geom_id'):
-            raw_sid = spec['secondary_geom_id']
-            sid = raw_sid['geom_id'] if isinstance(raw_sid, dict) and isinstance(raw_sid.get('geom_id'), str) else raw_sid
-            if sid not in existing_geoms:
+            sid = _unwrap_geom_id(spec['secondary_geom_id'])
+            if not isinstance(sid, str) or sid not in existing_geoms:
                 raise ValueError(f'Unknown secondary_geom_id: {sid}')
             _write(case, 'SecondaryType', vsp.GEOM_TARGET)
             vsp.SetGeometryAnalysisSecondaryGeomID(case, sid)
@@ -675,9 +674,9 @@ def audit_geometry(pairs=None, *, joints=None, sample_poses=None, slices=None, e
     existing = set(vsp.FindGeoms())
     norm_pairs = []
     for pair in pairs or []:
-        pa = pair['part_a']['geom_id'] if isinstance(pair['part_a'], dict) and isinstance(pair['part_a'].get('geom_id'), str) else pair['part_a']
-        pb = pair['part_b']['geom_id'] if isinstance(pair['part_b'], dict) and isinstance(pair['part_b'].get('geom_id'), str) else pair['part_b']
-        if pa == pb or {pa, pb} - existing:
+        pa = _unwrap_geom_id(pair['part_a'])
+        pb = _unwrap_geom_id(pair['part_b'])
+        if not isinstance(pa, str) or not isinstance(pb, str) or pa == pb or {pa, pb} - existing:
             raise ValueError('Audit requires two distinct native geometry IDs')
         norm_pairs.append({**pair, 'part_a': pa, 'part_b': pb})
     original = {j['geom_id']:_get(j['geom_id'],'JointRotate','Hinge') for j in joints}
