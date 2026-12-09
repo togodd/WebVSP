@@ -6,6 +6,7 @@ from typing import Any
 
 import aerosandbox as asb
 
+from .atmosphere import DEFAULT_HYBRID_POWER_RATIO
 from .fidelity import fidelity_card
 
 
@@ -80,16 +81,16 @@ def close_electric_mission(
                         "segment": segment["name"],
                     }
                 flight = flight_fn(segment["altitude_m"], max(v_raw, 0.5))
-                rho = float(flight.atmosphere.density())
+                rho = flight.rho_kg_m3
                 p_hover = _hover_rotor_shaft_power_w(weight, rho, float(dl), float(fm), climb_raw) / eta_hover
                 if kind == "hover":
                     power = p_hover
                     req_cl = None
                 else:
-                    q = float(flight.dynamic_pressure())
+                    q = flight.dynamic_pressure_pa
                     req_cl = min(cl_max, weight / max(q * area, 1e-6))
                     cd_tr = (cd0 + k_ind * req_cl * req_cl) if cd0 > 0 else drag
-                    p_fwd = max(0.0, q * area * cd_tr * float(flight.velocity) + weight * climb_raw) / float(efficiency)
+                    p_fwd = max(0.0, q * area * cd_tr * flight.speed_m_s + weight * climb_raw) / float(efficiency)
                     power = 0.5 * p_hover + 0.5 * p_fwd
                 rows.append({
                     "segment": segment["name"], "kind": kind, "load_case": case["name"],
@@ -99,15 +100,15 @@ def close_electric_mission(
                 continue
 
             flight = flight_fn(segment["altitude_m"], v_raw)
-            mach = float(flight.mach())
+            mach = flight.mach
             cd_w, wave_gap = wave_fn(mach, buildup, mission.get("cd_wave"))
             if wave_gap:
                 return {"status": "unverified", "reason": wave_gap, "segment": segment["name"]}
-            gamma = _safe_flight_path_angle(climb_raw, float(flight.velocity))
+            gamma = _safe_flight_path_angle(climb_raw, flight.speed_m_s)
             if gamma is None:
                 return {"status": "fail", "reason": "Segment climb_m_s equals or exceeds airspeed",
                         "segment": segment["name"], "load_case": case["name"]}
-            q = float(flight.dynamic_pressure())
+            q = flight.dynamic_pressure_pa
             required_cl = weight * cos(gamma) / (q * area)
             if required_cl > cl_max:
                 return {"status": "fail", "reason": "Required segment CL exceeds the declared CLmax",
@@ -115,8 +116,8 @@ def close_electric_mission(
             matches_point = all(
                 flow.get(key) is not None and isclose(value, float(flow[key]), rel_tol=tol)
                 for key, value, tol in (
-                    ("mach", mach, 0.02), ("rho", float(flight.atmosphere.density()), 0.02),
-                    ("vinf", float(flight.velocity), 0.01), ("cl", required_cl, 0.02),
+                    ("mach", mach, 0.02), ("rho", flight.rho_kg_m3, 0.02),
+                    ("vinf", flight.speed_m_s, 0.01), ("cl", required_cl, 0.02),
                 )
             )
             if matches_point:
@@ -128,8 +129,8 @@ def close_electric_mission(
             else:
                 return {"status": "unverified", "reason": "Segment lift and flow require a matching converged native point or ParasiteDrag polar",
                         "required_cl": required_cl, "segment": segment["name"], "load_case": case["name"]}
-            thrust = max(0.0, q * area * cd_seg + weight * climb_raw / float(flight.velocity))
-            power = thrust * float(flight.velocity) / float(efficiency)
+            thrust = max(0.0, q * area * cd_seg + weight * climb_raw / flight.speed_m_s)
+            power = thrust * flight.speed_m_s / float(efficiency)
             rows.append({
                 "segment": segment["name"], "kind": kind, "load_case": case["name"],
                 "mach": round(mach, 4), "required_cl": round(required_cl, 5),
@@ -203,7 +204,7 @@ def close_fuel_mission(
                         "segment": seg["name"],
                     }
                 flight = flight_fn(seg["altitude_m"], max(v_raw, 0.5))
-                rho = float(flight.atmosphere.density())
+                rho = flight.rho_kg_m3
                 if engine_type == "jet":
                     c_t_s = float(tsfc) / 3600.0
                     wf_ratio = exp(-c_t_s * g * dt)
@@ -219,7 +220,7 @@ def close_fuel_mission(
                 if kind == "transition" and v_raw > 0.0:
                     total_range_km += (v_raw * dt) / 1000.0
                 seg_rows.append({
-                    "segment": seg["name"], "kind": kind, "load_case": case["name"], "mach": round(float(flight.mach()), 4),
+                    "segment": seg["name"], "kind": kind, "load_case": case["name"], "mach": round(flight.mach, 4),
                     "mass_start_kg": round(m_cur, 4), "mass_end_kg": round(m_end, 4),
                     "weight_ratio": round(wf_ratio, 6), "fuel_burned_kg": round(fuel_used, 4),
                     "required_cl": None, "cd": None, "ld": None, "cd_wave": 0.0,
@@ -228,12 +229,12 @@ def close_fuel_mission(
                 continue
 
             flight = flight_fn(seg["altitude_m"], v_raw)
-            mach = float(flight.mach())
+            mach = flight.mach
             cd_w, wave_gap = wave_fn(mach, buildup, mission.get("cd_wave"))
             if wave_gap:
                 return {"status": "unverified", "reason": wave_gap, "segment": seg["name"]}
-            q = float(flight.dynamic_pressure())
-            v = float(flight.velocity)
+            q = flight.dynamic_pressure_pa
+            v = flight.speed_m_s
             gamma = _safe_flight_path_angle(climb_raw, v)
             if gamma is None:
                 return {"status": "fail", "reason": "Segment climb_m_s equals or exceeds airspeed",
@@ -302,7 +303,7 @@ def close_hybrid_mission(
     fuel_avail = mission.get("fuel_available_kg")
     energy_avail = mission.get("energy_available_wh")
     eta_p = mission.get("propulsive_efficiency")
-    hp = float(mission.get("hybrid_power_ratio") if mission.get("hybrid_power_ratio") is not None else 0.25)
+    hp = float(mission.get("hybrid_power_ratio") if mission.get("hybrid_power_ratio") is not None else DEFAULT_HYBRID_POWER_RATIO)
     tsfc = mission.get("tsfc_kg_n_hr")
     bsfc = mission.get("bsfc_kg_kw_hr")
     if not fuel_avail or not energy_avail or not eta_p or not mission.get("assumption_source"):
@@ -339,7 +340,7 @@ def close_hybrid_mission(
                         "segment": seg["name"],
                     }
                 flight = flight_fn(seg["altitude_m"], max(v_raw, 0.5))
-                rho = float(flight.atmosphere.density())
+                rho = flight.rho_kg_m3
                 p_tot_start = _hover_rotor_shaft_power_w(m_cur * g, rho, float(dl), float(fm), climb_raw)
                 p_elec_w = (p_tot_start * hp) / eta_hover
                 seg_wh = p_elec_w * dt / 3600.0
@@ -357,7 +358,7 @@ def close_hybrid_mission(
                 if kind == "transition" and v_raw > 0.0:
                     total_range_km += (v_raw * dt) / 1000.0
                 seg_rows.append({
-                    "segment": seg["name"], "kind": kind, "load_case": case["name"], "mach": round(float(flight.mach()), 4),
+                    "segment": seg["name"], "kind": kind, "load_case": case["name"], "mach": round(flight.mach, 4),
                     "required_cl": None, "cd": None,
                     "fuel_burned_kg": round(fuel_used, 4), "energy_wh": round(seg_wh, 4),
                 })
@@ -365,12 +366,12 @@ def close_hybrid_mission(
                 continue
 
             flight = flight_fn(seg["altitude_m"], v_raw)
-            mach = float(flight.mach())
+            mach = flight.mach
             cd_w, wave_gap = wave_fn(mach, buildup, mission.get("cd_wave"))
             if wave_gap:
                 return {"status": "unverified", "reason": wave_gap, "segment": seg["name"]}
-            q = float(flight.dynamic_pressure())
-            v = float(flight.velocity)
+            q = flight.dynamic_pressure_pa
+            v = flight.speed_m_s
             gamma = _safe_flight_path_angle(climb_raw, v)
             if gamma is None:
                 return {"status": "fail", "reason": "Segment climb_m_s equals or exceeds airspeed",
@@ -464,8 +465,8 @@ def close_unpowered_mission(
             if v_raw <= 2.0 or _segment_kind(seg) == "hover":
                 return {"status": "unverified", "reason": f"Unpowered glider segment '{seg['name']}' requires positive forward airspeed"}
             flight = flight_fn(seg["altitude_m"], v_raw)
-            q = float(flight.dynamic_pressure())
-            v = float(flight.velocity)
+            q = flight.dynamic_pressure_pa
+            v = flight.speed_m_s
             dt = float(seg["duration_s"])
             cl_req = weight / max(q * area, 1e-6)
             if cl_req > cl_max:
@@ -528,20 +529,20 @@ def close_evtol_mission(
             kind = _segment_kind(seg)
             climb_raw = float(seg.get("climb_m_s", 0.0))
             flight = flight_fn(seg["altitude_m"], max(float(seg["speed_m_s"]), 0.5))
-            rho = float(flight.atmosphere.density())
+            rho = flight.rho_kg_m3
             p_hover = _hover_rotor_shaft_power_w(weight, rho, float(dl), float(fm), climb_raw) / eta_hover
             if kind == "hover":
                 power = p_hover
                 req_cl = None
             elif kind == "transition":
-                q = float(flight.dynamic_pressure())
+                q = flight.dynamic_pressure_pa
                 req_cl = min(cl_max, weight / max(q * area, 1e-6))
                 cd_tr = (cd0 + k_ind * req_cl * req_cl) if cd0 > 0 else drag
-                p_fwd = max(0.0, q * area * cd_tr * float(flight.velocity) + weight * climb_raw) / float(eta_cruise)
+                p_fwd = max(0.0, q * area * cd_tr * flight.speed_m_s + weight * climb_raw) / float(eta_cruise)
                 power = 0.5 * p_hover + 0.5 * p_fwd
             else:
-                q = float(flight.dynamic_pressure())
-                v = float(flight.velocity)
+                q = flight.dynamic_pressure_pa
+                v = flight.speed_m_s
                 gamma = _safe_flight_path_angle(climb_raw, v)
                 if gamma is None:
                     return {"status": "fail", "reason": "eVTOL cruise segment climb_m_s equals or exceeds airspeed",

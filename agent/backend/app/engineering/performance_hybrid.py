@@ -1,25 +1,20 @@
 """Parallel hybrid-electric fixed-wing conceptual performance solver (Phase A · C4)."""
 from __future__ import annotations
 
-from math import sqrt
 from typing import Any
 
 from .atmosphere import (
+    DEFAULT_HYBRID_POWER_RATIO,
     FUEL_LHV_WH_KG,
     G0,
-    RHO0,
     electric_battery_range_km,
     fuel_breguet_range_km,
-    isa_atmosphere,
-)
-from .atmosphere import (
-    core_lapse as _core_lapse,
+    propulsion_lapse,
 )
 from .fidelity import fidelity_card
 from .performance_solvers import (
-    maximize_bounded_1d,
-    solve_climb_ceiling,
-    solve_flight_envelope,
+    build_payload_range_corners,
+    solve_fixed_wing_climb_and_envelope,
 )
 
 
@@ -59,7 +54,7 @@ def analyze_hybrid_performance(
     field_fn: Any,
 ) -> dict[str, Any]:
     """Parallel hybrid-electric fixed-wing performance with dual battery + fuel accounting."""
-    hp = max(0.05, min(0.90, float(spec.get("hybrid_power_ratio") if spec.get("hybrid_power_ratio") is not None else 0.35)))
+    hp = max(0.05, min(0.90, float(spec.get("hybrid_power_ratio") if spec.get("hybrid_power_ratio") is not None else DEFAULT_HYBRID_POWER_RATIO)))
     useful = max(0.0, mtow_kg - oew_kg)
     max_pl = min(max_payload_kg, useful)
     max_en = min(max_energy_kg, useful)
@@ -89,77 +84,40 @@ def analyze_hybrid_performance(
 
     en_b = max(0.0, min(max_en, mtow_kg - oew_kg - max_pl))
     tow_b = oew_kg + max_pl + en_b
-    pl_c = max(0.0, min(max_pl, mtow_kg - oew_kg - max_en))
-    tow_c = oew_kg + pl_c + max_en
     tow_d = oew_kg + max_en
 
-    re_b, rf_b, rt_b = _split_range(tow_b, en_b)
-    _, _, rt_c = _split_range(tow_c, max_en)
-    re_d, rf_d, rt_d = _split_range(tow_d, max_en)
+    re_b, rf_b, _ = _split_range(tow_b, en_b)
+    re_d, rf_d, _ = _split_range(tow_d, max_en)
 
-    pr_points = [
-        {"id": "A", "label": "Max Payload (Zero Range)", "payload_kg": round(max_pl, 2), "energy_mass_kg": 0.0, "tow_kg": round(oew_kg + max_pl, 2), "range_km": 0.0},
-        {"id": "B", "label": "Harmonic (Max Payload @ MTOW)", "payload_kg": round(max_pl, 2), "energy_mass_kg": round(en_b, 2), "tow_kg": round(tow_b, 2), "range_km": round(rt_b, 2)},
-        {"id": "C", "label": "Max Energy @ MTOW", "payload_kg": round(pl_c, 2), "energy_mass_kg": round(max_en, 2), "tow_kg": round(tow_c, 2), "range_km": round(rt_c, 2)},
-        {"id": "D", "label": "Ferry (Zero Payload)", "payload_kg": 0.0, "energy_mass_kg": round(max_en, 2), "tow_kg": round(tow_d, 2), "range_km": round(rt_d, 2)},
-    ]
+    pr_points = build_payload_range_corners(
+        mtow_kg=mtow_kg,
+        oew_kg=oew_kg,
+        max_payload_kg=max_payload_kg,
+        max_energy_kg=max_energy_kg,
+        range_fn=lambda tow, en: _split_range(tow, en)[2],
+        c_label="Max Energy @ MTOW",
+    )
 
     fwd_thrust_sl_n = min(thrust_sl_n, 0.40 * mtow_kg * G0) if aircraft_class == "evtol" else thrust_sl_n
-    weight_n = mtow_kg * G0
-    q_mo = 0.5 * RHO0 * v_mo_m_s * v_mo_m_s
 
     def _hyb_thrust(sigma: float, v: float) -> float:
-        lapse = eff_hp * 1.0 + (1.0 - eff_hp) * _core_lapse(engine_type, sigma)
+        lapse = propulsion_lapse("hybrid", engine_type, sigma, hybrid_power_ratio=eff_hp)
         if engine_type == "jet":
             return fwd_thrust_sl_n * lapse
         p_av = power_sl_w * lapse * eta_prop
         t_p = p_av / max(5.0, v)
-        return min(fwd_thrust_sl_n * max(0.20, lapse), t_p) if fwd_thrust_sl_n > 0 else t_p
+        return min(fwd_thrust_sl_n * max(0.15, lapse), t_p) if fwd_thrust_sl_n > 0 else t_p
 
-    def _eval_climb(h: float) -> tuple[float, float, float]:
-        atm = isa_atmosphere(h)
-        rho, a, sigma = atm["rho_kg_m3"], atm["a_m_s"], atm["sigma"]
-        v_lo = 1.15 * sqrt(2.0 * weight_n / max(1e-6, rho * sref_m2 * cl_max))
-        v_hi = min(v_mo_m_s / max(0.25, sqrt(sigma)), m_mo * a)
-        if v_hi <= v_lo:
-            return 0.0, v_lo, v_lo
-
-        def _grad(v: float) -> float:
-            q = 0.5 * rho * v * v
-            cl = weight_n / max(1e-6, q * sref_m2)
-            drag = q * sref_m2 * (cd0 + k_induced * cl * cl)
-            return (_hyb_thrust(sigma, v) - drag) / weight_n
-
-        vy, best_roc = maximize_bounded_1d(lambda v: _grad(v) * v, v_lo, v_hi)
-        vx, _ = maximize_bounded_1d(_grad, v_lo, v_hi)
-        return best_roc, vy, vx
-
-    def _bounds_env(h: float):
-        atm = isa_atmosphere(h)
-        rho, a, sigma = atm["rho_kg_m3"], atm["a_m_s"], atm["sigma"]
-        m_stall = sqrt(2.0 * weight_n / max(1e-6, rho * sref_m2 * cl_max)) / a
-        m_vmo = sqrt(2.0 * q_mo / rho) / a
-
-        def _excess(mc: float) -> float:
-            v = mc * a
-            q = 0.5 * rho * v * v
-            cl = weight_n / max(1e-6, q * sref_m2)
-            drag = q * sref_m2 * (cd0 + k_induced * cl * cl)
-            return _hyb_thrust(sigma, v) - drag
-
-        return m_stall, m_vmo, _excess
-
-    altitudes = [i * 1000.0 for i in range(19)]
-    climb_ceiling = solve_climb_ceiling(
-        altitudes_m=altitudes,
-        service_roc=2.54 if aircraft_class == "transport" else 0.508,
-        eval_at_altitude=_eval_climb,
-    )
-    flight_env = solve_flight_envelope(
-        altitudes_m=altitudes,
+    climb_ceiling, flight_env = solve_fixed_wing_climb_and_envelope(
+        aircraft_class=aircraft_class,
+        mtow_kg=mtow_kg,
+        sref_m2=sref_m2,
+        cl_max=cl_max,
+        cd0=cd0,
+        k_induced=k_induced,
         v_mo_m_s=v_mo_m_s,
         m_mo=m_mo,
-        bounds_at_altitude=_bounds_env,
+        thrust_fn=_hyb_thrust,
     )
     field_class = aircraft_class if aircraft_class in {"transport", "evtol"} else "ga"
     field_perf = field_fn(

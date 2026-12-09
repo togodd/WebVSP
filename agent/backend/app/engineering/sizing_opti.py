@@ -1,16 +1,18 @@
-"""Continuous AeroSandbox IPOPT optimization and 2D Pareto front."""
+"""Continuous AeroSandbox IPOPT optimization and 2D Pareto front.
+
+Delegates all sizing physics to the single-source `sizing_core.evaluate_sizing_closure` kernel.
+"""
 from __future__ import annotations
 
-from math import isfinite, pi, sqrt
+from math import isfinite
 from typing import Any
 
 import aerosandbox as asb
-import casadi as ca
 import numpy as np
 
-from .atmosphere import RHO0, propulsion_lapse
+from .atmosphere import effective_tsfc_kg_n_hr, flight_point
 from .fidelity import fidelity_card
-from .sizing import G, _flight, _resolve_wave_drag, source_cards
+from .sizing import _resolve_wave_drag, source_cards
 from .sizing_ad import (
     _build_ad_sizing_model as _build_ad_sizing_model,
 )
@@ -19,6 +21,13 @@ from .sizing_ad import (
 )
 from .sizing_ad import (
     analytical_sensitivity as analytical_sensitivity,
+)
+from .sizing_core import (
+    DEFAULT_BATTERY_WH_KG,
+    effective_tw_available,
+    evaluate_sizing_closure,
+    resolve_hover_params,
+    resolve_hybrid_power_ratio,
 )
 
 
@@ -40,90 +49,69 @@ def _solve_ipopt_point(
     duration_s = float(study["duration_s"])
     speed_m_s = float(study["speed_m_s"])
 
+    hp_ratio = resolve_hybrid_power_ratio(study)
+    tw_avail_alt, _ = effective_tw_available(
+        tw_avail, prop_type, study.get("engine_type"), rho, hybrid_power_ratio=hp_ratio
+    )
+    tsfc_eff, _ = effective_tsfc_kg_n_hr(study, speed_m_s, eta_p)
+    e_batt = (
+        float(study["battery_specific_energy_wh_kg"])
+        if study.get("battery_specific_energy_wh_kg") is not None
+        else DEFAULT_BATTERY_WH_KG
+    )
+    hv = resolve_hover_params(study)
+
     opti = asb.Opti()
     ar = opti.variable(init_guess=0.5 * (ar_lo + ar_hi), lower_bound=ar_lo, upper_bound=ar_hi)
     ws_guess = min(0.5 * (ws_lo + ws_hi), 0.85 * cl_max * q)
     ws = opti.variable(init_guess=max(ws_lo, ws_guess), lower_bound=ws_lo, upper_bound=min(ws_hi, cl_max * q))
 
-    cl = ws / q
-    k = 1.0 / (pi * ar * oswald_e)
-    cd = cd0 + cd_wave + k * cl * cl
-    ld = cl / cd
-    tw_req = cd / cl
-    sigma = max(0.05, rho / RHO0)
-    hp_ratio = float(study.get("hybrid_power_ratio") if study.get("hybrid_power_ratio") is not None else 0.25)
-    lapse = propulsion_lapse(prop_type, study.get("engine_type"), sigma, hybrid_power_ratio=hp_ratio)
-    tw_avail_alt = tw_avail * max(0.05, lapse)
+    res = evaluate_sizing_closure(
+        propulsion_type=prop_type,
+        ar=ar,
+        ws=ws,
+        cd0=cd0,
+        we_frac=we_frac,
+        rho_kg_m3=rho,
+        q_pa=q,
+        speed_m_s=speed_m_s,
+        duration_s=duration_s,
+        payload_mass_kg=payload_kg,
+        oswald_e=oswald_e,
+        propulsive_efficiency=eta_p,
+        reserve_fraction=reserve,
+        cd_wave=cd_wave,
+        tsfc_eff_kg_n_hr=tsfc_eff,
+        battery_wh_kg=e_batt,
+        hybrid_power_ratio=hp_ratio,
+        hover=hv,
+    )
+    if (
+        prop_type == "evtol"
+        and hv.power_weight_available_w_n is not None
+        and res.hover_power_w_n is not None
+        and res.hover_power_w_n > hv.power_weight_available_w_n
+    ):
+        return None
+
     if prop_type != "unpowered":
-        opti.subject_to(tw_req <= tw_avail_alt)
-
-    f_fuel_expr = None
-    f_batt_expr = None
-    if prop_type == "fuel":
-        tsfc_eff, _ = _effective_tsfc_kg_n_hr(study, speed_m_s, eta_p)
-        c_t_s = tsfc_eff / 3600.0
-        f_prop = (1.0 - ca.exp(-c_t_s * G * duration_s / ld)) / (1.0 - reserve)
-        f_fuel_expr = f_prop
-    elif prop_type == "hybrid":
-        hp = min(max(hp_ratio, 0.0), 0.95)
-        tsfc_eff, _ = _effective_tsfc_kg_n_hr(study, speed_m_s, eta_p)
-        c_t_s = tsfc_eff / 3600.0
-        f_fuel_expr = (1.0 - ca.exp(-c_t_s * G * duration_s * (1.0 - hp) / ld)) / (1.0 - reserve)
-        e_batt = float(study["battery_specific_energy_wh_kg"])
-        eta_elec = eta_p * 0.90
-        f_batt_expr = ((G * speed_m_s * duration_s * hp) / (eta_elec * ld * 3600.0 * (1.0 - reserve))) / e_batt
-        f_prop = f_fuel_expr + f_batt_expr
-    elif prop_type == "unpowered":
-        f_prop = 0.0
-    elif prop_type == "evtol":
-        e_batt = float(study["battery_specific_energy_wh_kg"])
-        h_dur = float(study.get("hover_duration_s") or 120.0)
-        h_dl = float(study.get("hover_disk_loading_pa") or 450.0)
-        h_fm = float(study.get("figure_of_merit") or 0.72)
-        h_eta = float(study.get("hover_drivetrain_efficiency") or 0.85)
-        pw_avail = study.get("hover_power_weight_available_w_n")
-        if pw_avail is not None:
-            p_hover_w_n = sqrt(h_dl / (2.0 * rho)) / (h_fm * h_eta)
-            if p_hover_w_n > float(pw_avail):
-                return None
-        e_cruise = (G * speed_m_s * duration_s) / (eta_p * ld * 3600.0)
-        e_hover = (G / h_fm) * sqrt(h_dl / (2.0 * rho)) / h_eta * h_dur / 3600.0
-        f_batt_expr = ((e_cruise + e_hover) / (1.0 - reserve)) / e_batt
-        f_prop = f_batt_expr
-    else:
-        e_batt = float(study["battery_specific_energy_wh_kg"])
-        e_per_kg = (G * speed_m_s * duration_s) / (eta_p * ld * 3600.0 * (1.0 - reserve))
-        f_batt_expr = e_per_kg / e_batt
-        f_prop = f_batt_expr
-
-    denom = 1.0 - we_frac - f_prop
-    opti.subject_to(denom >= 0.05)
-    mtow = payload_kg / denom
-    if prop_type == "fuel":
-        cost = mtow * f_prop
-    elif prop_type == "hybrid":
-        cost = mtow * f_fuel_expr
-    elif prop_type == "unpowered":
-        cost = speed_m_s / ld
-    else:
-        cost = mtow * f_prop * float(study["battery_specific_energy_wh_kg"])
-    sref = (mtow * G) / ws
-    span = ca.sqrt(ar * sref)
+        opti.subject_to(res.tw_required <= tw_avail_alt)
+    opti.subject_to(res.denom >= 0.05)
     if span_cap is not None:
-        opti.subject_to(span <= span_cap)
+        opti.subject_to(res.span <= span_cap)
 
-    opti.minimize(span if objective == "min_span" else cost)
+    opti.minimize(res.span if objective == "min_span" else res.objective_val)
     try:
         sol = opti.solve(verbose=False, max_iter=150)
     except RuntimeError:
         return None
 
     ar_v, ws_v = float(sol(ar)), float(sol(ws))
-    mtow_v, cost_v, span_v, sref_v = float(sol(mtow)), float(sol(cost)), float(sol(span)), float(sol(sref))
-    cl_v, cd_v, ld_v, tw_v = float(sol(cl)), float(sol(cd)), float(sol(ld)), float(sol(tw_req))
-    fp_v = 0.0 if prop_type == "unpowered" else float(sol(f_prop))
-    ff_v = float(sol(f_fuel_expr)) if f_fuel_expr is not None else 0.0
-    fb_v = float(sol(f_batt_expr)) if f_batt_expr is not None else 0.0
+    mtow_v, cost_v, span_v, sref_v = float(sol(res.mtow)), float(sol(res.objective_val)), float(sol(res.span)), float(sol(res.sref))
+    cl_v, cd_v, ld_v, tw_v = float(sol(res.cl)), float(sol(res.cd)), float(sol(res.ld)), float(sol(res.tw_required))
+    fp_v = 0.0 if prop_type == "unpowered" else float(sol(res.f_prop))
+    ff_v = float(sol(res.f_fuel)) if prop_type in {"fuel", "hybrid"} else 0.0
+    fb_v = float(sol(res.f_batt)) if prop_type in {"electric", "evtol", "hybrid"} else 0.0
     active = []
     if abs(ar_v - ar_lo) < 1e-3:
         active.append("ar_lower")
@@ -139,11 +127,10 @@ def _solve_ipopt_point(
         active.append("thrust_weight_available")
     if span_cap is not None and abs(span_v - span_cap) < 1e-3:
         active.append("span_cap")
-    obj_unit = "kg" if prop_type in {"fuel", "hybrid"} else ("m/s" if prop_type == "unpowered" else "Wh")
     point: dict[str, Any] = {
         "aspect_ratio": round(ar_v, 4), "wing_loading_pa": round(ws_v, 3),
         "mtow_kg": round(mtow_v, 4),
-        "objective_value": round(cost_v, 4), "objective_unit": obj_unit,
+        "objective_value": round(cost_v, 4), "objective_unit": res.objective_unit,
         "span_m": round(span_v, 4), "sref_m2": round(sref_v, 4),
         "cl": round(cl_v, 5), "cd": round(cd_v, 6), "ld": round(ld_v, 4),
         "tw_required": round(tw_v, 5),
@@ -173,14 +160,14 @@ def pareto_tradeoff(study: dict[str, Any], buildup: dict[str, Any] | None = None
     if cd0 is None or not isfinite(cd0) or cd0 <= 0:
         raise ValueError("Provide positive cd0 or complete a native ParasiteDrag buildup first")
 
-    flight = _flight(study["altitude_m"], study["speed_m_s"])
-    mach = float(flight.mach())
+    flight = flight_point(study["altitude_m"], study["speed_m_s"])
+    mach = flight.mach
     cd_w, wave_gap = _resolve_wave_drag(mach, buildup, study.get("cd_wave"))
     if wave_gap:
         return {"status": "unverified", "reason": wave_gap, "mach": round(mach, 4), "priors": source_cards()}
 
-    rho = float(flight.atmosphere.density())
-    q = float(flight.dynamic_pressure())
+    rho = flight.rho_kg_m3
+    q = flight.dynamic_pressure_pa
     n_points = int(study.get("n_points", 7))
 
     p_cost = _solve_ipopt_point(study, rho, q, float(cd0), float(cd_w), objective="min_cost")

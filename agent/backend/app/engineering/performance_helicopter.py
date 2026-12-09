@@ -5,13 +5,12 @@ from math import pi, sqrt
 from typing import Any
 
 from .atmosphere import (
+    DEFAULT_HYBRID_POWER_RATIO,
     G0,
     RHO0,
     fuel_breguet_range_km,
     isa_atmosphere,
-)
-from .atmosphere import (
-    core_lapse as _core_lapse,
+    propulsion_lapse,
 )
 from .fidelity import fidelity_card
 from .performance_solvers import (
@@ -108,13 +107,10 @@ def analyze_helicopter_performance(
     v_ne_phys = min(0.40 * v_tip, max(35.0, 0.85 * atm_cr["a_m_s"] - v_tip))
     v_ne = min(v_ne_phys, float(spec["v_mo_m_s"])) if spec.get("v_mo_m_s") else v_ne_phys
 
+    hp_ratio = float(spec["hybrid_power_ratio"]) if spec.get("hybrid_power_ratio") is not None else DEFAULT_HYBRID_POWER_RATIO
+
     def _p_avail(sigma: float) -> float:
-        if propulsion_type == "electric":
-            return power_sl_w
-        if propulsion_type == "hybrid":
-            hp = float(spec.get("hybrid_power_ratio") or 0.35)
-            return power_sl_w * (hp + (1.0 - hp) * _core_lapse(engine_type, sigma))
-        return power_sl_w * _core_lapse(engine_type, sigma)
+        return power_sl_w * propulsion_lapse(propulsion_type, engine_type or "piston", sigma, hybrid_power_ratio=hp_ratio)
 
     n_pts = 36
     power_curve: list[dict[str, float]] = []

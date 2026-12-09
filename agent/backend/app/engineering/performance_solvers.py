@@ -7,9 +7,12 @@ and helicopter solvers by using `scipy.optimize.minimize_scalar` (bounded Brent)
 from __future__ import annotations
 
 from collections.abc import Callable
+from math import sqrt
 from typing import Any
 
 from scipy.optimize import brentq, minimize_scalar
+
+from .atmosphere import G0, RHO0, isa_atmosphere
 
 
 def maximize_bounded_1d(
@@ -238,3 +241,151 @@ def solve_flight_envelope(
         "max_envelope_altitude_m": round(max_alt, 0),
         "points": points,
     }
+
+
+def build_payload_range_corners(
+    *,
+    mtow_kg: float,
+    oew_kg: float,
+    max_payload_kg: float,
+    max_energy_kg: float,
+    range_fn: Callable[[float, float], float],
+    c_label: str = "Max Energy / Fuel @ MTOW",
+) -> list[dict[str, Any]]:
+    """Build canonical 4-corner Payload-Range diagram points (A, B, C, D) from a single range law."""
+    useful = max(0.0, mtow_kg - oew_kg)
+    max_pl = min(max_payload_kg, useful)
+    max_en = min(max_energy_kg, useful)
+    en_b = max(0.0, min(max_en, mtow_kg - oew_kg - max_pl))
+    tow_b = oew_kg + max_pl + en_b
+    pl_c = max(0.0, min(max_pl, mtow_kg - oew_kg - max_en))
+    tow_c = oew_kg + pl_c + max_en
+    tow_d = oew_kg + max_en
+    return [
+        {"id": "A", "label": "Max Payload (Zero Range)", "payload_kg": round(max_pl, 2), "energy_mass_kg": 0.0, "tow_kg": round(oew_kg + max_pl, 2), "range_km": 0.0},
+        {"id": "B", "label": "Harmonic (Max Payload @ MTOW)", "payload_kg": round(max_pl, 2), "energy_mass_kg": round(en_b, 2), "tow_kg": round(tow_b, 2), "range_km": round(range_fn(tow_b, en_b), 2)},
+        {"id": "C", "label": c_label, "payload_kg": round(pl_c, 2), "energy_mass_kg": round(max_en, 2), "tow_kg": round(tow_c, 2), "range_km": round(range_fn(tow_c, max_en), 2)},
+        {"id": "D", "label": "Ferry (Zero Payload)", "payload_kg": 0.0, "energy_mass_kg": round(max_en, 2), "tow_kg": round(tow_d, 2), "range_km": round(range_fn(tow_d, max_en), 2)},
+    ]
+
+
+def solve_fixed_wing_climb(
+    *,
+    aircraft_class: str,
+    mtow_kg: float,
+    sref_m2: float,
+    cl_max: float,
+    cd0: float,
+    k_induced: float,
+    v_mo_m_s: float,
+    m_mo: float,
+    thrust_fn: Callable[[float, float], float],
+    altitudes_m: list[float] | None = None,
+) -> dict[str, Any]:
+    """Compute fixed-wing parabolic-polar climb profile and service/absolute ceiling."""
+    weight_n = mtow_kg * G0
+    alts = altitudes_m if altitudes_m is not None else [i * 1000.0 for i in range(19)]
+
+    def _eval_climb(h: float) -> tuple[float, float, float]:
+        atm = isa_atmosphere(h)
+        rho, a, sigma = atm["rho_kg_m3"], atm["a_m_s"], atm["sigma"]
+        v_lo = 1.15 * sqrt(2.0 * weight_n / max(1e-6, rho * sref_m2 * cl_max))
+        v_hi = min(v_mo_m_s / max(0.25, sqrt(sigma)), m_mo * a)
+        if v_hi <= v_lo:
+            return 0.0, v_lo, v_lo
+
+        def _grad(v: float) -> float:
+            q = 0.5 * rho * v * v
+            cl = weight_n / max(1e-6, q * sref_m2)
+            drag = q * sref_m2 * (cd0 + k_induced * cl * cl)
+            return (thrust_fn(sigma, v) - drag) / weight_n
+
+        vy, best_roc = maximize_bounded_1d(lambda v: _grad(v) * v, v_lo, v_hi)
+        vx, _ = maximize_bounded_1d(_grad, v_lo, v_hi)
+        return best_roc, vy, vx
+
+    return solve_climb_ceiling(
+        altitudes_m=alts,
+        service_roc=2.54 if aircraft_class == "transport" else 0.508,
+        eval_at_altitude=_eval_climb,
+    )
+
+
+def solve_fixed_wing_envelope(
+    *,
+    mtow_kg: float,
+    sref_m2: float,
+    cl_max: float,
+    cd0: float,
+    k_induced: float,
+    v_mo_m_s: float,
+    m_mo: float,
+    thrust_fn: Callable[[float, float], float],
+    altitudes_m: list[float] | None = None,
+) -> dict[str, Any]:
+    """Compute fixed-wing parabolic-polar Altitude-Mach (h-M) level-flight envelope."""
+    weight_n = mtow_kg * G0
+    q_mo = 0.5 * RHO0 * v_mo_m_s * v_mo_m_s
+    alts = altitudes_m if altitudes_m is not None else [i * 1000.0 for i in range(19)]
+
+    def _bounds_env(h: float):
+        atm = isa_atmosphere(h)
+        rho, a, sigma = atm["rho_kg_m3"], atm["a_m_s"], atm["sigma"]
+        m_stall = sqrt(2.0 * weight_n / max(1e-6, rho * sref_m2 * cl_max)) / a
+        m_vmo = sqrt(2.0 * q_mo / rho) / a
+
+        def _excess(m_cur: float) -> float:
+            v = m_cur * a
+            q = 0.5 * rho * v * v
+            cl = weight_n / max(1e-6, q * sref_m2)
+            drag = q * sref_m2 * (cd0 + k_induced * cl * cl)
+            return thrust_fn(sigma, v) - drag
+
+        return m_stall, m_vmo, _excess
+
+    return solve_flight_envelope(
+        altitudes_m=alts,
+        v_mo_m_s=v_mo_m_s,
+        m_mo=m_mo,
+        bounds_at_altitude=_bounds_env,
+    )
+
+
+def solve_fixed_wing_climb_and_envelope(
+    *,
+    aircraft_class: str,
+    mtow_kg: float,
+    sref_m2: float,
+    cl_max: float,
+    cd0: float,
+    k_induced: float,
+    v_mo_m_s: float,
+    m_mo: float,
+    thrust_fn: Callable[[float, float], float],
+    altitudes_m: list[float] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Compute both fixed-wing climb ceiling and h-M envelope once from a unified thrust law."""
+    climb = solve_fixed_wing_climb(
+        aircraft_class=aircraft_class,
+        mtow_kg=mtow_kg,
+        sref_m2=sref_m2,
+        cl_max=cl_max,
+        cd0=cd0,
+        k_induced=k_induced,
+        v_mo_m_s=v_mo_m_s,
+        m_mo=m_mo,
+        thrust_fn=thrust_fn,
+        altitudes_m=altitudes_m,
+    )
+    envelope = solve_fixed_wing_envelope(
+        mtow_kg=mtow_kg,
+        sref_m2=sref_m2,
+        cl_max=cl_max,
+        cd0=cd0,
+        k_induced=k_induced,
+        v_mo_m_s=v_mo_m_s,
+        m_mo=m_mo,
+        thrust_fn=thrust_fn,
+        altitudes_m=altitudes_m,
+    )
+    return climb, envelope

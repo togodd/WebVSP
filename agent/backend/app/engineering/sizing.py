@@ -2,13 +2,21 @@
 from __future__ import annotations
 
 from functools import lru_cache
-from math import isfinite, sqrt
+from math import isfinite
 from typing import Any
 
 import aerosandbox as asb
 import numpy as np
 
-from .atmosphere import propulsion_lapse
+from .atmosphere import (
+    DEFAULT_HYBRID_POWER_RATIO,
+    G0,
+    RHO0,
+    FlightPoint,
+    flight_point,
+    hover_power_per_weight_w_n,
+    propulsion_lapse,
+)
 from .builtin_priors import load_bundle, method_cards
 from .fidelity import fidelity_card
 from .sizing_mission import (
@@ -20,7 +28,7 @@ from .sizing_mission import (
 )
 from .units import convert
 
-G = 9.80665
+G = G0
 
 
 @lru_cache(maxsize=1)
@@ -33,14 +41,14 @@ def source_cards() -> list[dict[str, Any]]:
     return base + method_cards("prior.breguet.fuel_and_evtol")
 
 
-def _flight(altitude_m: float, speed_m_s: float) -> asb.OperatingPoint:
-    atmosphere = asb.Atmosphere(altitude=altitude_m, method="isa")
-    return asb.OperatingPoint(atmosphere=atmosphere, velocity=speed_m_s)
+def _flight(altitude_m: float, speed_m_s: float) -> FlightPoint:
+    """Single-source ISA 1976 flight condition via `atmosphere.flight_point` (`ambiance`)."""
+    return flight_point(altitude_m, speed_m_s)
 
 
-def _flight_requirement(point, climb_m_s: float, loading: np.ndarray, cd0_eff: float, induced: float):
-    pressure = float(point.dynamic_pressure())
-    gamma = np.arcsin(climb_m_s / point.velocity)
+def _flight_requirement(point: FlightPoint, climb_m_s: float, loading: np.ndarray, cd0_eff: float, induced: float):
+    pressure = point.dynamic_pressure_pa
+    gamma = np.arcsin(climb_m_s / point.speed_m_s)
     lift = loading * np.cos(gamma) / pressure
     thrust_weight = pressure * (cd0_eff + induced * lift**2) / loading + np.sin(gamma)
     return lift, thrust_weight
@@ -60,7 +68,13 @@ def _resolve_wave_drag(mach: float, buildup: dict[str, Any] | None, override: fl
     )
 
 
-def _thrust_lapse(propulsion_type: str, engine_type: str | None, rho: float, rho0: float = 1.225, hybrid_power_ratio: float = 0.35) -> float:
+def _thrust_lapse(
+    propulsion_type: str,
+    engine_type: str | None,
+    rho: float,
+    rho0: float = RHO0,
+    hybrid_power_ratio: float = DEFAULT_HYBRID_POWER_RATIO,
+) -> float:
     """Delegate altitude lapse to unified atmosphere.propulsion_lapse (single source of truth)."""
     sigma = max(0.05, rho / max(rho0, 1e-6))
     return propulsion_lapse(propulsion_type, engine_type, sigma, hybrid_power_ratio=hybrid_power_ratio)
@@ -85,14 +99,14 @@ def constraint_envelope(request: Any, buildup: dict[str, Any] | None = None) -> 
     prop_type = (getattr(opts, "propulsion_type", None) if opts is not None else None) or getattr(request, "propulsion_type", "electric") or "electric"
     engine_type = (getattr(opts, "engine_type", None) if opts is not None else None) or getattr(request, "engine_type", None)
     cd_wave_ov = getattr(opts, "cd_wave", None) if opts is not None else getattr(request, "cd_wave", None)
-    rho0 = float(_flight(0.0, 1.0).atmosphere.density())
+    rho0 = RHO0
 
     points = []
     unverified_reasons: list[str] = []
     for condition in request.conditions:
         flight = _flight(condition.altitude_m, condition.speed_m_s)
-        mach = float(flight.mach())
-        rho = float(flight.atmosphere.density())
+        mach = flight.mach
+        rho = flight.rho_kg_m3
         cd_w, gap = _resolve_wave_drag(mach, buildup, cd_wave_ov)
         if gap:
             unverified_reasons.append(f"{condition.name}: {gap}")
@@ -123,8 +137,8 @@ def constraint_envelope(request: Any, buildup: dict[str, Any] | None = None) -> 
     if dl is not None and fm is not None and prop_type != "unpowered":
         hover_alt = float(getattr(opts, "hover_altitude_m", 0.0) if opts is not None else getattr(request, "hover_altitude_m", 0.0))
         eta_hover = float(getattr(opts, "hover_drivetrain_efficiency", 0.85) if opts is not None else getattr(request, "hover_drivetrain_efficiency", 0.85))
-        rho_hover = float(_flight(hover_alt, 1.0).atmosphere.density())
-        p_over_w = sqrt(dl / (2.0 * rho_hover)) / (fm * eta_hover)
+        rho_hover = _flight(hover_alt, 1.0).rho_kg_m3
+        p_over_w = hover_power_per_weight_w_n(dl, rho_hover, fm, drivetrain_efficiency=eta_hover)
         pw_avail = getattr(opts, "hover_power_weight_available_w_n", None) if opts is not None else getattr(request, "hover_power_weight_available_w_n", None)
         hover_ok = True if pw_avail is None else (p_over_w <= pw_avail)
         if not hover_ok:

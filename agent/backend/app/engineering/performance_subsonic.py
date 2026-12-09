@@ -5,17 +5,17 @@ from math import isfinite, sqrt
 from typing import Any
 
 from .atmosphere import (
+    DEFAULT_HYBRID_POWER_RATIO,
     G0,
-    RHO0,
     electric_battery_range_km,
     fuel_breguet_range_km,
     isa_atmosphere,
     propulsion_lapse,
 )
 from .performance_solvers import (
-    maximize_bounded_1d,
-    solve_climb_ceiling,
-    solve_flight_envelope,
+    build_payload_range_corners,
+    solve_fixed_wing_climb,
+    solve_fixed_wing_envelope,
 )
 
 
@@ -38,25 +38,6 @@ def compute_payload_range(
     include_hover_energy: bool = False,
 ) -> dict[str, Any]:
     """Compute canonical 4-corner Payload-Range diagram (Points A, B, C, D)."""
-    useful_load = max(0.0, mtow_kg - oew_kg)
-    max_pl = min(max_payload_kg, useful_load)
-    max_en = min(max_fuel_or_battery_kg, useful_load)
-
-    pt_a = {
-        "id": "A",
-        "label": "Max Payload (Zero Range)",
-        "payload_kg": round(max_pl, 2),
-        "energy_mass_kg": 0.0,
-        "tow_kg": round(oew_kg + max_pl, 2),
-        "range_km": 0.0,
-    }
-
-    en_b = max(0.0, min(max_en, mtow_kg - oew_kg - max_pl))
-    tow_b = oew_kg + max_pl + en_b
-    pl_c = max(0.0, min(max_pl, mtow_kg - oew_kg - max_en))
-    tow_c = oew_kg + pl_c + max_en
-    tow_d = oew_kg + max_en
-
     def _calc_range(tow: float, en_mass: float) -> float:
         usable_en = en_mass * (1.0 - reserve_fraction)
         if propulsion_type == "fuel":
@@ -69,39 +50,21 @@ def compute_payload_range(
             hover_energy_wh=evtol_hover_wh if (propulsion_type == "evtol" or include_hover_energy) else 0.0,
         )
 
-    pt_b = {
-        "id": "B",
-        "label": "Harmonic (Max Payload @ MTOW)",
-        "payload_kg": round(max_pl, 2),
-        "energy_mass_kg": round(en_b, 2),
-        "tow_kg": round(tow_b, 2),
-        "range_km": round(_calc_range(tow_b, en_b), 2),
-    }
-    pt_c = {
-        "id": "C",
-        "label": "Max Energy / Fuel @ MTOW",
-        "payload_kg": round(pl_c, 2),
-        "energy_mass_kg": round(max_en, 2),
-        "tow_kg": round(tow_c, 2),
-        "range_km": round(_calc_range(tow_c, max_en), 2),
-    }
-    pt_d = {
-        "id": "D",
-        "label": "Ferry (Zero Payload)",
-        "payload_kg": 0.0,
-        "energy_mass_kg": round(max_en, 2),
-        "tow_kg": round(tow_d, 2),
-        "range_km": round(_calc_range(tow_d, max_en), 2),
-    }
-
+    pts = build_payload_range_corners(
+        mtow_kg=mtow_kg,
+        oew_kg=oew_kg,
+        max_payload_kg=max_payload_kg,
+        max_energy_kg=max_fuel_or_battery_kg,
+        range_fn=_calc_range,
+    )
     return {
         "propulsion_type": propulsion_type,
         "ld_cruise": round(ld_cruise, 3),
         "oew_kg": round(oew_kg, 2),
         "mtow_kg": round(mtow_kg, 2),
-        "points": [pt_a, pt_b, pt_c, pt_d],
-        "harmonic_range_km": pt_b["range_km"],
-        "ferry_range_km": pt_d["range_km"],
+        "points": pts,
+        "harmonic_range_km": pts[1]["range_km"],
+        "ferry_range_km": pts[3]["range_km"],
     }
 
 
@@ -121,7 +84,7 @@ def compute_field_performance(
     mu_roll: float = 0.03,
     mu_brake: float = 0.40,
     landing_weight_fraction: float = 0.90,
-    hybrid_power_ratio: float = 0.35,
+    hybrid_power_ratio: float = DEFAULT_HYBRID_POWER_RATIO,
 ) -> dict[str, Any]:
     """Conceptual takeoff & landing field length (Raymer Ch. 17 / Gudmundsson)."""
     atm = isa_atmosphere(field_altitude_m)
@@ -240,32 +203,18 @@ def compute_climb_ceiling(
     m_mo: float,
 ) -> dict[str, Any]:
     """Compute ROC(h), Vy(h), Vx(h), service/absolute ceiling, and time-to-climb via SciPy."""
-    weight_n = mtow_kg * G0
-    service_roc = 2.54 if aircraft_class == "transport" else 0.508
-
-    def _eval(h: float) -> tuple[float, float, float]:
-        atm = isa_atmosphere(h)
-        rho, a, sigma = atm["rho_kg_m3"], atm["a_m_s"], atm["sigma"]
-        v_lo = 1.15 * sqrt(2.0 * weight_n / max(1e-6, rho * sref_m2 * cl_max))
-        v_hi = min(v_mo_m_s / max(0.25, sqrt(sigma)), m_mo * a)
-        if v_hi <= v_lo:
-            return 0.0, v_lo, v_lo
-
-        def _grad(v: float) -> float:
-            q = 0.5 * rho * v * v
-            cl = weight_n / max(1e-6, q * sref_m2)
-            drag = q * sref_m2 * (cd0 + k_induced * cl * cl)
-            thrust = _thrust_available(propulsion_type, engine_type, thrust_sl_n, power_sl_w, eta_prop, sigma, v)
-            return (thrust - drag) / weight_n
-
-        vy, best_roc = maximize_bounded_1d(lambda v: _grad(v) * v, v_lo, v_hi)
-        vx, _ = maximize_bounded_1d(_grad, v_lo, v_hi)
-        return best_roc, vy, vx
-
-    return solve_climb_ceiling(
-        altitudes_m=[i * 1000.0 for i in range(19)],
-        service_roc=service_roc,
-        eval_at_altitude=_eval,
+    return solve_fixed_wing_climb(
+        aircraft_class=aircraft_class,
+        mtow_kg=mtow_kg,
+        sref_m2=sref_m2,
+        cl_max=cl_max,
+        cd0=cd0,
+        k_induced=k_induced,
+        v_mo_m_s=v_mo_m_s,
+        m_mo=m_mo,
+        thrust_fn=lambda sigma, v: _thrust_available(
+            propulsion_type, engine_type, thrust_sl_n, power_sl_w, eta_prop, sigma, v
+        ),
     )
 
 
@@ -285,27 +234,15 @@ def compute_flight_envelope(
     m_mo: float,
 ) -> dict[str, Any]:
     """Compute closed Altitude-Mach (h-M) level-flight envelope via SciPy `brentq`."""
-    weight_n = mtow_kg * G0
-    q_mo = 0.5 * RHO0 * v_mo_m_s * v_mo_m_s
-
-    def _bounds(h: float):
-        atm = isa_atmosphere(h)
-        rho, a, sigma = atm["rho_kg_m3"], atm["a_m_s"], atm["sigma"]
-        m_stall = sqrt(2.0 * weight_n / max(1e-6, rho * sref_m2 * cl_max)) / a
-        m_vmo = sqrt(2.0 * q_mo / rho) / a
-
-        def _excess(m_cur: float) -> float:
-            v = m_cur * a
-            q = 0.5 * rho * v * v
-            cl = weight_n / max(1e-6, q * sref_m2)
-            drag = q * sref_m2 * (cd0 + k_induced * cl * cl)
-            return _thrust_available(propulsion_type, engine_type, thrust_sl_n, power_sl_w, eta_prop, sigma, v) - drag
-
-        return m_stall, m_vmo, _excess
-
-    return solve_flight_envelope(
-        altitudes_m=[i * 1000.0 for i in range(19)],
+    return solve_fixed_wing_envelope(
+        mtow_kg=mtow_kg,
+        sref_m2=sref_m2,
+        cl_max=cl_max,
+        cd0=cd0,
+        k_induced=k_induced,
         v_mo_m_s=v_mo_m_s,
         m_mo=m_mo,
-        bounds_at_altitude=_bounds,
+        thrust_fn=lambda sigma, v: _thrust_available(
+            propulsion_type, engine_type, thrust_sl_n, power_sl_w, eta_prop, sigma, v
+        ),
     )

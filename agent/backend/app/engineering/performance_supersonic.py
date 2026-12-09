@@ -7,6 +7,7 @@ from typing import Any
 from .atmosphere import G0, RHO0, fuel_breguet_range_km, isa_atmosphere
 from .fidelity import fidelity_card
 from .performance_solvers import (
+    build_payload_range_corners,
     find_feasible_interval,
     maximize_bounded_1d,
     solve_climb_ceiling,
@@ -110,24 +111,21 @@ def analyze_supersonic_performance(
     tsfc_eff = tsfc_kg_n_hr * (1.85 if ab_in_cruise else 1.0)
 
     useful = max(0.0, mtow_kg - oew_kg)
-    max_pl = min(max_payload_kg, useful)
     max_en = min(max_energy_kg, useful)
-    en_b = max(0.0, min(max_en, mtow_kg - oew_kg - max_pl))
-    tow_b = oew_kg + max_pl + en_b
-    pl_c = max(0.0, min(max_pl, mtow_kg - oew_kg - max_en))
-    tow_c = oew_kg + pl_c + max_en
     tow_d = oew_kg + max_en
 
     def _jet_range(tow: float, fuel: float) -> float:
         u_fuel = fuel * (1.0 - reserve_fraction)
         return fuel_breguet_range_km(tow, max(oew_kg, tow - u_fuel), v_cruise_m_s, ld_cr, "jet", tsfc_eff, 0.28, 0.85)
 
-    pr_points = [
-        {"id": "A", "label": "Max Payload (Zero Range)", "payload_kg": round(max_pl, 2), "energy_mass_kg": 0.0, "tow_kg": round(oew_kg + max_pl, 2), "range_km": 0.0},
-        {"id": "B", "label": "Harmonic (Max Payload @ MTOW)", "payload_kg": round(max_pl, 2), "energy_mass_kg": round(en_b, 2), "tow_kg": round(tow_b, 2), "range_km": round(_jet_range(tow_b, en_b), 2)},
-        {"id": "C", "label": "Max Fuel @ MTOW", "payload_kg": round(pl_c, 2), "energy_mass_kg": round(max_en, 2), "tow_kg": round(tow_c, 2), "range_km": round(_jet_range(tow_c, max_en), 2)},
-        {"id": "D", "label": "Ferry (Zero Payload)", "payload_kg": 0.0, "energy_mass_kg": round(max_en, 2), "tow_kg": round(tow_d, 2), "range_km": round(_jet_range(tow_d, max_en), 2)},
-    ]
+    pr_points = build_payload_range_corners(
+        mtow_kg=mtow_kg,
+        oew_kg=oew_kg,
+        max_payload_kg=max_payload_kg,
+        max_energy_kg=max_energy_kg,
+        range_fn=_jet_range,
+        c_label="Max Fuel @ MTOW",
+    )
 
     atm_sub = isa_atmosphere(11000.0)
     v_sub = 0.82 * atm_sub["a_m_s"]
