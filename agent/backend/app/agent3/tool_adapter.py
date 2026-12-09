@@ -263,7 +263,7 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                 ),
                 data={**_BLOCKED_BUDGET_FIELDS, "code": "MISSING_ARTIFACT_BLOCKED", "artifact_ref": art_ref},
             )
-        elif py_api_key is not None and (py_api_hits >= 1 or py_api_total >= 6):
+        elif py_api_key is not None and (py_api_hits >= 1 or py_api_total >= 12):
             if py_api_hits >= 1:
                 with repeat_lock:
                     python_api_reads[py_api_key] = py_api_hits + 1

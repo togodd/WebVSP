@@ -107,16 +107,34 @@ class ContextTools:
                     "python_executions", "python_usage_verified", "diagnostic",
                 ) if key in result
             }
+            if isinstance(result.get("trace"), str) and result["trace"].strip():
+                diag = structured.get("diagnostic")
+                if not isinstance(diag, dict):
+                    structured["diagnostic"] = {"trace": result["trace"].strip()[-600:]}
+                elif "traceback" not in diag and "trace" not in diag:
+                    structured["diagnostic"] = {**diag, "trace": result["trace"].strip()[-600:]}
+            diag_obj = structured.get("diagnostic")
+            if isinstance(diag_obj, dict):
+                log_tail = str(diag_obj.get("solver_log_tail") or "").strip()
+                if log_tail and "solver_log_tail" not in message and code.startswith("VSPAERO"):
+                    tail_line = " | ".join(ln.strip() for ln in log_tail.splitlines()[-4:] if ln.strip())[-260:]
+                    if tail_line:
+                        message = bounded_error_detail(f"{message} [solver log: {tail_line}]", 560)
             if api in {'python', 'study'} and effect == 'no_change' and type(result.get('solver_launches')) is int \
                     and 0 <= result['solver_launches'] <= 40:
                 structured.setdefault('solver_launches', result['solver_launches'])
                 structured.setdefault('solver_usage_verified', True)
+            default_next = (
+                "Take a fresh snapshot and re-run against the updated snapshot_ref."
+                if code == "STALE_BASE"
+                else "Inspect the error message and diagnostic fields above and fix the offending arguments, script line, or model geometry before retrying."
+            )
             raise ScopeError(
                 code,
                 message,
                 "Inspect the live model; do not retry an uncertain apply."
                 if effect == "unknown"
-                else result.get("next_action") or "Verify the target and inputs; take a fresh snapshot if the base is stale.",
+                else result.get("next_action") or default_next,
                 effect=effect,
                 **structured,
             )

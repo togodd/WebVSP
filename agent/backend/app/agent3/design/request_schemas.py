@@ -24,7 +24,7 @@ class EditComponent(Strict):
     )
     label: _Name | None = Field(default=None, description="Label for the new version.")
     decision_note: str | None = Field(
-        default=None, max_length=240, description="Optional design rationale for lineage tracking."
+        default=None, max_length=400, description="Optional design rationale for lineage tracking."
     )
 
 

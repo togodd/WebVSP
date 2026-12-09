@@ -370,7 +370,7 @@ class LedgerService:
         length_unit = payload.get("length_unit") or (node.get("length_unit") if node else None) or (current.get("baseline") or {}).get("length_unit") or "m"
         if length_unit not in {"m", "ft"}:
             raise ValueError("length_unit must be 'm' or 'ft'")
-        note = str(payload.get("decision_note") or "").strip()[:240] or f"Switched active baseline to {candidate_ref[:12]}"
+        note = str(payload.get("decision_note") or "").strip()[:400] or f"Switched active baseline to {candidate_ref[:12]}"
         next_baseline = baseline_from(
             item, length_unit, item.metadata.get("configuration"),
             des_path=item.metadata.get("des_path"), des_sha256=item.metadata.get("des_sha256"),

@@ -13,7 +13,7 @@ from typing import Any
 
 import openvsp as vsp
 
-from native_worker.common import sanitize_json
+from native_worker.common import WorkerDiagnosticError, sanitize_json
 from native_worker.ops_analysis import (
     GENERIC_ANALYSES,
     run_comp_mass,
@@ -99,13 +99,19 @@ def main() -> int:
             )
             _emit(out)
         except Exception as exc:
-            _emit({
+            err_payload: dict[str, Any] = {
                 "ok": False,
-                "code": extract_error_code(exc),
-                "message": str(exc),
+                "code": exc.code if isinstance(exc, WorkerDiagnosticError) else extract_error_code(exc),
+                "message": exc.raw_message if isinstance(exc, WorkerDiagnosticError) else str(exc),
                 "effect_state": "no_change",
                 "trace": traceback.format_exc()[-800:],
-            })
+            }
+            if isinstance(exc, WorkerDiagnosticError):
+                if exc.diagnostic:
+                    err_payload["diagnostic"] = exc.diagnostic
+                if exc.next_action:
+                    err_payload["next_action"] = exc.next_action
+            _emit(err_payload)
         return 0
 
 

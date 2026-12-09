@@ -50,6 +50,7 @@ __all__ = [
     "HEADLINE_TOTALS",
     "MAX_PRODUCT_BYTES",
     "RAW_NATIVE_WARNING",
+    "WorkerDiagnosticError",
     "adv_link_output_readback",
     "collect_analysis_inputs",
     "collect_result_tree",
@@ -73,6 +74,24 @@ RAW_NATIVE_WARNING = (
     "Raw native results in the configured model and analysis units. "
     "This receipt does not certify mesh quality, convergence, aircraft performance or structural strength."
 )
+
+
+class WorkerDiagnosticError(RuntimeError):
+    """Structured native worker error preserving machine-readable diagnostics and repair hints."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "NATIVE_WORKER_FAILED",
+        diagnostic: dict[str, Any] | None = None,
+        next_action: str | None = None,
+    ):
+        super().__init__(f"{code}: {message}" if not message.startswith(f"{code}:") else message)
+        self.code = code
+        self.raw_message = message
+        self.diagnostic = diagnostic or {}
+        self.next_action = next_action
 
 
 def finite(val: Any) -> bool:

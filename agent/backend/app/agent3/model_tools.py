@@ -290,18 +290,81 @@ def _wire_schema(name, raw):
     if name == 'vsp_edit':
         flattened = _flatten_choices(schema['properties']['operations']['items'], definitions, 'kind')
         op_props = flattened['properties']
-        for key, kind in (('target', ['object', 'null']), ('section', ['object', 'null']),
-                          ('parameter', 'object'), ('values', 'array'), ('drivers', 'array'), ('properties', 'object')):
-            if key in op_props:
-                op_props[key] = {'type': kind}
+        if 'target' in op_props:
+            op_props['target'] = {
+                'type': ['object', 'null'],
+                'properties': {'geometry_id': {'type': 'string'}, 'name': {'type': 'string'}},
+            }
+        if 'section' in op_props:
+            op_props['section'] = {
+                'type': ['object', 'null'],
+                'properties': {'surface_index': {'type': 'integer'}, 'section_index': {'type': 'integer'}},
+                'required': ['section_index'],
+            }
+        if 'parameter' in op_props:
+            op_props['parameter'] = {
+                'type': 'object',
+                'properties': {
+                    'parameter_ref': {'type': 'string'},
+                    'name': {'type': 'string'},
+                    'group': {'type': ['string', 'null']},
+                },
+            }
+        if 'values' in op_props:
+            op_props['values'] = {
+                'type': 'array',
+                'items': {
+                    'type': 'object',
+                    'properties': {'parameter_ref': {'type': 'string'}, 'value': {'type': 'number'}},
+                    'required': ['parameter_ref', 'value'],
+                },
+            }
+        if 'drivers' in op_props:
+            op_props['drivers'] = {'type': 'array', 'items': {'type': 'integer'}}
+        if 'properties' in op_props:
+            op_props['properties'] = {
+                'type': 'object',
+                'description': 'Mass_Props keys (PointMass [per-side on XZ-symmetric geoms], CGx, CGy, CGz, Density, Mass_Area, Shell_Flag, Ixx..Iyz; aliases mass_kg and cg=[x,y,z] accepted).',
+                'properties': {
+                    'PointMass': {'type': 'number'}, 'mass_kg': {'type': 'number'},
+                    'CGx': {'type': 'number'}, 'CGy': {'type': 'number'}, 'CGz': {'type': 'number'},
+                    'cg': {'type': 'array', 'items': {'type': 'number'}},
+                    'Density': {'type': 'number'}, 'Mass_Area': {'type': 'number'}, 'Shell_Flag': {'type': 'number'},
+                },
+            }
         schema['properties']['operations']['items'] = flattened
     if name == 'vsp_analyze':
-        # The exact native option contract is discoverable without sending every
-        # modality's nested schema on each model turn.
+        # Expose high-frequency nested fields concisely; full modality contract remains in vsp_inspect(action='contract').
         schema['properties']['options'] = {'type': ['object', 'null'], 'properties': {
-            'analysis': definitions['NativeOptions']['properties']['analysis'], 'mode_id': {'type': 'string'},
-            'conditions': {'type': 'object'}, 'settings': {'type': 'object'},
-            'mass': {'type': 'object'}, 'inputs': {'type': 'object'},
+            'analysis': definitions['NativeOptions']['properties']['analysis'],
+            'mode_id': {'type': 'string'},
+            'conditions': {
+                'type': 'object',
+                'properties': {
+                    'alpha_deg': {'type': ['number', 'array']}, 'beta_deg': {'type': ['number', 'array']},
+                    'mach': {'type': ['number', 'array']}, 'reynolds': {'type': ['number', 'array']},
+                    'vinf': {'type': 'number'}, 'altitude_m': {'type': 'number'},
+                },
+            },
+            'settings': {
+                'type': 'object',
+                'properties': {
+                    'stability_mode': {'type': 'string'}, 'wake_iterations': {'type': 'integer'},
+                    'geom_set': {'type': 'integer'}, 'thin_geom_set': {'type': 'integer'},
+                    'sref': {'type': 'number'}, 'bref': {'type': 'number'}, 'cref': {'type': 'number'},
+                    'xcg': {'type': 'number'}, 'ycg': {'type': 'number'}, 'zcg': {'type': 'number'},
+                },
+            },
+            'mass': {
+                'type': 'object',
+                'properties': {
+                    'mass_mode': {'type': 'string', 'enum': ['stored', 'effective_solid']},
+                    'length_unit': {'type': 'string', 'enum': ['m', 'ft', 'native']},
+                    'stored_mass_unit': {'type': 'string', 'enum': ['kg', 'lbm', 'slug']},
+                    'densities_kg_m3': {'type': 'object'}, 'geom_set': {'type': 'integer'}, 'slices': {'type': 'integer'},
+                },
+            },
+            'inputs': {'type': 'object'},
         }}
         if 'analyses' in schema['properties']:
             schema['properties']['analyses'] = {'type': ['array', 'null']}
@@ -417,6 +480,10 @@ def _repair_batch_target(arguments):
         trimmed = arguments['label'].strip()
         if len(trimmed) > 64:
             arguments['label'] = trimmed[:64].rstrip()
+    if isinstance(arguments.get('decision_note'), str):
+        note = arguments['decision_note'].strip()
+        if len(note) > 400:
+            arguments['decision_note'] = note[:399].rstrip() + '…'
     operations = arguments.get('operations')
     if not isinstance(operations, list):
         return
@@ -437,6 +504,18 @@ def _repair_batch_target(arguments):
                         op = {**op, 'parameter': {'parameter_ref': parm['parameter_ref'].strip()}}
                 elif 'parameter_ref' not in parm and isinstance(parm.get('id'), str) and parm['id'].strip():
                     op = {**op, 'parameter': {'parameter_ref': parm['id'].strip()}}
+            if op.get('kind') == 'set_mass_props' and isinstance(op.get('properties'), dict):
+                props = op['properties']
+                if 'mass_kg' in props or 'cg' in props:
+                    merged = dict(props)
+                    if 'mass_kg' in merged and 'PointMass' not in merged:
+                        merged['PointMass'] = merged.pop('mass_kg')
+                    if 'cg' in merged and isinstance(merged['cg'], (list, tuple)) and len(merged['cg']) == 3:
+                        cg_vals = merged['cg']
+                        if not any(k in merged for k in ('CGx', 'CGy', 'CGz')):
+                            merged.pop('cg')
+                            merged['CGx'], merged['CGy'], merged['CGz'] = cg_vals
+                    op = {**op, 'properties': merged}
         fixed_ops.append(op)
     operations = fixed_ops
     arguments['operations'] = operations
@@ -627,7 +706,13 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
     if registry.has_validator(target):
         try:
             registry.validate(target, arguments)
-        except (ValidationError, ValueError) as error:
+        except ValidationError as error:
+            detail = '; '.join(
+                f"{'.'.join(map(str, item['loc'])) or 'arguments'}: {item['msg']}"
+                for item in error.errors(include_input=False, include_url=False)[:5]
+            )
+            raise ToolError(detail[:1200], **invalid_argument) from error
+        except ValueError as error:
             raise ToolError(str(error)[:1200], **invalid_argument) from error
     else:
         errors = sorted(Draft202012Validator(spec.parameters).iter_errors(arguments),

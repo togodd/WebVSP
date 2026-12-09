@@ -57,7 +57,9 @@ def apply_set_parameter(
     if m:
         s_idx = int(m.group(2))
         if station and (station["surface_index"] != 0 or station["section_index"] != s_idx):
-            raise ValueError(f"Conflicting section selector: {spelled}")
+            raise ValueError(
+                f"Conflicting section selector: {spelled} conflicts with section {station}; omit one of them."
+            )
         station = station or {"surface_index": 0, "section_index": s_idx}
         sec_res = sec_res or "group_suffix"
         parm_spec = {**parm_spec, "group": "XSecCurve" if m.group(1) == "XSecCurve" else "XSec"}

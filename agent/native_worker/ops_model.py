@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import io
+import traceback
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,7 @@ import openvsp as vsp
 
 from native_worker.common import (
     HEADLINE_TOTALS,
+    WorkerDiagnosticError,
     adv_link_output_readback,
     finite,
     geom_tree,
@@ -98,6 +100,38 @@ def run_python(snapshot_path: Path, args: dict[str, Any], workdir: Path) -> dict
     try:
         with contextlib.redirect_stdout(stdout_buf):
             exec(compile(code, "<vsp_python>", "exec"), ns, ns)
+    except Exception as exc:
+        raw_msg = str(exc)
+        if raw_msg.startswith("SOLVER_LAUNCH_LIMIT_EXCEEDED:"):
+            raise
+        code_lines = code.splitlines()
+        tb_entries = traceback.extract_tb(exc.__traceback__)
+        user_frame = next((f for f in reversed(tb_entries) if f.filename == "<vsp_python>"), None)
+        line_no = user_frame.lineno if user_frame is not None else getattr(exc, "lineno", None)
+        code_line = (
+            code_lines[line_no - 1].strip()
+            if isinstance(line_no, int) and 1 <= line_no <= len(code_lines)
+            else ""
+        )
+        tb_short = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__, limit=-6))[-900:]
+        loc_suffix = f" (at <vsp_python> line {line_no}: {code_line})" if line_no else ""
+        raise WorkerDiagnosticError(
+            f"{type(exc).__name__}: {raw_msg}{loc_suffix}",
+            code="PYTHON_EXEC_ERROR",
+            diagnostic={
+                "stage": "python_exec",
+                "exception_type": type(exc).__name__,
+                "line": line_no,
+                "code_line": code_line,
+                "stdout_tail": stdout_buf.getvalue()[-600:],
+                "traceback": tb_short,
+            },
+            next_action=(
+                f"Fix {type(exc).__name__} at line {line_no} ({code_line}) in your vsp_python script before resubmitting."
+                if line_no
+                else f"Fix {type(exc).__name__} in your vsp_python script using the traceback before resubmitting."
+            ),
+        ) from exc
     finally:
         vsp.ExecAnalysis = orig_exec
         if vsp_mod is not None and orig_mod_exec is not None:

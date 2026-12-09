@@ -524,6 +524,15 @@ async def execute(req: ExecuteRequest, request: Request) -> dict[str, Any]:
             "message": f"Invalid JSON from native worker: {raw_out[-300:]}",
             "effect_state": "no_change",
         }
+    if isinstance(result, dict) and result.get("ok") is False:
+        log_chunks = [chunk.strip() for chunk in (stderr, stdout) if chunk and chunk.strip()]
+        if log_chunks:
+            combined_tail = "\n".join(log_chunks)[-1200:]
+            diag = result.get("diagnostic")
+            if not isinstance(diag, dict):
+                diag = {}
+                result["diagnostic"] = diag
+            diag.setdefault("solver_log_tail", combined_tail)
     if isinstance(result, dict) and isinstance(result.get("snapshot_sha256"), str):
         has_b64_key = "snapshot_base64" in result and result.get("snapshot_base64") is not None
         if has_b64_key:

@@ -35,7 +35,7 @@ Target = ExistingTarget | NamedTarget
 
 
 class Section(Strict):
-    surface_index: int = Field(ge=0, le=999)
+    surface_index: int = Field(default=0, ge=0, le=999)
     section_index: int = Field(
         ge=0,
         le=999,
@@ -86,13 +86,24 @@ class SetParameter(Strict):
             raise ValueError("Give exactly one of value, delta or delta_percent.")
         if self.delta_percent is not None and self.delta_percent <= -100:
             raise ValueError("delta_percent must be greater than -100.")
-        if self.section is None and isinstance(self.parameter, ParameterName):
+        if isinstance(self.parameter, ParameterName):
             match = re.fullmatch(
-                r"(?:XSec|WingSect|Section)_(\d+)", self.parameter.group or ""
+                r"(XSec|XSecCurve|WingSect|Section)_(\d+)", self.parameter.group or ""
             )
             if match:
-                self.section = Section(surface_index=0, section_index=int(match.group(1)))
-                self.parameter.group = "XSec"
+                idx = int(match.group(2))
+                canonical_group = "XSecCurve" if match.group(1) == "XSecCurve" else "XSec"
+                if self.section is None:
+                    self.section = Section(surface_index=0, section_index=idx)
+                    self.parameter.group = canonical_group
+                elif self.section.surface_index == 0 and self.section.section_index == idx:
+                    self.parameter.group = canonical_group
+                else:
+                    raise ValueError(
+                        f"Conflicting section selector: section=(surface_index={self.section.surface_index}, "
+                        f"section_index={self.section.section_index}) conflicts with parameter.group='{self.parameter.group}'. "
+                        "Omit either section or the _N suffix on parameter.group."
+                    )
         return self
 
 
@@ -153,6 +164,29 @@ class SetMassProps(Strict):
         ],
         Number,
     ] = Field(min_length=1, max_length=13)
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_mass_aliases(cls, raw):
+        if not isinstance(raw, dict):
+            return raw
+        props = raw.get("properties")
+        if not isinstance(props, dict) or ("mass_kg" not in props and "cg" not in props):
+            return raw
+        merged = dict(props)
+        if "mass_kg" in merged:
+            if "PointMass" in merged:
+                raise ValueError("Provide either PointMass or mass_kg in set_mass_props.properties, not both.")
+            merged["PointMass"] = merged.pop("mass_kg")
+        if "cg" in merged:
+            cg_val = merged.pop("cg")
+            if not isinstance(cg_val, (list, tuple)) or len(cg_val) != 3:
+                raise ValueError("set_mass_props.properties.cg must be a 3-element [x, y, z] list.")
+            for axis_key, coord in zip(("CGx", "CGy", "CGz"), cg_val, strict=True):
+                if axis_key in merged:
+                    raise ValueError(f"Provide either {axis_key} or cg=[x,y,z] in set_mass_props.properties, not both.")
+                merged[axis_key] = coord
+        return {**raw, "properties": merged}
 
 
 class AddParmLink(Strict):

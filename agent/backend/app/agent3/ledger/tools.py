@@ -30,7 +30,7 @@ _ROLLBACK_SCHEMA = {
         "version": {"type": "integer", "minimum": 0},
         "baseline_ref": {"type": "string", "minLength": 1, "maxLength": 100},
         "length_unit": {"type": ["string", "null"], "enum": ["m", "ft", None]},
-        "decision_note": {"type": ["string", "null"], "maxLength": 240},
+        "decision_note": {"type": ["string", "null"], "maxLength": 400},
     },
     "required": ["baseline_ref"],
     "additionalProperties": False,

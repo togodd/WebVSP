@@ -10,6 +10,7 @@ from native_worker.common import (
     DEFAULT_NCPU,
     MAX_PRODUCT_BYTES,
     RAW_NATIVE_WARNING,
+    WorkerDiagnosticError,
     collect_analysis_inputs,
     encode_product,
     finite,
@@ -33,6 +34,20 @@ _STAB_CLI_FLAG = {
     "pitch_rate": "-qstab",
     "yaw_rate": "-rstab",
 }
+
+
+def _vspaero_workdir_tail(workdir: Path) -> dict[str, Any]:
+    files = sorted(p.name for p in workdir.iterdir() if p.is_file())
+    snippets: dict[str, str] = {}
+    for suffix in (".stab", ".history", ".polar", ".lod", ".log"):
+        for path in sorted(workdir.glob(f"*{suffix}")):
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace").strip()
+            except OSError:
+                continue
+            if text:
+                snippets[path.name] = "\n".join(text.splitlines()[-15:])[-600:]
+    return {"files": files[:30], "tails": snippets}
 
 
 def _check_uniform_grid(axis: str, vals: list[Any]) -> list[float]:
@@ -331,7 +346,37 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
                 stab_rows.append({"id": cid, "fields": fields, "derivatives": extract_stability_derivatives(fields, cs_groups)})
         stab_rows.sort(key=lambda r: float(r["fields"]["FC_AoA_"][0]))
         if cond and len(stab_rows) != alpha_n:
-            raise ValueError(f"Stability result does not cover every requested alpha ({len(stab_rows)} vs {alpha_n})")
+            n_thick = len(vsp.GetGeomSetAtIndex(int(thick_set))) if (thick_set is not None and int(thick_set) >= 0) else 0
+            n_thin = len(vsp.GetGeomSetAtIndex(int(thin_set))) if (thin_set is not None and int(thin_set) >= 0) else 0
+            child_names = [vsp.GetResultsName(cid) for cid in child_ids]
+            wd_info = _vspaero_workdir_tail(workdir)
+            err_note = f"; vsp_errors={'; '.join(vsp_errs[:4])}" if vsp_errs else ""
+            raise WorkerDiagnosticError(
+                f"Stability result does not cover every requested alpha ({len(stab_rows)} vs {alpha_n}) "
+                f"[mode={stab_mode}, GeomSet={thick_set} ({n_thick} geoms), ThinGeomSet={thin_set} ({n_thin} geoms), "
+                f"results={child_names[:8]}{err_note}]",
+                code="VSPAERO_STABILITY_EMPTY",
+                diagnostic={
+                    "stage": "vspaero_stability",
+                    "stability_mode": stab_mode,
+                    "stab_rows": len(stab_rows),
+                    "requested_alphas": alpha_n,
+                    "geom_set": thick_set,
+                    "geom_set_count": n_thick,
+                    "thin_geom_set": thin_set,
+                    "thin_geom_set_count": n_thin,
+                    "child_results": child_names[:12],
+                    "vsp_errors": vsp_errs[:6],
+                    "workdir_files": wd_info["files"],
+                    "file_tails": wd_info["tails"],
+                    "setup_excerpt": setup_text[:500],
+                },
+                next_action=(
+                    "Do NOT repeat the identical vspaero_stability call. Check diagnostic.solver_log_tail, "
+                    "ThinGeomSet/GeomSet membership, degenerate/zero-chord wing sections, or overlapping surfaces; "
+                    "try a single alpha point (e.g. alpha_deg=[2.0]) or lower wake_iterations to isolate solver convergence."
+                ),
+            )
         cli_flag = _STAB_CLI_FLAG.get(stab_mode, "-stab")
         return {
             "solver_launches": 1, "snapshot_sha256": snapshot_sha, "analysis": "vspaero_stability",
@@ -351,10 +396,29 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
     if not hist_ids and not polar_ids:
         n_thick = len(vsp.GetGeomSetAtIndex(int(thick_set))) if (thick_set is not None and int(thick_set) >= 0) else 0
         n_thin = len(vsp.GetGeomSetAtIndex(int(thin_set))) if (thin_set is not None and int(thin_set) >= 0) else 0
-        raise ValueError(
+        child_names = [vsp.GetResultsName(cid) for cid in child_ids]
+        wd_info = _vspaero_workdir_tail(workdir)
+        err_note = f"; vsp_errors={'; '.join(vsp_errs[:4])}" if vsp_errs else ""
+        raise WorkerDiagnosticError(
             f"VSPAERO did not produce any VSPAERO_Polar/VSPAERO_History results "
-            f"(GeomSet={thick_set} [{n_thick} geoms], ThinGeomSet={thin_set} [{n_thin} geoms]; "
-            "verify your lifting set index and ensure ThinGeomSet contains lifting surfaces with GeomSet=-1)"
+            f"(GeomSet={thick_set} [{n_thick} geoms], ThinGeomSet={thin_set} [{n_thin} geoms]{err_note})",
+            code="VSPAERO_EMPTY_RESULT",
+            diagnostic={
+                "stage": "vspaero_sweep",
+                "geom_set": thick_set,
+                "geom_set_count": n_thick,
+                "thin_geom_set": thin_set,
+                "thin_geom_set_count": n_thin,
+                "child_results": child_names[:12],
+                "vsp_errors": vsp_errs[:6],
+                "workdir_files": wd_info["files"],
+                "file_tails": wd_info["tails"],
+                "setup_excerpt": setup_text[:500],
+            },
+            next_action=(
+                "Verify lifting surfaces are assigned to ThinGeomSet with GeomSet=-1 (or thick GeomSet for panel mode), "
+                "inspect diagnostic.solver_log_tail, and check for degenerate panels before re-running."
+            ),
         )
 
     # Index convergence residuals from VSPAERO_History by (alpha, beta, mach, re) AND base (alpha, beta, mach).

@@ -340,10 +340,37 @@ def summarize_comp_mass(evidence: dict[str, Any], products: list[dict[str, Any]]
         compact_mp = {k: mp[k] for k in ("mass_kg", "cg", "total_volume", "length_unit", "inertia_unit",
                                          "inertia_kg_length2", "component_masses_kg", "approximation") if k in mp}
         if isinstance(mp.get("components"), list):
+            raw_comps = [c for c in mp["components"] if isinstance(c, dict)]
+            nonzero = sorted(
+                (c for c in raw_comps if abs(float(c.get("mass_kg") or 0.0)) > 1e-9),
+                key=lambda c: abs(float(c.get("mass_kg") or 0.0)),
+                reverse=True,
+            )
+            zero_count = len(raw_comps) - len(nonzero)
+            kept = nonzero[:24] if nonzero else raw_comps[:12]
             compact_mp["components"] = [
                 {k: c[k] for k in ("name", "geom_id", "mass_kg", "cg", "volume") if k in c}
-                for c in mp["components"][:12]
+                for c in kept
             ]
+            if zero_count > 0:
+                compact_mp["zero_mass_shell_count"] = zero_count
+            by_name: dict[str, list[float]] = {}
+            for c in nonzero:
+                nm = str(c.get("name") or "")
+                if nm.endswith("_pm"):
+                    by_name.setdefault(nm, []).append(float(c.get("mass_kg") or 0.0))
+            sym_dups = [
+                {"name": nm, "copy_count": len(vals), "each_mass_kg": round(vals[0], 3), "subtotal_mass_kg": round(sum(vals), 3)}
+                for nm, vals in by_name.items()
+                if len(vals) >= 2
+            ]
+            if sym_dups:
+                compact_mp["symmetric_point_mass_copies"] = sym_dups
+                sample = ", ".join(f"{d['name']} x{d['copy_count']}={d['subtotal_mass_kg']:g} kg" for d in sym_dups[:4])
+                digest["warnings"].append(
+                    f"Symmetry note: OpenVSP applies PointMass per side on XZ-symmetric geoms ({sample}). "
+                    "Divide target total component mass by 2 when setting PointMass on a symmetric wing/tail/pod."
+                )
         digest["mass_properties"] = compact_mp
     else:
         digest["mass_properties"] = mp
