@@ -313,54 +313,118 @@ def _compact_buildup(buildup: Any, *, strip_prose: bool = False) -> Any:
     return out
 
 
-def _compact_plot_section(section: Any, *, strip_prose: bool = False) -> Any:
+def _compact_plot_section(section: Any, *, strip_prose: bool = False, ultra_compact: bool = False) -> Any:
     if not isinstance(section, dict):
         return section
+    plot_array_keys = {
+        'points', 'curve', 'curves', 'samples', 'polar', 'envelope', 'gust_lines',
+        'maneuver_curve', 'maneuver_positive', 'maneuver_negative',
+        'gust_positive', 'gust_negative', 'profile', 'corridor', 'transition_curve',
+        'speed_sweep', 'altitude_sweep', 'trajectory', 'time_series',
+        'stations', 'spanwise', 'spanwise_profile', 'legs',
+    }
     out = {}
     for k, v in section.items():
         if strip_prose and k in {'fidelity', 'priors'}:
             out[k] = _compact_fidelity_and_priors(k, v)
-        elif isinstance(v, list) and len(v) > 8 and k in {
-            'points', 'curve', 'curves', 'samples', 'polar', 'envelope', 'gust_lines',
-            'maneuver_curve', 'speed_sweep', 'altitude_sweep', 'trajectory', 'time_series',
-            'stations', 'spanwise', 'spanwise_profile',
-        }:
+        elif strip_prose and k == 'vspkit_mass_plan' and isinstance(v, list):
+            out['vspkit_mass_plan_count'] = len(v)
+        elif strip_prose and k == 'applicability' and isinstance(v, dict):
+            out[k] = {ak: v[ak] for ak in ('applicable', 'status', 'model_family') if ak in v}
+        elif ultra_compact and k in {'inputs_used', 'applicability', 'fidelity', 'priors', 'gust_model', 'matrix_A'}:
+            continue
+        elif isinstance(v, list) and len(v) > (4 if ultra_compact else 8) and k in plot_array_keys:
             out[f'{k}_count'] = len(v)
         elif isinstance(v, dict):
-            out[k] = _compact_plot_section(v, strip_prose=strip_prose)
+            out[k] = _compact_plot_section(v, strip_prose=strip_prose, ultra_compact=ultra_compact)
         else:
             out[k] = v
     return out
 
 
+def _condense_inactive_section(key: str, value: Any) -> Any:
+    if not isinstance(value, dict):
+        return value
+    if key == 'loads_weight':
+        cw = value.get('class2_weights') if isinstance(value.get('class2_weights'), dict) else {}
+        vn = value.get('vn_envelope') if isinstance(value.get('vn_envelope'), dict) else {}
+        return {
+            'status': value.get('status'),
+            'breakdown_kg': cw.get('breakdown_kg'),
+            'vn_status': vn.get('status'),
+            'load_factors': vn.get('load_factors'),
+        }
+    if key == 'performance':
+        return {
+            'status': value.get('status'),
+            'field_performance': value.get('field_performance'),
+            'regime_analysis': _compact_plot_section(value.get('regime_analysis'), strip_prose=True, ultra_compact=True),
+            'warnings': value.get('warnings'),
+        }
+    if key == 'dynamics':
+        return {
+            'status': value.get('status'),
+            'longitudinal_stable': (value.get('longitudinal') or {}).get('all_roots_stable') if isinstance(value.get('longitudinal'), dict) else None,
+            'trim_status': (value.get('trim') or {}).get('status') if isinstance(value.get('trim'), dict) else None,
+            'warnings': value.get('warnings'),
+        }
+    if key == 'buildup':
+        stab = value.get('stability') if isinstance(value.get('stability'), dict) else {}
+        mass = value.get('mass') if isinstance(value.get('mass'), dict) else {}
+        return {
+            'status': value.get('status'),
+            'mass_kg': mass.get('mass_kg'),
+            'cg': mass.get('cg'),
+            'neutral_point': stab.get('neutral_point'),
+            'static_margin_at_aft_cg': stab.get('static_margin_at_aft_cg'),
+        }
+    return {'status': value.get('status')}
+
+
 def _ledger_projection(payload: dict, limit: int, dump, size) -> tuple[str, bool] | None:
-    """Preserve high-value ledger outputs (CST Kulfan, Pareto candidates, buildup, weight_balance, gates)
-    by stripping bulky UI plot/polar/component/prose arrays first instead of truncating core values."""
+    """Preserve high-value ledger outputs (performance, regime_analysis, loads_weight, buildup,
+    CST Kulfan, Pareto candidates, weight_balance, gates) by stripping bulky UI plot/polar/prose
+    arrays first instead of truncating core values."""
     source = payload.get('data')
     if not isinstance(source, dict):
         return None
     if not ('version' in source and 'closure_checklist' in source and 'recommendation_blocked' in source):
         return None
+    summary_text = str(payload.get('summary') or '')
+    active_section = None
+    for candidate_sec in ('performance', 'loads_weight', 'dynamics', 'buildup', 'tradeoff', 'airfoil_studies', 'mission_closure', 'constraint_envelope'):
+        if f'({candidate_sec})' in summary_text:
+            active_section = candidate_sec
+            break
     projection = {
         'note': (
             'Bulky plot/polar/component arrays were compacted to fit the message budget while preserving '
-            'kulfan_parameters, top_candidates, verified_candidates, weight_balance, buildup, specs and gates. '
+            'performance, regime_analysis, loads_weight, kulfan_parameters, top_candidates, verified_candidates, '
+            'weight_balance, buildup, specs and gates. '
             'design_ledger does NOT create a project artifact_ref — do NOT call vsp_inspect(action="artifact") '
             'or pass task_* IDs to artifact_get.'
         ),
     }
     tiers = (
-        (4, 6, False, False, False),
-        (2, 4, False, True, False),
-        (0, 2, True, True, False),
-        (0, 1, True, True, True),
+        (4, 6, False, False, False, False, False),
+        (2, 4, False, True, False, False, False),
+        (0, 2, True, True, False, False, False),
+        (0, 1, True, True, True, False, False),
+        (0, 1, True, True, True, True, False),
+        (0, 1, True, True, True, True, True),
     )
-    for front_sample, max_studies, drop_checklist, strip_prose, core_only in tiers:
+    for front_sample, max_studies, drop_checklist, strip_prose, core_only, ultra_compact, focus_active in tiers:
         data = {}
         for key, value in source.items():
             if core_only and key in {'external_curves', 'applicability', 'specs', 'evidence'}:
                 continue
-            if key == 'airfoil_studies' and isinstance(value, list):
+            if ultra_compact and key in {'mission', 'load_cases', 'design_tree'}:
+                continue
+            if key == 'baseline' and ultra_compact and isinstance(value, dict):
+                data[key] = {
+                    k: value[k] for k in ('snapshot_ref', 'snapshot_sha256', 'length_unit') if k in value
+                }
+            elif key == 'airfoil_studies' and isinstance(value, list):
                 data[key] = [
                     _compact_airfoil_study(s, strip_prose=strip_prose)
                     for s in value[-max_studies:] if isinstance(s, dict)
@@ -374,7 +438,10 @@ def _ledger_projection(payload: dict, limit: int, dump, size) -> tuple[str, bool
                     k: v for k, v in value.items() if k not in {'grid', 'fidelity'}
                 }
             elif key == 'buildup' and isinstance(value, dict):
-                data[key] = _compact_buildup(value, strip_prose=strip_prose)
+                if focus_active and active_section and active_section != 'buildup':
+                    data[key] = _condense_inactive_section(key, value)
+                else:
+                    data[key] = _compact_buildup(value, strip_prose=strip_prose)
             elif key == 'design_tree' and core_only and isinstance(value, list):
                 data[key] = [
                     {k: row[k] for k in ('candidate_id', 'label', 'active') if k in row}
@@ -386,7 +453,12 @@ def _ledger_projection(payload: dict, limit: int, dump, size) -> tuple[str, bool
                     for row in value if isinstance(row, dict)
                 ]
             elif key in {'constraint_envelope', 'loads_weight', 'performance', 'dynamics', 'mission_closure'}:
-                data[key] = _compact_plot_section(value, strip_prose=strip_prose)
+                if focus_active and key != active_section:
+                    data[key] = _condense_inactive_section(key, value)
+                else:
+                    data[key] = _compact_plot_section(
+                        value, strip_prose=strip_prose, ultra_compact=ultra_compact
+                    )
             else:
                 data[key] = value
         result = {

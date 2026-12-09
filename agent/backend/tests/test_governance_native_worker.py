@@ -376,3 +376,78 @@ def test_capabilities_ssot_matches_provider_and_respects_overrides(monkeypatch):
     assert capabilities("deepseek-v4.1-flash")["vision"] is True
     monkeypatch.setenv("WEBVSP_AGENT_VISION", "0")
     assert capabilities("custom-vlm")["vision"] is False
+
+
+def test_ledger_projection_preserves_performance_regime_analysis_and_loads_weight():
+    """Large multi-domain ledgers must retain performance.regime_analysis and loads_weight within byte budget."""
+    import json
+
+    from app.agent3.tool_output import MAX_TOOL_MESSAGE_BYTES, project_output
+
+    heavy_ledger = {
+        "version": 4,
+        "recommendation_blocked": False,
+        "blocking": [],
+        "stale": [],
+        "vehicle_profile": {
+            "aircraft_class": "uav",
+            "airframe_topology": "vtail_ucav",
+            "vtol_mode": "none_ctol",
+            "propulsion_architecture": "turbofan",
+            "speed_regime": "high_subsonic_transonic",
+        },
+        "baseline": {"snapshot_ref": "snap_1", "snapshot_sha256": "a" * 64, "decision_note": "x" * 350},
+        "mission": {"segments": [{"name": f"seg{i}", "detail": "d" * 200} for i in range(6)]},
+        "buildup": {
+            "status": "verified",
+            "mass": {"mass_kg": 2300.0, "cg": [3.05, 0.0, 0.03], "components": [{"id": f"c{i}", "mass": 100} for i in range(12)]},
+            "stability": {"status": "verified", "neutral_point": 3.36, "static_margin_at_aft_cg": 0.252, "notes": "n" * 1800},
+            "spanwise_profile": [{"y": i * 0.3, "cl": 0.2} for i in range(20)],
+            "fidelity": {"domain": "buildup", "method": "VSPAERO", "assumptions": ["a" * 300] * 3},
+        },
+        "loads_weight": {
+            "status": "pass",
+            "class2_weights": {
+                "breakdown_kg": {"wing": 86.2, "fuselage": 52.0, "htail": 0.0, "vtail": 39.8, "empty_total": 684.0},
+                "vspkit_mass_plan": [{"name": f"part{i}", "mass_kg": 50.0} for i in range(10)],
+            },
+            "vn_envelope": {
+                "status": "pass",
+                "speeds_m_s": {"v_s1": 55.0, "v_a": 120.0, "v_c": 255.0, "v_d": 300.0},
+                "load_factors": {"n_limit_pos": 6.0, "n_limit_neg": -3.0},
+                "maneuver_positive": [{"v": i * 15, "n": 1.0 + i * 0.3} for i in range(20)],
+                "maneuver_negative": [{"v": i * 15, "n": -0.5 - i * 0.15} for i in range(16)],
+            },
+            "priors": [{"card_id": f"P{i}", "text": "p" * 600} for i in range(3)],
+            "fidelity": {"domain": "loads_weight", "method": "Raymer", "assumptions": ["b" * 300] * 3},
+        },
+        "dynamics": {
+            "status": "verified",
+            "longitudinal": {"all_roots_stable": True, "matrix_A": [[0.1] * 4 for _ in range(4)]},
+            "trim": {"status": "pass", "points": [{"v": 100 + i * 10, "delta_deg": -2.0} for i in range(15)]},
+            "fidelity": {"domain": "dynamics", "method": "4DOF", "assumptions": ["c" * 300] * 3},
+        },
+        "performance": {
+            "status": "verified",
+            "field_performance": {"mode": "ctol", "takeoff_total_m": 620.0},
+            "climb_ceiling": {"service_ceiling_m": 15200.0, "profile": [{"alt_m": i * 800, "roc": 15.0} for i in range(20)]},
+            "flight_envelope": {"max_level_mach": 0.91, "points": [{"alt_m": i * 800, "v_max": 270.0} for i in range(20)]},
+            "regime_analysis": {
+                "transonic_korn": {"regime": "transonic_korn", "cruise_mach": 0.858, "m_dd": 0.888, "mach_margin_to_mdd": 0.03},
+            },
+            "fidelity": {"domain": "performance", "method": "ISA1976", "assumptions": ["d" * 300] * 3},
+        },
+        "closure_checklist": [{"domain": f"d{i}", "status": "pass", "detail": "ok" * 20} for i in range(8)],
+    }
+
+    for action in ("performance", "loads_weight", "get"):
+        out_str, truncated = project_output(
+            {"ok": True, "summary": f"Project engineering ledger ({action})", "data": heavy_ledger}
+        )
+        assert truncated is True
+        assert len(out_str.encode("utf-8")) <= MAX_TOOL_MESSAGE_BYTES
+        data = json.loads(out_str)["data"]
+        assert data["performance"]["regime_analysis"]["transonic_korn"]["m_dd"] == 0.888
+        lw = data["loads_weight"]
+        breakdown = lw.get("breakdown_kg") or (lw.get("class2_weights") or {}).get("breakdown_kg")
+        assert breakdown["htail"] == 0.0 and breakdown["vtail"] == 39.8
