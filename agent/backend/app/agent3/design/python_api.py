@@ -74,6 +74,60 @@ def _catalogue():
     return {"vspkit": {name: describe(node, name) for name, node in helpers.items()}, "openvsp": native}
 
 
+_TIER0_HELPERS = (
+    "batch",
+    "add_fuselage",
+    "add_loft_body",
+    "add_wing",
+    "add_wing_panels",
+    "add_multi_wing",
+    "add_pod",
+    "add_prop",
+    "add_flow_duct",
+    "add_stack_preset",
+    "attach_to_surface",
+    "add_control_surface",
+    "add_subsurface",
+    "add_adv_link",
+    "geometry_set",
+    "set_xsec_skinning",
+    "set_airfoil_modifiers",
+    "configure_vspaero",
+    "audit_geometry",
+    "model_summary",
+)
+
+
+@lru_cache(maxsize=1)
+def tier0_vspkit_card() -> str:
+    """Auto-generated static (<1.8 KB) SSOT vspkit core API card for Turn-1 modeling."""
+    try:
+        vspkit_cat = _catalogue()["vspkit"]
+    except Exception:
+        return ""
+    lines = [
+        "<vspkit_core_api>",
+        "Auto-generated SSOT signatures (import openvsp as vsp, vspkit as vk):",
+    ]
+    for name in _TIER0_HELPERS:
+        entry = vspkit_cat.get(name)
+        if not entry:
+            continue
+        sig = entry["signature"]
+        if len(sig) > 120:
+            sig = sig[:117].rstrip(", ") + "...)"
+        lines.append(f"- vk.{sig}")
+    lines.extend([
+        "Invariants: vk.add_* returns dict (use ['geom_id']; pure geom dicts also auto-unwrap in vsp.*); "
+        "pose supports x/y/z or position=(x,y,z) & rotation=(rx,ry,rz); "
+        "wing panels use sweep_le_deg/dihedral_deg/twist_deg; chevron uses number/amplitude/peak_radius/valley_radius; "
+        "SYM_XZ=2 (left-right), NEVER Sym_Planar_Flag=1 (SYM_XY vertical); "
+        "use Packaging vs External_OML sets; patch scripts via vsp_python(script_ref=..., edits=[...]).",
+        "</vspkit_core_api>",
+    ])
+    return "\n".join(lines)
+
+
 def inspect_python_api(args):
     catalogue = _catalogue()[args["module"]]
     def _strip_prefix(token: str) -> str:

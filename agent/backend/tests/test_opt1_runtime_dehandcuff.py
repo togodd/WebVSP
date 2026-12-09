@@ -110,15 +110,16 @@ def test_skill_load_and_references_have_no_artificial_16kb_or_12kb_cap() -> None
     assert ref["bytes"] > 12_000
     assert "External_OML" in ref["body"]
 
-    # Full SKILL.md (even >16 KB) survives project_output intact under MAX_DOC_TOOL_MESSAGE_BYTES.
+    # Full SKILL.md AND large (>24 KB) skill bodies survive project_output intact under MAX_DOC_TOOL_MESSAGE_BYTES.
     skill_text = (skills_dir / "SKILL.md").read_text(encoding="utf-8")
-    assert len(skill_text.encode("utf-8")) > 16_000
+    large_doc = skill_text + ("\n" + ("# Section\n" + "x" * 2000 + "\n") * 10)
+    assert len(large_doc.encode("utf-8")) > 20_000
     rendered, truncated = project_output(
-        {"ok": True, "summary": "Loaded", "data": {"body": skill_text}},
+        {"ok": True, "summary": "Loaded", "data": {"body": large_doc}},
         limit=MAX_DOC_TOOL_MESSAGE_BYTES,
     )
     assert truncated is False
-    assert json.loads(rendered)["data"]["body"] == skill_text
+    assert json.loads(rendered)["data"]["body"] == large_doc
 
     # python_api exposes all vspkit helpers (previously truncated at 32 of 54) and survives project_output intact!
     from app.agent3.tool_output import is_document_response

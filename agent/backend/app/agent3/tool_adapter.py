@@ -103,12 +103,18 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
         sig = f"{canon_name}:{json.dumps(canon_args, sort_keys=True, ensure_ascii=False, default=str)}"
         py_key: tuple[str, str, str] | None = None
         if canon_name == "vsp_python":
-            snap_ref = str(canon_args.get("snapshot_ref") or "")
+            snap_ref = str(canon_args.get("snapshot_ref") or "blank")
+            render_sig = json.dumps(
+                {"r": canon_args.get("render"), "ro": canon_args.get("render_options")},
+                sort_keys=True,
+                ensure_ascii=False,
+                default=str,
+            )
             if isinstance(canon_args.get("code"), str):
-                py_key = (snap_ref, "code", canon_args["code"].strip())
+                py_key = (snap_ref, f"code:{render_sig}", canon_args["code"].strip())
             elif isinstance(canon_args.get("script_ref"), str):
                 edits_sig = json.dumps(canon_args.get("edits") or [], sort_keys=True, ensure_ascii=False, default=str)
-                py_key = (snap_ref, "patch", f"{canon_args['script_ref']}:{edits_sig}")
+                py_key = (snap_ref, f"patch:{render_sig}", f"{canon_args['script_ref']}:{edits_sig}")
         ledger_mut_key = None
         if canon_name.startswith("ledger_") and canon_name not in {"ledger_get", "ledger_compare_nodes"}:
             norm_ledger = {k: v for k, v in canon_args.items() if k != "version"}

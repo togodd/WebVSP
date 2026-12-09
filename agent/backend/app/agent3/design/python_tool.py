@@ -4,7 +4,7 @@ from __future__ import annotations
 import difflib
 import json
 import math
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import Field, model_validator
 
@@ -24,7 +24,10 @@ class ScriptEdit(Strict):
 
 
 class PythonInput(Strict):
-    snapshot_ref: Identifier
+    snapshot_ref: Identifier = Field(
+        default="blank",
+        description="Frozen snapshot ref, 'blank' (auto-create blank base), or 'live' (freeze live browser tab).",
+    )
     code: str | None = Field(default=None, min_length=1, max_length=64_000)
     script_ref: Identifier | None = Field(
         default=None,
@@ -35,6 +38,14 @@ class PythonInput(Strict):
         min_length=1,
         max_length=32,
         description="Ordered exact-substring edits applied to script_ref before preflight and execution.",
+    )
+    render: Literal["ortho_4view", "detail_4view", "xray", "section_sheet", "blueprint_overlay"] | None = Field(
+        default=None,
+        description="Optional immediate post-build native render preset (saves a round-trip).",
+    )
+    render_options: dict[str, Any] | None = Field(
+        default=None,
+        description="Optional extra vsp_render options (style, exclude_geoms, highlight_geoms, area_ruling_ref, audit_level, tile).",
     )
     label: str | None = Field(default=None, min_length=1, max_length=120)
     decision_note: str | None = Field(default=None, max_length=400)
@@ -435,8 +446,34 @@ def compact_python_data(data: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def _resolve_source_snapshot(tools, snapshot_ref: str):
+    """Resolve explicit snapshot_ref, or auto-create 'blank' / freeze 'live' base."""
+    ref = str(snapshot_ref or "blank").strip()
+    if ref == "blank":
+        from .request_schemas import NewBase
+
+        res = tools.new_base(NewBase())
+        base_id = (res.data or {}).get("base_ref") if getattr(res, "data", None) else None
+        if not base_id:
+            raise ScopeError("BASE_CREATE_FAILED", "Could not create blank base snapshot.", "Retry workspace(action='freeze_blank').")
+        return tools.project_snapshot(str(base_id)), str(base_id)
+    if ref == "live":
+        from .request_schemas import Snapshot
+
+        res = tools.snapshot(Snapshot())
+        base_id = (res.data or {}).get("base_ref") if getattr(res, "data", None) else None
+        if not base_id:
+            raise ScopeError(
+                "BROWSER_UNAVAILABLE",
+                "Could not freeze live browser tab for snapshot_ref='live'.",
+                "Use snapshot_ref='blank' or an existing candidate_ref when running headless.",
+            )
+        return tools.project_snapshot(str(base_id)), str(base_id)
+    return tools.project_snapshot(ref), None
+
+
 def execute(tools, args: PythonInput, *, api: str = "python"):
-    source = tools.project_snapshot(args.snapshot_ref)
+    source, auto_base_ref = _resolve_source_snapshot(tools, args.snapshot_ref)
     if args.script_ref is not None:
         base_code = _load_script_from_ref(tools, args.script_ref)
         effective_code = (
@@ -473,11 +510,12 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
             summary_msg,
             (
                 f"Fix all {len(preflight_errors)} issue(s) in one shot using "
-                f"vsp_python(snapshot_ref='{args.snapshot_ref}', script_ref='{draft.id}', edits=[...]) "
+                f"vsp_python(snapshot_ref='{source.id}', script_ref='{draft.id}', edits=[...]) "
                 "without resending the full script."
             ),
             stage="preflight",
             script_ref=draft.id,
+            **({"base_ref": auto_base_ref} if auto_base_ref else {}),
             errors=preflight_errors,
             error_count=len(preflight_errors),
             python_executions=0,
@@ -497,10 +535,12 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
         )
     except ScopeError as error:
         error.details.setdefault("script_ref", draft.id)
+        if auto_base_ref:
+            error.details.setdefault("base_ref", auto_base_ref)
         if error.code in {"PYTHON_EXEC_ERROR", "ISOLATED_OPERATION_FAILED"}:
             message = str(error)
             patch_hint = (
-                f" Patch with vsp_python(snapshot_ref='{args.snapshot_ref}', "
+                f" Patch with vsp_python(snapshot_ref='{source.id}', "
                 f"script_ref='{draft.id}', edits=[...]) without resending the full script."
             )
             if "SetBasisUnits" in message and "AttributeError" in message:
@@ -568,6 +608,7 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
     anomalies = _detect_anomalies(receipt.model_summary, geom_dicts)
     result_data: dict[str, Any] = {
         "candidate_ref": candidate.id,
+        **({"base_ref": auto_base_ref} if auto_base_ref else {}),
         "script_ref": draft.id,
         "snapshot_sha256": candidate.content_hash,
         "label": metadata["label"],
@@ -603,6 +644,37 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
         "analysis_status": "not_run",
         "runtime_scope": "Fresh native snapshot and Python globals; imported modules persist within this Agent run.",
     }
+    if api == "python" and args.render is not None and receipt.geometry_count > 0:
+        from .render_tool import RenderInput
+        from .render_tool import execute as run_render
+
+        ann_payload: dict[str, Any] = {"length_unit": "m"}
+        if args.render == "xray":
+            ann_payload["view_preset"] = "detail_4view"
+            ann_payload["style"] = "xray"
+        else:
+            ann_payload["view_preset"] = args.render
+            if args.render == "section_sheet":
+                ann_payload["area_ruling_ref"] = "sears_haack"
+        if isinstance(args.render_options, dict):
+            for rk, rv in args.render_options.items():
+                if rv is not None:
+                    ann_payload[rk] = rv
+        try:
+            render_res = run_render(
+                tools,
+                RenderInput.model_validate({"snapshot_ref": candidate.id, "annotations": ann_payload}),
+            )
+            rdata = render_res.data or {}
+            if rdata.get("view_image"):
+                result_data["view_image"] = rdata["view_image"]
+                result_data["model_identity"] = rdata.get("model_identity")
+                result_data["render_summary"] = render_res.summary
+            for audit_key in ("geometry_audit", "seam_audit", "mesh_quality", "slice_audit", "blueprint_diff"):
+                if rdata.get(audit_key) is not None:
+                    result_data[audit_key] = rdata[audit_key]
+        except (ScopeError, ValueError) as render_err:
+            result_data["render_error"] = str(render_err)[:400]
     if api == "python":
         evidence = tools.save(
             "native_python_json",

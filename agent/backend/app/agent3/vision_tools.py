@@ -387,7 +387,18 @@ class VisionRouter:
 
 def execute(runtime, project_id, args):
     service = VisionTools(runtime, project_id)
-    payload = json.loads(args['reference'])
+    raw_params = args.get('params')
+    raw_ref = args.get('reference')
+    if raw_params is not None:
+        if not isinstance(raw_params, dict):
+            raise ValueError('vision params must be a JSON object dict')
+        payload = raw_params
+    elif isinstance(raw_ref, dict):
+        payload = raw_ref
+    elif isinstance(raw_ref, str) and raw_ref.strip():
+        payload = json.loads(raw_ref)
+    else:
+        raise ValueError('Provide params={...} (or JSON string reference) for vision')
     if args['name'] == 'reference_extract':
         return service.extract(payload)
     if args['name'] == 'visual_diff':

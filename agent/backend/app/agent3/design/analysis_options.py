@@ -6,6 +6,7 @@ from typing import Any, Literal, get_args
 
 from pydantic import Field, model_validator
 
+from app.engineering.atmosphere import isa_atmosphere
 from app.primitives import CadExportFormat, NativeAnalysisName
 
 from .analysis_normalize import (
@@ -309,12 +310,226 @@ def _merge_parasite_layer(
     return {**kept_settings, **ov_settings}, {**kept_inputs, **ov_inputs}
 
 
+class FlowSpec(Strict):
+    """Declarative ISA flight condition auto-derived across parasite_drag, VSPAERO, and wave_drag."""
+
+    altitude_m: float = Field(default=0.0, ge=-500, le=30000)
+    vinf_m_s: float | None = Field(default=None, gt=0, le=2000)
+    mach: float | None = Field(default=None, gt=0, le=5.0)
+    alpha_deg: float | list[float] | None = None
+    alpha_start_deg: float | None = Field(default=None, ge=-180, le=180)
+    alpha_end_deg: float | None = Field(default=None, ge=-180, le=180)
+    alpha_points: int | None = Field(default=None, ge=1, le=41)
+    beta_deg: float = Field(default=0.0, ge=-90, le=90)
+    re_cref: float | None = Field(default=None, gt=1, le=1e12)
+    wake_iter: int | None = Field(default=None, ge=3, le=64)
+
+
+class ReferenceSpec(Strict):
+    """Shared reference geometry, CG policy, and geometry set mapping across analyses."""
+
+    sref: float | None = Field(default=None, gt=0, le=1e12)
+    bref: float | None = Field(default=None, gt=0, le=1e6)
+    cref: float | None = Field(default=None, gt=0, le=1e6)
+    cg: Literal["auto_from_mass"] | list[float] | None = None
+    oml_set: int | None = Field(default=None, ge=0, le=999)
+    lifting_set: int | None = Field(default=None, ge=0, le=999)
+    length_unit: Literal["m", "ft", "native"] = "m"
+    mass_mode: Literal["stored", "effective_solid"] = "stored"
+    stored_mass_unit: Literal["kg", "lbm", "slug"] = "kg"
+    densities_kg_m3: dict[str, float] | None = None
+
+    @model_validator(mode="after")
+    def _validate_cg(self):
+        if isinstance(self.cg, list):
+            if len(self.cg) != 3 or any(
+                isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v))
+                for v in self.cg
+            ):
+                raise ValueError("reference.cg must be 'auto_from_mass' or a 3-element finite [xcg, ycg, zcg] list")
+            self.cg = [float(v) for v in self.cg]
+        return self
+
+
+def _parse_flow_alpha(flow: FlowSpec) -> dict[str, Any] | None:
+    if flow.alpha_start_deg is not None:
+        a0 = float(flow.alpha_start_deg)
+        a1 = float(flow.alpha_end_deg) if flow.alpha_end_deg is not None else a0
+        n = int(flow.alpha_points) if flow.alpha_points is not None else (1 if a0 == a1 else 5)
+        return {"alpha_start_deg": a0, "alpha_end_deg": a1, "alpha_points": n}
+    if flow.alpha_deg is None:
+        return None
+    if isinstance(flow.alpha_deg, (int, float)) and not isinstance(flow.alpha_deg, bool):
+        a = float(flow.alpha_deg)
+        return {"alpha_start_deg": a, "alpha_end_deg": a, "alpha_points": 1}
+    if isinstance(flow.alpha_deg, list) and flow.alpha_deg:
+        vals = [float(v) for v in flow.alpha_deg if isinstance(v, (int, float)) and not isinstance(v, bool)]
+        if len(vals) != len(flow.alpha_deg):
+            raise ValueError("flow.alpha_deg entries must be finite numbers")
+        if len(vals) == 1:
+            return {"alpha_start_deg": vals[0], "alpha_end_deg": vals[0], "alpha_points": 1}
+        if vals[-1] <= vals[0]:
+            raise ValueError("flow.alpha_deg list must be strictly increasing")
+        return {"alpha_start_deg": vals[0], "alpha_end_deg": vals[-1], "alpha_points": min(41, len(vals))}
+    return None
+
+
+def _apply_declarative_flow_and_reference(
+    analyses: list[str] | None,
+    options: dict[str, Any] | None,
+    batch_opts: dict[str, dict[str, Any]],
+    flow_raw: Any,
+    ref_raw: Any,
+) -> tuple[dict[str, Any] | None, dict[str, dict[str, Any]]]:
+    flow = FlowSpec.model_validate(flow_raw) if flow_raw is not None else None
+    ref = ReferenceSpec.model_validate(ref_raw) if ref_raw is not None else None
+    if flow is None and ref is None:
+        return options, batch_opts
+
+    opts = dict(options or {})
+    bopts = {k: dict(v) for k, v in batch_opts.items()}
+    requested = list(analyses) if analyses else ([opts["analysis"]] if opts.get("analysis") else [])
+
+    # Derive ISA atmospheric state once via SSOT ambiance + Sutherland's law.
+    derived_vinf: float | None = None
+    derived_mach: float | None = None
+    derived_rho: float | None = None
+    derived_re_l: float | None = None
+    derived_alpha: dict[str, Any] | None = None
+    if flow is not None:
+        atm = isa_atmosphere(flow.altitude_m)
+        t_k = atm["T_k"]
+        derived_rho = atm["rho_kg_m3"]
+        a_m_s = atm["a_m_s"]
+        mu = 1.458e-6 * (t_k ** 1.5) / (t_k + 110.4)
+        if flow.vinf_m_s is not None:
+            derived_vinf = float(flow.vinf_m_s)
+            derived_mach = float(flow.mach) if flow.mach is not None else (derived_vinf / max(a_m_s, 1e-6))
+        elif flow.mach is not None:
+            derived_mach = float(flow.mach)
+            derived_vinf = derived_mach * a_m_s
+        if derived_vinf is not None and derived_rho is not None and mu > 0:
+            derived_re_l = (derived_rho * derived_vinf) / mu
+        derived_alpha = _parse_flow_alpha(flow)
+
+    # 1) Populate comp_mass defaults from reference
+    if "comp_mass" in requested and ref is not None:
+        cm_mass: dict[str, Any] = {
+            "length_unit": ref.length_unit,
+            "mass_mode": ref.mass_mode,
+            "stored_mass_unit": ref.stored_mass_unit,
+        }
+        if ref.oml_set is not None:
+            cm_mass["geom_set"] = ref.oml_set
+        if ref.densities_kg_m3:
+            cm_mass["densities_kg_m3"] = dict(ref.densities_kg_m3)
+        if analyses is None and opts.get("analysis") == "comp_mass":
+            existing_mass = dict(opts.get("mass") or {}) if isinstance(opts.get("mass"), dict) else {}
+            opts["mass"] = {**cm_mass, **existing_mass}
+        else:
+            cm_entry = dict(bopts.get("comp_mass") or {})
+            existing_mass = dict(cm_entry.get("mass") or {}) if isinstance(cm_entry.get("mass"), dict) else {}
+            cm_entry["mass"] = {**cm_mass, **existing_mass}
+            bopts["comp_mass"] = cm_entry
+
+    # 2) Populate parasite_drag settings from flow + reference
+    if "parasite_drag" in requested:
+        pd_defaults: dict[str, Any] = {"LengthUnit": 2, "VelocityUnit": 1, "AltLengthUnit": 1, "FreestreamPropChoice": 0}
+        if flow is not None:
+            pd_defaults["Altitude"] = float(flow.altitude_m)
+            if derived_vinf is not None:
+                pd_defaults["Vinf"] = round(derived_vinf, 6)
+        if ref is not None:
+            if ref.sref is not None:
+                pd_defaults["Sref"] = float(ref.sref)
+                pd_defaults["RefFlag"] = 0
+            if ref.oml_set is not None:
+                pd_defaults["GeomSet"] = int(ref.oml_set)
+        if analyses is None and opts.get("analysis") == "parasite_drag":
+            existing = dict(opts.get("settings") or {}) if isinstance(opts.get("settings"), dict) else {}
+            opts["settings"] = {**pd_defaults, **existing}
+        else:
+            pd_entry = dict(bopts.get("parasite_drag") or {})
+            existing = dict(pd_entry.get("settings") or {}) if isinstance(pd_entry.get("settings"), dict) else {}
+            pd_entry["settings"] = {**pd_defaults, **existing}
+            bopts["parasite_drag"] = pd_entry
+
+    # 3) Populate wave_drag inputs from flow + reference
+    if "wave_drag" in requested:
+        wd_defaults: dict[str, Any] = {}
+        if derived_mach is not None and derived_mach > 1.0:
+            wd_defaults["Mach"] = {"type": "double", "values": [round(derived_mach, 6)]}
+        if ref is not None:
+            if ref.sref is not None:
+                wd_defaults["Sref"] = {"type": "double", "values": [float(ref.sref)]}
+                wd_defaults["RefFlag"] = {"type": "int", "values": [0]}
+            if ref.oml_set is not None:
+                wd_defaults["Set"] = {"type": "int", "values": [int(ref.oml_set)]}
+        if wd_defaults:
+            if analyses is None and opts.get("analysis") == "wave_drag":
+                existing = dict(opts.get("inputs") or {}) if isinstance(opts.get("inputs"), dict) else {}
+                opts["inputs"] = {**wd_defaults, **existing}
+            else:
+                wd_entry = dict(bopts.get("wave_drag") or {})
+                existing = dict(wd_entry.get("inputs") or {}) if isinstance(wd_entry.get("inputs"), dict) else {}
+                wd_entry["inputs"] = {**wd_defaults, **existing}
+                bopts["wave_drag"] = wd_entry
+
+    # 4) Populate VSPAERO settings + conditions from flow + reference
+    if any(a in _VSPAERO_ANALYSES for a in requested):
+        vs_defaults: dict[str, Any] = {}
+        if flow is not None:
+            if derived_vinf is not None:
+                vs_defaults["Vinf"] = round(derived_vinf, 6)
+            if derived_mach is not None:
+                vs_defaults["MachStart"] = round(derived_mach, 6)
+            if derived_rho is not None:
+                vs_defaults["Rho"] = round(derived_rho, 6)
+            if flow.beta_deg != 0.0:
+                vs_defaults["BetaStart"] = float(flow.beta_deg)
+            if flow.re_cref is not None:
+                vs_defaults["ReCref"] = float(flow.re_cref)
+            elif derived_re_l is not None and ref is not None and ref.cref is not None:
+                vs_defaults["ReCref"] = round(derived_re_l * float(ref.cref), 2)
+            if flow.wake_iter is not None:
+                vs_defaults["WakeNumIter"] = int(flow.wake_iter)
+        if ref is not None:
+            if ref.sref is not None:
+                vs_defaults["Sref"] = float(ref.sref)
+                vs_defaults["RefFlag"] = 0
+            if ref.bref is not None:
+                vs_defaults["bref"] = float(ref.bref)
+                vs_defaults["RefFlag"] = 0
+            if ref.cref is not None:
+                vs_defaults["cref"] = float(ref.cref)
+                vs_defaults["RefFlag"] = 0
+            if isinstance(ref.cg, list):
+                vs_defaults["Xcg"], vs_defaults["Ycg"], vs_defaults["Zcg"] = ref.cg[0], ref.cg[1], ref.cg[2]
+            if ref.lifting_set is not None:
+                vs_defaults["ThinGeomSet"] = int(ref.lifting_set)
+        existing_s = dict(opts.get("settings") or {}) if isinstance(opts.get("settings"), dict) else {}
+        if vs_defaults:
+            opts["settings"] = {**vs_defaults, **existing_s}
+        if derived_alpha is not None and not opts.get("conditions"):
+            opts["conditions"] = derived_alpha
+
+    return opts, bopts
+
+
 class AnalyzeInput(Strict):
     snapshot_ref: Identifier
     options: NativeOptions | None = None
     polar_path: str | None = Field(default=None, max_length=1024)
     analyses: list[str] | None = Field(default=None, min_length=1, max_length=6)
     batch_options: dict[str, dict[str, Any]] | None = Field(default=None, max_length=6)
+    flow: FlowSpec | None = Field(
+        default=None,
+        description="Optional declarative ISA flight condition auto-derived across parasite_drag, VSPAERO, and wave_drag.",
+    )
+    reference: ReferenceSpec | None = Field(
+        default=None,
+        description="Optional shared reference tuple (sref/bref/cref), CG ('auto_from_mass' or [x,y,z]), and oml_set/lifting_set.",
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -328,8 +543,17 @@ class AnalyzeInput(Strict):
             {k: normalize_option_entry(v, k) for k, v in out["batch_options"].items() if isinstance(v, dict)}
             if isinstance(out.get("batch_options"), dict) else {}
         )
+        options, batch_opts = _apply_declarative_flow_and_reference(
+            analyses if isinstance(analyses, list) else None,
+            options,
+            batch_opts,
+            out.get("flow"),
+            out.get("reference"),
+        )
         if not isinstance(analyses, list) or not analyses or not all(isinstance(n, str) for n in analyses):
             if options is not None:
+                if options.get("analysis") == "comp_mass" and not options.get("mass"):
+                    options["mass"] = {"length_unit": "m", "mass_mode": "stored", "stored_mass_unit": "kg"}
                 out["options"] = normalize_option_entry(options)
             if batch_opts:
                 out["batch_options"] = batch_opts
@@ -502,11 +726,21 @@ class AnalyzeInput(Strict):
         ):
             raise ValueError("vspaero_stability accepts at most 5 alpha points in one call.")
         if "comp_mass" in requested and self.options.mass is None and not ((self.batch_options or {}).get("comp_mass") or {}).get("mass"):
-            raise ValueError(
-                "comp_mass requires options.mass with length_unit='m' and mass_mode='stored', stored_mass_unit='kg' "
-                "(preferred whenever the model stores PointMass/Mass_Area/Density), or mass_mode='effective_solid' "
-                "with densities_kg_m3 keyed by every geometry ID when no stored masses exist"
-            )
+            default_mass = {
+                "length_unit": self.reference.length_unit if self.reference else "m",
+                "mass_mode": self.reference.mass_mode if self.reference else "stored",
+                "stored_mass_unit": self.reference.stored_mass_unit if self.reference else "kg",
+                **({"geom_set": self.reference.oml_set} if (self.reference and self.reference.oml_set is not None) else {}),
+                **({"densities_kg_m3": dict(self.reference.densities_kg_m3)} if (self.reference and self.reference.densities_kg_m3) else {}),
+            }
+            if self.analyses is None:
+                self.options = self.options.model_copy(update={"mass": CompMassOptions.model_validate(default_mass)})
+            else:
+                bopts = dict(self.batch_options or {})
+                cm = dict(bopts.get("comp_mass") or {})
+                cm["mass"] = default_mass
+                bopts["comp_mass"] = cm
+                self.batch_options = bopts
         # Validate every resolved batch entry eagerly at preflight.
         self.resolved()
         return self

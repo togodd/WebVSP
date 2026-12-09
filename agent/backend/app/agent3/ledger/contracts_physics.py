@@ -31,7 +31,7 @@ class AirfoilSpec(Strict):
 
 
 class AirfoilActionInput(Strict):
-    version: int = Field(ge=0)
+    version: int | None = Field(default=None, ge=0)
     airfoil: AirfoilSpec
 
 
@@ -116,7 +116,7 @@ class LoadsWeightSpec(Strict):
 
 
 class LoadsWeightActionInput(Strict):
-    version: int = Field(ge=0)
+    version: int | None = Field(default=None, ge=0)
     loads: LoadsWeightSpec
 
 
@@ -128,7 +128,7 @@ class HttpLoadsWeightSpec(LoadsWeightSpec):
 
 
 class HttpLoadsWeightActionInput(Strict):
-    version: int = Field(ge=0)
+    version: int | None = Field(default=None, ge=0)
     loads: HttpLoadsWeightSpec
 
 
@@ -213,12 +213,12 @@ class SweepSpec(Strict):
 
 class ParameterSweepInput(SweepSpec):
     """Flat HTTP 2D parameter sweep / carpet plot payload."""
-    version: int = Field(ge=0)
+    version: int | None = Field(default=None, ge=0)
 
 
 class SweepActionInput(Strict):
     """Nested LLM tool action wrapper keeping design_ledger wire schema compact."""
-    version: int = Field(ge=0)
+    version: int | None = Field(default=None, ge=0)
     sweep: SweepSpec
 
 
@@ -229,7 +229,7 @@ class DynamicsSpec(Strict):
 
 
 class DynamicsActionInput(Strict):
-    version: int = Field(ge=0)
+    version: int | None = Field(default=None, ge=0)
     dynamics: DynamicsSpec | None = None
 
 
@@ -299,5 +299,5 @@ class PerformanceSpec(Strict):
 
 
 class PerformanceActionInput(Strict):
-    version: int = Field(ge=0)
+    version: int | None = Field(default=None, ge=0)
     performance: PerformanceSpec

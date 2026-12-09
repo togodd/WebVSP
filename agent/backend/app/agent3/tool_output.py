@@ -24,13 +24,14 @@ _PROTECTED = {'ok','summary','code','effect_state','durability_status','candidat
               'has_adv_links','configuration_counts','adv_link_readback','task_budget','effect_note',
               'geometry_audit','seam_audit','mesh_quality','slice_audit','blueprint_diff',
               'vision_warnings','visual_alignment_status','storage_scope',
-              'script_ref','errors','error_count','model_receipt','anomalies','diagnostic'}
+              'script_ref','errors','error_count','model_receipt','anomalies','diagnostic',
+              'did_you_mean','action_schema','view_image','render_summary','render_error','dag_injected'}
 _EXACT = ('evidence_map', 'wall_ms', 'semantic_summary', 'vehicle_summary', 'geometry', 'section_id', 'sections',
           'section_semantics', 'dimensions', 'drivers', 'airfoils', 'controls', 'sets', 'missing',
           'ambiguous_parameter_names', 'unmatched_parameter_names', 'next_action',
           'has_adv_links', 'configuration_counts',
           'seam_audit', 'mesh_quality', 'slice_audit', 'blueprint_diff',
-          'script_ref', 'errors', 'anomalies', 'diagnostic')
+          'script_ref', 'errors', 'anomalies', 'diagnostic', 'did_you_mean', 'action_schema', 'view_image', 'dag_injected')
 
 
 def _compact_geometry_audit(audit: dict) -> dict:

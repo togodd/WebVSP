@@ -53,3 +53,13 @@ Use the 4D orthogonal taxonomy fields on `vehicle_profile`, `loads_weight`, and 
   - Set `aircraft_class="uav"`, `propulsion_type="fuel"`, `engine_type="jet"`, `airframe_topology="vtail_ucav"`, `vtol_mode="none_ctol"`, `propulsion_architecture="turbofan"`, `speed_regime="high_subsonic_transonic"`.
   - Class II weights automatically set `htail=0` (keeping V-tail only); `action="performance"` runs Korn transonic $M_{dd}$ (`regime_analysis.transonic_korn`).
   - Define multi-leg combat mission using `kind` in `climb | cruise | loiter | dash (afterburner=True, payload_drop_kg=...) | descent (climb_m_s < 0) | reserve` — automatically tracks `combat_radius_km`, post-drop mass reduction, and excludes `loiter`/`reserve` from transit range.
+
+---
+
+## 6. Conventional, Canard/Twin-Boom, Supersonic & Existing-Model Checklists
+
+- **Conventional Layout**: main wing + fuselage + H-tail + single centerline V-tail (`rotate_x=90, sym="none"`). Verify native lever arms, airfoil readback, real elevator/rudder control groups, converged stability, and trim (tail volume alone does not prove stability).
+- **Canard & Twin Boom**: place canard ahead of main wing and symmetric booms from wing to aft empennage (independent bodies unless parenting is verified); keep canard/wing lift sharing explicit; canard stall sequencing requires viscous/sourced evidence beyond potential flow; share yaw groups deliberately on mirrored rudders.
+- **Supersonic**: thin sections, high sweep, smooth Sears-Haack area ruling (`vsp_render(view_preset="section_sheet", area_ruling_ref="sears_haack")`), and `wave_drag` with matching `Sref` and `Mach > 1`. Separate wave-drag screening from transonic drag rise, shock-boundary-layer interaction, and thermal loads.
+- **Free Combination / Hybrid Topologies**: compose any valid 4D taxonomy tuple (`airframe_topology × vtol_mode × propulsion_architecture × speed_regime`) explicitly without forcing legacy fixed-wing assumptions; verify every non-standard coupling with native readback and candid fidelity limits.
+- **Existing Model Redesign**: freeze live (`vsp_python(snapshot_ref="live", ...)` or `workspace(action="freeze_live")`), preserve declared units, use `vsp_edit` for localized numeric edits and `vsp_python` for topology changes, compare baseline vs modified under one shared reference tuple/flow/set policy, and save as a new candidate unless overwrite is explicitly approved.

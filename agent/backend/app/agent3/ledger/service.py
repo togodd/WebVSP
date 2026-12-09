@@ -60,7 +60,7 @@ class LedgerService:
     def update(self, project_id: str, payload: dict) -> dict:
         update = HttpLedgerUpdate.model_validate(payload)
         current = self.repo.read(project_id)
-        if update.version != current["version"]:
+        if update.version is not None and update.version != current["version"]:
             raise ValueError("Ledger version changed. Read the project ledger before updating.")
         for spec in update.specs or []:
             validate_units(spec)
@@ -156,17 +156,64 @@ class LedgerService:
         return {**self.report(project_id), "changed_domains": sorted(changes)}
 
     def buildup(self, project_id: str, payload: dict) -> dict:
+        from app.agent3.analysis.buildup import KINDS as _BUILDUP_KINDS
+
         request = BuildupInput.model_validate(payload)
         current = self.repo.read(project_id)
-        if request.version != current["version"]:
+        if request.version is not None and request.version != current["version"]:
             raise ValueError("Ledger version changed. Read the project ledger before running buildup.")
         baseline = current.get("baseline")
+        auto_baseline: dict[str, Any] | None = None
+        auto_baseline_label: str | None = None
+        if request.snapshot_ref:
+            snap_item, _ = owned_artifact(self.state, project_id, request.snapshot_ref, SNAPSHOT_TYPES)
+            if not baseline or baseline.get("snapshot_sha256") != snap_item.content_hash:
+                length_unit = (baseline or {}).get("length_unit") or "m"
+                auto_baseline = baseline_from(
+                    snap_item,
+                    length_unit,
+                    snap_item.metadata.get("configuration"),
+                    des_path=snap_item.metadata.get("des_path"),
+                    des_sha256=snap_item.metadata.get("des_sha256"),
+                )
+                auto_baseline_label = snap_item.metadata.get("label") or snap_item.metadata.get("model_name")
+                parent_id = (
+                    snap_item.metadata.get("parent_candidate_id")
+                    or snap_item.metadata.get("derived_from")
+                    or ((baseline or {}).get("snapshot_ref") if baseline and baseline.get("snapshot_ref") != snap_item.id else None)
+                )
+                if parent_id:
+                    auto_baseline["parent_candidate_id"] = parent_id
+                if snap_item.metadata.get("decision_note"):
+                    auto_baseline["decision_note"] = snap_item.metadata["decision_note"]
+                baseline = auto_baseline
         if not baseline:
-            raise ValueError("Set a frozen ModelBaseline before creating a multi-analysis buildup")
+            raise ValueError("Set a frozen ModelBaseline or pass snapshot_ref before creating a multi-analysis buildup")
+
+        evidence_map: dict[str, str]
+        if request.evidence is not None:
+            evidence_map = dict(request.evidence)
+        else:
+            evidence_map = {}
+            target_sha = baseline["snapshot_sha256"]
+            for art in reversed(self.state.database.list_artifacts(project_id)):
+                if art.type != "native_analysis_json":
+                    continue
+                meta = art.metadata or {}
+                kind = meta.get("analysis")
+                if kind in _BUILDUP_KINDS and kind not in evidence_map and meta.get("snapshot_sha256") == target_sha:
+                    evidence_map[kind] = art.id
+                if len(evidence_map) == len(_BUILDUP_KINDS):
+                    break
+            if not evidence_map:
+                raise ValueError(
+                    f"No native analysis evidence found for snapshot {baseline.get('snapshot_ref')!r}. "
+                    "Run vsp_analyze on this snapshot first or pass evidence={...} explicitly."
+                )
 
         records = {}
         product_refs: dict[str, str] = {}
-        for kind, ref in request.evidence.items():
+        for kind, ref in evidence_map.items():
             item, raw = owned_artifact(self.state, project_id, ref, {"native_analysis_json"})
             record = json.loads(raw.decode("utf-8"))
             if record.get("analysis") != kind or item.metadata.get("analysis") != kind:
@@ -216,7 +263,7 @@ class LedgerService:
             baseline["snapshot_sha256"],
             unit,
             records,
-            dict(request.evidence),
+            dict(evidence_map),
             request,
             aft_cg,
             valid_cgs=valid_cgs,
@@ -248,6 +295,17 @@ class LedgerService:
             auto_loads["snapshot_sha256"] = baseline["snapshot_sha256"]
 
         def edit(ledger: dict) -> None:
+            if auto_baseline is not None:
+                ledger["baseline"] = auto_baseline
+                upsert_tree_node(
+                    ledger,
+                    candidate_ref=auto_baseline["snapshot_ref"],
+                    snapshot_sha256=auto_baseline["snapshot_sha256"],
+                    length_unit=auto_baseline["length_unit"],
+                    label=auto_baseline_label,
+                    parent_candidate_id=auto_baseline.get("parent_candidate_id"),
+                    decision_note=auto_baseline.get("decision_note"),
+                )
             ledger["buildup"] = built
             ledger["weight_balance"] = wb
             if closure is not None:
@@ -272,7 +330,7 @@ class LedgerService:
     def screen(self, project_id: str, payload: dict) -> dict:
         request = ScreenInput.model_validate(payload)
         current = self.repo.read(project_id)
-        if request.version != current["version"]:
+        if request.version is not None and request.version != current["version"]:
             raise ValueError("Ledger version changed. Read the project ledger before screening.")
         baseline = current.get("baseline")
         buildup = current.get("buildup")
@@ -306,7 +364,7 @@ class LedgerService:
     def bind(self, project_id: str, payload: dict) -> dict:
         request = LedgerBind.model_validate(payload)
         current = self.repo.read(project_id)
-        if request.version != current["version"]:
+        if request.version is not None and request.version != current["version"]:
             raise ValueError("Ledger version changed. Read the project ledger before binding evidence.")
         spec = current.get("specs", {}).get(request.spec_id)
         if not spec:
@@ -325,7 +383,7 @@ class LedgerService:
     def import_csv(self, project_id: str, payload: dict) -> dict:
         request = ExternalCurveInput.model_validate(payload)
         current = self.repo.read(project_id)
-        if request.version != current["version"]:
+        if request.version is not None and request.version != current["version"]:
             raise ValueError("Ledger version changed. Read the project ledger before importing CSV.")
         curve = parse_external_csv(request, current.get("buildup"))
 
@@ -340,7 +398,7 @@ class LedgerService:
     def tradeoff(self, project_id: str, payload: dict) -> dict:
         request = TradeoffInput.model_validate(payload)
         current = self.repo.read(project_id)
-        if request.version != current["version"]:
+        if request.version is not None and request.version != current["version"]:
             raise ValueError("Ledger version changed. Read the project ledger before updating tradeoff.")
 
         existing = dict(current.get("tradeoff") or {})
@@ -427,7 +485,7 @@ class LedgerService:
 
         request = ParameterSweepInput.model_validate(payload)
         current = self.repo.read(project_id)
-        if request.version != current["version"]:
+        if request.version is not None and request.version != current["version"]:
             raise ValueError("Ledger version changed. Read the project ledger before running parameter sweep.")
         result = run_parameter_sweep(request.model_dump(mode="json", exclude={"version"}))
 

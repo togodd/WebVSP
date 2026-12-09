@@ -142,8 +142,12 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
         return execute(runtime, project_id, args)
 
     entries = [
-        ("vision.run", vision, "Measure reference_extract or visual_diff. reference is typed JSON; appearance only.",
-         _schema({"name": {"type": "string"}, "reference": {"type": "string"}}, ["name", "reference"]), "artifact", "auto"),
+        ("vision.run", vision, "Measure reference_extract or visual_diff. Pass params={...} dict (or legacy JSON string reference); appearance only.",
+         _schema({
+             "name": {"type": "string", "enum": ["reference_extract", "visual_diff"]},
+             "params": {"type": "object", "description": "Structured parameters dict for reference_extract or visual_diff."},
+             "reference": {"anyOf": [{"type": "string"}, {"type": "object"}], "description": "Legacy JSON string or dict payload."},
+         }, ["name"]), "artifact", "auto"),
         ("tool_contract", tool_contract, "Read a public tool's exact input rules.",
          _schema({key: {"type": "string", "minLength": 1, "maxLength": 80}
                   for key in ("tool_name", "action_name", "member", "field")}, ["tool_name"]), "read", "auto"),

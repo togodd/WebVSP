@@ -1,0 +1,418 @@
+"""Focused Opt-3 regression tests: Turn-1 schemas, 1-call DAG vsp_analyze, zero-ceremony tools, and Tier-0 SSOT."""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+from types import SimpleNamespace
+
+import pytest
+from langchain_core.messages import HumanMessage, ToolMessage
+
+from app.agent3.agent_context import _latest_render_image_blocks
+from app.agent3.design.analysis_options import AnalyzeInput
+from app.agent3.design.analysis_tool import execute as run_analyze
+from app.agent3.design.python_api import tier0_vspkit_card
+from app.agent3.design.python_tool import PythonInput
+from app.agent3.design.python_tool import execute as run_python
+from app.agent3.design.render_tool import RenderInput
+from app.agent3.ledger.repo import empty_ledger
+from app.agent3.ledger.service import LedgerService
+from app.agent3.model_tools import compact_schema, resolve_call
+from app.agent3.models import ToolCall, ToolResult, ToolSpec
+from app.agent3.tools import Registry, ToolError
+from app.agent3.vision_tools import execute as run_vision
+from app.domain.schemas import Artifact
+
+
+def test_compact_schema_preserves_concise_descriptions_and_defaults():
+    raw = {
+        "type": "object",
+        "title": "Demo",
+        "properties": {
+            "length_unit": {
+                "type": "string",
+                "default": "m",
+                "description": "Short unit name.",
+            },
+            "verbose": {
+                "type": "string",
+                "description": "A" * 120,
+            },
+        },
+    }
+    compacted = compact_schema(raw, outline=True)
+    assert "title" not in compacted
+    assert compacted["properties"]["length_unit"]["default"] == "m"
+    assert compacted["properties"]["length_unit"]["description"] == "Short unit name."
+    assert len(compacted["properties"]["verbose"]["description"]) <= 80
+    assert compacted["properties"]["verbose"]["description"].endswith("…")
+
+
+def test_resolve_call_invalid_argument_inlines_did_you_mean_and_action_schema():
+    reg = Registry()
+    reg.register(
+        ToolSpec(
+            name="design_candidate_inspect",
+            family="design",
+            description="Inspect candidate",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "candidate_ref": {"type": "string", "description": "Frozen candidate ID."},
+                    "include": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": ["candidate_ref"],
+                "additionalProperties": False,
+            },
+            effect="read",
+            approval="auto",
+        ),
+        lambda args: ToolResult(call_id="", ok=True, summary="ok", data={}),
+    )
+    reg.register(
+        ToolSpec(
+            name="model_inspect",
+            family="design",
+            description="Inspect live",
+            parameters={"type": "object", "properties": {}, "additionalProperties": False},
+            effect="read",
+            approval="auto",
+        ),
+        lambda args: ToolResult(call_id="", ok=True, summary="ok", data={}),
+    )
+
+    # 1) action="model" with snapshot_ref maps cleanly to design_candidate_inspect
+    resolved = resolve_call(reg, ToolCall(name="vsp_inspect", arguments={"action": "model", "snapshot_ref": "cand_1"}))
+    assert resolved.name == "design_candidate_inspect"
+    assert resolved.arguments["candidate_ref"] == "cand_1"
+
+    # 2) Misspelled field triggers did_you_mean + inline action_schema
+    with pytest.raises(ToolError) as exc_info:
+        resolve_call(
+            reg,
+            ToolCall(name="vsp_inspect", arguments={"action": "candidate", "candidat_ref": "cand_1"}),
+        )
+    err = exc_info.value
+    assert err.data["code"] == "INVALID_ARGUMENT"
+    assert err.data["did_you_mean"]["candidat_ref"][0] == "candidate_ref"
+    assert isinstance(err.data.get("action_schema"), dict)
+    assert "candidate_ref" in err.data["action_schema"]["properties"]
+
+
+def test_render_input_default_unit_and_flat_kwargs():
+    minimal = RenderInput.model_validate({"snapshot_ref": "cand_1"})
+    assert minimal.annotations.length_unit == "m"
+
+    flat = RenderInput.model_validate({
+        "snapshot_ref": "cand_1",
+        "view_preset": "detail_4view",
+        "style": "xray",
+        "highlight_geoms": ["Packaging"],
+    })
+    assert flat.annotations.length_unit == "m"
+    assert flat.annotations.view_preset == "detail_4view"
+    assert flat.annotations.style == "xray"
+    assert flat.annotations.highlight_geoms == ["Packaging"]
+
+    with pytest.raises(ValueError, match="Conflicting render option"):
+        RenderInput.model_validate({
+            "snapshot_ref": "cand_1",
+            "style": "xray",
+            "annotations": {"length_unit": "m", "style": "shaded"},
+        })
+
+
+def test_analyze_declarative_flow_reference_and_one_call_dag():
+    parsed = AnalyzeInput.model_validate({
+        "snapshot_ref": "cand_1",
+        "analyses": ["comp_mass", "parasite_drag", "vspaero_sweep", "vspaero_stability"],
+        "flow": {"altitude_m": 6000, "mach": 0.72, "alpha_deg": [-2, 0, 2, 4, 6], "wake_iter": 24},
+        "reference": {"sref": 20.0, "bref": 10.0, "cref": 2.1, "cg": "auto_from_mass", "oml_set": 4, "lifting_set": 5},
+    })
+    resolved = {opt.analysis: opt for opt in parsed.resolved()}
+    assert resolved["comp_mass"].mass is not None
+    assert resolved["comp_mass"].mass.mass_mode == "stored"
+    assert resolved["comp_mass"].mass.geom_set == 4
+    assert resolved["parasite_drag"].settings["Altitude"] == 6000.0
+    assert resolved["parasite_drag"].settings["GeomSet"] == 4
+    assert resolved["vspaero_sweep"].settings["Sref"] == 20.0
+    assert resolved["vspaero_sweep"].settings["ThinGeomSet"] == 5
+    assert resolved["vspaero_sweep"].settings["WakeNumIter"] == 24
+    assert resolved["vspaero_sweep"].settings["ReCref"] > 1e6
+    assert resolved["vspaero_stability"].conditions.alpha_points == 1
+
+    # Exercise 1-call DAG execution: Phase 1 comp_mass CG [4.25, 0.0, 0.12] injected into Phase 2 VSPAERO!
+    vsp_bytes = b"<Vsp_Geometry>dag</Vsp_Geometry>"
+    vsp_sha = hashlib.sha256(vsp_bytes).hexdigest()
+    store_records: dict[str, Artifact] = {}
+    store_blobs: dict[str, bytes] = {}
+    seen_calls: list[tuple[str, dict]] = []
+
+    class _Store:
+        def create(self, *, artifact_id, project_id, artifact_type, data, metadata, parent_artifact_id=None):
+            sha = hashlib.sha256(data).hexdigest()
+            store_blobs[sha] = data
+            return Artifact(
+                id=artifact_id, project_id=project_id, type=artifact_type, path=f"mem://{artifact_id}",
+                content_hash=sha, size_bytes=len(data), metadata=metadata, parent_artifact_id=parent_artifact_id,
+            )
+
+        def save_artifact(self, art):
+            store_records[art.id] = art
+            return art
+
+        def get_artifact(self, ref):
+            return store_records.get(ref)
+
+        def list_artifacts(self, project_id):
+            return [a for a in store_records.values() if a.project_id == project_id]
+
+        def read_bytes(self, sha):
+            return store_blobs[sha]
+
+    mem = _Store()
+    cand = mem.save_artifact(mem.create(
+        artifact_id="cand_dag", project_id="p1", artifact_type="design_candidate_vsp3",
+        data=vsp_bytes, metadata={"label": "dag"},
+    ))
+
+    class _DagTools:
+        project_id = "p1"
+        state = SimpleNamespace(database=mem, artifacts=mem)
+
+        def project_snapshot(self, ref):
+            return cand
+
+        def snapshot_label(self, item):
+            return "dag"
+
+        def payload(self, item):
+            return {"snapshot_sha256": item.content_hash}
+
+        def save(self, kind, data, meta, parent=None):
+            aid = f"{kind}_{len(store_records)}"
+            return mem.save_artifact(mem.create(
+                artifact_id=aid, project_id="p1", artifact_type=kind, data=data, metadata=meta, parent_artifact_id=parent,
+            ))
+
+        def browser(self, api, req_args, schema):
+            if api == "solver_build":
+                return schema.model_validate({"solver_build": "a" * 64})
+            opts = req_args["options"]
+            an = opts["analysis"]
+            seen_calls.append((an, opts))
+            if an == "comp_mass":
+                return schema.model_validate({
+                    "solver_launches": 0, "snapshot_sha256": vsp_sha, "analysis": "comp_mass",
+                    "native_analysis": "CompGeom", "effective_inputs": {}, "results": {}, "products": [], "warnings": [],
+                    "data": {"length_unit": "m", "mass_properties": {"mass_kg": 1800.0, "cg": [4.25, 0.0, 0.12]}},
+                })
+            if an == "parasite_drag":
+                return schema.model_validate({
+                    "solver_launches": 0, "snapshot_sha256": vsp_sha, "analysis": "parasite_drag",
+                    "native_analysis": "ParasiteDrag", "effective_inputs": {"LengthUnit": [2], "VelocityUnit": [1]},
+                    "results": {"Total_CD_Total": [0.0185]}, "products": [], "warnings": [],
+                    "data": {"freestream": {"vinf": 227.7, "mach": 0.72, "rho": 0.6601, "re_l": 9.8e6}},
+                })
+            s = opts.get("settings") or {}
+            return schema.model_validate({
+                "solver_launches": 1, "snapshot_sha256": vsp_sha, "analysis": an,
+                "native_analysis": "VSPAEROSweep", "effective_inputs": s, "results": {}, "products": [], "warnings": [],
+                "data": {
+                    "effective_setup": {**s, "Sref": 20.0, "bref": 10.0, "cref": 2.1},
+                    "reference": {"xcg": s.get("Xcg"), "ycg": s.get("Ycg"), "zcg": s.get("Zcg")},
+                    "cases": [{"alpha_deg": 2.0, "cl": 0.35, "cd": 0.012, "cdi": 0.008, "cmy": -0.02, "log10_max_residual": -3.1}],
+                    "rows": [{"alpha_deg": 2.0, "CL_alpha": 4.8, "CMy_alpha": -0.5, "X_np": 4.50, "SM": 0.119}],
+                },
+            })
+
+    res = run_analyze(_DagTools(), parsed)
+    assert res.ok is True
+    assert res.data["dag_injected"]["cg"] == [4.25, 0.0, 0.12]
+    vsp_calls = [opts for an, opts in seen_calls if an in {"vspaero_sweep", "vspaero_stability"}]
+    assert len(vsp_calls) == 2
+    for opts in vsp_calls:
+        assert opts["settings"]["Xcg"] == 4.25
+        assert opts["settings"]["Zcg"] == 0.12
+
+
+def test_python_default_blank_inline_render_and_context_visibility(monkeypatch):
+    import app.agent3.design.render_tool as render_mod
+
+    out_bytes = b"<Vsp_Geometry>built</Vsp_Geometry>"
+    out_sha = hashlib.sha256(out_bytes).hexdigest()
+    records: dict[str, Artifact] = {}
+    blobs: dict[str, bytes] = {}
+
+    class _Mem:
+        def create(self, *, artifact_id, project_id, artifact_type, data, metadata, parent_artifact_id=None):
+            sha = hashlib.sha256(data).hexdigest()
+            blobs[sha] = data
+            return Artifact(
+                id=artifact_id, project_id=project_id, type=artifact_type, path=f"mem://{artifact_id}",
+                content_hash=sha, size_bytes=len(data), metadata=metadata, parent_artifact_id=parent_artifact_id,
+            )
+
+        def save_artifact(self, art):
+            records[art.id] = art
+            return art
+
+        def get_artifact(self, ref):
+            return records.get(ref)
+
+        def read_bytes(self, sha):
+            return blobs[sha]
+
+    mem = _Mem()
+
+    class _Tools:
+        project_id = "p1"
+        state = SimpleNamespace(database=mem, artifacts=mem)
+
+        def save(self, kind, data, meta, parent=None):
+            prefix = "base_" if kind == "design_base_vsp3" else ""
+            aid = f"{prefix}{kind}_{len(records)}"
+            return mem.save_artifact(mem.create(
+                artifact_id=aid, project_id="p1", artifact_type=kind, data=data, metadata=meta, parent_artifact_id=parent,
+            ))
+
+        def new_base(self, _args):
+            art = self.save("design_base_vsp3", b"<Vsp_Geometry>blank</Vsp_Geometry>", {"label": "blank", "identity": {}})
+            return ToolResult(call_id="", ok=True, summary="blank", data={"base_ref": art.id})
+
+        def project_snapshot(self, ref):
+            return records[ref]
+
+        def project_artifact(self, ref, kind):
+            return records[ref]
+
+        def snapshot_label(self, item):
+            return "blank"
+
+        def apply_binding(self, base, mode):
+            return {"apply_mode": mode, "base_sha256": base.content_hash}
+
+        def payload(self, item):
+            return {"snapshot_sha256": item.content_hash}
+
+        def _snapshot_bytes(self, receipt):
+            return base64.b64decode(receipt.snapshot_base64)
+
+        def browser(self, api, req_args, schema):
+            return schema.model_validate({
+                "solver_launches": 0, "snapshot_sha256": out_sha,
+                "snapshot_base64": base64.b64encode(out_bytes).decode("ascii"), "snapshot_size": len(out_bytes),
+                "geometry_count": 1, "geometry_types": ["WING"],
+                "geometries": [{"id": "G1", "name": "Wing", "type": "WING"}],
+                "stdout": "ok", "value": "None", "model_summary": {"geometries": []},
+            })
+
+    monkeypatch.setattr(
+        render_mod,
+        "execute",
+        lambda tools, rargs: ToolResult(
+            call_id="", ok=True, summary="Rendered inline detail_4view",
+            data={
+                "view_image": {"artifact_ref": "img_inline_1", "type": "engineering_views_png"},
+                "model_identity": {"label": "Test", "snapshot_ref": rargs.snapshot_ref, "short_sha": out_sha[:8]},
+                "geometry_audit": {"part_count": 1, "detached_parts": []},
+            },
+        ),
+    )
+
+    res = run_python(_Tools(), PythonInput(code="x = 1\n", render="detail_4view"))
+    assert res.ok is True
+    assert res.data["base_ref"].startswith("base_")
+    assert res.data["view_image"]["artifact_ref"] == "img_inline_1"
+
+    # Inline render on vsp_python ToolMessage must be surfaced by _latest_render_image_blocks!
+    msgs = [
+        HumanMessage(content="build"),
+        ToolMessage(
+            content=json.dumps({"ok": True, "data": res.data}),
+            name="vsp_python",
+            tool_call_id="tc1",
+            artifact={"ok": True, "data": res.data},
+        ),
+    ]
+    blocks = _latest_render_image_blocks(msgs, lambda desc: {"type": "image_url", "ref": desc["artifact_ref"]}, 2)
+    assert any(b.get("ref") == "img_inline_1" for b in blocks if isinstance(b, dict))
+
+
+def test_ledger_optional_version_and_buildup_snapshot_auto_match():
+    class _MemRepo:
+        def __init__(self):
+            self.data = empty_ledger()
+
+        def read(self, project_id):
+            return json.loads(json.dumps(self.data))
+
+        def change(self, project_id, edit, *, expected_version=None):
+            if expected_version is not None and self.data["version"] != expected_version:
+                raise ValueError("Ledger version conflict")
+            edit(self.data)
+            self.data["version"] += 1
+            return self.read(project_id)
+
+    snap_bytes = b"<Vsp_Geometry>s1</Vsp_Geometry>"
+    snap_sha = hashlib.sha256(snap_bytes).hexdigest()
+    mass_json = json.dumps({
+        "analysis": "comp_mass", "snapshot_sha256": snap_sha,
+        "data": {"length_unit": "m", "mass_properties": {"mass_kg": 120.0, "cg": [1.5, 0.0, 0.0]}},
+    }).encode()
+    mass_sha = hashlib.sha256(mass_json).hexdigest()
+
+    snap_art = Artifact(
+        id="cand_s1", project_id="p1", type="design_candidate_vsp3", path="mem://cand_s1",
+        content_hash=snap_sha, size_bytes=len(snap_bytes), metadata={"label": "v1"},
+    )
+    mass_art = Artifact(
+        id="ev_mass_1", project_id="p1", type="native_analysis_json", path="mem://ev_mass_1",
+        content_hash=mass_sha, size_bytes=len(mass_json),
+        metadata={"analysis": "comp_mass", "snapshot_sha256": snap_sha, "source_ref": "cand_s1"},
+    )
+
+    class _DB:
+        def get_artifact(self, ref):
+            return {"cand_s1": snap_art, "ev_mass_1": mass_art}.get(ref)
+
+        def list_artifacts(self, project_id):
+            return [snap_art, mass_art]
+
+    class _ArtStore:
+        def read_bytes(self, sha):
+            return {snap_sha: snap_bytes, mass_sha: mass_json}[sha]
+
+    svc = LedgerService(_MemRepo(), SimpleNamespace(database=_DB(), artifacts=_ArtStore()))
+
+    # 1) Omitting version succeeds atomically
+    r1 = svc.update("p1", {"vehicle_profile": {"aircraft_class": "uav", "propulsion_type": "electric"}})
+    assert r1["version"] == 1
+    # 2) Passing stale explicit version still fails safely
+    with pytest.raises(ValueError, match="version"):
+        svc.update("p1", {"version": 0, "vehicle_profile": {"aircraft_class": "ga", "propulsion_type": "fuel"}})
+    # 3) buildup(snapshot_ref=...) without version or evidence auto-binds baseline & matches comp_mass!
+    r2 = svc.buildup("p1", {"snapshot_ref": "cand_s1", "alpha_deg": 2.0})
+    assert r2["baseline"]["snapshot_ref"] == "cand_s1"
+    assert r2["buildup"]["sources"] == {"comp_mass": "ev_mass_1"}
+    assert r2["buildup"]["mass"]["mass_kg"] == 120.0
+
+
+def test_vision_accepts_structured_params_dict(monkeypatch):
+    import app.agent3.vision_tools as vt
+
+    captured = {}
+    monkeypatch.setattr(vt.VisionTools, "extract", lambda self, payload: captured.setdefault("payload", payload))
+    run_vision(SimpleNamespace(state=None, store=None), "p1", {"name": "reference_extract", "params": {"blueprint_ref": "active"}})
+    assert captured["payload"] == {"blueprint_ref": "active"}
+
+
+def test_tier0_vspkit_card_ssot_bounded():
+    card = tier0_vspkit_card()
+    assert card.startswith("<vspkit_core_api>")
+    assert card.endswith("</vspkit_core_api>")
+    assert "vk.add_loft_body(" in card
+    assert "vk.add_multi_wing(" in card
+    assert "SYM_XZ=2" in card
+    assert len(card.encode("utf-8")) < 3200

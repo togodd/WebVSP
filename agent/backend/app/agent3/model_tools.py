@@ -5,6 +5,7 @@ Persisted historical events are data; retired tool spellings are not executable.
 """
 from __future__ import annotations
 
+import difflib
 import json
 import re
 from collections import Counter
@@ -18,7 +19,7 @@ from app.agent3.models import ToolCall, ToolSpec
 from app.agent3.tools import ToolError
 
 ACTIONS = {
-    'vsp_inspect': {'live': 'model_inspect', 'geometry': 'geometry_inspect',
+    'vsp_inspect': {'model': 'design_candidate_inspect', 'live': 'model_inspect', 'geometry': 'geometry_inspect',
         'candidate': 'design_candidate_inspect', 'candidates': 'design_candidate_list',
         'assets': 'asset.list', 'artifact': 'artifact_get',
         'contract': 'tool_contract', 'python_api': 'python_api'},
@@ -62,20 +63,55 @@ class ProviderSchemaMiddleware(AgentMiddleware):
         return handler(request.override(tools=tools))
 
 DESCRIPTIONS = {
-    'vsp_inspect': 'Inspect models, parms, python_api, contracts, artifacts.',
-    'vsp_edit': 'Edits on candidate_ref (label<=64); e.g. operations=[{"kind":"set_parameter","target":{"geometry_id":"id"},"parameter":{"group":"WingGeom","name":"TotalSpan"},"value":16.4}].',
-    'vsp_compare': 'Compare candidates or ledger_nodes with matched evidence.',
-    'workspace': 'freeze_live/freeze_blank, save_candidate(candidate_ref,path), /work IO, receipts.',
-    'knowledge': 'Load skills, vision, KB search, memory.',
-    'design_ledger': 'Ledger: constraints, buildup, Pareto, 2D carpet sweep, NeuralFoil, Class II/V-n, dynamics, performance, rollback.',
-    'vsp_python': 'Python (openvsp/vspkit) on snapshot; set max_solver_launches.',
-    'vsp_analyze': 'Run single/parallel native analyses on snapshot, or import .polar.',
-    'vsp_render': 'Render ortho_4view/detail_4view/section_sheet/blueprint_overlay/custom camera PNG (shaded/shaded_wireframe/xray/silhouette, highlight_geoms, exclude_geoms, area_ruling_ref=sears_haack) + fast/detailed mesh audits on snapshot_ref.',
+    'vsp_inspect': (
+        'Inspect models, parms, APIs, artifacts. Actions: '
+        'model(snapshot_ref|candidate_ref?, geometry_id?, include?), live(), geometry(geometry_id, include?), '
+        'candidate(candidate_ref, geometry_id?, include?), candidates(), artifact(artifact_ref, query?, range?), '
+        'python_api(module, query?), contract(tool_name, action_name?), assets().'
+    ),
+    'vsp_edit': (
+        'Atomic rebaseable edits on candidate_ref (label<=64); e.g. '
+        'operations=[{"kind":"set_parameter","target":{"geometry_id":"id"},"parameter":{"group":"WingGeom","name":"TotalSpan"},"value":16.4}].'
+    ),
+    'vsp_compare': (
+        'Compare candidates or ledger nodes. Actions: '
+        'candidates(candidate_refs, options?), ledger_nodes(candidate_a, candidate_b).'
+    ),
+    'workspace': (
+        'Workspace & snapshots. Actions: '
+        'freeze_blank(), freeze_live(), save_candidate(candidate_ref, path), list(path?), read(path), '
+        'mkdir(path), write_text(path, content), apply_live(candidate_ref), open_model(path), '
+        'plan_cleanup/apply_cleanup/restore/receipt.'
+    ),
+    'knowledge': (
+        'Skills, vision, KB, memory. Actions: '
+        'skill_load(name, reference?, section?), vision(name="reference_extract"|"visual_diff", params={...}), '
+        'kb_search(query, collection?, limit?), memory_propose(text, kind?).'
+    ),
+    'design_ledger': (
+        'Project engineering ledger (version optional). Actions: '
+        'get(), update(baseline_ref?, length_unit?, specs?, mission?, load_cases?, vehicle_profile?), '
+        'buildup(snapshot_ref?|evidence, alpha_deg|required_cl, include_dynamics?, loads?), '
+        'screen(...), tradeoff(...), sweep(sweep), airfoil(airfoil), loads_weight(loads), '
+        'dynamics(dynamics?), performance(performance), bind(spec_id, evidence_ref?), import_csv(...), rollback(baseline_ref).'
+    ),
+    'vsp_python': (
+        'Run openvsp/vspkit/numpy/scipy on snapshot_ref (default="blank", or "live", or existing ref); '
+        'supports incremental script_ref + edits patching and optional inline post-build render.'
+    ),
+    'vsp_analyze': (
+        'Run single or 1-call DAG parallel native analyses (comp_mass, parasite_drag, vspaero_sweep, '
+        'vspaero_stability, wave_drag, export_cad, etc.) with declarative flow/reference or options/batch_options.'
+    ),
+    'vsp_render': (
+        'Render ortho_4view/detail_4view/section_sheet/blueprint_overlay/custom camera PNG '
+        '(flat kwargs or annotations; default length_unit="m") + fast/detailed mesh audits on snapshot_ref.'
+    ),
 }
 
 
 
-_ANNOTATIONS = {'title', 'description', 'default', 'examples', '$comment', 'discriminator'}
+_ANNOTATIONS = {'title', 'examples', '$comment', 'discriminator'}
 # Detailed bounds are enforced by the original action schema. The published
 # schema describes wire shapes, enums and stable requirements.
 _WIRE_BOUNDS = {'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum',
@@ -86,13 +122,22 @@ _SCHEMA_FIELDS = {'items', 'additionalProperties', 'propertyNames', 'not', 'if',
 
 
 def compact_schema(schema, *, outline=False):
-    """Compact schema keywords without interpreting field names as keywords."""
+    """Compact schema keywords while retaining concise <=80-char descriptions and scalar defaults."""
     if not isinstance(schema, dict):
         return schema
     omitted = _ANNOTATIONS | _WIRE_BOUNDS if outline else _ANNOTATIONS
     result = {}
     for key, value in schema.items():
         if key in omitted:
+            continue
+        if key == 'description':
+            if isinstance(value, str) and value.strip():
+                text = ' '.join(value.split())
+                result[key] = text if len(text) <= 80 else (text[:79].rstrip() + '…')
+            continue
+        if key == 'default':
+            if value is None or isinstance(value, (bool, int, float)) or (isinstance(value, str) and len(value) <= 32):
+                result[key] = value
             continue
         if key in {'properties', '$defs'}:
             if value:
@@ -241,6 +286,7 @@ def _wire_schema(name, raw):
         schema['properties']['options'].update({key: options[key] for key in ('minItems', 'maxItems')})
     if name == 'vsp_inspect' and isinstance(schema.get('properties'), dict):
         props = schema['properties']
+        props.setdefault('snapshot_ref', {'type': ['string', 'null'], 'description': 'Snapshot or candidate ref (alias for candidate_ref on action="model").'})
         for arr_key in ('include', 'parameter_names', 'geometry_ids'):
             if arr_key in props:
                 props[arr_key] = {'type': ['array', 'null']}
@@ -249,38 +295,41 @@ def _wire_schema(name, raw):
                 props[obj_key] = {'type': ['object', 'null']}
     if name == 'vsp_render' and isinstance(schema.get('properties'), dict):
         props = schema['properties']
-        if 'annotations' in props:
-            props['annotations'] = {
-                'type': 'object',
+        ann_props = {
+            'length_unit': {'type': 'string', 'enum': ['m', 'ft', 'native'], 'default': 'm'},
+            'view_preset': {'type': ['string', 'null'], 'enum': ['ortho_4view', 'detail_4view', 'section_sheet', 'blueprint_overlay']},
+            'silhouette_view': {'type': ['string', 'null'], 'enum': ['top_ortho', 'side_ortho', 'front_ortho']},
+            'camera': {
+                'type': ['object', 'null'],
                 'properties': {
-                    'length_unit': {'type': 'string', 'enum': ['m', 'ft', 'native']},
-                    'view_preset': {'type': ['string', 'null'], 'enum': ['ortho_4view', 'detail_4view', 'section_sheet', 'blueprint_overlay']},
-                    'silhouette_view': {'type': ['string', 'null'], 'enum': ['top_ortho', 'side_ortho', 'front_ortho']},
-                    'camera': {
-                        'type': ['object', 'null'],
-                        'properties': {
-                            'azimuth_deg': {'type': 'number'},
-                            'elevation_deg': {'type': 'number'},
-                            'roll_deg': {'type': 'number'},
-                        },
-                        'required': ['azimuth_deg', 'elevation_deg'],
-                    },
-                    'style': {'type': ['string', 'null'], 'enum': ['shaded', 'shaded_wireframe', 'xray', 'silhouette']},
-                    'highlight_geoms': {'type': ['array', 'null']},
-                    'exclude_geoms': {'type': ['array', 'null']},
-                    'area_ruling_ref': {'type': ['string', 'null'], 'enum': ['none', 'sears_haack']},
-                    'show_feature_lines': {'type': ['boolean', 'null']},
-                    'show_xsecs': {'type': ['boolean', 'null']},
-                    'tile': {'type': ['integer', 'null'], 'enum': [512, 768, 1024]},
-                    'audit_level': {'type': ['string', 'null'], 'enum': ['fast', 'detailed']},
-                    'blueprint_ref': {'type': ['string', 'null']},
-                    'highlight_diff': {'type': ['boolean', 'null']},
-                    'cg': {'type': ['array', 'null']},
-                    'neutral_point': {'type': ['array', 'null']},
-                    'focus_geoms': {'type': ['array', 'null']},
+                    'azimuth_deg': {'type': 'number'},
+                    'elevation_deg': {'type': 'number'},
+                    'roll_deg': {'type': 'number'},
                 },
-                'required': ['length_unit'],
-            }
+                'required': ['azimuth_deg', 'elevation_deg'],
+            },
+            'style': {'type': ['string', 'null'], 'enum': ['shaded', 'shaded_wireframe', 'xray', 'silhouette']},
+            'highlight_geoms': {'type': ['array', 'null']},
+            'exclude_geoms': {'type': ['array', 'null']},
+            'area_ruling_ref': {'type': ['string', 'null'], 'enum': ['none', 'sears_haack']},
+            'show_feature_lines': {'type': ['boolean', 'null']},
+            'show_xsecs': {'type': ['boolean', 'null']},
+            'tile': {'type': ['integer', 'null'], 'enum': [512, 768, 1024]},
+            'audit_level': {'type': ['string', 'null'], 'enum': ['fast', 'detailed']},
+            'blueprint_ref': {'type': ['string', 'null']},
+            'highlight_diff': {'type': ['boolean', 'null']},
+            'cg': {'type': ['array', 'null']},
+            'neutral_point': {'type': ['array', 'null']},
+            'focus_geoms': {'type': ['array', 'null']},
+        }
+        props['annotations'] = {
+            'type': ['object', 'null'],
+            'description': 'Optional render options (or pass flat top-level fields directly).',
+            'properties': ann_props,
+        }
+        for flat_key, flat_schema in ann_props.items():
+            props.setdefault(flat_key, flat_schema)
+        schema['required'] = ['snapshot_ref']
     if name == 'vsp_compare' and isinstance(schema.get('properties'), dict):
         if 'parameter_names' in schema['properties']:
             schema['properties']['parameter_names'] = {'type': ['array', 'null']}
@@ -404,9 +453,43 @@ def _wire_schema(name, raw):
             'inputs': {'type': 'object'},
         }}
         if 'analyses' in schema['properties']:
-            schema['properties']['analyses'] = {'type': ['array', 'null']}
+            schema['properties']['analyses'] = {'type': ['array', 'null'], 'items': {'type': 'string'}}
         if 'batch_options' in schema['properties']:
             schema['properties']['batch_options'] = {'type': ['object', 'null']}
+        if 'flow' in schema['properties']:
+            schema['properties']['flow'] = {
+                'type': ['object', 'null'],
+                'description': 'Declarative ISA flow (altitude_m, vinf_m_s|mach, alpha_deg|[a0,a1,n], beta_deg, wake_iter).',
+                'properties': {
+                    'altitude_m': {'type': 'number', 'default': 0.0},
+                    'vinf_m_s': {'type': ['number', 'null']},
+                    'mach': {'type': ['number', 'null']},
+                    'alpha_deg': {'type': ['number', 'array', 'null']},
+                    'alpha_start_deg': {'type': ['number', 'null']},
+                    'alpha_end_deg': {'type': ['number', 'null']},
+                    'alpha_points': {'type': ['integer', 'null']},
+                    'beta_deg': {'type': 'number', 'default': 0.0},
+                    're_cref': {'type': ['number', 'null']},
+                    'wake_iter': {'type': ['integer', 'null']},
+                },
+            }
+        if 'reference' in schema['properties']:
+            schema['properties']['reference'] = {
+                'type': ['object', 'null'],
+                'description': 'Shared reference tuple & sets (sref, bref, cref, cg="auto_from_mass"|[x,y,z], oml_set, lifting_set).',
+                'properties': {
+                    'sref': {'type': ['number', 'null']},
+                    'bref': {'type': ['number', 'null']},
+                    'cref': {'type': ['number', 'null']},
+                    'cg': {'type': ['string', 'array', 'null']},
+                    'oml_set': {'type': ['integer', 'null']},
+                    'lifting_set': {'type': ['integer', 'null']},
+                    'length_unit': {'type': 'string', 'enum': ['m', 'ft', 'native'], 'default': 'm'},
+                    'mass_mode': {'type': 'string', 'enum': ['stored', 'effective_solid'], 'default': 'stored'},
+                    'stored_mass_unit': {'type': 'string', 'enum': ['kg', 'lbm', 'slug'], 'default': 'kg'},
+                    'densities_kg_m3': {'type': ['object', 'null']},
+                },
+            }
     if name == 'design_ledger' and isinstance(schema.get('properties'), dict):
         # Nested shapes are discoverable via vsp_inspect(action='contract').
         for field, kind in (('specs', 'array'), ('load_cases', 'array'), ('conditions', 'array'),
@@ -654,6 +737,15 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
             raise ToolError('Select a declared action and pass its fields at the top level.', code='INVALID_ACTION')
         target = choices[action]
         arguments = {key: value for key, value in call.arguments.items() if key != 'action'}
+        if call.name == 'vsp_inspect' and action == 'model':
+            if isinstance(arguments.get('snapshot_ref'), str) and 'candidate_ref' not in arguments:
+                arguments['candidate_ref'] = arguments.pop('snapshot_ref')
+            if isinstance(arguments.get('candidate_ref'), str) and arguments['candidate_ref'].strip():
+                action, target = 'candidate', choices['candidate']
+            elif isinstance(arguments.get('geometry_id'), str) and arguments['geometry_id'].strip():
+                action, target = 'geometry', choices['geometry']
+            else:
+                action, target = 'live', choices['live']
         if target == 'model_inspect':
             if isinstance(arguments.get('geometry_id'), str) and arguments['geometry_id'].strip():
                 action, target = 'geometry', choices['geometry']
@@ -727,12 +819,34 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
                       for sibling, private in (choices or {}).items() if private != target
                       and (registered := registry.get(private))
                       and extra & registered.parameters.get('properties', {}).keys()]
-    guidance = f'Use {contract}) for the exact inputs.'
+    did_you_mean = {
+        bad: matches
+        for bad in sorted(extra)
+        if (matches := difflib.get_close_matches(bad, allowed, n=2, cutoff=0.45))
+    }
+    guidance = f'Fix the arguments directly using action_schema/allowed_fields (or call {contract}) for nested details).'
+    if did_you_mean:
+        dym_str = ', '.join(f'{k}->{v[0]}' for k, v in did_you_mean.items())
+        guidance = f'Did you mean: {dym_str}. {guidance}'
     if sibling_fields:
         guidance = f"Fields for other actions: {'; '.join(sibling_fields)}. {guidance}"
-    invalid_argument = dict(code='INVALID_ARGUMENT', solver_launches=0, solver_usage_verified=True,
-                            effect_state='no_change', next_action=guidance,
-                            required=required, allowed_fields=allowed)
+    compact_action_schema = compact_schema(spec.parameters, outline=True)
+    inline_schema = (
+        compact_action_schema
+        if len(json.dumps(compact_action_schema, ensure_ascii=False, separators=(',', ':')).encode('utf-8')) <= 1800
+        else None
+    )
+    invalid_argument = dict(
+        code='INVALID_ARGUMENT',
+        solver_launches=0,
+        solver_usage_verified=True,
+        effect_state='no_change',
+        next_action=guidance,
+        required=required,
+        allowed_fields=allowed,
+        **({'did_you_mean': did_you_mean} if did_you_mean else {}),
+        **({'action_schema': inline_schema} if inline_schema is not None else {}),
+    )
     query = arguments.get('parameter_query')
     if target in {'geometry_inspect', 'design_candidate_inspect'} and isinstance(query, str) and (
         len(query) > 48 or '|' in query

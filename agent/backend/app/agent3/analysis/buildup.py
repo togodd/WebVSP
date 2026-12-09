@@ -22,8 +22,14 @@ KINDS = ("comp_mass", "parasite_drag", "vspaero_sweep", "vspaero_stability", "wa
 
 class BuildupInput(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
-    version: int = Field(ge=0)
-    evidence: dict[str, str] = Field(min_length=1, max_length=5)
+    version: int | None = Field(default=None, ge=0)
+    snapshot_ref: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=100,
+        description="Optional snapshot_ref to auto-bind baseline and auto-match latest native physics evidence.",
+    )
+    evidence: dict[str, str] | None = Field(default=None, min_length=1, max_length=5)
     alpha_deg: float | None = None
     required_cl: float | None = None
     cd_wave: float | None = Field(default=None, ge=0.0, le=2.0)
@@ -34,7 +40,7 @@ class BuildupInput(BaseModel):
 
     @model_validator(mode="after")
     def known(self):
-        if set(self.evidence) - set(KINDS):
+        if self.evidence is not None and (set(self.evidence) - set(KINDS)):
             raise ValueError("Evidence keys must be comp_mass, parasite_drag, vspaero_sweep, vspaero_stability or wave_drag")
         if (self.alpha_deg is None) == (self.required_cl is None):
             raise ValueError("Specify exactly one aerodynamic target")

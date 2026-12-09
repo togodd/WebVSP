@@ -50,3 +50,11 @@ print({'parents': [vsp.GetGeomParent(duct['geom_id']), vsp.GetGeomParent(rotor['
 ```
 
 Declare each native parent explicitly as above, and retain `HINGE → BOR → PROP`; never reparent the rotor directly to the hinge. Read `GetGeomParent`, absolute position/direction and BOR throat clearance at both poses. `add_prop` remains the open-rotor primitive. If CSP refuses Python, submit localized parameter changes through `vsp_edit` and report that native pose evidence was not collected.
+
+## Topology Patterns & Verification Checklist
+
+- **Conventional**: main wing + fuselage + H-tail + single centerline V-tail (`rotate_x=90, sym="none"`), real elevator/rudder groups.
+- **Flying Wing / BWB**: multi-panel wing with continuous station chords, reflex via CST/coordinates (never symmetric thickness), paired `elevon` groups with verified deflection limits.
+- **Canard / Twin Boom**: explicit canard/main-wing lift sharing; independent symmetric booms unless parenting is verified.
+- **eVTOL / Ducted**: native `PROP` geometry (`normal=(0,0,1)` for vertical rotors), `HINGE → BOR → PROP` kinematic chain for tilting ducts; prescribed `rpm/ct/cp` recorded as assumptions.
+- **Post-build readback check**: verify geometry count/types, parent hierarchy, planar/rotational symmetry, span/area/chord/length/location, airfoil stations, and control group gains (note `vsp_python` automatically returns `model_receipt` + `anomalies`).

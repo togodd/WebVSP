@@ -23,7 +23,7 @@ from .lineage import update_active_node_metrics
 def run_airfoil_action(repo: Any, project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     request = AirfoilActionInput.model_validate(payload)
     current = repo.read(project_id)
-    if request.version != current["version"]:
+    if request.version is not None and request.version != current["version"]:
         raise ValueError("Ledger version changed. Read the project ledger before running airfoil analysis.")
     result = analyze_airfoil_2d(request.airfoil.model_dump(mode="json", exclude_none=True), current.get("buildup"))
 
@@ -72,7 +72,7 @@ def run_loads_weight_action(repo: Any, project_id: str, payload: dict[str, Any])
             "loads": merge_profile_taxonomy(payload["loads"], current.get("vehicle_profile")),
         }
     request = HttpLoadsWeightActionInput.model_validate(effective_payload)
-    if request.version != current["version"]:
+    if request.version is not None and request.version != current["version"]:
         raise ValueError("Ledger version changed. Read the project ledger before running loads/weight analysis.")
     loads_dict = request.loads.model_dump(mode="json", exclude_none=True)
     result = analyze_loads_weight(
@@ -94,7 +94,7 @@ def run_loads_weight_action(repo: Any, project_id: str, payload: dict[str, Any])
 def run_dynamics_action(repo: Any, project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     request = DynamicsActionInput.model_validate(payload)
     current = repo.read(project_id)
-    if request.version != current["version"]:
+    if request.version is not None and request.version != current["version"]:
         raise ValueError("Ledger version changed. Read the project ledger before running dynamics analysis.")
     opts = request.dynamics.model_dump(mode="json", exclude_none=True) if request.dynamics is not None else {}
     result = analyze_dynamics(current.get("buildup"), current.get("weight_balance"), opts)
@@ -113,7 +113,7 @@ def run_dynamics_action(repo: Any, project_id: str, payload: dict[str, Any]) -> 
 def run_performance_action(repo: Any, project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     request = PerformanceActionInput.model_validate(payload)
     current = repo.read(project_id)
-    if request.version != current["version"]:
+    if request.version is not None and request.version != current["version"]:
         raise ValueError("Ledger version changed. Read the project ledger before running performance analysis.")
     perf_dict = merge_profile_taxonomy(
         request.performance.model_dump(mode="json", exclude_none=True),

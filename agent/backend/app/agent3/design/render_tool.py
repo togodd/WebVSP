@@ -13,8 +13,16 @@ class CameraSpec(Strict):
     roll_deg: Number = Field(default=0.0, ge=-180, le=180)
 
 
+_FLAT_ANNOTATION_KEYS = frozenset({
+    'length_unit', 'silhouette_view', 'view_preset', 'camera', 'style',
+    'highlight_geoms', 'exclude_geoms', 'area_ruling_ref', 'show_feature_lines',
+    'show_xsecs', 'tile', 'audit_level', 'blueprint_ref', 'highlight_diff',
+    'cg', 'neutral_point', 'focus_geoms',
+})
+
+
 class Annotations(Strict):
-    length_unit: str = Field(pattern=r'^(m|ft|native)$')
+    length_unit: str = Field(default='m', pattern=r'^(m|ft|native)$')
     silhouette_view: Literal['top_ortho', 'side_ortho', 'front_ortho'] | None = None
     view_preset: Literal['ortho_4view', 'detail_4view', 'section_sheet', 'blueprint_overlay'] | None = None
     camera: CameraSpec | None = None
@@ -50,7 +58,36 @@ class Annotations(Strict):
 
 class RenderInput(Strict):
     snapshot_ref: Identifier
-    annotations: Annotations
+    annotations: Annotations = Field(default_factory=Annotations)
+
+    @model_validator(mode="before")
+    @classmethod
+    def merge_flat_annotations(cls, value: Any) -> Any:
+        if not isinstance(value, dict):
+            return value
+        flat = {k: value[k] for k in list(value) if k in _FLAT_ANNOTATION_KEYS}
+        if not flat:
+            if value.get("annotations") is None:
+                return {**value, "annotations": {}}
+            return value
+        out = {k: v for k, v in value.items() if k not in _FLAT_ANNOTATION_KEYS}
+        base_ann = out.get("annotations")
+        if base_ann is None:
+            merged: dict[str, Any] = {}
+        elif isinstance(base_ann, Annotations):
+            merged = base_ann.model_dump(exclude_unset=True)
+        elif isinstance(base_ann, dict):
+            merged = dict(base_ann)
+        else:
+            return value
+        for k, v in flat.items():
+            if v is None:
+                continue
+            if k in merged and merged[k] is not None and merged[k] != v:
+                raise ValueError(f"Conflicting render option '{k}' in top-level arguments and annotations")
+            merged[k] = v
+        out["annotations"] = merged
+        return out
 
 
 class RenderReceipt(Strict):

@@ -296,6 +296,85 @@ def check_vehicle_taxonomy_parity(errors: list[str]) -> None:
             )
 
 
+def check_skills_and_tier0_ssot(errors: list[str]) -> None:
+    """Verify every bundled skill & reference loads in 1 single call and Tier-0 vspkit card stays in SSOT sync (stdlib-only)."""
+    skills_dir = REPO_ROOT / "agent/skills"
+    if not skills_dir.is_dir():
+        errors.append("[skills] agent/skills directory missing")
+        return
+
+    # Extract MAX_DOC_TOOL_MESSAGE_BYTES from tool_output.py via AST
+    to_tree = ast.parse((REPO_ROOT / "agent/backend/app/agent3/tool_output.py").read_text(encoding="utf-8"))
+    max_doc_bytes = 512_000
+    for node in to_tree.body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "MAX_DOC_TOOL_MESSAGE_BYTES" for t in node.targets
+        ):
+            if isinstance(node.value, ast.Constant) and isinstance(node.value.value, int):
+                max_doc_bytes = node.value.value
+
+    skill_dirs = sorted(p for p in skills_dir.iterdir() if p.is_dir() and (p / "SKILL.md").is_file())
+    if not skill_dirs:
+        errors.append("[skills] No bundled skills found")
+        return
+
+    for sdir in skill_dirs:
+        skill_file = sdir / "SKILL.md"
+        raw = skill_file.read_text(encoding="utf-8")
+        if not raw.startswith("---\n"):
+            errors.append(f"[skills] {sdir.name}/SKILL.md missing YAML frontmatter")
+            continue
+        parts = raw.split("\n---\n", 1)
+        if len(parts) != 2 or not parts[1].strip():
+            errors.append(f"[skills] {sdir.name}/SKILL.md missing body after frontmatter")
+            continue
+        if len(raw.encode("utf-8")) > max_doc_bytes:
+            errors.append(f"[skills] {sdir.name}/SKILL.md exceeds {max_doc_bytes} B safety guard")
+        refs_dir = sdir / "references"
+        actual_refs = {p.name for p in refs_dir.glob("*.md")} if refs_dir.is_dir() else set()
+        for ref_name in sorted(actual_refs):
+            ref_text = (refs_dir / ref_name).read_text(encoding="utf-8")
+            if not ref_text.strip():
+                errors.append(f"[skills] {sdir.name}/references/{ref_name} is empty")
+            if len(ref_text.encode("utf-8")) > max_doc_bytes:
+                errors.append(f"[skills] {sdir.name}/references/{ref_name} exceeds {max_doc_bytes} B safety guard")
+        m_refs = re.search(r"^References:\s*(.+)$", parts[1], re.MULTILINE)
+        if m_refs:
+            listed = {tok.strip().rstrip(".") for tok in m_refs.group(1).split(",") if tok.strip()}
+            missing_refs = sorted(listed - actual_refs)
+            if missing_refs:
+                errors.append(f"[skills] {sdir.name}/SKILL.md lists missing references: {missing_refs}")
+
+    # Verify _TIER0_HELPERS in python_api.py are all real public vspkit functions
+    py_api_tree = ast.parse((REPO_ROOT / "agent/backend/app/agent3/design/python_api.py").read_text(encoding="utf-8"))
+    tier0: list[str] = []
+    for node in py_api_tree.body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "_TIER0_HELPERS" for t in node.targets
+        ):
+            val = ast.literal_eval(node.value)
+            if isinstance(val, (list, tuple)):
+                tier0 = [str(x) for x in val]
+    if not tier0:
+        errors.append("[skills] Could not parse _TIER0_HELPERS in python_api.py")
+        return
+
+    py_dir = REPO_ROOT / "web/frontend/src/python/python"
+    public_fns: set[str] = set()
+    for p in sorted(py_dir.glob("vspkit*.py")):
+        t = ast.parse(p.read_text(encoding="utf-8"), filename=p.name)
+        for node in t.body:
+            if isinstance(node, ast.FunctionDef) and not node.name.startswith("_"):
+                public_fns.add(node.name)
+            elif isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name) and not target.id.startswith("_"):
+                        public_fns.add(target.id)
+    missing_helpers = [h for h in tier0 if h not in public_fns]
+    if missing_helpers:
+        errors.append(f"[skills] _TIER0_HELPERS contains unknown vspkit symbols: {missing_helpers}")
+
+
 def main() -> int:
     errors: list[str] = []
     check_event_type_parity(errors)
@@ -303,13 +382,14 @@ def main() -> int:
     check_vspkit_parity(errors)
     check_native_analysis_and_export_parity(errors)
     check_vehicle_taxonomy_parity(errors)
+    check_skills_and_tier0_ssot(errors)
     if errors:
         for err in errors:
             print(err)
         return 1
     print(
         "check-contracts passed: EventType, sandbox CSP, vspkit modules/completions, "
-        "native analyses, CAD export formats, and vehicle taxonomy verified."
+        "native analyses, CAD export formats, vehicle taxonomy, and skills/Tier-0 SSOT verified."
     )
     return 0
 

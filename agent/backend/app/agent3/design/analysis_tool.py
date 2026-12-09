@@ -6,6 +6,7 @@ import hashlib
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor
+from typing import Any
 
 from app.compute.export_verify import verify_export_product as _verify_export_product
 
@@ -299,19 +300,39 @@ def execute(tools, args: AnalyzeInput):
     committed = False
     launches = 0
     results: list[tuple[NativeOptions, tuple[str, dict, str], float]] = []
-    if len(options_list) > 1:
+    dag_injected: dict[str, Any] = {}
+
+    def _run_parallel_wave(wave_opts: list[NativeOptions]) -> list[tuple[NativeOptions, tuple[str, dict, str], float]]:
+        nonlocal first_error
+        wave_results: list[tuple[NativeOptions, tuple[str, dict, str], float]] = []
+        if len(wave_opts) == 1:
+            opt = wave_opts[0]
+            t0 = time.perf_counter()
+            try:
+                res = _analyze_one(tools, source, opt)
+                wave_results.append((opt, res, round((time.perf_counter() - t0) * 1000, 1)))
+            except ScopeError as err:
+                if first_error is None:
+                    first_error = err
+                errors.append({"analysis": opt.analysis, "code": err.code, "error": str(err), "next_action": err.next_action})
+            except Exception as err:  # noqa: BLE001 - preserve completed sibling analyses
+                if first_error is None:
+                    first_error = err
+                errors.append({"analysis": opt.analysis, "code": getattr(err, "code", "ANALYSIS_FAILED"), "error": str(err)})
+            return wave_results
+
         def _run_in_ctx(ctx, opt):
             t0 = time.perf_counter()
             res = ctx.run(_analyze_one, tools, source, opt)
             return res, round((time.perf_counter() - t0) * 1000, 1)
 
-        max_workers = min(len(options_list), 5)
+        max_workers = min(len(wave_opts), 5)
         with ThreadPoolExecutor(max_workers=max_workers) as pool:
-            futures = [(opt, pool.submit(_run_in_ctx, contextvars.copy_context(), opt)) for opt in options_list]
+            futures = [(opt, pool.submit(_run_in_ctx, contextvars.copy_context(), opt)) for opt in wave_opts]
             for opt, fut in futures:
                 try:
                     res, elapsed = fut.result()
-                    results.append((opt, res, elapsed))
+                    wave_results.append((opt, res, elapsed))
                 except ScopeError as err:
                     if first_error is None:
                         first_error = err
@@ -329,6 +350,88 @@ def execute(tools, args: AnalyzeInput):
                         "code": getattr(err, "code", "ANALYSIS_FAILED"),
                         "error": str(err),
                     })
+        return wave_results
+
+    phase1_opts = [opt for opt in options_list if opt.analysis in {"comp_mass", "parasite_drag"}]
+    phase2_opts = [opt for opt in options_list if opt.analysis not in {"comp_mass", "parasite_drag"}]
+    needs_dag = bool(
+        phase1_opts
+        and phase2_opts
+        and any(opt.analysis in {"vspaero_sweep", "vspaero_stability", "wave_drag"} for opt in phase2_opts)
+    )
+
+    if needs_dag:
+        # Phase 1: run comp_mass and/or parasite_drag in parallel, then inject exact native CG & ISA flow
+        # into Phase 2 (vspaero_sweep, vspaero_stability, wave_drag) so 1 call closes with zero CG mismatch.
+        p1_results = _run_parallel_wave(phase1_opts)
+        results.extend(p1_results)
+
+        p1_cg: list[float] | None = None
+        p1_flow: dict[str, float] = {}
+        for opt, (_, payload, _), _ in p1_results:
+            digest = payload.get("digest") or {}
+            if opt.analysis == "comp_mass":
+                p1_cg = _extract_cg_triplet((digest.get("mass_properties") or {}).get("cg"))
+            elif opt.analysis == "parasite_drag":
+                fs = digest.get("freestream") if isinstance(digest.get("freestream"), dict) else {}
+                eff = digest.get("effective_inputs") if isinstance(digest.get("effective_inputs"), dict) else {}
+                for src_key, dst_key in (("vinf", "Vinf"), ("mach", "MachStart"), ("rho", "Rho"), ("re_l", "Re_L")):
+                    val = fs.get(src_key)
+                    if isinstance(val, (int, float)) and not isinstance(val, bool) and val > 0:
+                        p1_flow[dst_key] = float(val)
+                for eff_key, dst_key in (("Vinf", "Vinf"), ("Mach", "MachStart"), ("Density", "Rho"), ("Re_L", "Re_L"), ("Sref", "Sref")):
+                    if dst_key not in p1_flow and eff_key in eff:
+                        raw_v = eff[eff_key]
+                        v0 = raw_v[0] if isinstance(raw_v, list) and raw_v else raw_v
+                        if isinstance(v0, (int, float)) and not isinstance(v0, bool) and v0 > 0:
+                            p1_flow[dst_key] = float(v0)
+
+        auto_cg_requested = args.reference is not None and args.reference.cg == "auto_from_mass"
+        updated_phase2: list[NativeOptions] = []
+        for opt in phase2_opts:
+            if opt.analysis in {"vspaero_sweep", "vspaero_stability"}:
+                s = dict(opt.settings or {})
+                changed = False
+                if p1_cg is not None and (auto_cg_requested or not all(k in s for k in ("Xcg", "Ycg", "Zcg"))):
+                    s["Xcg"], s["Ycg"], s["Zcg"] = p1_cg[0], p1_cg[1], p1_cg[2]
+                    dag_injected["cg"] = [round(v, 5) for v in p1_cg]
+                    changed = True
+                if p1_flow:
+                    flow_added: dict[str, float] = {}
+                    for k in ("Vinf", "MachStart", "Rho"):
+                        if k not in s and k in p1_flow:
+                            s[k] = round(p1_flow[k], 6)
+                            flow_added[k] = s[k]
+                            changed = True
+                    if "ReCref" not in s and "Re_L" in p1_flow and isinstance(s.get("cref"), (int, float)) and s["cref"] > 0:
+                        s["ReCref"] = round(p1_flow["Re_L"] * float(s["cref"]), 2)
+                        flow_added["ReCref"] = s["ReCref"]
+                        changed = True
+                    if flow_added:
+                        dag_injected.setdefault("flow", {}).update(flow_added)
+                updated_phase2.append(opt.model_copy(update={"settings": s}) if changed else opt)
+            elif opt.analysis == "wave_drag" and p1_flow:
+                wd_in = dict(opt.inputs or {})
+                changed = False
+                from .analysis_options import NativeInput
+
+                if "Mach" not in wd_in and p1_flow.get("MachStart", 0.0) > 1.0:
+                    wd_in["Mach"] = NativeInput(type="double", values=[round(p1_flow["MachStart"], 6)])
+                    changed = True
+                if "Sref" not in wd_in and p1_flow.get("Sref", 0.0) > 0.0:
+                    wd_in["Sref"] = NativeInput(type="double", values=[round(p1_flow["Sref"], 6)])
+                    changed = True
+                updated_phase2.append(opt.model_copy(update={"inputs": wd_in}) if changed else opt)
+            else:
+                updated_phase2.append(opt)
+
+        results.extend(_run_parallel_wave(updated_phase2))
+        if not results and first_error is not None:
+            raise first_error
+        order = {opt.analysis: idx for idx, opt in enumerate(options_list)}
+        results.sort(key=lambda row: order.get(row[0].analysis, 999))
+    elif len(options_list) > 1:
+        results = _run_parallel_wave(options_list)
         if not results and first_error is not None:
             raise first_error
     else:
@@ -419,6 +522,7 @@ def execute(tools, args: AnalyzeInput):
             "analysis_count": len(items),
             "wall_ms": wall_ms,
             "solver_launches": launches,
+            **({"dag_injected": dag_injected} if dag_injected else {}),
             **({"errors": errors, "partial": True} if errors else {}),
             **({"next_action": cg_note} if cg_note else {}),
         },

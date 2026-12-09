@@ -156,7 +156,7 @@ class ModelBaseline(Strict):
 
 
 class LedgerUpdate(Strict):
-    version: int = Field(ge=0)
+    version: int | None = Field(default=None, ge=0)
     baseline_ref: str | None = Field(default=None, max_length=100)
     length_unit: Literal["m", "ft"] | None = None
     des_path: str | None = Field(default=None, max_length=512)
@@ -198,7 +198,7 @@ class SelectedDesignPoint(Strict):
 
 class HttpLedgerUpdate(Strict):
     """HTTP-facing ledger update accepting provenance tags, vehicle_profile & design point without inflating LLM tool schema."""
-    version: int = Field(ge=0)
+    version: int | None = Field(default=None, ge=0)
     baseline_ref: str | None = Field(default=None, max_length=100)
     length_unit: Literal["m", "ft"] | None = None
     des_path: str | None = Field(default=None, max_length=512)
@@ -237,13 +237,13 @@ class HttpLedgerUpdate(Strict):
 
 
 class LedgerBind(Strict):
-    version: int = Field(ge=0)
+    version: int | None = Field(default=None, ge=0)
     spec_id: str = Field(max_length=48)
     evidence_ref: str | None = Field(default=None, max_length=100)
 
 
 class ExternalCurveInput(Strict):
-    version: int = Field(ge=0)
+    version: int | None = Field(default=None, ge=0)
     name: str = Field(min_length=1, max_length=80)
     source: str = Field(min_length=1, max_length=200)
     csv_text: str = Field(min_length=1, max_length=262144)
@@ -268,7 +268,7 @@ class ScreenOptions(Strict):
 
 
 class ScreenInput(Strict):
-    version: int = Field(ge=0)
+    version: int | None = Field(default=None, ge=0)
     conditions: list[FlightCondition] = Field(min_length=1, max_length=16)
     wing_loadings_pa: list[float] = Field(min_length=2, max_length=64)
     cl_max: float = Field(gt=0, le=6)
@@ -344,7 +344,7 @@ class CandidateReconcile(Strict):
 
 
 class TradeoffInput(Strict):
-    version: int = Field(ge=0)
+    version: int | None = Field(default=None, ge=0)
     study: TradeoffStudy | None = None
     candidates: list[CandidateReconcile] | None = Field(default=None, max_length=6)
 
