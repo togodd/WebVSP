@@ -155,7 +155,7 @@ def build_agent(self, thread: Any, project_id: str, token: Any = None) -> tuple[
     if gated:
         middleware.append(HumanInTheLoopMiddleware(interrupt_on=gated, interrupt_mode="per_call"))
     if active_pinned:
-        middleware.append(PinnedParamGuardMiddleware(self, active_pinned))
+        middleware.append(PinnedParamGuardMiddleware(self, active_pinned, breaker=breaker))
     budget = TaskBudgetMiddleware(self, audit)
     middleware.append(budget)
     from openai import (

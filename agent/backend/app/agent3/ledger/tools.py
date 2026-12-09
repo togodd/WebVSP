@@ -18,8 +18,8 @@ from .contracts_physics import (
     AirfoilActionInput,
     DynamicsActionInput,
     LoadsWeightActionInput,
-    ParameterSweepInput,
     PerformanceActionInput,
+    SweepActionInput,
 )
 from .repo import SQLiteLedgerRepo
 from .service import LedgerService
@@ -69,7 +69,7 @@ def register(registry: Registry, runtime, project_id: str) -> None:
         ("loads_weight", LoadsWeightActionInput.model_json_schema(), "artifact", lambda args: service.loads_weight(project_id, args), LoadsWeightActionInput.model_validate),
         ("dynamics", DynamicsActionInput.model_json_schema(), "artifact", lambda args: service.dynamics(project_id, args), DynamicsActionInput.model_validate),
         ("performance", PerformanceActionInput.model_json_schema(), "artifact", lambda args: service.performance(project_id, args), PerformanceActionInput.model_validate),
-        ("sweep", ParameterSweepInput.model_json_schema(), "artifact", lambda args: service.sweep(project_id, args), ParameterSweepInput.model_validate),
+        ("sweep", SweepActionInput.model_json_schema(), "artifact", lambda args: service.sweep(project_id, {"version": args["version"], **(args.get("sweep") or {})}), SweepActionInput.model_validate),
         ("bind", LedgerBind.model_json_schema(), "artifact", lambda args: service.bind(project_id, args), LedgerBind.model_validate),
         ("import_csv", ExternalCurveInput.model_json_schema(), "artifact", lambda args: service.import_csv(project_id, args), ExternalCurveInput.model_validate),
         ("rollback", _ROLLBACK_SCHEMA, "artifact", lambda args: service.rollback(project_id, {**args, "candidate_ref": args.get("candidate_ref") or args.get("baseline_ref")}), None),

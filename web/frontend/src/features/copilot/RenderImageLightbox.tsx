@@ -1,8 +1,10 @@
 import { useEffect } from 'react'
+import { createPortal } from 'react-dom'
 import { agentFetch } from '../../agent/httpClient'
 import { useT } from '../../i18n'
 import { artifactRawPath } from '../../kernel/transport/candidateArtifacts'
 import { triggerBlobDownload } from '../../lib/download'
+import { useArtifactImageUrl } from './useArtifactImageUrl'
 
 export function RenderImageLightbox({
   projectId,
@@ -16,7 +18,8 @@ export function RenderImageLightbox({
   onClose: () => void
 }) {
   const t = useT()
-  const src = artifactRawPath(projectId, artifactRef)
+  const blobUrl = useArtifactImageUrl(projectId, artifactRef)
+  const rawPath = artifactRawPath(projectId, artifactRef)
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -27,13 +30,17 @@ export function RenderImageLightbox({
   }, [onClose])
 
   const handleDownload = async () => {
-    const resp = await agentFetch(src, { cache: 'no-store' })
-    if (!resp.ok) return
-    const fileName = /\.png$/i.test(label) ? label : `${label.replace(/[^\w.-]+/g, '_') || 'render'}.png`
-    triggerBlobDownload(await resp.blob(), fileName, 10000)
+    try {
+      const resp = await agentFetch(rawPath, { cache: 'no-store' })
+      if (!resp.ok) return
+      const fileName = /\.png$/i.test(label) ? label : `${label.replace(/[^\w.-]+/g, '_') || 'render'}.png`
+      triggerBlobDownload(await resp.blob(), fileName, 10000)
+    } catch {
+      /* ignore transient download cancellation/network errors */
+    }
   }
 
-  return (
+  const modal = (
     <div
       className="copilot-lightbox-backdrop"
       role="dialog"
@@ -53,8 +60,10 @@ export function RenderImageLightbox({
             </button>
           </div>
         </div>
-        <img className="copilot-lightbox-img" src={src} alt={label} />
+        {blobUrl && <img className="copilot-lightbox-img" src={blobUrl} alt={label} />}
       </div>
     </div>
   )
+
+  return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal
 }

@@ -340,10 +340,18 @@ def summarize_comp_mass(evidence: dict[str, Any], products: list[dict[str, Any]]
         compact_mp = {k: mp[k] for k in ("mass_kg", "cg", "total_volume", "length_unit", "inertia_unit",
                                          "inertia_kg_length2", "component_masses_kg", "approximation") if k in mp}
         if isinstance(mp.get("components"), list):
+            def _mass_val(comp: dict[str, Any]) -> float:
+                raw_m = comp.get("mass_kg")
+                try:
+                    val = float(raw_m) if raw_m is not None else 0.0
+                except (TypeError, ValueError):
+                    return 0.0
+                return val if math.isfinite(val) else 0.0
+
             raw_comps = [c for c in mp["components"] if isinstance(c, dict)]
             nonzero = sorted(
-                (c for c in raw_comps if abs(float(c.get("mass_kg") or 0.0)) > 1e-9),
-                key=lambda c: abs(float(c.get("mass_kg") or 0.0)),
+                (c for c in raw_comps if abs(_mass_val(c)) > 1e-9),
+                key=lambda c: abs(_mass_val(c)),
                 reverse=True,
             )
             zero_count = len(raw_comps) - len(nonzero)
@@ -358,12 +366,12 @@ def summarize_comp_mass(evidence: dict[str, Any], products: list[dict[str, Any]]
             for c in nonzero:
                 nm = str(c.get("name") or "")
                 if nm.endswith("_pm"):
-                    by_name.setdefault(nm, []).append(float(c.get("mass_kg") or 0.0))
+                    by_name.setdefault(nm, []).append(_mass_val(c))
             sym_dups = [
                 {"name": nm, "copy_count": len(vals), "each_mass_kg": round(vals[0], 3), "subtotal_mass_kg": round(sum(vals), 3)}
                 for nm, vals in by_name.items()
                 if len(vals) >= 2
-            ]
+            ][:12]
             if sym_dups:
                 compact_mp["symmetric_point_mass_copies"] = sym_dups
                 sample = ", ".join(f"{d['name']} x{d['copy_count']}={d['subtotal_mass_kg']:g} kg" for d in sym_dups[:4])

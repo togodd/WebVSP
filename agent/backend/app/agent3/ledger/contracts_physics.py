@@ -135,9 +135,8 @@ _SWEEP_PARAM_BOUNDS: dict[str, tuple[float, float]] = {
 }
 
 
-class ParameterSweepInput(Strict):
-    """HTTP-only 2D parameter sweep / carpet plot input (0 bytes LLM tool schema)."""
-    version: int = Field(ge=0)
+class SweepSpec(Strict):
+    """2D parameter sweep / carpet plot specification."""
     propulsion_type: Literal["electric", "fuel", "evtol", "hybrid", "unpowered"] = "electric"
     engine_type: Literal["piston", "turboprop", "jet"] | None = None
     x_param: SweepParamName = "aspect_ratio"
@@ -189,6 +188,17 @@ class ParameterSweepInput(Strict):
                     f"{axis_name} range [{lo_val}, {hi_val}] for {param_name} must lie within [{p_lo}, {p_hi}]"
                 )
         return self
+
+
+class ParameterSweepInput(SweepSpec):
+    """Flat HTTP 2D parameter sweep / carpet plot payload."""
+    version: int = Field(ge=0)
+
+
+class SweepActionInput(Strict):
+    """Nested LLM tool action wrapper keeping design_ledger wire schema compact."""
+    version: int = Field(ge=0)
+    sweep: SweepSpec
 
 
 class DynamicsSpec(Strict):

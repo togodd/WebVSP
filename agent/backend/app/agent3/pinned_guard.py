@@ -27,6 +27,7 @@ _WING_PANEL_DRIVERS = frozenset({
     "Taper", "Sweep", "Sweep_Location", "Sec_Sweep", "Sec_Sweep_Location",
     "Dihedral", "Root_Chord", "Tip_Chord", "Avg_Chord", "Span", "Area", "Aspect",
 })
+_WING_PANEL_ALL = _WING_PANEL_DRIVERS | frozenset({"Twist", "Twist_Location"})
 
 
 def _norm_group_section(group: str | None, section: dict[str, Any] | None = None) -> tuple[str, int | None]:
@@ -104,7 +105,18 @@ def find_vsp_edit_conflicts(args: dict[str, Any], pinned_parms: list[dict[str, A
                 elif pname and pname == str(pin.get("parm") or "").strip() and _geom_matches(target, pin):
                     pin_group, pin_sec = _norm_group_section(pin.get("group"))
                     if pin_sec is not None:
-                        matched = (op_sec == pin_sec) and (not op_group or op_group == pin_group)
+                        # Account for OpenVSP single_wing_panel (op_sec=None) and ghost_panel_redirect (op_sec=0 -> 1).
+                        implicit_sec1 = (
+                            pin_sec == 1
+                            and pin_group == "xsec"
+                            and pname in _WING_PANEL_ALL
+                            and op_sec in (None, 0)
+                            and op_group in ("", "xsec")
+                        )
+                        matched = (
+                            (op_sec == pin_sec and (not op_group or op_group == pin_group))
+                            or implicit_sec1
+                        )
                     else:
                         matched = (op_sec is None) and (not op_group or op_group == pin_group)
                 if not matched:
@@ -148,6 +160,15 @@ def find_vsp_edit_conflicts(args: dict[str, Any], pinned_parms: list[dict[str, A
                         and _differs(float(pin["value"]), proposed)
                     ):
                         _add(pin, round(proposed, 6))
+        elif kind == "set_container_parameter":
+            parm = op.get("parameter")
+            if isinstance(parm, dict) and op.get("value") is not None:
+                pref = str(parm.get("parameter_ref") or "").strip()
+                proposed = float(op["value"])
+                for pin in pinned_parms:
+                    if pref and pin.get("parm_id") and pref == str(pin["parm_id"]).strip():
+                        if _differs(float(pin["value"]), proposed):
+                            _add(pin, round(proposed, 6))
         elif kind == "set_driver_group":
             sec_idx = op.get("section_index")
             if isinstance(sec_idx, int):
@@ -203,12 +224,13 @@ def _find_vsp_python_conflicts(
             by_geom.setdefault(gid, []).append(pin)
 
     conflicts: list[dict[str, Any]] = []
+    thread_id = str(getattr(owner, "_thread_id", "") or "")
     for gid, pins in by_geom.items():
         parm_names = list(dict.fromkeys(str(p["parm"]) for p in pins if p.get("parm")))[:32]
         if not parm_names:
             continue
         try:
-            res = owner.registry.run(
+            res = owner.registry.execute(
                 ToolCall(
                     name="design_candidate_inspect",
                     arguments={
@@ -217,11 +239,17 @@ def _find_vsp_python_conflicts(
                         "parameter_names": parm_names,
                         "limit": 50,
                     },
-                )
+                ),
+                thread_id,
             )
         except Exception:
             continue
         if not res.ok or not isinstance(res.data, dict):
+            err_code = str((res.data or {}).get("code") or "") if isinstance(res.data, dict) else ""
+            err_text = str(res.error or "")
+            if err_code in {"GEOMETRY_NOT_FOUND", "TARGET_NOT_FOUND"} or "does not exist" in err_text.lower() or "not found" in err_text.lower():
+                for pin in pins:
+                    conflicts.append(_conflict_entry(pin, "DELETED_OR_REPLACED"))
             continue
         rows = res.data.get("parameters") or []
         if not isinstance(rows, list):
@@ -257,9 +285,10 @@ def _find_vsp_python_conflicts(
 class PinnedParamGuardMiddleware(AgentMiddleware):
     """Suspend mutations touching user-pinned parameters into native HITL approval cards."""
 
-    def __init__(self, owner: Any, pinned_parms: list[dict[str, Any]] | None):
+    def __init__(self, owner: Any, pinned_parms: list[dict[str, Any]] | None, *, breaker: Any = None):
         super().__init__()
         self.owner = owner
+        self.breaker = breaker
         self.pinned_parms = [dict(p) for p in (pinned_parms or []) if isinstance(p, dict)]
 
     def _reject_message(
@@ -327,6 +356,8 @@ class PinnedParamGuardMiddleware(AgentMiddleware):
             data = artifact.get("data")
             if not isinstance(data, dict):
                 return result
+            if data.get("snapshot_unchanged") is True:
+                return result
             cand_ref = str(data.get("candidate_ref") or "")
             snap_ref = str(raw_args.get("snapshot_ref") or "")
             if not cand_ref or cand_ref == snap_ref:
@@ -349,6 +380,12 @@ class PinnedParamGuardMiddleware(AgentMiddleware):
                 })
                 approved, user_reason = _parse_decision(decision)
                 if not approved:
+                    # Evict rejected script from BreakerState cache so a subsequent retry cannot reuse it as ok=True.
+                    code_str = raw_args.get("code")
+                    if self.breaker is not None and isinstance(code_str, str):
+                        py_key = (snap_ref, code_str.strip())
+                        with self.breaker.lock:
+                            self.breaker.python_code_runs.pop(py_key, None)
                     return self._reject_message(call_id, raw_name, conflicts, user_reason)
             return result
 

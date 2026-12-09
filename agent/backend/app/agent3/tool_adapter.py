@@ -495,7 +495,8 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                     if py_key and isinstance(result.data, dict) and result.data.get("candidate_ref"):
                         cand_ref = str(result.data["candidate_ref"])
                         snap_changed = (
-                            result.data.get("changed") is not False
+                            result.data.get("snapshot_unchanged") is not True
+                            and result.data.get("changed") is not False
                             and result.data.get("effect_state") != "no_change"
                             and cand_ref != str(canon_args.get("snapshot_ref") or "")
                         )

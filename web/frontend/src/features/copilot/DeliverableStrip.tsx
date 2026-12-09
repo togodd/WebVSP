@@ -187,6 +187,16 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
         if (overlayRef) {
           push({ key: `img:${overlayRef}`, kind: 'image', label: 'visual_diff.png', ref: overlayRef })
         }
+        const reportObj = asRecord(data.report)
+        const reportViews = Array.isArray(reportObj.views) ? reportObj.views : []
+        for (const rawView of reportViews) {
+          const vw = asRecord(rawView)
+          const vwOverlay = typeof vw.overlay_artifact_ref === 'string' ? vw.overlay_artifact_ref : ''
+          if (vwOverlay) {
+            const vtype = typeof vw.view_type === 'string' && vw.view_type ? `visual_diff_${vw.view_type}.png` : 'visual_diff.png'
+            push({ key: `img:${vwOverlay}`, kind: 'image', label: vtype, ref: vwOverlay })
+          }
+        }
         const artRef = typeof data.artifact_ref === 'string' ? data.artifact_ref : ''
         if (artRef && !candRef && !adbRef && !viewImgRef) {
           const name = String(data.name ?? data.path ?? tool)

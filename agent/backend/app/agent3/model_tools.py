@@ -349,8 +349,10 @@ def _wire_schema(name, raw):
             'conditions': {
                 'type': 'object',
                 'properties': {
-                    'alpha_deg': {'type': ['number', 'array']}, 'beta_deg': {'type': ['number', 'array']},
-                    'mach': {'type': ['number', 'array']}, 'reynolds': {'type': ['number', 'array']},
+                    'alpha_deg': {'anyOf': [{'type': 'number'}, {'type': 'array', 'items': {'type': 'number'}}]},
+                    'beta_deg': {'anyOf': [{'type': 'number'}, {'type': 'array', 'items': {'type': 'number'}}]},
+                    'mach': {'anyOf': [{'type': 'number'}, {'type': 'array', 'items': {'type': 'number'}}]},
+                    'reynolds': {'anyOf': [{'type': 'number'}, {'type': 'array', 'items': {'type': 'number'}}]},
                     'vinf': {'type': 'number'}, 'altitude_m': {'type': 'number'},
                 },
             },
@@ -384,9 +386,9 @@ def _wire_schema(name, raw):
                             ('wing_loadings_pa', 'array'), ('mission', 'object'), ('evidence', 'object'),
                             ('vehicle_profile', 'object'), ('study', 'object'), ('candidates', 'array'),
                             ('options', 'object'), ('airfoil', 'object'), ('loads', 'object'),
-                            ('dynamics', 'object'), ('performance', 'object')):
+                            ('dynamics', 'object'), ('performance', 'object'), ('sweep', 'object')):
             if field in schema['properties']:
-                schema['properties'][field] = {'type': [kind, 'null']} if field in ('specs', 'load_cases', 'mission', 'vehicle_profile', 'study', 'candidates', 'options', 'dynamics', 'loads') else {'type': kind}
+                schema['properties'][field] = {'type': [kind, 'null']} if field in ('specs', 'load_cases', 'mission', 'vehicle_profile', 'study', 'candidates', 'options', 'dynamics', 'loads', 'sweep') else {'type': kind}
     reachable = _reachable_definitions(schema, definitions)
     if reachable:
         schema['$defs'] = reachable

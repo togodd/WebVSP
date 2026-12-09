@@ -11,9 +11,9 @@ import { solverProgressText } from '../../agent/workbench/solverProgress'
 import { useConsole } from '../../domain/console/consoleStore'
 import type { ConversationTurn, ProcessStep } from '../../domain/projection/projectConversationTurns'
 import { useT, type Locale } from '../../i18n'
-import { artifactRawPath } from '../../kernel/transport/candidateArtifacts'
 import { useLayoutStore } from '../../shell/layoutStore'
 import { RenderImageLightbox } from './RenderImageLightbox'
+import { useArtifactImageUrl } from './useArtifactImageUrl'
 
 function formatDurationCompact(ms: number | null | undefined): string {
   if (typeof ms !== 'number' || !Number.isFinite(ms) || ms <= 0) return ''
@@ -44,11 +44,15 @@ function ToolStepRow({
   locale: Locale
   defaultExpanded: boolean
 }) {
-  const [open, setOpen] = useState(defaultExpanded || Boolean(step.imageRef))
+  const [manualOpen, setManualOpen] = useState<boolean | null>(null)
   const [copied, setCopied] = useState(false)
   const [lightboxOpen, setLightboxOpen] = useState(false)
   const projectId = useAgent((s) => s.projectId)
+  const thumbUrl = useArtifactImageUrl(projectId, step.imageRef)
   const t = useT()
+
+  const autoOpen = defaultExpanded || Boolean(step.imageRef)
+  const open = manualOpen !== null ? manualOpen : autoOpen
 
   const hasDetail = Boolean(
     step.code || step.summary || step.error || step.imageRef || Object.keys(step.args).length > 0,
@@ -76,7 +80,7 @@ function ToolStepRow({
         type="button"
         className="proc-step-head"
         disabled={!hasDetail}
-        onClick={() => hasDetail && setOpen((v) => !v)}
+        onClick={() => hasDetail && setManualOpen((cur) => !(cur !== null ? cur : autoOpen))}
       >
         {statusGlyph}
         <span className="proc-step-title">{step.title}</span>
@@ -147,7 +151,7 @@ function ToolStepRow({
             </div>
           )}
 
-          {step.imageRef && projectId && (
+          {step.imageRef && projectId && thumbUrl && (
             <div className="proc-render-card" data-testid="proc-render-card">
               <button
                 type="button"
@@ -157,7 +161,7 @@ function ToolStepRow({
               >
                 <img
                   className="proc-render-img"
-                  src={artifactRawPath(projectId, step.imageRef)}
+                  src={thumbUrl}
                   alt={step.imageLabel || '4-view render'}
                   loading="lazy"
                 />

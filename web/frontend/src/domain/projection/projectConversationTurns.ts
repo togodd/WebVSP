@@ -346,16 +346,25 @@ export function projectConversationTurns(input: {
         const summary = typeof p.summary === 'string' && p.summary.trim() ? p.summary.trim() : undefined
         const error = !ok && !cancelled ? String(p.error ?? data.message ?? summary ?? 'Tool failed') : undefined
         const viewImg = asRecord(data.view_image)
+        const reportObj = asRecord(data.report)
+        const reportViews = Array.isArray(reportObj.views) ? reportObj.views.map(asRecord) : []
+        const nestedOverlayRef = reportViews.find(
+          (v) => typeof v.overlay_artifact_ref === 'string' && v.overlay_artifact_ref,
+        )?.overlay_artifact_ref
+        const overlayRef =
+          typeof data.overlay_artifact_ref === 'string' && data.overlay_artifact_ref
+            ? data.overlay_artifact_ref
+            : typeof nestedOverlayRef === 'string' && nestedOverlayRef
+              ? nestedOverlayRef
+              : undefined
         const imageRef = ok
           ? (typeof viewImg.artifact_ref === 'string' && viewImg.artifact_ref
               ? viewImg.artifact_ref
-              : typeof data.overlay_artifact_ref === 'string' && data.overlay_artifact_ref
-                ? data.overlay_artifact_ref
-                : undefined)
+              : overlayRef)
           : undefined
         const modelIdent = asRecord(data.model_identity)
         const imageLabel = imageRef
-          ? String(modelIdent.label ?? viewImg.name ?? (data.overlay_artifact_ref ? 'visual_diff.png' : '4-view render'))
+          ? String(modelIdent.label ?? viewImg.name ?? (overlayRef ? 'visual_diff.png' : '4-view render'))
           : undefined
         const geomAudit = asRecord(data.geometry_audit)
         const auditSummary =

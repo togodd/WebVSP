@@ -41,8 +41,15 @@ def _vspaero_workdir_tail(workdir: Path) -> dict[str, Any]:
     snippets: dict[str, str] = {}
     for suffix in (".stab", ".history", ".polar", ".lod", ".log"):
         for path in sorted(workdir.glob(f"*{suffix}")):
+            if len(snippets) >= 6:
+                break
             try:
-                text = path.read_text(encoding="utf-8", errors="replace").strip()
+                size = path.stat().st_size
+                with path.open("rb") as fh:
+                    if size > 16384:
+                        fh.seek(size - 16384)
+                    raw = fh.read(16384)
+                text = raw.decode("utf-8", errors="replace").strip()
             except OSError:
                 continue
             if text:

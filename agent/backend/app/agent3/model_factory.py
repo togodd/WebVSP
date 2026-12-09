@@ -67,22 +67,31 @@ class _CompatStreamingModel(ChatOpenAI):
         payload = super()._get_request_payload(input_, stop=stop, **kwargs)
         if self.output_token_field == "max_tokens" and "max_completion_tokens" in payload:
             payload["max_tokens"] = payload.pop("max_completion_tokens")
-        # Preserve reasoning_content on assistant tool-call turns (required by DeepSeek thinking-mode endpoints).
-        messages = input_.to_messages() if hasattr(input_, "to_messages") else (input_ if isinstance(input_, list) else [])
-        ai_reasonings = [
-            msg.additional_kwargs.get("reasoning_content")
-            for msg in messages
-            if isinstance(msg, AIMessage)
-        ]
-        if any(isinstance(r, str) and r for r in ai_reasonings) and isinstance(payload.get("messages"), list):
-            ai_idx = 0
+        # Preserve reasoning_content on assistant tool-call turns matched by tool_call id
+        # (required by DeepSeek thinking-mode multi-turn tool loops).
+        messages = (
+            input_.to_messages()
+            if hasattr(input_, "to_messages")
+            else (list(input_) if isinstance(input_, (list, tuple)) else [])
+        )
+        rc_by_call_id: dict[str, str] = {}
+        for msg in messages:
+            if isinstance(msg, AIMessage) and msg.tool_calls:
+                rc = msg.additional_kwargs.get("reasoning_content")
+                if isinstance(rc, str) and rc:
+                    for tc in msg.tool_calls:
+                        tc_id = tc.get("id") if isinstance(tc, dict) else None
+                        if isinstance(tc_id, str) and tc_id:
+                            rc_by_call_id[tc_id] = rc
+        if rc_by_call_id and isinstance(payload.get("messages"), list):
             for wire_msg in payload["messages"]:
-                if isinstance(wire_msg, dict) and wire_msg.get("role") == "assistant":
-                    if ai_idx < len(ai_reasonings):
-                        rc = ai_reasonings[ai_idx]
-                        if isinstance(rc, str) and rc and wire_msg.get("tool_calls") and "reasoning_content" not in wire_msg:
-                            wire_msg["reasoning_content"] = rc
-                    ai_idx += 1
+                if isinstance(wire_msg, dict) and wire_msg.get("role") == "assistant" and "reasoning_content" not in wire_msg:
+                    wire_calls = wire_msg.get("tool_calls") or []
+                    for wc in wire_calls:
+                        wc_id = wc.get("id") if isinstance(wc, dict) else None
+                        if isinstance(wc_id, str) and wc_id in rc_by_call_id:
+                            wire_msg["reasoning_content"] = rc_by_call_id[wc_id]
+                            break
         return payload
 
     def _generate_with_cache(self, *args, **kwargs):
@@ -150,10 +159,10 @@ def _to_langchain_model(state: Any, token: Any = None, run_id: str | None = None
     )
     _register_client(state, http_client, run_id)
     effort = reasoning_effort if reasoning_effort is not None else configured_reasoning_effort()
-    model_lower = str(config.model or "").strip().lower()
+    model_leaf = str(config.model or "").strip().lower().rsplit("/", 1)[-1]
     omit_temperature = (
-        model_lower.startswith(("o1", "o3", "o4"))
-        or (model_lower.startswith("gpt-5") and effort not in (None, "none"))
+        model_leaf.startswith(("o1", "o3", "o4"))
+        or (model_leaf.startswith("gpt-5") and effort != "none")
     )
     model_kwargs: dict[str, Any] = {
         "model": config.model,

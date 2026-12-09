@@ -152,11 +152,15 @@ export function RuntimeCards({ snapshot }: { snapshot: StudioSnapshot }) {
                     const grp = c.group ? `.${String(c.group)}` : ''
                     const parm = String(c.parm ?? '')
                     const unit = c.unit ? ` ${String(c.unit)}` : ''
+                    const proposedText =
+                      typeof c.proposed_value === 'number'
+                        ? `${c.proposed_value}${unit}`
+                        : String(c.proposed_value ?? '')
                     return (
                       <tr key={`${gName}:${grp}:${parm}:${idx}`}>
                         <td>{`${gName}${grp}.${parm}`}</td>
                         <td>{`${String(c.locked_value ?? '')}${unit}`}</td>
-                        <td className="is-proposed">{`${String(c.proposed_value ?? '')}${unit}`}</td>
+                        <td className="is-proposed">{proposedText}</td>
                       </tr>
                     )
                   })}
