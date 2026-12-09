@@ -171,6 +171,15 @@ def _geometry_copies(geom_id):
     return total // mains
 
 
+def _readback_ok(group, name, requested, actual):
+    if not isinstance(actual, (int, float)):
+        return False
+    # OpenVSP natively quantizes Shape/Tess_W to 4k+1 (min 5) on wings/lofts.
+    if group == "Shape" and name == "Tess_W":
+        return actual >= 5 and abs(actual - requested) <= 4.0
+    return abs(actual - requested) <= 1e-6 * max(1.0, abs(requested))
+
+
 def _set(geom_id, name, group, value):
     geom_id = _unwrap_geom_id(geom_id)
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
@@ -183,7 +192,7 @@ def _set(geom_id, name, group, value):
         raise ValueError(f"native parameter not found: {group}/{name}")
     _api("SetParmValUpdate")(parm, val)
     actual = _api("GetParmVal")(parm)
-    if not isinstance(actual, (int, float)) or abs(actual - val) > 1e-6 * max(1.0, abs(val)):
+    if not _readback_ok(group, name, val, actual):
         raise ValueError(f"native readback mismatch for {group}/{name}: requested {val}, got {actual}")
     return actual
 
@@ -218,7 +227,7 @@ def _set_many(geom_id, items, *, update=True, verify=True):
         out = {}
         for i, (name, group, val) in enumerate(validated):
             actual = res[read_offset + i] if verify else res[i]
-            if verify and (not isinstance(actual, (int, float)) or abs(actual - val) > 1e-6 * max(1.0, abs(val))):
+            if verify and not _readback_ok(group, name, val, actual):
                 raise ValueError(f"native readback mismatch for {group}/{name}: requested {val}, got {actual}")
             out[(group, name)] = actual
         return out

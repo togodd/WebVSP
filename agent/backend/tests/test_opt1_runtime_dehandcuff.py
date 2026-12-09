@@ -94,13 +94,17 @@ def test_tool_adapter_idempotent_cache_and_identical_failure_only() -> None:
     _, ok1 = tool.func(snapshot_ref="base_1", code="good()")
     assert ok1["ok"] is True and ok1["data"]["candidate_ref"] == "cand_4"
 
-    # Repeated identical successful scripts always return ok=True cache_hit=True with 0 python charge.
-    for _ in range(3):
-        _, hit = tool.func(snapshot_ref="base_1", code="good()")
-        assert hit["ok"] is True
-        assert hit["data"]["cache_hit"] is True
-        assert hit["data"]["python_executions"] == 0
-        assert hit["data"]["candidate_ref"] == "cand_4"
+    # 1st repeat of identical successful script returns ok=True cache_hit=True with 0 python charge;
+    # 2nd+ repeat hard-breaks autoregressive repetition loops with DUPLICATE_CALL_LOOP.
+    _, hit = tool.func(snapshot_ref="base_1", code="good()")
+    assert hit["ok"] is True
+    assert hit["data"]["cache_hit"] is True
+    assert hit["data"]["python_executions"] == 0
+    assert hit["data"]["candidate_ref"] == "cand_4"
+    _, loop = tool.func(snapshot_ref="base_1", code="good()")
+    assert loop["ok"] is False
+    assert loop["data"]["code"] == "DUPLICATE_CALL_LOOP"
+    assert loop["data"]["candidate_ref"] == "cand_4"
     assert py_calls == 4
 
 

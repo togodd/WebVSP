@@ -37,6 +37,7 @@ class BreakerState:
         self.analyze_successes: dict[str, tuple[str, dict[str, Any]]] = {}
         self.ledger_mutation_successes: dict[str, tuple[str, dict[str, Any]]] = {}
         self.static_lookup_counts: dict[str, int] = {}
+        self.cache_hit_counts: dict[str, int] = {}
         self.vspkit_api_queries: int = 0
         self.vspkit_all_bundled: bool = False
 
@@ -175,69 +176,122 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                 },
             )
         elif ledger_prior is not None:
+            with repeat_lock:
+                hits = st.cache_hit_counts.get(sig, 0) + 1
+                st.cache_hit_counts[sig] = hits
             cached_summary, cached_data = ledger_prior
-            result = ToolResult(
-                call_id=call.id,
-                ok=True,
-                summary=f"Reused persisted ledger state ({cached_summary or 'identical mutation already applied'}).",
-                data={
-                    **cached_data,
-                    **_BLOCKED_BUDGET_FIELDS,
-                    "reused": True,
-                    "cache_hit": True,
-                },
-            )
-        elif an_prior is not None:
-            an_summary, an_data = an_prior
-            reuse_note = (
-                "Reused cached analysis result with zero budget cost. "
-                "Use the cached evidence_map / evidence / digest above directly."
-            )
-            prior_next = str(an_data.get("next_action") or "").strip()
-            combined_next = f"{prior_next} | {reuse_note}" if prior_next else reuse_note
-            result = ToolResult(
-                call_id=call.id,
-                ok=True,
-                summary=f"Reused cached vsp_analyze result ({an_summary or 'identical solver run already succeeded'}).",
-                data={
-                    **an_data,
-                    **_BLOCKED_BUDGET_FIELDS,
-                    "reused": True,
-                    "cache_hit": True,
-                    "next_action": combined_next,
-                },
-            )
-        elif py_prior is not None:
-            prior_cand, prior_changed, prior_stdout, prior_ev_ref, prior_script_ref, prior_render_extras = py_prior
-            state_note = (
-                "created a modified model candidate"
-                if prior_changed
-                else "kept the model bytes unchanged"
-            )
-            result = ToolResult(
-                call_id=call.id,
-                ok=True,
-                summary=(
-                    f"Reused existing vsp_python candidate_ref='{prior_cand}' "
-                    f"(identical script already ran on this snapshot and {state_note})."
-                ),
-                data={
-                    **_BLOCKED_BUDGET_FIELDS,
-                    "reused": True,
-                    "cache_hit": True,
-                    "candidate_ref": prior_cand,
-                    **({"script_ref": prior_script_ref} if prior_script_ref else {}),
-                    **prior_render_extras,
-                    "snapshot_changed": prior_changed,
-                    "snapshot_unchanged": not prior_changed,
-                    **({"stdout": prior_stdout} if prior_stdout else {}),
-                    **({"evidence_artifact_ref": prior_ev_ref} if prior_ev_ref else {}),
-                    "next_action": (
-                        f"Proceed directly with candidate_ref='{prior_cand}' using vsp_render, vsp_analyze, "
-                        f"vsp_edit, or workspace(action='save_candidate') without re-running the identical script."
+            if hits >= 2:
+                result = ToolResult(
+                    call_id=call.id,
+                    ok=False,
+                    error=(
+                        f"DUPLICATE_CALL_LOOP (repeat #{hits}): Identical {canon_name} mutation was already persisted. "
+                        "Stop resubmitting it and move to the next step."
                     ),
-                },
-            )
+                    data={**_BLOCKED_BUDGET_FIELDS, "code": "DUPLICATE_CALL_LOOP", "attempt": hits},
+                )
+            else:
+                result = ToolResult(
+                    call_id=call.id,
+                    ok=True,
+                    summary=f"Reused persisted ledger state ({cached_summary or 'identical mutation already applied'}).",
+                    data={
+                        **cached_data,
+                        **_BLOCKED_BUDGET_FIELDS,
+                        "reused": True,
+                        "cache_hit": True,
+                    },
+                )
+        elif an_prior is not None:
+            with repeat_lock:
+                hits = st.cache_hit_counts.get(sig, 0) + 1
+                st.cache_hit_counts[sig] = hits
+            an_summary, an_data = an_prior
+            if hits >= 2:
+                result = ToolResult(
+                    call_id=call.id,
+                    ok=False,
+                    error=(
+                        f"DUPLICATE_CALL_LOOP (repeat #{hits}): Identical vsp_analyze call already succeeded and its results "
+                        "are already in your context. Proceed to design_ledger / workspace save_candidate or change parameters."
+                    ),
+                    data={**_BLOCKED_BUDGET_FIELDS, "code": "DUPLICATE_CALL_LOOP", "attempt": hits},
+                )
+            else:
+                reuse_note = (
+                    "Reused cached analysis result with zero budget cost. "
+                    "Use the cached evidence_map / evidence / digest above directly."
+                )
+                prior_next = str(an_data.get("next_action") or "").strip()
+                combined_next = f"{prior_next} | {reuse_note}" if prior_next else reuse_note
+                result = ToolResult(
+                    call_id=call.id,
+                    ok=True,
+                    summary=f"Reused cached vsp_analyze result ({an_summary or 'identical solver run already succeeded'}).",
+                    data={
+                        **an_data,
+                        **_BLOCKED_BUDGET_FIELDS,
+                        "reused": True,
+                        "cache_hit": True,
+                        "next_action": combined_next,
+                    },
+                )
+        elif py_prior is not None:
+            with repeat_lock:
+                hits = st.cache_hit_counts.get(sig, 0) + 1
+                st.cache_hit_counts[sig] = hits
+            prior_cand, prior_changed, prior_stdout, prior_ev_ref, prior_script_ref, prior_render_extras = py_prior
+            if hits >= 2:
+                result = ToolResult(
+                    call_id=call.id,
+                    ok=False,
+                    error=(
+                        f"DUPLICATE_CALL_LOOP (repeat #{hits}): Identical vsp_python script already succeeded and produced "
+                        f"candidate_ref='{prior_cand}'. Do NOT resubmit the same script — proceed to vsp_render, vsp_analyze, "
+                        f"design_ledger, or workspace(action='save_candidate', candidate_ref='{prior_cand}'), "
+                        "or modify the code / snapshot_ref."
+                    ),
+                    data={
+                        **_BLOCKED_BUDGET_FIELDS,
+                        "code": "DUPLICATE_CALL_LOOP",
+                        "attempt": hits,
+                        "candidate_ref": prior_cand,
+                        "next_action": (
+                            f"Stop resubmitting this identical script. Advance using candidate_ref='{prior_cand}' "
+                            "(vsp_render / vsp_analyze / design_ledger / workspace save_candidate) or pass different edits."
+                        ),
+                    },
+                )
+            else:
+                state_note = (
+                    "created a modified model candidate"
+                    if prior_changed
+                    else "kept the model bytes unchanged"
+                )
+                result = ToolResult(
+                    call_id=call.id,
+                    ok=True,
+                    summary=(
+                        f"Reused existing vsp_python candidate_ref='{prior_cand}' "
+                        f"(identical script already ran on this snapshot and {state_note})."
+                    ),
+                    data={
+                        **_BLOCKED_BUDGET_FIELDS,
+                        "reused": True,
+                        "cache_hit": True,
+                        "candidate_ref": prior_cand,
+                        **({"script_ref": prior_script_ref} if prior_script_ref else {}),
+                        **prior_render_extras,
+                        "snapshot_changed": prior_changed,
+                        "snapshot_unchanged": not prior_changed,
+                        **({"stdout": prior_stdout} if prior_stdout else {}),
+                        **({"evidence_artifact_ref": prior_ev_ref} if prior_ev_ref else {}),
+                        "next_action": (
+                            f"Proceed directly with candidate_ref='{prior_cand}' using vsp_render, vsp_analyze, "
+                            f"vsp_edit, or workspace(action='save_candidate') without re-running the identical script."
+                        ),
+                    },
+                )
         elif prior_count >= 3:
             new_count = prior_count + 1
             with repeat_lock:

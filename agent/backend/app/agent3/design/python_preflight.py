@@ -89,6 +89,8 @@ class _SurfaceIndex:
     fuselage_section_keys: frozenset[str]
     loft_section_keys: frozenset[str]
     chevron_keys: frozenset[str]
+    vspaero_settings: frozenset[str]
+    vspaero_normalized: frozenset[str]
 
 
 def _surface_root() -> Path | None:
@@ -260,6 +262,35 @@ def _load_surface_index() -> _SurfaceIndex | None:
         if comp_tree is not None
         else frozenset()
     )
+    aero_tree = raw_modules.get("vspkit_aero")
+    vspaero_settings: set[str] = set()
+    vspaero_norm: set[str] = set()
+    if aero_tree is not None:
+        for node in aero_tree.body:
+            if not isinstance(node, ast.Assign):
+                continue
+            for target in node.targets:
+                if not isinstance(target, ast.Name):
+                    continue
+                if target.id == "_VSPAERO_SETTINGS":
+                    try:
+                        vals = ast.literal_eval(node.value)
+                        if isinstance(vals, (tuple, list, set)):
+                            for v in vals:
+                                s = str(v)
+                                vspaero_settings.add(s)
+                                vspaero_norm.add("".join(ch for ch in s.lower() if ch.isalnum()))
+                    except Exception:
+                        pass
+                elif target.id == "_VSPAERO_ALIASES":
+                    try:
+                        vals = ast.literal_eval(node.value)
+                        if isinstance(vals, dict):
+                            for k in vals:
+                                vspaero_norm.add(str(k).lower())
+                                vspaero_norm.add("".join(ch for ch in str(k).lower() if ch.isalnum()))
+                    except Exception:
+                        pass
 
     return _SurfaceIndex(
         vspkit_fns=vspkit_fns,
@@ -269,6 +300,8 @@ def _load_surface_index() -> _SurfaceIndex | None:
         fuselage_section_keys=fuselage_section_keys,
         loft_section_keys=loft_section_keys,
         chevron_keys=chevron_keys,
+        vspaero_settings=frozenset(vspaero_settings),
+        vspaero_normalized=frozenset(vspaero_norm),
     )
 
 
@@ -654,6 +687,25 @@ def preflight_python_code(code: str) -> list[dict[str, Any]]:
                                                         f"vk.{fname} section index {idx} (endpoint 0 or {last_idx}) sets continuity={cv.value!r}, but OpenVSP forces Continuity=0 at nose/tail endpoints.",
                                                         fix=f"Remove 'continuity' (or set 'continuity': 0) from section index {idx}; keep C1/C2 on interior stations 1..{max(1, last_idx - 1)} only.",
                                                     )
+
+                if fname == "configure_vspaero" and index.vspaero_normalized:
+                    for kw in node.keywords:
+                        if kw.arg is None or kw.arg in {"mode", "values"}:
+                            continue
+                        norm_kw = "".join(ch for ch in kw.arg.lower() if ch.isalnum())
+                        if kw.arg.lower() not in index.vspaero_normalized and norm_kw not in index.vspaero_normalized:
+                            close = difflib.get_close_matches(kw.arg, sorted(index.vspaero_settings), n=3, cutoff=0.4)
+                            add_error(
+                                kw,
+                                "UnknownVspaeroSetting",
+                                f"vk.configure_vspaero() got unknown VSPAERO setting '{kw.arg}'.",
+                                did_you_mean=close or None,
+                                fix=(
+                                    f"Replace '{kw.arg}=' with one of {close}, or remove it (valid settings include Sref, bref, cref, Xcg, MachStart, Vinf, ReCref, Rho, RefFlag, WakeNumIter, GeomSet, ThinGeomSet, Symmetry)."
+                                    if close
+                                    else f"Remove '{kw.arg}='; valid settings: {', '.join(sorted(index.vspaero_settings))}."
+                                ),
+                            )
 
                 if fname == "add_flow_duct":
                     chev_node = _call_arg(node, 99, "chevron")
