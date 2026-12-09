@@ -415,7 +415,96 @@ def test_tier0_vspkit_card_ssot_bounded():
     assert "vk.add_loft_body(" in card
     assert "vk.add_multi_wing(" in card
     assert "SYM_XZ=2" in card
-    assert len(card.encode("utf-8")) < 3200
+    assert "continuity>0" in card
+    assert len(card.encode("utf-8")) < 6000
+
+
+def test_static_lookup_dedup_loop_breaker_and_vspkit_autobundle():
+    from app.agent3.design.python_preflight import preflight_python_code
+    from app.agent3.tool_adapter import BreakerState, _tool_from_spec
+
+    exec_calls: list[dict] = []
+
+    class _Reg:
+        def get(self, name):
+            return ToolSpec(
+                name=name,
+                description="api",
+                family="knowledge",
+                effect="read",
+                parameters={
+                    "type": "object",
+                    "properties": {"module": {"type": "string"}, "query": {"type": "string"}},
+                    "required": ["module"],
+                },
+            )
+
+        def has_validator(self, name):
+            return False
+
+        def execute(self, call, thread_id):
+            exec_calls.append(dict(call.arguments))
+            return ToolResult(
+                call_id=call.id,
+                ok=True,
+                summary="Read the shipped browser Python API",
+                data={"module": call.arguments["module"], "matches": [{"name": call.arguments.get("query", "")}], "total": 1},
+            )
+
+    reg = _Reg()
+    facade_spec = ToolSpec(
+        name="vsp_inspect",
+        description="inspect",
+        family="design",
+        effect="read",
+        parameters={
+            "type": "object",
+            "properties": {
+                "action": {"type": "string"},
+                "module": {"type": "string"},
+                "query": {"type": "string"},
+            },
+            "required": ["action"],
+        },
+    )
+    tool = _tool_from_spec(facade_spec, reg, "th_lookup", breaker=BreakerState())
+
+    # 1st call runs normally
+    _, a1 = tool.func(action="python_api", module="vspkit", query="add_loft_body")
+    assert a1["ok"] is True
+    assert len(exec_calls) == 1
+
+    # 2nd identical call returns compact cache_hit stub without re-executing
+    _, a2 = tool.func(action="python_api", module="vspkit", query="add_loft_body")
+    assert a2["ok"] is True
+    assert a2["data"]["cache_hit"] is True
+    assert len(exec_calls) == 1
+
+    # 3rd identical call hard-breaks repetition attractor with DUPLICATE_LOOKUP_LOOP
+    _, a3 = tool.func(action="python_api", module="vspkit", query="add_loft_body")
+    assert a3["ok"] is False
+    assert a3["data"]["code"] == "DUPLICATE_LOOKUP_LOOP"
+    assert len(exec_calls) == 1
+
+    # 2nd and 3rd DISTINCT vspkit queries succeed, and 3rd auto-bundles all_vspkit_signatures
+    _, b2 = tool.func(action="python_api", module="vspkit", query="add_flow_duct")
+    assert b2["ok"] is True
+    assert "all_vspkit_signatures" not in b2["data"]
+    _, b3 = tool.func(action="python_api", module="vspkit", query="add_multi_wing")
+    assert b3["ok"] is True
+    assert "add_loft_body" in b3["data"]["all_vspkit_signatures"]
+    assert len(b3["data"]["all_vspkit_signatures"]) >= 40
+
+    # Preflight catches endpoint continuity>0 statically
+    errs = preflight_python_code(
+        "import vspkit as vk\n"
+        "vk.add_loft_body('Fuse', length=8.0, sections=[\n"
+        "  {'x': 0.0, 'shape': 'point'},\n"
+        "  {'x': 4.0, 'shape': 'ellipse', 'width': 1.0, 'height': 1.0, 'skinning': {'continuity': 1}},\n"
+        "  {'x': 8.0, 'shape': 'ellipse', 'width': 0.5, 'height': 0.4, 'skinning': {'continuity': 1}},\n"
+        "])\n"
+    )
+    assert any(e["kind"] == "EndpointContinuityError" and "index 2" in e["message"] for e in errs)
 
 
 def test_opt3_review_fixes_p0_and_p1():

@@ -34,7 +34,7 @@ def _catalogue():
         return {
             "name": exported,
             "signature": f"{exported}({ast.unparse(node.args)})",
-            "description": cleaned[:1200],
+            "description": cleaned[:4000],
         }
 
     def resolve_module(stem: str, raw_modules: dict[str, ast.Module], cache: dict[str, dict[str, ast.FunctionDef]], visiting: set[str]) -> dict[str, ast.FunctionDef]:
@@ -100,32 +100,43 @@ _TIER0_HELPERS = (
 
 @lru_cache(maxsize=1)
 def tier0_vspkit_card() -> str:
-    """Auto-generated static (<1.8 KB) SSOT vspkit core API card for Turn-1 modeling."""
+    """Auto-generated static SSOT vspkit core API card for Turn-1 modeling."""
     try:
         vspkit_cat = _catalogue()["vspkit"]
     except Exception:
         return ""
     lines = [
         "<vspkit_core_api>",
-        "Auto-generated SSOT signatures (import openvsp as vsp, vspkit as vk):",
+        "Auto-generated SSOT signatures (import openvsp as vsp, vspkit as vk). "
+        "Do NOT call python_api one function per turn; if you need full docstrings for vspkit, "
+        "call vsp_inspect(action='python_api', module='vspkit', query='') ONCE (returns all helpers) "
+        "or pass comma-separated names:",
     ]
     for name in _TIER0_HELPERS:
         entry = vspkit_cat.get(name)
         if not entry:
             continue
-        sig = entry["signature"]
-        if len(sig) > 120:
-            sig = sig[:117].rstrip(", ") + "...)"
-        lines.append(f"- vk.{sig}")
+        lines.append(f"- vk.{entry['signature']}")
     lines.extend([
         "Invariants: vk.add_* returns dict (use ['geom_id']; pure geom dicts also auto-unwrap in vsp.*); "
         "pose supports x/y/z or position=(x,y,z) & rotation=(rx,ry,rz); "
         "wing panels use sweep_le_deg/dihedral_deg/twist_deg; chevron uses number/amplitude/peak_radius/valley_radius; "
+        "loft sections never set skinning.continuity>0 on station 0 or last station (OpenVSP forces C0 at endpoints); "
         "SYM_XZ=2 (left-right), NEVER Sym_Planar_Flag=1 (SYM_XY vertical); "
         "use Packaging vs External_OML sets; patch scripts via vsp_python(script_ref=..., edits=[...]).",
         "</vspkit_core_api>",
     ])
     return "\n".join(lines)
+
+
+@lru_cache(maxsize=1)
+def all_vspkit_signatures() -> dict[str, str]:
+    """Compact {name: signature} map for every exported vspkit helper."""
+    try:
+        vspkit_cat = _catalogue()["vspkit"]
+    except Exception:
+        return {}
+    return {name: entry["signature"] for name, entry in sorted(vspkit_cat.items()) if entry.get("signature")}
 
 
 def inspect_python_api(args):
@@ -170,6 +181,11 @@ def inspect_python_api(args):
                 names = [name for _, _, name in sorted(scored)]
     limit = 128 if args["module"] == "vspkit" else 32
     result = {"module": args["module"], "matches": [catalogue[name] for name in names[:limit]], "total": len(names)}
+    if names and args["module"] == "vspkit" and raw and len(parts) == 1:
+        result["tip"] = (
+            "Tip: pass comma-separated names (e.g. query='add_loft_body,add_flow_duct') or query='' "
+            "to inspect all vspkit helpers in ONE call instead of one function per turn."
+        )
     if not names and args["module"] == "vspkit":
         result["available_names"] = sorted(catalogue)
         result["hint"] = (

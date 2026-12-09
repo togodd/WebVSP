@@ -151,9 +151,11 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
         ("tool_contract", tool_contract, "Read a public tool's exact input rules.",
          _schema({key: {"type": "string", "minLength": 1, "maxLength": 80}
                   for key in ("tool_name", "action_name", "member", "field")}, ["tool_name"]), "read", "auto"),
-        ("python_api", python_api, "Search the shipped Python API by name.",
+        ("python_api", python_api,
+         "Inspect shipped Python API signatures & docstrings. Pass comma-separated names or query='' to list ALL vspkit helpers in ONE call.",
          _schema({"module": {"type": "string", "enum": ["vspkit", "openvsp"]},
-                  "query": {"type": "string", "maxLength": 160}}, ["module"]), "read", "auto"),
+                  "query": {"type": "string", "maxLength": 400,
+                            "description": "Comma-separated symbol names, or '' to list all vspkit helpers in one call."}}, ["module"]), "read", "auto"),
         ("kb.search", kb_search, "Search project knowledge with source citations.",
          _schema({"query": {"type": "string"}, "limit": {"type": "integer", "minimum": 1, "maximum": 20}, "collection": {"type": "string"}}, ["query"]), "read", "auto"),
         ("skill.load", skill_load, "Read one enabled skill or one listed reference; methods grant no permissions.",

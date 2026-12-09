@@ -203,7 +203,11 @@ def set_xsec_skinning(geom_id, index, *, continuity=None, curve_basis=None,
         if not 0 <= cx <= 2:
             raise ValueError('continuity must be 0 (C0), 1 (C1), or 2 (C2)')
         if is_endpoint and cx > 0:
-            raise ValueError('OpenVSP forces Continuity=0 at nose/tail endpoint stations (index 0 or last)')
+            raise ValueError(
+                f'OpenVSP forces Continuity=0 at nose/tail endpoint stations '
+                f'(got continuity={cx} at xsec_index={xsec_index} of 0..{num_xsecs - 1}); '
+                f'omit continuity or set continuity=0 on station 0 and station {num_xsecs - 1}'
+            )
         vsp.SetXSecContinuity(xs, cx)
 
     cur_cont = int(vsp.GetXSecContinuity(xs))

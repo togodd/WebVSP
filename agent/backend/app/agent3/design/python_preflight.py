@@ -620,7 +620,9 @@ def preflight_python_code(code: str) -> list[dict[str, Any]]:
                         else index.loft_section_keys
                     )
                     if isinstance(sec_node, (ast.List, ast.Tuple)):
-                        for elem in sec_node.elts:
+                        sec_elts = sec_node.elts
+                        last_idx = len(sec_elts) - 1
+                        for idx, elem in enumerate(sec_elts):
                             if isinstance(elem, ast.Tuple):
                                 add_error(
                                     elem,
@@ -631,6 +633,27 @@ def preflight_python_code(code: str) -> list[dict[str, Any]]:
                                 break
                             if isinstance(elem, ast.Dict):
                                 check_dict_keys(elem, allowed_sec, f"vk.{fname} section")
+                                # OpenVSP forces Continuity=0 at station 0 and the last station.
+                                if idx == 0 or idx == last_idx:
+                                    for sk_k, sk_v in zip(elem.keys, elem.values, strict=False):
+                                        if (
+                                            isinstance(sk_k, ast.Constant)
+                                            and sk_k.value == "skinning"
+                                            and isinstance(sk_v, ast.Dict)
+                                        ):
+                                            for ck, cv in zip(sk_v.keys, sk_v.values, strict=False):
+                                                if (
+                                                    isinstance(ck, ast.Constant)
+                                                    and ck.value == "continuity"
+                                                    and isinstance(cv, ast.Constant)
+                                                    and cv.value in (1, 2, "1", "2", "C1", "C2", "c1", "c2")
+                                                ):
+                                                    add_error(
+                                                        cv,
+                                                        "EndpointContinuityError",
+                                                        f"vk.{fname} section index {idx} (endpoint 0 or {last_idx}) sets continuity={cv.value!r}, but OpenVSP forces Continuity=0 at nose/tail endpoints.",
+                                                        fix=f"Remove 'continuity' (or set 'continuity': 0) from section index {idx}; keep C1/C2 on interior stations 1..{max(1, last_idx - 1)} only.",
+                                                    )
 
                 if fname == "add_flow_duct":
                     chev_node = _call_arg(node, 99, "chevron")

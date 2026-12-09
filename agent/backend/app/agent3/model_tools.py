@@ -67,7 +67,7 @@ DESCRIPTIONS = {
         'Inspect models, parms, APIs, artifacts. Actions: '
         'model(snapshot_ref|candidate_ref?, geometry_id?, include?), live(), geometry(geometry_id, include?), '
         'candidate(candidate_ref, geometry_id?, include?), candidates(), artifact(artifact_ref, query?, range?), '
-        'python_api(module, query?), contract(tool_name, action_name?), assets().'
+        'python_api(module, query?="" for all vspkit or comma-separated names), contract(tool_name, action_name?), assets().'
     ),
     'vsp_edit': (
         'Atomic rebaseable edits on candidate_ref (label<=64); e.g. '

@@ -24,8 +24,11 @@ _BLOCKED_BUDGET_FIELDS = {
 }
 
 
+_STATIC_LOOKUP_TOOLS = frozenset({"python_api", "skill.load", "tool_contract"})
+
+
 class BreakerState:
-    """Shared per-run idempotent result cache and minimal identical-failure guard."""
+    """Shared per-run idempotent result cache and minimal identical-failure / lookup-loop guard."""
 
     def __init__(self) -> None:
         self.lock = threading.Lock()
@@ -33,6 +36,9 @@ class BreakerState:
         self.python_code_runs: dict[tuple[str, str, str], tuple[str, bool, str, str, str, dict[str, Any]]] = {}
         self.analyze_successes: dict[str, tuple[str, dict[str, Any]]] = {}
         self.ledger_mutation_successes: dict[str, tuple[str, dict[str, Any]]] = {}
+        self.static_lookup_counts: dict[str, int] = {}
+        self.vspkit_api_queries: int = 0
+        self.vspkit_all_bundled: bool = False
 
 
 def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, active: Any = None,
@@ -127,8 +133,48 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
             py_prior = python_code_runs.get(py_key) if py_key else None
             an_prior = analyze_successes.get(sig) if canon_name == "vsp_analyze" else None
             ledger_prior = ledger_mutation_successes.get(ledger_mut_key) if ledger_mut_key else None
+            static_lookup_hits = st.static_lookup_counts.get(sig, 0) if canon_name in _STATIC_LOOKUP_TOOLS else 0
 
-        if ledger_prior is not None:
+        if static_lookup_hits >= 2:
+            with repeat_lock:
+                st.static_lookup_counts[sig] = static_lookup_hits + 1
+            extra_hint = (
+                " Pass query='' once if you need all vspkit helpers, or proceed directly to vsp_python."
+                if canon_name == "python_api"
+                else " Use the document already in context and proceed to modeling/rendering/analysis."
+            )
+            result = ToolResult(
+                call_id=call.id,
+                ok=False,
+                error=(
+                    f"DUPLICATE_LOOKUP_LOOP (call #{static_lookup_hits + 1}): Identical {canon_name} lookup "
+                    f"was already returned verbatim earlier in this conversation.{extra_hint}"
+                ),
+                data={
+                    **_BLOCKED_BUDGET_FIELDS,
+                    "code": "DUPLICATE_LOOKUP_LOOP",
+                    "attempt": static_lookup_hits + 1,
+                    "next_action": f"Stop repeating this identical {canon_name} call.{extra_hint}",
+                },
+            )
+        elif static_lookup_hits == 1:
+            with repeat_lock:
+                st.static_lookup_counts[sig] = 2
+            result = ToolResult(
+                call_id=call.id,
+                ok=True,
+                summary=f"Already returned this exact {canon_name} lookup earlier in this conversation (reused with zero budget cost).",
+                data={
+                    **_BLOCKED_BUDGET_FIELDS,
+                    "reused": True,
+                    "cache_hit": True,
+                    "next_action": (
+                        "Do NOT repeat this identical lookup — the full documentation is already in your conversation context above. "
+                        "Proceed directly to vsp_python / vsp_render / vsp_analyze."
+                    ),
+                },
+            )
+        elif ledger_prior is not None:
             cached_summary, cached_data = ledger_prior
             result = ToolResult(
                 call_id=call.id,
@@ -222,6 +268,30 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
             with repeat_lock:
                 if result.ok:
                     repeat_failures.pop(sig, None)
+                    if canon_name in _STATIC_LOOKUP_TOOLS:
+                        st.static_lookup_counts[sig] = max(1, st.static_lookup_counts.get(sig, 0))
+                        if canon_name == "python_api" and canon_args.get("module") == "vspkit":
+                            if not str(canon_args.get("query") or "").strip():
+                                st.vspkit_all_bundled = True
+                            else:
+                                st.vspkit_api_queries += 1
+                                if st.vspkit_api_queries >= 3 and not st.vspkit_all_bundled and isinstance(result.data, dict):
+                                    from app.agent3.design.python_api import (
+                                        all_vspkit_signatures,
+                                    )
+
+                                    st.vspkit_all_bundled = True
+                                    result = result.model_copy(update={
+                                        "data": {
+                                            **result.data,
+                                            "all_vspkit_signatures": all_vspkit_signatures(),
+                                            "next_action": (
+                                                "All exported vspkit signatures are now provided above. "
+                                                "Do not keep querying python_api one helper at a time — "
+                                                "proceed directly to vsp_python (AST preflight checks all kwargs in <3 ms)."
+                                            ),
+                                        }
+                                    })
                     if spec.name == "vsp_analyze":
                         is_partial = isinstance(result.data, dict) and bool(result.data.get("partial"))
                         if not is_partial:
