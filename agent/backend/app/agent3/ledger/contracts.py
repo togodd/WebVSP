@@ -176,8 +176,6 @@ class LedgerUpdate(Strict):
             raise ValueError("Provide a baseline, constraints, mission, loading cases, or vehicle profile")
         if self.des_path and not self.baseline_ref:
             raise ValueError("des_path requires baseline_ref")
-        if self.baseline_ref and not self.length_unit:
-            self.length_unit = "m"
         ids = [item.id for item in self.specs or []]
         if len(ids) != len(set(ids)):
             raise ValueError("Constraint IDs must be unique")
@@ -229,8 +227,6 @@ class HttpLedgerUpdate(Strict):
             raise ValueError("Provide a baseline, constraints, mission, loading cases, vehicle profile, or design point")
         if self.des_path and not self.baseline_ref:
             raise ValueError("des_path requires baseline_ref")
-        if self.baseline_ref and not self.length_unit:
-            self.length_unit = "m"
         ids = [item.id for item in self.specs or []]
         if len(ids) != len(set(ids)):
             raise ValueError("Constraint IDs must be unique")

@@ -70,8 +70,13 @@ class LedgerService:
         baseline_label = None
         if update.baseline_ref:
             item, _ = owned_artifact(self.state, project_id, update.baseline_ref, SNAPSHOT_TYPES)
+            eff_length_unit = (
+                update.length_unit
+                or (current.get("baseline") or {}).get("length_unit")
+                or "m"
+            )
             next_baseline = baseline_from(
-                item, update.length_unit, item.metadata.get("configuration"),
+                item, eff_length_unit, item.metadata.get("configuration"),
                 des_path=update.des_path, des_sha256=item.metadata.get("des_sha256"),
             )
             baseline_label = item.metadata.get("label") or item.metadata.get("model_name")

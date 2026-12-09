@@ -711,6 +711,8 @@ def add_fuselage(name, length, max_width=None, max_height=None, x=0.0, y=0.0, z=
                 shape_key = 'ellipse'
             _api("ChangeXSecShape")(surf, index, shapes[shape_key])
             section = _api("GetXSec")(surf, index)
+            if shape_key != 'point' and hasattr(vsp, 'ResetXSecSkinParms'):
+                _api("ResetXSecSkinParms")(section)
             _write_parm(_parm(section, 'XLocPercent', 'XSec'), row['x'] / length)
             if row.get('y'):
                 _write_parm(_parm(section, 'YLocPercent', 'XSec'), row['y'] / length)

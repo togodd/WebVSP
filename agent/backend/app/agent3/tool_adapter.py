@@ -119,9 +119,9 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                     ensure_ascii=False,
                     default=str,
                 )
-                if isinstance(canon_args.get("code"), str):
+                if isinstance(canon_args.get("code"), str) and canon_args.get("edits") is None:
                     py_key = (snap_ref, f"code:{render_sig}", canon_args["code"].strip())
-                elif isinstance(canon_args.get("script_ref"), str):
+                elif isinstance(canon_args.get("script_ref"), str) and canon_args.get("code") is None:
                     edits_sig = json.dumps(canon_args.get("edits") or [], sort_keys=True, ensure_ascii=False, default=str)
                     py_key = (snap_ref, f"patch:{render_sig}", f"{canon_args['script_ref']}:{edits_sig}")
         ledger_mut_key = None
@@ -382,9 +382,13 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                         python_code_runs[py_key] = (cand_ref, snap_changed, stdout_snip, ev_ref, s_ref, render_extras)
                     if spec.name in {"vsp_edit", "vsp_python", "vsp_analyze"}:
                         ledger_mutation_successes.clear()
+                        for k in [key for key in st.cache_hit_counts if key.startswith("ledger:")]:
+                            st.cache_hit_counts.pop(k, None)
                     if ledger_mut_key:
                         cached_ledger = dict(result.data) if isinstance(result.data, dict) else {}
                         ledger_mutation_successes.clear()
+                        for k in [key for key in st.cache_hit_counts if key.startswith("ledger:")]:
+                            st.cache_hit_counts.pop(k, None)
                         ledger_mutation_successes[ledger_mut_key] = (str(result.summary or ""), cached_ledger)
                     actual_spec = registry.get(call.name)
                     if actual_spec is not None and actual_spec.effect in {"write", "artifact", "execute"}:

@@ -690,7 +690,7 @@ def preflight_python_code(code: str) -> list[dict[str, Any]]:
 
                 if fname == "configure_vspaero" and index.vspaero_normalized:
                     for kw in node.keywords:
-                        if kw.arg is None or kw.arg in {"mode", "values"}:
+                        if kw.arg is None or kw.arg == "mode":
                             continue
                         norm_kw = "".join(ch for ch in kw.arg.lower() if ch.isalnum())
                         if kw.arg.lower() not in index.vspaero_normalized and norm_kw not in index.vspaero_normalized:

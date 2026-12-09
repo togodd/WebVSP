@@ -174,9 +174,9 @@ def _geometry_copies(geom_id):
 def _readback_ok(group, name, requested, actual):
     if not isinstance(actual, (int, float)):
         return False
-    # OpenVSP natively quantizes Shape/Tess_W to 4k+1 (min 5) on wings/lofts.
+    # OpenVSP natively quantizes Shape/Tess_W to 4k+1 (wings) or 8k+1 (fuselage/stack/prop, min 5).
     if group == "Shape" and name == "Tess_W":
-        return actual >= 5 and abs(actual - requested) <= 4.0
+        return actual >= 5 and abs(actual - requested) <= 8.0
     return abs(actual - requested) <= 1e-6 * max(1.0, abs(requested))
 
 

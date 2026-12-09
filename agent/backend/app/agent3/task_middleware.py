@@ -166,17 +166,26 @@ _DUPLICATE_LOOP_CODES = frozenset({'DUPLICATE_CALL_LOOP', 'DUPLICATE_LOOKUP_LOOP
 
 
 def _duplicate_loop_tool_from_msg(tm: ToolMessage) -> str | None:
+    artifact = getattr(tm, 'artifact', None)
+    if isinstance(artifact, dict) and artifact.get('ok') is True and getattr(tm, 'status', None) != 'error':
+        return None
     text = tm.content if isinstance(tm.content, str) else str(tm.content)
     try:
         parsed = json.loads(text)
     except ValueError:
         parsed = None
     if isinstance(parsed, dict):
+        if parsed.get('ok') is not False and getattr(tm, 'status', None) != 'error':
+            return None
         data = parsed.get('data') if isinstance(parsed.get('data'), dict) else {}
         code = data.get('code')
         if isinstance(code, str) and code in _DUPLICATE_LOOP_CODES:
             return getattr(tm, 'name', None) or None
-    if any(tok in text for tok in _DUPLICATE_LOOP_CODES):
+        err_text = str(parsed.get('warnings') or parsed.get('summary') or '')
+        if any(tok in err_text for tok in _DUPLICATE_LOOP_CODES):
+            return getattr(tm, 'name', None) or None
+        return None
+    if getattr(tm, 'status', None) == 'error' and any(tok in text for tok in _DUPLICATE_LOOP_CODES):
         return getattr(tm, 'name', None) or None
     return None
 
@@ -334,16 +343,29 @@ class TaskBudgetMiddleware(AgentMiddleware):
             request = append_runtime_context(request.override(tools=[]), directive)
         elif dup_tool and getattr(request, 'tools', None):
             # Break single-tool autoregressive repetition loops cleanly by withholding ONLY the
-            # looping tool for 1 turn while keeping render/analyze/ledger/workspace fully usable.
-            other_tools = [t for t in request.tools if _tool_name(t) != dup_tool]
+            # looping tool (plus any budget-exhausted tools) for 1 turn while keeping remaining tools usable.
+            excluded = {dup_tool, *exhausted}
+            other_tools = [t for t in request.tools if _tool_name(t) not in excluded]
             if other_tools:
+                budget_clause = (
+                    f" Also note: {', '.join(sorted(exhausted))} reached its per-task limit."
+                    if exhausted
+                    else ""
+                )
                 directive = (
                     f"Runtime loop recovery: '{dup_tool}' is paused for this 1 turn because you submitted "
                     f"the exact same arguments {dup_streak} turns in a row after it already succeeded. "
                     "Use another tool now (e.g. vsp_render, vsp_analyze, design_ledger, or workspace save_candidate) "
-                    f"to advance the workflow; '{dup_tool}' will be restored on the next turn."
+                    f"to advance the workflow; '{dup_tool}' will be restored on the next turn.{budget_clause}"
                 )
                 request = append_runtime_context(request.override(tools=other_tools), directive)
+            else:
+                forced_no_tools = True
+                directive = (
+                    f"Runtime guardrail: '{dup_tool}' is paused after repeated identical submissions and all other "
+                    "tools have reached their per-task limit. Write an honest final status report with verified results."
+                )
+                request = append_runtime_context(request.override(tools=[]), directive)
         elif exhausted and getattr(request, 'tools', None):
             remaining_tools = [t for t in request.tools if _tool_name(t) not in exhausted]
             names = ', '.join(sorted(exhausted))
