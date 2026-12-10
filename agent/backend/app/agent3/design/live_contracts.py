@@ -117,6 +117,8 @@ class ReportBuild(Strict):
 class ArtifactRange(Strict):
     start: int = Field(default=0, ge=0, le=_MAX_TEXT_BYTES)
     length: int = Field(default=2000, ge=1, le=8000)
+    line_start: int | None = Field(default=None, ge=1, le=100_000, description="Optional 1-based start line for text artifacts.")
+    line_count: int | None = Field(default=None, ge=1, le=300, description="Optional line count when line_start is given.")
 
 
 class ArtifactGet(Strict):

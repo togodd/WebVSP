@@ -129,28 +129,58 @@ def _load_script_from_ref(tools, script_ref: str) -> tuple[str, str | None]:
     )
 
 
+def _norm_ws_line(line: str) -> str:
+    return " ".join(line.strip().split())
+
+
+def _apply_unique_ws_fallback(patched: str, old: str, new: str) -> str | None:
+    """When exact substring fails due to horizontal alignment spaces (e.g. `HT_Z = 0.62` vs `HT_Z    = 0.62`),
+    match a single unique contiguous line span by normalized whitespace."""
+    old_lines = old.splitlines()
+    if not old_lines:
+        return None
+    norm_old = [_norm_ws_line(line) for line in old_lines]
+    if not any(norm_old):
+        return None
+    src_lines = patched.splitlines(keepends=True)
+    norm_src = [_norm_ws_line(line) for line in src_lines]
+    n = len(norm_old)
+    matches = [i for i in range(0, len(norm_src) - n + 1) if norm_src[i : i + n] == norm_old]
+    if len(matches) != 1:
+        return None
+    idx0 = matches[0]
+    tail_nl = "\n" if src_lines[idx0 + n - 1].endswith("\n") and not new.endswith("\n") else ""
+    return "".join(src_lines[:idx0]) + new + tail_nl + "".join(src_lines[idx0 + n :])
+
+
 def _apply_script_edits(base_code: str, edits: list[ScriptEdit], script_ref: str) -> str:
     patched = base_code
     for idx, edit in enumerate(edits):
         hits = patched.count(edit.old)
         if hits == 0:
+            ws_patched = None if edit.replace_all else _apply_unique_ws_fallback(patched, edit.old, edit.new)
+            if ws_patched is not None:
+                patched = ws_patched
+                continue
             needle_first = edit.old.splitlines()[0].strip() if edit.old.splitlines() else edit.old.strip()
             lines = patched.splitlines()
             candidates = difflib.get_close_matches(needle_first, lines, n=3, cutoff=0.45) if needle_first else []
             context_snippets: list[str] = []
+            lo_hint = 1
             if candidates:
                 best = candidates[0]
                 for ln_idx, ln_txt in enumerate(lines):
                     if ln_txt == best:
-                        lo = max(0, ln_idx - 2)
-                        hi = min(len(lines), ln_idx + 3)
+                        lo = max(0, ln_idx - 3)
+                        hi = min(len(lines), ln_idx + 12)
+                        lo_hint = lo + 1
                         context_snippets = [f"L{i + 1}: {lines[i]}" for i in range(lo, hi)]
                         break
             hint = f" Closest snippet: {context_snippets}" if context_snippets else (f" Closest lines: {candidates}" if candidates else "")
             raise ScopeError(
                 "SCRIPT_PATCH_FAILED",
                 f"Edit #{idx + 1} did not match any exact substring in script_ref='{script_ref}'.{hint}",
-                f"Copy the exact lines from Closest snippet above, or read full script via vsp_inspect(action='artifact', artifact_ref='{script_ref}', query='code').",
+                f"Copy the exact lines from Closest snippet above, or read lines via vsp_inspect(action='artifact', artifact_ref='{script_ref}', range={{'line_start': {lo_hint}, 'line_count': 40}}).",
                 script_ref=script_ref,
                 edit_index=idx,
                 closest_lines=context_snippets or candidates,

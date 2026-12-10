@@ -121,6 +121,7 @@ def tier0_vspkit_card() -> str:
         "Invariants: vk.add_* returns dict (use ['geom_id']; pure geom dicts also auto-unwrap in vsp.*); "
         "pose supports x/y/z or position=(x,y,z) & rotation=(rx,ry,rz); "
         "add_wing_panels/add_multi_wing panels: use 'semi_span' (per-side span, recommended for sym='xz') OR 'span' (FULL-SPAN both sides combined), plus sweep_le_deg/dihedral_deg/twist_deg; "
+        "add_prop: omit rpm/ct/cp for geometry-only prop, or pass all 3 (rpm, ct, cp) together and include prop in ThinGeomSet/GeomSet; "
         "chevron uses number/amplitude/peak_radius/valley_radius; "
         "loft sections never set skinning.continuity>0 on station 0 or last station (OpenVSP forces C0 at endpoints); "
         "super_ellipse native XSecCurve parms are Super_Width/Super_Height (not Width/Height); "

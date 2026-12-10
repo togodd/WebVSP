@@ -707,6 +707,26 @@ def preflight_python_code(code: str) -> list[dict[str, Any]]:
                                 ),
                             )
 
+                if fname == "add_prop":
+                    ad_present: list[str] = []
+                    ad_missing: list[str] = []
+                    for pos_idx, ad_kw in ((7, "rpm"), (8, "ct"), (9, "cp")):
+                        ad_node = _call_arg(node, pos_idx, ad_kw)
+                        if ad_node is not None and not (isinstance(ad_node, ast.Constant) and ad_node.value is None):
+                            ad_present.append(ad_kw)
+                        else:
+                            ad_missing.append(ad_kw)
+                    if ad_present and ad_missing:
+                        add_error(
+                            node,
+                            "IncompleteActuatorDisk",
+                            f"vk.add_prop() passed {ad_present} without {ad_missing}: OpenVSP actuator disk requires rpm, ct, and cp together.",
+                            fix=(
+                                "Either omit rpm/ct/cp for a geometry-only propeller, OR pass all three (rpm, ct, cp) "
+                                "together and include the propeller geom in ThinGeomSet/GeomSet when calling vk.configure_vspaero()."
+                            ),
+                        )
+
                 if fname == "add_flow_duct":
                     chev_node = _call_arg(node, 99, "chevron")
                     if isinstance(chev_node, ast.Dict):

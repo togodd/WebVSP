@@ -273,7 +273,37 @@ class ReportsTools:
                 )
             text = json.dumps(value, ensure_ascii=False, default=str)
             data = {**data, "query": args.query, "query_type": type(value).__name__}
-        limits = args.range or ArtifactRange(length=8000 if args.query is not None else 2000)
+        default_len = 8000 if (args.query is not None or artifact.type == "python_script_draft") else 2000
+        limits = args.range or ArtifactRange(length=default_len)
+        if limits.line_start is not None:
+            all_lines = text.splitlines()
+            total_lines = len(all_lines)
+            if limits.line_start > max(1, total_lines):
+                raise ScopeError(
+                    "INVALID_RANGE",
+                    f"line_start={limits.line_start} exceeds total_lines={total_lines}.",
+                    f"Use line_start between 1 and {max(1, total_lines)}.",
+                    total_lines=total_lines,
+                )
+            count = limits.line_count or 80
+            lo_idx = limits.line_start - 1
+            hi_idx = min(lo_idx + count, total_lines)
+            sliced = "\n".join(f"L{i + 1}: {all_lines[i]}" for i in range(lo_idx, hi_idx))
+            if len(sliced) > 8000:
+                sliced = sliced[:8000]
+            return _result(
+                "Read project artifact lines",
+                {
+                    **data,
+                    "content": sliced,
+                    "line_start": limits.line_start,
+                    "line_end": hi_idx,
+                    "total_lines": total_lines,
+                    "next_line_start": (hi_idx + 1) if hi_idx < total_lines else None,
+                    "preview_available": True,
+                    "media_type": "text/plain" if artifact.type == "python_script_draft" else "application/json",
+                },
+            )
         start = limits.start
         if start > len(text):
             raise ScopeError(
