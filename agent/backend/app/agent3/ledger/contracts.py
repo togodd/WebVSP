@@ -29,19 +29,32 @@ _METRIC_ALIASES: dict[str, str] = {
     "wingspan": "span",
     "wing_span": "span",
     "bref": "span",
+    "b": "span",
     "wing_area": "area",
     "sref": "area",
     "ref_area": "area",
+    "s": "area",
     "mtow": "mass",
     "mass_kg": "mass",
     "takeoff_mass": "mass",
+    "total_mass": "mass",
+    "gross_mass": "mass",
     "weight": "mass",
+    "x_cg": "xcg",
+    "cg_x": "xcg",
+    "y_cg": "ycg",
+    "cg_y": "ycg",
+    "z_cg": "zcg",
+    "cg_z": "zcg",
     "cd": "drag",
+    "cd0": "drag",
     "cd_total": "drag",
+    "total_drag": "drag",
     "drag_coeff": "drag",
     "ld": "l_d",
     "l/d": "l_d",
     "lift_to_drag": "l_d",
+    "lift_drag_ratio": "l_d",
     "cruise_ld": "l_d",
     "cruise_l_d": "l_d",
     "sm": "static_margin",
@@ -51,12 +64,18 @@ _METRIC_ALIASES: dict[str, str] = {
     "fuel_mass": "mission_fuel",
     "cruise_range": "range",
     "mission_range": "range",
+    "range_km": "range",
+    "mission_range_km": "range",
 }
 _UNIT_ALIASES: dict[str, str] = {
     "-": "1",
     "ratio": "1",
     "unitless": "1",
     "none": "1",
+    "frac_c": "1",
+    "frac_mac": "1",
+    "frac_cref": "1",
+    "mac": "1",
     "m2": "m²",
 }
 
@@ -102,6 +121,12 @@ class DesignSpec(Strict):
             return data
         out = dict(data)
         qty_raw = out.get("quantity")
+        if isinstance(qty_raw, (int, float)) and not isinstance(qty_raw, bool):
+            raise ValueError(
+                "quantity must be a metric name string ('span'|'area'|'mass'|'xcg'|'ycg'|'zcg'|'drag'|'l_d'|"
+                "'static_margin'|'mission_energy'|'mission_fuel'|'range'), NOT a number; put numeric target "
+                "bounds in 'lower'/'upper' (speed, altitude, seat/rotor counts belong in mission/vehicle_profile/notes)."
+            )
         if isinstance(qty_raw, str):
             tok = qty_raw.strip().lower().replace("-", "_").replace(" ", "_")
             out["quantity"] = _METRIC_ALIASES.get(tok, tok)

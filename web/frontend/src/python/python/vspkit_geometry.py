@@ -137,8 +137,13 @@ def set_airfoil_modifiers(geom_id, *, stations=None, te_close=None, te_trim=None
     close_map = {
         'none': getattr(vsp, 'CLOSE_NONE', 0),
         'skew_low': getattr(vsp, 'CLOSE_SKEWLOW', 1),
+        'low': getattr(vsp, 'CLOSE_SKEWLOW', 1),
+        'lower': getattr(vsp, 'CLOSE_SKEWLOW', 1),
         'skew_up': getattr(vsp, 'CLOSE_SKEWUP', 2),
+        'up': getattr(vsp, 'CLOSE_SKEWUP', 2),
+        'upper': getattr(vsp, 'CLOSE_SKEWUP', 2),
         'skew_both': getattr(vsp, 'CLOSE_SKEWBOTH', 3),
+        'both': getattr(vsp, 'CLOSE_SKEWBOTH', 3),
         'extrap': getattr(vsp, 'CLOSE_EXTRAP', 4),
     }
     trim_map = {
@@ -651,24 +656,103 @@ def _fuselage_sections(length, sections):
     return rows
 
 
+_FUSELAGE_PRESETS = {
+    'ga_cabin': (
+        (0.00, 0.00, 0.00, 0.00, 'point'),
+        (0.06, 0.48, 0.44, -0.02, 'ellipse'),
+        (0.16, 0.80, 0.72, -0.03, 'super_ellipse'),
+        (0.28, 0.98, 0.96, 0.02, 'super_ellipse'),
+        (0.45, 1.00, 1.00, 0.04, 'super_ellipse'),
+        (0.62, 0.92, 0.88, 0.04, 'super_ellipse'),
+        (0.78, 0.62, 0.60, 0.06, 'ellipse'),
+        (0.92, 0.30, 0.34, 0.08, 'ellipse'),
+        (1.00, 0.08, 0.12, 0.09, 'ellipse'),
+    ),
+    'uav_slender': (
+        (0.00, 0.00, 0.00, 0.00, 'point'),
+        (0.08, 0.45, 0.42, 0.00, 'ellipse'),
+        (0.22, 0.86, 0.84, 0.00, 'ellipse'),
+        (0.40, 1.00, 1.00, 0.00, 'ellipse'),
+        (0.62, 0.92, 0.92, 0.00, 'ellipse'),
+        (0.80, 0.64, 0.64, 0.02, 'ellipse'),
+        (0.94, 0.30, 0.30, 0.03, 'ellipse'),
+        (1.00, 0.12, 0.12, 0.04, 'ellipse'),
+    ),
+    'evtol_cabin': (
+        (0.00, 0.00, 0.00, 0.00, 'point'),
+        (0.08, 0.56, 0.50, -0.02, 'ellipse'),
+        (0.20, 0.90, 0.84, -0.04, 'super_ellipse'),
+        (0.36, 1.00, 1.00, -0.04, 'super_ellipse'),
+        (0.56, 0.98, 0.98, -0.03, 'super_ellipse'),
+        (0.74, 0.78, 0.80, 0.02, 'super_ellipse'),
+        (0.88, 0.44, 0.50, 0.08, 'ellipse'),
+        (1.00, 0.12, 0.16, 0.12, 'ellipse'),
+    ),
+    'transport': (
+        (0.00, 0.00, 0.00, -0.04, 'point'),
+        (0.04, 0.52, 0.50, -0.03, 'ellipse'),
+        (0.11, 0.88, 0.88, -0.01, 'ellipse'),
+        (0.20, 1.00, 1.00, 0.00, 'circle'),
+        (0.74, 1.00, 1.00, 0.00, 'circle'),
+        (0.86, 0.76, 0.78, 0.04, 'ellipse'),
+        (0.95, 0.38, 0.42, 0.08, 'ellipse'),
+        (1.00, 0.10, 0.12, 0.10, 'ellipse'),
+    ),
+    'supersonic': (
+        (0.00, 0.00, 0.00, 0.00, 'point'),
+        (0.12, 0.36, 0.34, 0.00, 'ellipse'),
+        (0.26, 0.70, 0.68, 0.02, 'ellipse'),
+        (0.42, 0.96, 0.94, 0.03, 'super_ellipse'),
+        (0.58, 1.00, 0.96, 0.02, 'super_ellipse'),
+        (0.76, 0.92, 0.88, 0.01, 'ellipse'),
+        (0.90, 0.72, 0.70, 0.00, 'ellipse'),
+        (1.00, 0.52, 0.52, 0.00, 'circle'),
+    ),
+}
+
+
 def add_fuselage(name, length, max_width=None, max_height=None, x=0.0, y=0.0, z=0.0,
                  nose_type='point', tail_type='point', sections=None, sym='none', parent="", *,
+                 width=None, height=None, preset=None, cap_min=None, cap_max=None,
                  position=None, rotation=None, rotate_x=0.0, rotate_y=0.0, rotate_z=0.0):
-    """Create a native fuselage with optional loft sections and a parent-relative pose.
+    """Create a native fuselage with aerodynamic presets, custom loft sections, and watertight end caps.
 
-    Pass `(length, max_width, max_height)` to auto-build an 11-station streamlined fuselage,
-    OR pass `sections` as a list of dicts (NOT tuples) starting at x=0 and ending at x=length:
-    `[{"x": 0.0, "shape": "point"}, {"x": 2.0, "width": 1.2, "height": 1.3, "z": -0.05, "shape": "super_ellipse"}, {"x": 10.0, "shape": "point"}]`.
-    Accepts `x/y/z` or `position=(x,y,z)`, `rotate_x/y/z` or `rotation=(rx,ry,rz)`.
-    Optional `y` and `z` shift each station centerline in model units (`YLocPercent`/`ZLocPercent`).
-    Shapes: point, circle, ellipse, super_ellipse, rounded_rect.
+    Pass `(length, max_width, max_height)` (or `width=..., height=...`, optionally `preset='ga_cabin'|'uav_slender'|'evtol_cabin'|'transport'|'supersonic'`),
+    OR pass `sections` as a list of dicts starting at x=0 and ending at x=length.
+    Non-point end stations are automatically flat-capped (`cap_max='flat'`) to prevent open edges unless `cap_max='none'`.
     """
+    if width is not None:
+        if max_width is not None and not math.isclose(float(width), float(max_width), rel_tol=1e-9, abs_tol=1e-9):
+            raise ValueError('Pass either max_width or width, not conflicting values')
+        max_width = width
+    if height is not None:
+        if max_height is not None and not math.isclose(float(height), float(max_height), rel_tol=1e-9, abs_tol=1e-9):
+            raise ValueError('Pass either max_height or height, not conflicting values')
+        max_height = height
     if nose_type != 'point' or tail_type != 'point':
         raise ValueError('Use native station editing for non-point nose/tail shapes')
     if length <= 0 or (sections is None and (max_width is None) != (max_height is None)) or any(
         v is not None and (not math.isfinite(v) or v <= 0) for v in (length, max_width, max_height)
     ):
         raise ValueError('Fuselage dimensions must be positive; supply both width and height')
+    if preset is not None:
+        pkey = str(preset).strip().lower()
+        if pkey not in _FUSELAGE_PRESETS:
+            raise ValueError(f'Unknown fuselage preset {preset!r}; allowed: {sorted(_FUSELAGE_PRESETS)}')
+        if sections is not None:
+            raise ValueError('Pass either preset or sections, not both')
+        if max_width is None or max_height is None:
+            raise ValueError('Fuselage preset requires both max_width and max_height')
+        sections = [
+            {
+                'x': length * xf,
+                'width': max_width * wf,
+                'height': max_height * hf,
+                'z': max_height * zf,
+                'shape': sh,
+            }
+            for xf, wf, hf, zf, sh in _FUSELAGE_PRESETS[pkey]
+        ]
     (px, py, pz), (rx, ry, rz) = _resolve_pose(
         x, y, z, rotate_x, rotate_y, rotate_z, position=position, rotation=rotation,
     )
@@ -726,6 +810,23 @@ def add_fuselage(name, length, max_width=None, max_height=None, x=0.0, y=0.0, z=
                         f"Fuselage section {index} ({shape_key}) readback mismatch: "
                         f"expected=({row['width']}, {row['height']}) got=({got_w:.4f}, {got_h:.4f})"
                     )
+        # Watertight end caps: auto flat-cap non-point ends unless explicitly disabled; never cap XS_POINT.
+        def _is_none_cap(val):
+            return val is None or val == 0 or (isinstance(val, str) and val.strip().lower() in ('none', 'point'))
+
+        eff_cap_min = cap_min if cap_min is not None else ('flat' if rows[0]['shape'] != 'point' else None)
+        eff_cap_max = cap_max if cap_max is not None else ('flat' if rows[-1]['shape'] != 'point' else None)
+        if rows[0]['shape'] == 'point':
+            if not _is_none_cap(eff_cap_min):
+                raise ValueError('cap_min cannot be applied when station 0 is shape="point"')
+            eff_cap_min = None
+        if rows[-1]['shape'] == 'point':
+            if not _is_none_cap(eff_cap_max):
+                raise ValueError('cap_max cannot be applied when the last station is shape="point"')
+            eff_cap_max = None
+        cap_items = _end_cap_parms(eff_cap_min, eff_cap_max, kind='FUSELAGE')
+        if cap_items:
+            _set_many(g, cap_items)
         if pose_items:
             _set_many(g, pose_items)
         _api("Update")()

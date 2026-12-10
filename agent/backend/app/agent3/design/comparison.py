@@ -17,27 +17,97 @@ from .validation import _invalid_host
 
 class ComparisonTools:
     def list_candidates(self, args: ListCandidates) -> ToolResult:
-        items = [
+        all_artifacts = self.state.database.list_artifacts(self.project_id)
+        all_candidates = [
             item
-            for item in self.state.database.list_artifacts(self.project_id)
-            if item.project_id == self.project_id and item.type == _CANDIDATE_TYPE
+            for item in all_artifacts
+            if item.project_id == self.project_id
+            and item.type == _CANDIDATE_TYPE
+            and not (item.metadata or {}).get("read_only")
         ]
+        active_tid = getattr(self.runtime, "_thread_id", None)
+        if args.scope == "thread" and active_tid:
+            items = [
+                item
+                for item in all_candidates
+                if (item.metadata or {}).get("thread_id") == active_tid
+            ]
+        else:
+            items = list(all_candidates)
+        # Derive post-hoc tier & compact verified metrics by snapshot_sha256 (lock-free, cache-hit compatible)
+        saved_shas = {
+            str((a.metadata or {}).get("snapshot_sha256") or a.content_hash)
+            for a in all_artifacts
+            if a.type == "workspace_saved_vsp3"
+        }
+        verified_metrics: dict[str, dict[str, Any]] = {}
+        for a in all_artifacts:
+            if a.type != "native_analysis_json":
+                continue
+            ameta = a.metadata or {}
+            sha = str(ameta.get("snapshot_sha256") or "")
+            if not sha:
+                continue
+            bucket = verified_metrics.setdefault(sha, {})
+            if isinstance(ameta.get("metric_summary"), dict):
+                bucket.update(ameta["metric_summary"])
+            elif ameta.get("analysis"):
+                analyses_list = bucket.setdefault("analyses", [])
+                if ameta["analysis"] not in analyses_list:
+                    analyses_list.append(ameta["analysis"])
+        render_flags: dict[str, int] = {}
+        for a in all_artifacts:
+            if a.type != "engineering_views_png":
+                continue
+            ameta = a.metadata or {}
+            sha = str(ameta.get("snapshot_sha256") or "")
+            if sha and isinstance(ameta.get("audit_flag_count"), int):
+                render_flags[sha] = ameta["audit_flag_count"]
+
+        def _tier(item: Artifact) -> str:
+            meta = item.metadata or {}
+            if (meta.get("geometry_count") or 0) <= 0 or (meta.get("anomaly_count") or 0) > 0:
+                return "broken"
+            if item.content_hash in saved_shas:
+                return "saved"
+            if item.content_hash in verified_metrics:
+                return "verified"
+            return "draft"
+
         items.sort(key=lambda item: item.created_at, reverse=True)
         page = items[args.offset : args.offset + args.limit]
         end = args.offset + len(page)
+        other_threads = max(0, len(all_candidates) - len(items))
         return _result(
-            f"Found {len(items)} isolated candidates; showing {args.offset + 1 if page else 0}-{end}",
+            f"Found {len(items)} {args.scope}-scoped isolated candidates; showing {args.offset + 1 if page else 0}-{end}",
             {
+                "scope": args.scope,
                 "candidates": [
                     {
                         "candidate_ref": item.id,
-                        "base_ref": item.metadata["base_ref"],
-                        "label": item.metadata["label"],
-                        "base_revision": item.metadata["base_revision"],
+                        "base_ref": item.metadata.get("base_ref"),
+                        "label": item.metadata.get("label"),
+                        "base_revision": item.metadata.get("base_revision", 0),
                         "derived_from": item.metadata.get("derived_from"),
                         "role": self.candidate_role(item),
-                        "geometry_count": item.metadata["geometry_count"],
+                        "tier": _tier(item),
+                        "geometry_count": item.metadata.get("geometry_count"),
                         "snapshot_sha256": item.content_hash,
+                        **(
+                            {"anomaly_count": item.metadata["anomaly_count"]}
+                            if item.metadata.get("anomaly_count")
+                            else {}
+                        ),
+                        **(
+                            {"verified_metrics": verified_metrics[item.content_hash]}
+                            if item.content_hash in verified_metrics
+                            else {}
+                        ),
+                        **(
+                            {"render_audit_flags": render_flags[item.content_hash]}
+                            if item.content_hash in render_flags
+                            else {}
+                        ),
                         **(
                             {"totals": item.metadata["totals"]}
                             if item.metadata.get("totals")
@@ -47,6 +117,8 @@ class ComparisonTools:
                     for item in page
                 ],
                 "total": len(items),
+                "project_total": len(all_candidates),
+                "other_threads_count": other_threads,
                 "offset": args.offset,
                 "returned_count": len(page),
                 "next_offset": end if end < len(items) else None,

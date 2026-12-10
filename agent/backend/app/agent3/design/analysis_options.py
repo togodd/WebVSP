@@ -320,6 +320,7 @@ class FlowSpec(Strict):
     alpha_start_deg: float | None = Field(default=None, ge=-180, le=180)
     alpha_end_deg: float | None = Field(default=None, ge=-180, le=180)
     alpha_points: int | None = Field(default=None, ge=1, le=41)
+    stability_alpha_deg: float | None = Field(default=None, ge=-180, le=180)
     beta_deg: float = Field(default=0.0, ge=-90, le=90)
     re_cref: float | None = Field(default=None, gt=1, le=1e12)
     wake_iter: int | None = Field(default=None, ge=3, le=64)
@@ -333,6 +334,7 @@ class ReferenceSpec(Strict):
     cref: float | None = Field(default=None, gt=0, le=1e6)
     cg: Literal["auto_from_mass"] | list[float] | None = None
     oml_set: int | None = Field(default=None, ge=0, le=999)
+    mass_set: int | None = Field(default=None, ge=0, le=999)
     lifting_set: int | None = Field(default=None, ge=0, le=999)
     length_unit: Literal["m", "ft", "native"] = "m"
     mass_mode: Literal["stored", "effective_solid"] = "stored"
@@ -430,6 +432,8 @@ def _apply_declarative_flow_and_reference(
         }
         if ref.oml_set is not None:
             cm_mass["geom_set"] = ref.oml_set
+        if ref.mass_set is not None:
+            cm_mass["mass_set"] = ref.mass_set
         if ref.densities_kg_m3:
             cm_mass["densities_kg_m3"] = dict(ref.densities_kg_m3)
         if analyses is None and opts.get("analysis") == "comp_mass":
@@ -549,8 +553,24 @@ def _apply_declarative_flow_and_reference(
         existing_s = dict(opts.get("settings") or {}) if isinstance(opts.get("settings"), dict) else {}
         if vs_defaults:
             opts["settings"] = {**vs_defaults, **existing_s}
-        if derived_alpha is not None and not opts.get("conditions"):
+        caller_had_conditions = bool(opts.get("conditions"))
+        if derived_alpha is not None and not caller_had_conditions:
             opts["conditions"] = derived_alpha
+        if (
+            flow is not None
+            and flow.stability_alpha_deg is not None
+            and "vspaero_stability" in requested
+        ):
+            sa = float(flow.stability_alpha_deg)
+            sa_cond = {"alpha_start_deg": sa, "alpha_end_deg": sa, "alpha_points": 1}
+            if analyses is None:
+                if not caller_had_conditions:
+                    opts["conditions"] = sa_cond
+            else:
+                st_entry = dict(bopts.get("vspaero_stability") or {})
+                if "conditions" not in st_entry:
+                    st_entry["conditions"] = sa_cond
+                    bopts["vspaero_stability"] = st_entry
 
     return opts, bopts
 
@@ -770,6 +790,7 @@ class AnalyzeInput(Strict):
                 "mass_mode": self.reference.mass_mode if self.reference else "stored",
                 "stored_mass_unit": self.reference.stored_mass_unit if self.reference else "kg",
                 **({"geom_set": self.reference.oml_set} if (self.reference and self.reference.oml_set is not None) else {}),
+                **({"mass_set": self.reference.mass_set} if (self.reference and self.reference.mass_set is not None) else {}),
                 **({"densities_kg_m3": dict(self.reference.densities_kg_m3)} if (self.reference and self.reference.densities_kg_m3) else {}),
             }
             if self.analyses is None:
@@ -879,15 +900,15 @@ class AnalyzeInput(Strict):
                 if self.options.conditions is not None:
                     if name == "vspaero_stability" and "vspaero_sweep" in self.analyses and "conditions" not in override:
                         c = self.options.conditions
-                        # Pick an exact alpha point inside the sweep grid (prefer 0.0 if on grid, else midpoint grid sample)
-                        # so batch vspaero_stability always matches vspaero_sweep for buildup().
+                        # Pick the cruise-midpoint alpha sample on the sweep grid (e.g. [0,2,4]->2.0, [-2,0,2,4,6]->2.0,
+                        # [-2,0,2]->0.0) so batched vspaero_stability matches buildup(alpha_deg=cruise_aoa) in 1 call.
                         n_pts = max(1, int(c.alpha_points))
                         grid = (
                             [c.alpha_start_deg]
                             if n_pts == 1
                             else [c.alpha_start_deg + i * (c.alpha_end_deg - c.alpha_start_deg) / (n_pts - 1) for i in range(n_pts)]
                         )
-                        stab_alpha = next((a for a in grid if abs(a) < 1e-6), grid[len(grid) // 2])
+                        stab_alpha = grid[(len(grid) - 1) // 2]
                         base["conditions"] = {"alpha_start_deg": stab_alpha, "alpha_end_deg": stab_alpha, "alpha_points": 1}
                     else:
                         base["conditions"] = self.options.conditions.model_dump()

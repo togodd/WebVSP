@@ -5,7 +5,11 @@ import json
 import math
 from typing import Any
 
-from app.agent3.convergence import convergence_summary, standard_convergence
+from app.agent3.convergence import (
+    acceptable_convergence,
+    convergence_summary,
+    standard_convergence,
+)
 
 
 def _one(value):
@@ -172,19 +176,30 @@ def _convergence_hint(analysis: str, data: dict[str, Any], reference: dict[str, 
             "Do not use negative-drag evidence; inspect geometry-set selection and intersections before rerunning."
         )
     if not actions:
-        actions.append(
-            "Make at most ONE bounded diagnostic retry (e.g. narrow alpha range or WakeNumIter 24-32 without rebuilding geometry) "
-            "if stronger convergence is needed; if finite physical coefficients remain at exploratory residual grade "
-            "(common on high-sweep LERX/delta wake roll-up), disclose the residual grade candidly and proceed rather than looping."
-        )
+        if not negative_drag_cases and not nonfinite_cases and not missing and acceptable_convergence(max_residual):
+            actions.append(
+                "Residual grade is 'coarse' (<= -0.05): already accepted by design_ledger buildup. "
+                "Disclose the coarse residual grade candidly and proceed without re-running or increasing WakeNumIter."
+            )
+        else:
+            actions.append(
+                "Make at most ONE bounded diagnostic retry (e.g. narrow alpha range or WakeNumIter 24-32 without rebuilding geometry) "
+                "if stronger convergence is needed; if finite physical coefficients remain at exploratory residual grade "
+                "(common on high-sweep LERX/delta wake roll-up), disclose the residual grade candidly and proceed rather than looping."
+            )
+    hint_status = (
+        "invalid_nonphysical"
+        if (negative_drag_cases or nonfinite_cases)
+        else ("coarse_acceptable" if (not missing and acceptable_convergence(max_residual)) else "unconverged")
+    )
     return {
-        "status": "invalid_nonphysical" if negative_drag_cases else "unconverged",
+        "status": hint_status,
         "max_log10_residual": max_residual,
         "failed_cases": failed_cases,
         "negative_drag_cases": negative_drag_cases,
         "nonfinite_cases": nonfinite_cases,
         "actions": actions,
-        "evidence_scope": "Standard convergence requires all native residuals at or below -2. If the task accepts exploration, apply its residual threshold and disclose the grade without changing required settings.",
+        "evidence_scope": "Standard convergence requires all native residuals at or below -2. Coarse residuals (<= -0.05) are accepted for preliminary buildup when disclosed.",
     }
 
 
@@ -333,6 +348,15 @@ def summarize_stability(evidence: dict[str, Any], products: list[dict[str, Any]]
         rows.append(row)
     digest["rows"] = rows
     digest["row_count"] = len(data.get("stability") or [])
+    mach_eff = (digest.get("effective_setup") or {}).get("MachStart")
+    if isinstance(mach_eff, (int, float)) and mach_eff >= 1.0 and any(
+        isinstance(r.get("CL_alpha"), (int, float)) and r["CL_alpha"] <= 0.1 for r in rows
+    ):
+        digest.setdefault("warnings", []).append(
+            f"WARNING: Supersonic Mach={mach_eff:.2f} VSPAERO VLM returned non-physical CL_alpha <= 0.1 /rad "
+            "(X_np/SM invalid). Use native wave_drag for Ma > 1.0 zero-lift wave drag, and run vspaero_sweep/"
+            "vspaero_stability at subsonic/transonic Mach <= 0.90."
+        )
     digest["convergence"] = _convergence(data.get("convergence"))
     if isinstance(data.get("actuator_disks"), list) and data["actuator_disks"]:
         digest["actuator_disks"] = data["actuator_disks"][:8]
@@ -429,7 +453,8 @@ def summarize_comp_mass(evidence: dict[str, Any], products: list[dict[str, Any]]
     mp = data.get("mass_properties")
     if isinstance(mp, dict):
         compact_mp = {k: mp[k] for k in ("mass_kg", "cg", "total_volume", "length_unit", "inertia_unit",
-                                         "inertia_kg_length2", "component_masses_kg", "approximation") if k in mp}
+                                         "inertia_kg_length2", "component_masses_kg", "mass_set",
+                                         "excluded_point_mass_geoms", "approximation") if k in mp}
         if isinstance(mp.get("components"), list):
             def _mass_val(comp: dict[str, Any]) -> float:
                 raw_m = comp.get("mass_kg")
@@ -467,8 +492,8 @@ def summarize_comp_mass(evidence: dict[str, Any], products: list[dict[str, Any]]
                 compact_mp["symmetric_point_mass_copies"] = sym_dups
                 sample = ", ".join(f"{d['name']} x{d['copy_count']}={d['subtotal_mass_kg']:g} kg" for d in sym_dups[:4])
                 digest["warnings"].append(
-                    f"Symmetry note: OpenVSP applies PointMass per side on XZ-symmetric geoms ({sample}). "
-                    "Divide target total component mass by 2 when setting PointMass on a symmetric wing/tail/pod."
+                    f"Mass-copy note: OpenVSP applies PointMass per surface copy (XZ mirrors and multi-blade props: {sample}). "
+                    "Use vk.set_mass_props(gid, mass_kg=...) which auto-divides by GetTotalNumSurfs, or divide manual PointMass by total copies."
                 )
         digest["mass_properties"] = compact_mp
     else:

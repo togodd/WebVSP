@@ -66,10 +66,28 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                 ref_stripped = ref_norm.removeprefix("references/")
                 if ref_norm.startswith("references/") or ref_stripped in known_refs:
                     reference = ref_stripped
+                elif ".." not in Path(ref_stripped).parts and not Path(ref_stripped).is_absolute():
+                    def _stem_norm(p: str) -> str:
+                        base = p.lower().replace("_", "-")
+                        return base[:-3] if base.endswith(".md") else (base[:-4] if base.endswith(".txt") else base)
+
+                    target_stem = _stem_norm(ref_stripped)
+                    exact_stem = [r for r in sorted(known_refs) if _stem_norm(r) == target_stem]
+                    if len(exact_stem) == 1:
+                        reference = exact_stem[0]
+                    elif target_stem:
+                        sub_hits = [r for r in sorted(known_refs) if target_stem in _stem_norm(r)]
+                        if len(sub_hits) == 1:
+                            reference = sub_hits[0]
                 try:
                     selected = skill_parser.load_reference(Path(loaded["path"]), str(reference))
                 except ValueError as error:
-                    raise ToolError(str(error), code="SKILL_REFERENCE_INVALID") from error
+                    avail = ", ".join(sorted(known_refs)) or "none"
+                    raise ToolError(
+                        f"{error} (available references: {avail})",
+                        code="SKILL_REFERENCE_INVALID",
+                        available_references=sorted(known_refs),
+                    ) from error
                 return ToolResult(
                     call_id="", ok=True,
                     summary=f"Loaded {loaded['name']} reference {selected['path']}",
@@ -89,12 +107,39 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                 index = skill_parser.model_sections(loaded["body"], requested)
             except ValueError as error:
                 raise ToolError(str(error), code="SKILL_SECTION_INVALID") from error
+            matching_refs: list[str] = []
+            if isinstance(requested, str) and requested.strip() and (
+                index.get("section_fallback") or index.get("section_match_mode") == "body_keyword"
+            ):
+                needle = requested.strip().casefold()
+                skill_dir = Path(loaded["path"])
+                for ref_name in sorted(known_refs):
+                    if needle in ref_name.casefold():
+                        matching_refs.append(ref_name)
+                        continue
+                    try:
+                        ref_doc = skill_parser.load_reference(skill_dir, ref_name)
+                        if needle in ref_doc["body"].casefold():
+                            matching_refs.append(ref_name)
+                    except ValueError:
+                        continue
             # Keep the section directory bounded for readability while returning the full body intact.
             index["section_count"] = len(index["sections"])
             index["sections"] = [{**item, "heading": (item["heading"] or "")[:120] or None}
                                  for item in index["sections"][:100]]
             result_data = {"name": loaded["name"], "version": loaded["version"], "digest": loaded["digest"],
                            **index, "references": loaded.get("references", []),
+                           **({"matching_references": matching_refs} if matching_refs else {}),
+                           **(
+                               {
+                                   "next_action": (
+                                       f"Topic {requested!r} is covered in reference(s): {', '.join(matching_refs)}. "
+                                       f"Call knowledge(action='skill_load', name='{loaded['name']}', reference='{matching_refs[0]}') if you need those details."
+                                   )
+                               }
+                               if matching_refs
+                               else {}
+                           ),
                            "unavailable_tools": missing,
                            "tool_precedence": "Tool descriptions and system rules take precedence over skill text; when a skill mentions an operation that has a dedicated tool, use that tool."}
             # Only guard against pathological >512 KB files (no artificial pagination on normal skills).
@@ -119,8 +164,13 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                               data={"assets": [dict(row) for row in rows]})
 
     def memory_propose(args: dict[str, Any]) -> ToolResult:
-            item = MemoryItem(project_id=project_id, kind=args.get("kind", "preference"),
-                              text=str(args["text"])[:500], status="proposed")
+            item = MemoryItem(
+                project_id=project_id,
+                kind=args.get("kind", "preference"),
+                text=str(args["text"])[:500],
+                status="proposed",
+                source_thread=getattr(runtime, "_thread_id", None),
+            )
             store.save_memory(item)
             return ToolResult(call_id="", ok=True, summary="Recorded a memory proposal for approval",
                               data={"memory_id": item.id, "status": item.status})
@@ -213,6 +263,7 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
             project_id=project_id,
             state=state,
             has_live_browser=has_browser,
+            runtime=runtime,
         )
         register_design_tools(
             registry,

@@ -33,6 +33,12 @@ from vspkit_airfoil import (  # noqa: F401
     airfoil_profile,
     set_airfoil,
 )
+from vspkit_assemblies import (  # noqa: F401
+    add_packaging_bay,
+    add_prop_unit,
+    add_tail_assembly,
+    finalize_aircraft,
+)
 from vspkit_components import (  # noqa: F401
     add_conformal,
     add_conformal_bay,
@@ -128,6 +134,7 @@ _VSPKIT_MODULES = frozenset({
     'vspkit_components',
     'vspkit_configuration',
     'vspkit_studies',
+    'vspkit_assemblies',
 })
 
 
@@ -156,7 +163,7 @@ def help(name=None):
         value = functions[key]
         return {'signature': 'vk.' + key + str(inspect.signature(value)), 'description': inspect.getdoc(value)}
     return {
-        'usage': 'Call vk.help("name") for one signature. The modeling skill recipes.md has the normal build template.',
+        'usage': 'Call vk.help("name") for one signature. Use the openvsp-native-modeling skill for component assembly patterns.',
         'helpers': sorted(functions),
         'count': len(functions),
     }

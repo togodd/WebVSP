@@ -87,7 +87,7 @@ export interface ThreadTelemetry {
   steps: ModelStepTelemetry[]
 }
 
-export const DEFAULT_CONTEXT_BUDGET = 110_000
+export const DEFAULT_CONTEXT_BUDGET = 88_000
 
 export const emptyTelemetry = (contextBudget = DEFAULT_CONTEXT_BUDGET): ThreadTelemetry => ({
   model: '',

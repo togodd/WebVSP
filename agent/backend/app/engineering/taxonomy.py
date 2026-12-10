@@ -52,10 +52,19 @@ SPEED_REGIMES: tuple[str, ...] = get_args(SpeedRegime)
 _AIRFRAME_TOPOLOGY_ALIASES: dict[str, str] = {
     "conventional_tail": "conventional",
     "tube_and_wing": "conventional",
+    "t_tail": "conventional",
+    "cruciform": "conventional",
+    "twin_tail": "conventional",
+    "canard_delta": "canard",
+    "delta_canard": "canard",
     "flying_wing": "tailless_flying_wing",
     "tailless": "tailless_flying_wing",
     "blended_wing_body": "bwb",
     "blended_wing": "bwb",
+    "blended_wing_body_vtail": "vtail_ucav",
+    "bwb_vtail": "vtail_ucav",
+    "ucav": "vtail_ucav",
+    "stealth_vtail": "vtail_ucav",
     "vtail": "vtail_ucav",
     "v_tail": "vtail_ucav",
     "tailsitter": "tailsitter_wing",
@@ -87,14 +96,24 @@ _PROPULSION_ARCH_ALIASES: dict[str, str] = {
     "battery_electric": "electric_prop",
     "electric_propeller": "electric_prop",
     "electric_propulsion": "electric_prop",
+    "electric_tiltrotor": "electric_prop",
+    "tiltrotor": "electric_prop",
     "piston": "piston_prop",
     "piston_propeller": "piston_prop",
+    "pusher_prop": "piston_prop",
     "hybrid": "hybrid_parallel",
     "hybrid_electric": "hybrid_parallel",
     "series_hybrid": "hybrid_series",
     "parallel_hybrid": "hybrid_parallel",
+    "single_turbofan": "turbofan",
+    "twin_turbofan": "turbofan",
+    "single_engine_turbofan": "turbofan",
+    "single_engine_dorsal_inlet": "turbofan",
     "jet": "turbojet",
     "afterburning_turbojet": "turbojet_afterburner",
+    "afterburning_turbofan": "turbojet_afterburner",
+    "twin_afterburning_turbofan": "turbojet_afterburner",
+    "afterburner": "turbojet_afterburner",
     "glider": "unpowered",
     "sailplane": "unpowered",
     "none": "unpowered",
@@ -110,10 +129,19 @@ _AIRCRAFT_CLASS_ALIASES: dict[str, str] = {
     "drone": "uav",
     "cargo_uav": "uav",
     "uas": "uav",
+    "ucav": "uav",
+    "combat_uav": "uav",
+    "stealth_uav": "uav",
+    "recon_uav": "uav",
+    "fighter": "supersonic",
+    "light_fighter": "supersonic",
+    "jet_fighter": "supersonic",
     "sailplane": "glider",
     "airliner": "transport",
     "cargo": "transport",
     "vtol": "evtol",
+    "uam": "evtol",
+    "air_taxi": "evtol",
     "rotorcraft": "helicopter",
     "general_aviation": "ga",
 }
@@ -145,6 +173,69 @@ def _canonical_token(raw: str) -> str:
     return raw.strip().lower().replace("-", "_").replace(" ", "_").replace("/", "_")
 
 
+def _fallback_propulsion_arch(tok: str) -> str:
+    if "hybrid" in tok:
+        return "hybrid_series" if "series" in tok else "hybrid_parallel"
+    if "afterburn" in tok:
+        return "turbojet_afterburner"
+    if "turbofan" in tok:
+        return "turbofan"
+    if "turboprop" in tok:
+        return "turboprop"
+    if "turbojet" in tok or "jet" in tok:
+        return "turbojet"
+    if "ducted" in tok or "edf" in tok:
+        return "ducted_fan"
+    if "piston" in tok:
+        return "piston_prop"
+    if "electric" in tok or "battery" in tok or "tiltrotor" in tok:
+        return "electric_prop"
+    return tok
+
+
+_CANONICAL_AIRCRAFT_CLASSES = frozenset({
+    "ga", "uav", "transport", "evtol", "glider", "helicopter", "airship", "supersonic", "hybrid", "custom",
+})
+
+
+def _fallback_aircraft_class(tok: str) -> str:
+    if "evtol" in tok or "uam" in tok:
+        return "evtol"
+    if "uav" in tok or "ucav" in tok or "uas" in tok or "drone" in tok:
+        return "uav"
+    if "fighter" in tok or "supersonic" in tok:
+        return "supersonic"
+    if "vtol" in tok:
+        return "evtol"
+    if "glider" in tok or "sailplane" in tok:
+        return "glider"
+    if "heli" in tok or "rotorcraft" in tok:
+        return "helicopter"
+    if "transport" in tok or "airliner" in tok:
+        return "transport"
+    if "hybrid" in tok:
+        return "hybrid"
+    return tok
+
+
+def _fallback_airframe_topology(tok: str) -> str:
+    if "bwb" in tok or "blended_wing" in tok:
+        return "vtail_ucav" if ("vtail" in tok or "v_tail" in tok) else "bwb"
+    if "flying_wing" in tok or "tailless" in tok:
+        return "tailless_flying_wing"
+    if "canard" in tok:
+        return "canard"
+    if "tailsitter" in tok:
+        return "tailsitter_wing"
+    if "vtail" in tok or "v_tail" in tok or "ucav" in tok:
+        return "vtail_ucav"
+    if "heli" in tok or "multicopter" in tok or "quadcopter" in tok or "rotary" in tok:
+        return "rotary_wing"
+    if any(k in tok for k in ("tiltrotor", "tilt_rotor", "tiltwing", "tilt_wing", "conventional", "high_wing")):
+        return "conventional"
+    return tok
+
+
 def normalize_taxonomy_fields(data: Any) -> Any:
     """Normalize case, punctuation, and unambiguous aerospace synonyms into canonical taxonomy tokens."""
     if not isinstance(data, dict):
@@ -156,6 +247,12 @@ def normalize_taxonomy_fields(data: Any) -> Any:
             continue
         tok = _canonical_token(val)
         mapped = aliases.get(tok, tok)
+        if field == "propulsion_architecture" and mapped not in PROPULSION_ARCHITECTURES:
+            mapped = _fallback_propulsion_arch(mapped)
+        elif field == "aircraft_class" and mapped not in _CANONICAL_AIRCRAFT_CLASSES:
+            mapped = _fallback_aircraft_class(mapped)
+        elif field == "airframe_topology" and mapped not in AIRFRAME_TOPOLOGIES:
+            mapped = _fallback_airframe_topology(mapped)
         if mapped != val:
             if out is None:
                 out = dict(data)

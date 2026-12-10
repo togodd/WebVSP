@@ -30,6 +30,28 @@ class AirfoilSpec(Strict):
     sweep_c4_deg: float = Field(default=0.0, ge=-45, le=65)
     model_size: Literal["xxsmall", "xsmall", "small", "medium", "large", "xlarge", "xxlarge", "xxxlarge"] = "large"
 
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_alpha_aliases(cls, data: Any):
+        if not isinstance(data, dict):
+            return data
+        out = dict(data)
+        if "alpha_start" in out and "alpha_min_deg" not in out:
+            out["alpha_min_deg"] = out.pop("alpha_start")
+        if "alpha_end" in out and "alpha_max_deg" not in out:
+            out["alpha_max_deg"] = out.pop("alpha_end")
+        step = out.pop("alpha_step", None)
+        if step is not None and "alpha_points" not in out:
+            try:
+                lo = float(out.get("alpha_min_deg", -6.0))
+                hi = float(out.get("alpha_max_deg", 18.0))
+                st = float(step)
+                if st > 0 and hi > lo:
+                    out["alpha_points"] = max(5, min(61, int(round((hi - lo) / st)) + 1))
+            except (TypeError, ValueError):
+                pass
+        return out
+
 
 class AirfoilActionInput(Strict):
     version: int | None = Field(default=None, ge=0)

@@ -1,6 +1,44 @@
-# Generic native component primitives
+# Aerospace Component Library & Native Primitives
 
-These signatures are copied from `web/frontend/src/python/python/vspkit_components.py`; dimensions use native model units. They are data-driven by component type, role, orientation and explicit `parent`, never by aircraft name.
+All builders live in `vspkit_assemblies.py`, `vspkit_geometry.py`, and `vspkit_components.py` and produce 100% native OpenVSP geometries editable in FLTK/WASM/VSPAERO. Compose any aircraft configuration from independent functional components instead of copying fixed whole-aircraft templates.
+
+## 1. High-Level Aerospace Component Assemblies (`vspkit_assemblies.py`)
+
+```python
+# Aerodynamic fuselage presets ('ga_cabin'|'uav_slender'|'evtol_cabin'|'transport'|'supersonic') + auto flat end caps
+vk.add_fuselage(name, length, max_width=..., max_height=..., preset='evtol_cabin', x=0, y=0, z=0)
+
+# Empennage / Canard ('conventional'|'t_tail'|'v_tail'|'h_tail'|'canard') with verified overlap & control groups
+vk.add_tail_assembly(kind, x, z=0.0, *, h_span=..., h_area=..., v_span=..., v_area=...,
+                     taper=0.5, sweep_deg=15.0, v_dihedral_deg=38.0, airfoil='0010', controls=True, mass_kg=None)
+
+# Propulsion unit ('tractor'|'pusher'|'tilt_rotor'): mass anchored on nacelle (never PROP); returns hinge_parm_id
+vk.add_prop_unit(name, diameter, x, y=0.0, z=0.0, *, kind='tractor', blades=3, sym='none',
+                 nacelle_length=None, nacelle_diameter=None, mass_kg=None, rpm=None, ct=None, cp=None)
+
+# Closed internal packaging bay ('battery'|'fuel'|'payload'|'avionics'|'cabin_crew') in 'Packaging' set
+vk.add_packaging_bay(name, length, width, height, x, y=0.0, z=0.0, *, kind='battery',
+                     mass_kg=None, cg=None, sym='none', parent='')
+
+# Safe read-only finalization: wires sets, native Wing MAC, stored mass/CG, VSPAERO, SI/Imperial units (zero MassProp side effects)
+vk.finalize_aircraft(oml_geoms=None, lifting_geoms=None, packaging_geoms=None, *,
+                     ref_wing=None, ref_dims=None, vspaero_mode='vlm',
+                     mach=None, vinf=None, rho=None, re_cref=None, cg=None, length_unit=None, use_mode=None)
+```
+
+For multi-tilt-rotor eVTOLs, collect `hinge_parm_id` from each `add_prop_unit(..., kind='tilt_rotor', sym='xz')` and register **one** unified `FlightMode` preset:
+```python
+p1 = vk.add_prop_unit("InboardTilt", 2.4, x=2.6, y=2.2, z=0.62, kind="tilt_rotor", sym="xz", blades=5, mass_kg=180.0)
+p2 = vk.add_prop_unit("OutboardTilt", 2.2, x=2.9, y=4.6, z=0.72, kind="tilt_rotor", sym="xz", blades=5, mass_kg=160.0)
+fm = vk.add_var_preset("FlightMode", {
+    "Cruise": {p1["hinge_parm_id"]: 0.0, p2["hinge_parm_id"]: 0.0},
+    "Hover":  {p1["hinge_parm_id"]: 90.0, p2["hinge_parm_id"]: 90.0},
+})
+smap = {s["name"]: s["id"] for s in fm["settings"]}
+vk.apply_var_preset(fm["id"], smap["Cruise"])  # leaves model in Cruise for VSPAERO
+```
+
+## 2. Low-Level Native OML & Kinematic Primitives (`vspkit_components.py`)
 
 ```python
 def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='', position=(0, 0, 0), parameters=None, loop=False): ...

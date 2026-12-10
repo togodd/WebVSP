@@ -360,6 +360,7 @@ export interface CompMassOptions {
   densities_kg_m3?: Record<string, number>
   slices?: number
   geom_set?: number
+  mass_set?: number
   half_mesh?: boolean
   slice_dir?: 0 | 1 | 2
 }

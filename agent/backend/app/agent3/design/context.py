@@ -174,7 +174,7 @@ class ContextTools:
             # unambiguous instead of failing with a message the caller cannot act on.
             wanted = item is None and kind == _CANDIDATE_TYPE and str(ref).strip().casefold()
             if wanted:
-                matches = [
+                all_matches = [
                     candidate
                     for candidate in self.state.database.list_artifacts(self.project_id)
                     if candidate.project_id == self.project_id
@@ -182,18 +182,25 @@ class ContextTools:
                     and str((candidate.metadata or {}).get("label") or "").casefold()
                     == wanted
                 ]
+                active_tid = getattr(self.runtime, "_thread_id", None)
+                thread_matches = (
+                    [c for c in all_matches if (c.metadata or {}).get("thread_id") == active_tid]
+                    if active_tid
+                    else []
+                )
+                matches = thread_matches or all_matches
                 if len(matches) == 1:
                     return matches[0]
                 if len(matches) > 1:
                     raise ScopeError(
                         "AMBIGUOUS_REFERENCE",
                         f"Several candidates are labelled {ref}.",
-                        "Pass the candidate_ref from vsp_inspect(action='candidates'), not the label.",
+                        "Pass the exact candidate_ref from <working_set> or vsp_inspect(action='candidates'), not the label.",
                     )
             raise ScopeError(
                 "DESIGN_NOT_FOUND",
                 "That snapshot or candidate is not in this project.",
-                "Use the base_ref from workspace(action='freeze_live') or a candidate_ref from vsp_inspect(action='candidates').",
+                "Use the candidate_ref from <working_set>, base_ref from workspace(action='freeze_live'), or build from snapshot_ref='blank'.",
             )
         return item
 
@@ -323,12 +330,14 @@ class ContextTools:
         self, kind: str, data: bytes, meta: dict[str, Any], parent: str | None = None
     ) -> Artifact:
         ref = ("base_" if kind == _BASE_TYPE else "") + uuid4().hex
+        tid = getattr(self.runtime, "_thread_id", None)
+        stamped_meta = {**meta, "thread_id": tid} if (tid and "thread_id" not in meta) else meta
         artifact = self.state.artifacts.create(
             artifact_id=ref,
             project_id=self.project_id,
             artifact_type=kind,
             data=data,
-            metadata=meta,
+            metadata=stamped_meta,
             parent_artifact_id=parent,
         )
         return self.state.database.save_artifact(artifact)

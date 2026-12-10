@@ -23,7 +23,7 @@ _VSPAERO_SETTINGS = (
     'StallModel', 'Clo2D', 'CLMax2D', 'HoverRampFlag', 'HoverRamp',
     'ManualVrefFlag', 'Vref', 'Machref', 'FixedWakeFlag', 'Symmetry',
     'AutoTimeStepFlag', 'AutoTimeNumRevs', 'NumTimeSteps',
-    'StartAveragingTimeStep', 'TimeStepSize',
+    'StartAveragingTimeStep', 'TimeStepSize', 'UseMode',
 )
 _VSPAERO_BY_NORMALIZED = {
     re.sub(r'[^a-z0-9]', '', name.lower()): name for name in _VSPAERO_SETTINGS
@@ -37,6 +37,7 @@ _VSPAERO_ALIASES = {
     'propbladesmode': 'm_PropBladesMode', 'prop_blades_mode': 'm_PropBladesMode',
     'geomset': 'GeomSet', 'geometry_set': 'GeomSet',
     'thin_geom_set': 'ThinGeomSet', 'ref': 'RefFlag',
+    'use_mode': 'UseMode', 'usemode': 'UseMode',
 }
 
 
@@ -108,9 +109,18 @@ def add_control_surface(geom_id, name, u_start=0.2, u_end=0.8, chord_frac=0.25,
         _api("SetVSPAEROControlGroupNameByID")(group_label, group)
         vsp.Update()
         applied_gains = []
+        sym_flag = 0
+        if copies == 2 and role == 'yaw':
+            sp_parm = _api("FindParm")(geom_id, 'Sym_Planar_Flag', 'Sym')
+            if sp_parm:
+                sym_flag = int(round(float(_api("GetParmVal")(sp_parm))))
         for copy in range(copies):
             if gains is not None:
                 gain = float(gains[copy])
+            elif copies == 2 and role == 'yaw' and (sym_flag & getattr(vsp, 'SYM_XZ', 2)):
+                # XZ-mirrored twin fins (H-tail / twin booms / canted twin fins) preserve HingeVec Z-sign
+                # across the XZ mirror, so both rudders must deflect with the SAME sign for net yaw.
+                gain = 1.0
             else:
                 gain = -1 if copy == 1 and role not in ('roll', 'antisymmetric', 'yaw_anti') else 1
             _write_parm(_parm(group, f'Surf_{ss}_{copy:d}_Gain', 'ControlSurfaceGroup'), gain)

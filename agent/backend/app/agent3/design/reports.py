@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import html
 import json
 import re
@@ -26,33 +27,83 @@ from .live_contracts import ArtifactGet, ArtifactRange, ReportBuild
 _JSON_PATH = re.compile(r"[A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*|\[\d+\])*$")
 
 
+def _split_ident_tokens(name: str) -> set[str]:
+    parts = re.findall(r"[A-Z]+(?=[A-Z][a-z]|\d|$)|[A-Z]?[a-z]+|\d+", name.replace("-", "_"))
+    return {p.lower() for p in parts if p}
+
+
+def _suggest_keys(missing: str, available: list[str], limit: int = 8) -> list[str]:
+    """Suggest matching dict keys using both edit distance and token-order-insensitive overlap."""
+    if not missing or not available:
+        return []
+    target_lower = missing.lower()
+    target_tokens = _split_ident_tokens(missing)
+    scored: list[tuple[float, str]] = []
+    for key in available:
+        k_lower = key.lower()
+        k_tokens = _split_ident_tokens(key)
+        seq_ratio = difflib.SequenceMatcher(None, target_lower, k_lower).ratio()
+        token_score = 0.0
+        if target_tokens and k_tokens:
+            hits = 0.0
+            for t in target_tokens:
+                if t in k_tokens:
+                    hits += 1.0
+                elif any(kt.startswith(t) or t.startswith(kt) for kt in k_tokens if min(len(t), len(kt)) >= 2):
+                    hits += 0.75
+            token_score = hits / max(len(target_tokens), len(k_tokens))
+        score = max(seq_ratio, token_score)
+        if score >= 0.45:
+            scored.append((score, key))
+    scored.sort(key=lambda item: (-item[0], len(item[1]), item[1]))
+    return [key for _, key in scored[:limit]]
+
+
+class _JsonPathMiss(Exception):
+    def __init__(self, code: str, message: str, matched_path: str, missing_segment: str, parent_node: Any):
+        super().__init__(message)
+        self.code = code
+        self.matched_path = matched_path
+        self.missing_segment = missing_segment
+        self.parent_node = parent_node
+
+
 def _json_path(document: Any, query: str) -> Any:
     """A deliberately small dotted path; no eval, filters or wildcards."""
-    query = re.sub(r"\.(\d+)(?=\.|$)", r"[\1]", query)
-    if not _JSON_PATH.fullmatch(query):
-        raise ScopeError(
+    normalized = re.sub(r"\.(\d+)(?=\.|$)", r"[\1]", query.strip())
+    if not _JSON_PATH.fullmatch(normalized):
+        raise _JsonPathMiss(
             "INVALID_QUERY",
-            "Use a dotted JSON path with optional array indices.",
-            "Example: data.stability[0].fields.CL_Total",
+            "Use a dotted JSON path with optional array indices (e.g. data.stability[0].fields.Alpha_CMm).",
+            "",
+            query,
+            document,
         )
     value = document
-    for name, index in re.findall(r"([A-Za-z_][\w-]*)|\[(\d+)\]", query):
+    matched = ""
+    for name, index in re.findall(r"([A-Za-z_][\w-]*)|\[(\d+)\]", normalized):
         if name:
             if not isinstance(value, dict) or name not in value:
-                raise ScopeError(
+                raise _JsonPathMiss(
                     "INVALID_QUERY",
                     f"JSON path not found: {name}",
-                    "Inspect the artifact's top-level keys first.",
+                    matched,
+                    name,
+                    value,
                 )
+            matched = f"{matched}.{name}" if matched else name
             value = value[name]
         else:
             position = int(index)
             if not isinstance(value, list) or position >= len(value):
-                raise ScopeError(
+                raise _JsonPathMiss(
                     "INVALID_QUERY",
                     f"JSON array index not found: [{position}]",
-                    "Request an index inside the returned array.",
+                    matched,
+                    f"[{position}]",
+                    value,
                 )
+            matched = f"{matched}[{position}]"
             value = value[position]
     return value
 
@@ -255,20 +306,53 @@ class ReportsTools:
                 )
             try:
                 value = _json_path(document, args.query)
-            except ScopeError as error:
-                keys = list(document)[:40] if isinstance(document, dict) else []
-                preview = text[:2000]
+            except _JsonPathMiss as miss:
+                top_keys = [str(k) for k in list(document)[:40]] if isinstance(document, dict) else []
+                parent = miss.parent_node
+                parent_label = miss.matched_path or "<root>"
+                if isinstance(parent, dict):
+                    avail_keys = [str(k) for k in list(parent)[:80]]
+                    suggestions = _suggest_keys(miss.missing_segment, avail_keys)
+                    parent_text = json.dumps(parent, ensure_ascii=False, default=str)
+                    preview = parent_text[:3000]
+                    truncated = len(parent_text) > len(preview)
+                elif isinstance(parent, list):
+                    avail_keys = []
+                    suggestions = []
+                    parent_text = json.dumps(parent[:3], ensure_ascii=False, default=str)
+                    preview = parent_text[:3000]
+                    truncated = len(parent) > 3 or len(parent_text) > len(preview)
+                else:
+                    avail_keys = top_keys
+                    suggestions = []
+                    preview = text[:2000]
+                    truncated = len(text) > len(preview)
+                dym_clause = f"; did you mean: {', '.join(suggestions[:4])}?" if suggestions else ""
+                next_hint = (
+                    f"Use the parent content above directly or query '{miss.matched_path}.{suggestions[0]}' "
+                    f"(if nested) — do NOT repeat missing path '{args.query}'."
+                    if suggestions and miss.matched_path
+                    else (
+                        f"Use available_keys / content at '{parent_label}' directly — "
+                        f"do NOT repeat missing path '{args.query}'."
+                    )
+                )
                 return _result(
-                    "Queried JSON path was not found; returned metadata and a bounded preview",
+                    f"JSON path '{args.query}' not found at '{parent_label}' (missing '{miss.missing_segment}'{dym_clause}); returned parent keys and preview",
                     {
                         **data,
                         "query": args.query,
                         "query_available": False,
-                        "query_error": error.code,
-                        "available_top_level_keys": keys,
+                        "query_error": miss.code,
+                        "matched_path": parent_label,
+                        "missing_segment": miss.missing_segment,
+                        "available_keys": avail_keys,
+                        **({"did_you_mean": suggestions} if suggestions else {}),
+                        **({"array_length": len(parent)} if isinstance(parent, list) else {}),
+                        "available_top_level_keys": top_keys,
                         "content": preview,
-                        "truncated": len(text) > len(preview),
-                        "next_action": "Retry with one of available_top_level_keys or read a character range.",
+                        "truncated": truncated,
+                        "next_action": next_hint,
                     },
                 )
             text = json.dumps(value, ensure_ascii=False, default=str)

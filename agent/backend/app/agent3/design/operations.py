@@ -193,6 +193,23 @@ class OperationsTools:
             )
         adv_link_count = int((built.configuration_counts or {}).get("adv_links") or 0)
         has_adv_links = bool(built.adv_link_readback) or adv_link_count > 0
+        # Carry forward geometries metadata (updating renamed parts) so working_set_brief
+        # never loses active_geometries after a vsp_edit turn.
+        prior_geoms = item.metadata.get("geometries")
+        carried_geoms = None
+        if isinstance(prior_geoms, list):
+            renames = {
+                str((op.get("target") or {}).get("geometry_id") or ""): str(op.get("name"))
+                for op in operations
+                if isinstance(op, dict) and op.get("kind") == "rename_geometry" and op.get("name")
+            }
+            carried_geoms = [
+                ({**g, "name": renames[g["id"]]} if isinstance(g, dict) and g.get("id") in renames else dict(g))
+                if isinstance(g, dict)
+                else g
+                for g in prior_geoms
+            ]
+        prior_script_ref = item.metadata.get("script_ref") or item.metadata.get("script_diverged_from")
         description = {
             "base_ref": base.id,
             "parent_candidate_id": item.id,
@@ -202,6 +219,8 @@ class OperationsTools:
             "model_ref": item.metadata.get("model_ref"),
             "label": args.label,
             "geometry_count": built.geometry_count,
+            **({"geometries": carried_geoms} if carried_geoms is not None else {}),
+            **({"script_diverged_from": prior_script_ref} if prior_script_ref else {}),
             "operations": operations,
             **(
                 {"totals": [entry.model_dump() for entry in built.totals]}
@@ -252,6 +271,16 @@ class OperationsTools:
                 "analysis_status": "not_run",
                 "changed": True,
                 **archived,
+                **(
+                    {
+                        "script_divergence_note": (
+                            f"This vsp_edit candidate now diverges from earlier script_ref='{prior_script_ref}'; "
+                            "continue with vsp_edit or inspect before scripting so you do not overwrite these edits."
+                        )
+                    }
+                    if prior_script_ref
+                    else {}
+                ),
                 **({"warnings": built.warnings} if built.warnings else {}),
                 **(
                     {"planform": [item.model_dump() for item in built.planform]}

@@ -18,6 +18,7 @@ import vspkitInspect from './python/vspkit_inspect.py?raw'
 import vspkitConfiguration from './python/vspkit_configuration.py?raw'
 import vspkitStudies from './python/vspkit_studies.py?raw'
 import vspkitComponents from './python/vspkit_components.py?raw'
+import vspkitAssemblies from './python/vspkit_assemblies.py?raw'
 // Bundled upstream files keep the src/python_api package layout so gaps stay visible.
 import openvspUtilities from './python/packages/openvsp/openvsp/utilities.py?raw'
 import openvspDegenParser from './python/packages/openvsp/openvsp/degen_geom_parse.py?raw'
@@ -137,6 +138,7 @@ async function setupLive(pyodide: PyodideInterface): Promise<void> {
     'vspkit_configuration.py': vspkitConfiguration,
     'vspkit_studies.py': vspkitStudies,
     'vspkit_components.py': vspkitComponents,
+    'vspkit_assemblies.py': vspkitAssemblies,
     'openvsp/utilities.py': openvspUtilities,
     'openvsp/degen_geom_parse.py': openvspDegenParser,
     'openvsp/surface_patches.py': openvspPatches,

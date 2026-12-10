@@ -74,33 +74,31 @@ def _catalogue():
     return {"vspkit": {name: describe(node, name) for name, node in helpers.items()}, "openvsp": native}
 
 
-_TIER0_HELPERS = (
-    "batch",
-    "add_fuselage",
-    "add_loft_body",
-    "add_wing",
-    "add_wing_panels",
-    "add_multi_wing",
-    "add_pod",
-    "add_prop",
-    "add_flow_duct",
-    "add_stack_preset",
-    "attach_to_surface",
-    "add_control_surface",
-    "add_subsurface",
-    "add_adv_link",
-    "geometry_set",
-    "set_xsec_skinning",
-    "set_airfoil_modifiers",
-    "configure_vspaero",
-    "audit_geometry",
-    "model_summary",
+_TIER0_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (
+        "Bodies & Wings",
+        ("batch", "add_fuselage", "add_loft_body", "add_wing", "add_wing_panels", "add_multi_wing", "set_airfoil"),
+    ),
+    (
+        "Empennage & Propulsion",
+        ("add_tail_assembly", "add_prop_unit", "add_pod", "add_prop", "add_flow_duct"),
+    ),
+    (
+        "Packaging, Kinematics & Controls",
+        ("add_packaging_bay", "add_hinge", "add_control_surface", "add_var_preset", "apply_var_preset", "geometry_set"),
+    ),
+    (
+        "Mass, Finalize & Audit",
+        ("set_mass_props", "finalize_aircraft", "configure_vspaero", "audit_geometry", "model_summary"),
+    ),
 )
+
+_TIER0_HELPERS: tuple[str, ...] = tuple(name for _, names in _TIER0_GROUPS for name in names)
 
 
 @lru_cache(maxsize=1)
 def tier0_vspkit_card() -> str:
-    """Auto-generated static SSOT vspkit core API card for Turn-1 modeling."""
+    """Auto-generated static SSOT vspkit core API card for Turn-1 component composition."""
     try:
         vspkit_cat = _catalogue()["vspkit"]
     except Exception:
@@ -108,25 +106,21 @@ def tier0_vspkit_card() -> str:
     lines = [
         "<vspkit_core_api>",
         "Auto-generated SSOT signatures (import openvsp as vsp, vspkit as vk). "
-        "Do NOT call python_api one function per turn; if you need full docstrings for vspkit, "
-        "call vsp_inspect(action='python_api', module='vspkit', query='') ONCE (returns all helpers) "
-        "or pass comma-separated names:",
+        "Do NOT call python_api one function per turn; call vsp_inspect(action='python_api', module='vspkit', query='') ONCE for all helpers:",
     ]
-    for name in _TIER0_HELPERS:
-        entry = vspkit_cat.get(name)
-        if not entry:
-            continue
-        lines.append(f"- vk.{entry['signature']}")
+    for group_label, names in _TIER0_GROUPS:
+        lines.append(f"[{group_label}]")
+        for name in names:
+            entry = vspkit_cat.get(name)
+            if not entry:
+                continue
+            lines.append(f"- vk.{entry['signature']}")
     lines.extend([
-        "Invariants: vk.add_* returns dict (use ['geom_id']; pure geom dicts also auto-unwrap in vsp.*); "
-        "pose supports x/y/z or position=(x,y,z) & rotation=(rx,ry,rz); "
-        "add_wing_panels/add_multi_wing panels: use 'semi_span' (per-side span, recommended for sym='xz') OR 'span' (FULL-SPAN both sides combined), plus sweep_le_deg/dihedral_deg/twist_deg; "
-        "add_prop: omit rpm/ct/cp for geometry-only prop, or pass all 3 (rpm, ct, cp) together and include prop in ThinGeomSet/GeomSet; "
-        "chevron uses number/amplitude/peak_radius/valley_radius; "
-        "loft sections never set skinning.continuity>0 on station 0 or last station (OpenVSP forces C0 at endpoints); "
-        "super_ellipse native XSecCurve parms are Super_Width/Super_Height (not Width/Height); "
-        "SYM_XZ=2 (left-right), NEVER Sym_Planar_Flag=1 (SYM_XY vertical); "
-        "use separate Packaging, External_OML, and Lifting (wings/tails ONLY for ThinGeomSet) sets; "
+        "Invariants: vk.add_* returns dict (use ['geom_id']; pure geom dicts auto-unwrap in vsp.*); "
+        "add_wing_panels/add_multi_wing panels use 'semi_span' (recommended for sym='xz') or 'span' (FULL-SPAN), plus sweep_le_deg/dihedral_deg/twist_deg; "
+        "add_prop_unit puts mass on nacelle (NEVER PointMass on PROP — avoids 5x jump) and returns hinge_parm_id for ONE unified vk.add_var_preset('FlightMode', ...); "
+        "NEVER call vsp.ExecAnalysis('MassProp') in scripts (hides geoms) — call vk.finalize_aircraft(...) at script end to wire External_OML/Lifting/Packaging sets, native MAC, stored mass/CG, VSPAERO, and SI units; "
+        "SYM_XZ=2 (left-right), NEVER Sym_Planar_Flag=1; loft endpoints never set skinning.continuity>0; "
         "patch scripts via vsp_python(script_ref=..., edits=[...]) (auto-replays on original base snapshot).",
         "</vspkit_core_api>",
     ])

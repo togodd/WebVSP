@@ -40,6 +40,17 @@ class Annotations(Strict):
     neutral_point: tuple[Number, Number, Number] | None = None
     focus_geoms: list[str] | None = Field(default=None, max_length=12)
 
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_xray_preset(cls, value: Any) -> Any:
+        if isinstance(value, dict) and str(value.get("view_preset") or "").strip().lower() == "xray":
+            out = dict(value)
+            out["view_preset"] = "detail_4view"
+            if not out.get("style"):
+                out["style"] = "xray"
+            return out
+        return value
+
     @field_validator("cg", "neutral_point", mode="before")
     @classmethod
     def json_array_to_vector(cls, value):
@@ -241,10 +252,24 @@ def execute(tools, args: RenderInput):
         if args.annotations.camera is not None and not args.annotations.silhouette_view
         else (args.annotations.view_preset or 'ortho_4view')
     )
+    audit_flag_count = 0
+    if isinstance(audit, dict):
+        audit_flag_count += len(audit.get('detached_parts') or [])
+        audit_flag_count += len(audit.get('asymmetry_warnings') or [])
+    seam_d = receipt.seam_audit if isinstance(receipt.seam_audit, dict) else {}
+    floating_count = seam_d.get('floating_seam_count')
+    if isinstance(floating_count, int) and not isinstance(floating_count, bool):
+        audit_flag_count += floating_count
+    else:
+        audit_flag_count += sum(
+            1 for p in (seam_d.get('pairs') or [])
+            if isinstance(p, dict) and p.get('status') in {'floating_seam', 'floating'}
+        )
     artifact = tools.save('engineering_views_png', data, {
         'source_ref': source.id, 'snapshot_sha256': source.content_hash, 'model_label': label,
         'annotations': ann_dump, 'name': 'engineering-views.png',
         'view_type': receipt.view_type, 'bounds': receipt.bounds, 'length_unit': receipt.length_unit,
+        'audit_flag_count': audit_flag_count,
         **({'blueprint_calibration_ref': bp_cal_ref} if bp_cal_ref else {}),
     }, source.id)
     style_tag = (

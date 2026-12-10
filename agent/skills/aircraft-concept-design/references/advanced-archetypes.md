@@ -20,8 +20,9 @@ Use the 4D orthogonal taxonomy fields on `vehicle_profile`, `loads_weight`, and 
 
 ## 2. eVTOL (Lift+Cruise / Tiltrotor / Multicopter)
 - **3D OpenVSP (`vsp_python`)**:
-  - Use `vk.add_joint` (`HINGE`) for tilting nacelles/rotors, `vk.add_prop(..., rpm=..., ct=..., cp=..., hub_diameter=...)` for prescribed actuator disks, and `vk.add_mode("Hover", ...)` / `vk.add_mode("Cruise", ...)` to freeze hover vs cruise poses.
-  - `vk.configure_vspaero(mode="vlm", ...)` automatically retains `PROP` actuator disks in `ThinGeomSet` alongside wings while excluding thick fuselages/booms.
+  - Compose `vk.add_fuselage(..., preset="evtol_cabin")` + `vk.add_wing_panels` + `vk.add_tail_assembly("v_tail"|"t_tail", ...)` + `vk.add_prop_unit(..., kind="tilt_rotor", sym="xz", mass_kg=...)` (keeps propulsion mass on the nacelle — never `PointMass` on `PROP`) + `vk.add_packaging_bay("BatteryPack", ..., parent=fus["geom_id"], mass_kg=...)`.
+  - Collect `hinge_parm_id` from all tilt-rotor units into **one** unified `vk.add_var_preset("FlightMode", {"Cruise": {...}, "Hover": {...}})` (apply `"Cruise"` before VSPAERO), then call `vk.finalize_aircraft(..., length_unit="m")`.
+  - `vk.configure_vspaero(mode="vlm", ...)` automatically retains `PROP` actuator disks in `ThinGeomSet` alongside wings when `rpm/ct/cp` are prescribed while excluding thick fuselages/booms.
 - **Conceptual Physics (`design_ledger`)**:
   - Pass `vtol_mode="tiltrotor_tiltwing"` or `"lift_cruise"` (or `"multicopter"` with `airframe_topology="rotary_wing"`, omitting `sref_m2`/`aspect_ratio` on `loads_weight`!), `n_rotors`, `hover_disk_loading_pa`, `figure_of_merit`, and `battery_energy_wh`.
   - `action="performance"` automatically emits `regime_analysis.evtol_transition`: speed-vs-wing-lift-share transition corridor, tilt schedule, OEI hover margin (`tw_oei >= 1.05`), and battery hover/OEI C-rate voltage-sag warnings.

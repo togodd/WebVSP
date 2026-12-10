@@ -11,14 +11,14 @@ Use after a frozen snapshot exists and a flow, reference, or stability question 
 
 ## 1-Call DAG Multi-Physics Closure (Preferred Fast Path)
 
-Use **one** `vsp_analyze` call with declarative `flow` and `reference` — the backend automatically derives SI ISA properties (`Vinf`, `MachStart`, `Rho`, `ReCref`), defaults `comp_mass` (`stored/kg/m`), runs Phase-1 (`comp_mass` + `parasite_drag`) in parallel, and injects the exact native CG (`Xcg/Ycg/Zcg`) and ISA flow into Phase-2 (`vspaero_sweep`, `vspaero_stability`, `wave_drag`):
+Pass `vk.finalize_aircraft()`'s returned `sets` (`oml_set`, `lifting_set`, `mass_set`) and `reference` (`sref`, `bref`, `cref`) directly into **one** `vsp_analyze` call with declarative `flow` and `reference` — the backend automatically derives SI ISA properties (`Vinf`, `MachStart`, `Rho`, `ReCref`), defaults `comp_mass` (`stored/kg/m`), runs Phase-1 (`comp_mass` + `parasite_drag`) in parallel, and injects the exact native CG (`Xcg/Ycg/Zcg`) and ISA flow into Phase-2 (`vspaero_sweep`, `vspaero_stability`, `wave_drag`):
 
 ```json
 {
   "snapshot_ref": "<candidate_ref>",
   "analyses": ["comp_mass", "parasite_drag", "vspaero_sweep", "vspaero_stability"],
   "flow": {"altitude_m": 6000, "mach": 0.72, "alpha_deg": [-2, 0, 2, 4, 6], "wake_iter": 24},
-  "reference": {"sref": 20.0, "bref": 10.0, "cref": 2.1, "cg": "auto_from_mass", "oml_set": 4, "lifting_set": 5}
+  "reference": {"sref": 20.0, "bref": 10.0, "cref": 2.1, "cg": "auto_from_mass", "oml_set": 4, "lifting_set": 5, "mass_set": 0}
 }
 ```
 Add `"wave_drag"` to `analyses` when Mach > 1. Then close the project ledger in **one** call (`version` is optional and `snapshot_ref` auto-binds baseline + matches latest physics evidence):

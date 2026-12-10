@@ -745,4 +745,598 @@ def test_design_ledger_stage0_ergonomics_and_sliced_error_schema():
     assert "duration_s" in raw_inlined
 
 
+def test_artifact_get_missing_json_path_returns_parent_keys_and_breaks_loops(tmp_path):
+    from app.agent3.design.live_contracts import ArtifactGet
+    from app.agent3.design.reports import ReportsTools
+    from app.agent3.tool_adapter import BreakerState, _tool_from_spec
+
+    stab_doc = {
+        "solver_launches": 1,
+        "analysis": "vspaero_stability",
+        "data": {
+            "stability": [
+                {
+                    "id": "EIDKCIM",
+                    "fields": {
+                        "Alpha_CD": [0.012],
+                        "Alpha_CL": [0.137],
+                        "Alpha_CMm": [-0.042],
+                        "Base_CL": [0.45],
+                        "Base_CMm": [-0.015],
+                        "Beta_CMn": [0.008],
+                    },
+                }
+            ]
+        },
+    }
+    raw_bytes = json.dumps(stab_doc).encode("utf-8")
+    raw_sha = hashlib.sha256(raw_bytes).hexdigest()
+    art_file = tmp_path / raw_sha
+    art_file.write_bytes(raw_bytes)
+    art = Artifact(
+        id="art_stab_1",
+        project_id="p1",
+        type="native_analysis_json",
+        path=str(art_file),
+        content_hash=raw_sha,
+        size_bytes=len(raw_bytes),
+        metadata={"analysis": "vspaero_stability"},
+    )
+
+    class _Reports(ReportsTools):
+        def __init__(self):
+            self.project_id = "p1"
+            self.state = SimpleNamespace(
+                database=SimpleNamespace(get_artifact=lambda ref: art if ref == "art_stab_1" else None),
+                artifacts=SimpleNamespace(path_for=lambda sha: art_file),
+            )
+
+    rt = _Reports()
+    res = rt.open_artifact(ArtifactGet(artifact_ref="art_stab_1", query="data.stability.0.fields.CM_Alpha"))
+    assert res.ok is True
+    assert res.data["query_available"] is False
+    assert res.data["matched_path"] == "data.stability[0].fields"
+    assert res.data["missing_segment"] == "CM_Alpha"
+    assert "Alpha_CMm" in res.data["available_keys"]
+    assert "Alpha_CMm" in res.data.get("did_you_mean", [])
+    assert "Alpha_CMm" in res.data["content"] and "-0.042" in res.data["content"]
+
+    # Tool adapter fast-breaks repeated missing artifact_get queries on the very next call,
+    # and dedups + breaks repeated valid artifact_get calls on call #2/#3.
+    exec_calls: list[str] = []
+    reg = Registry()
+    reg.register(
+        ToolSpec(
+            name="artifact_get",
+            family="design",
+            description="Read artifact",
+            parameters=ArtifactGet.model_json_schema(),
+            effect="read",
+            approval="auto",
+        ),
+        lambda args: (exec_calls.append(str(args.get("query"))), rt.open_artifact(ArtifactGet.model_validate(args)))[1],
+        validator=ArtifactGet.model_validate,
+    )
+    facade = ToolSpec(
+        name="vsp_inspect",
+        description="inspect",
+        family="design",
+        effect="read",
+        parameters={
+            "type": "object",
+            "properties": {
+                "action": {"type": "string"},
+                "artifact_ref": {"type": "string"},
+                "query": {"type": ["string", "null"]},
+                "range": {"type": ["object", "null"]},
+            },
+            "required": ["action"],
+        },
+    )
+    tool = _tool_from_spec(facade, reg, "th_art_loop", breaker=BreakerState())
+
+    # Missing JSON path: 1st executes and returns parent keys/did_you_mean; 2nd is immediately DUPLICATE_LOOKUP_LOOP!
+    _, m1 = tool.func(action="artifact", artifact_ref="art_stab_1", query="data.stability.0.fields.CM_Alpha")
+    assert m1["ok"] is True and m1["data"]["query_available"] is False
+    _, m2 = tool.func(action="artifact", artifact_ref="art_stab_1", query="data.stability.0.fields.CM_Alpha")
+    assert m2["ok"] is False and m2["data"]["code"] == "DUPLICATE_LOOKUP_LOOP"
+    assert exec_calls == ["data.stability.0.fields.CM_Alpha"]
+
+    # Valid JSON path: 1st executes, 2nd cache_hit, 3rd DUPLICATE_LOOKUP_LOOP
+    _, v1 = tool.func(action="artifact", artifact_ref="art_stab_1", query="data.stability.0.fields.Alpha_CMm")
+    assert v1["ok"] is True and "-0.042" in v1["data"]["content"]
+    _, v2 = tool.func(action="artifact", artifact_ref="art_stab_1", query="data.stability.0.fields.Alpha_CMm")
+    assert v2["ok"] is True and v2["data"]["cache_hit"] is True
+    _, v3 = tool.func(action="artifact", artifact_ref="art_stab_1", query="data.stability.0.fields.Alpha_CMm")
+    assert v3["ok"] is False and v3["data"]["code"] == "DUPLICATE_LOOKUP_LOOP"
+    assert exec_calls == ["data.stability.0.fields.CM_Alpha", "data.stability.0.fields.Alpha_CMm"]
+
+
+def test_skill_load_graceful_section_fallback_and_reference_discovery():
+    from app.agent3 import skill_parser
+
+    body = (
+        "# Aircraft concept design\n\n"
+        "Use sizing and mission closure.\n\n"
+        "## Fast Zero-to-One Closed-Loop Workflow\n\n"
+        "Build, render, analyze, close.\n"
+    )
+    # Topic keyword not in headings or body falls back cleanly to full SKILL.md instead of hard-failing
+    fb = skill_parser.model_sections(body, "BWB")
+    assert fb["section_fallback"] is True
+    assert fb["requested_section"] == "BWB"
+    assert "Fast Zero-to-One Closed-Loop Workflow" in fb["body"]
+
+    # Topic keyword present in a section body returns that section directly
+    hit = skill_parser.model_sections(body, "closure")
+    assert hit["section_match_mode"] == "body_keyword"
+    assert "mission closure" in hit["body"]
+
+    # Ambiguous substring matching multiple headings returns concatenated matches instead of erroring
+    multi_body = "# Overview\nintro\n## Wing Modeling\nwing\n## Tail Modeling\ntail\n"
+    multi = skill_parser.model_sections(multi_body, "Modeling")
+    assert multi["section_match_mode"] == "heading_multi"
+    assert "wing" in multi["body"] and "tail" in multi["body"]
+
+    # Out-of-range integer section still errors clearly
+    with pytest.raises(ValueError, match="分段编号"):
+        skill_parser.model_sections(body, 99)
+
+
+def test_design_ledger_wire_schema_exposes_spec_quantity_enum_and_numeric_error():
+    from app.agent3.ledger.contracts import DesignSpec, LedgerUpdate
+    from app.agent3.model_tools import DESCRIPTIONS, _wire_schema
+
+    wire = _wire_schema("design_ledger", LedgerUpdate.model_json_schema())
+    spec_items = wire["properties"]["specs"]["items"]
+    qty_prop = spec_items["properties"]["quantity"]
+    assert "mass" in qty_prop["enum"] and "span" in qty_prop["enum"] and "l_d" in qty_prop["enum"]
+    assert "lower" in spec_items["properties"] and "upper" in spec_items["properties"]
+    assert "NOT a number" in DESCRIPTIONS["design_ledger"]
+
+    # Numeric quantity produces a crystal-clear actionable error
+    with pytest.raises(Exception) as exc_info:
+        DesignSpec.model_validate({"id": "REQ-01", "name": "MTOW", "quantity": 2400, "unit": "kg"})
+    msg = str(exc_info.value)
+    assert "NOT a number" in msg and "lower" in msg and "upper" in msg
+
+    # Physical aliases normalize cleanly
+    spec_mass = DesignSpec.model_validate({"id": "R1", "name": "MTOW", "quantity": "total_mass", "unit": "kg", "upper": 2400})
+    assert spec_mass.quantity == "mass"
+    spec_cg = DesignSpec.model_validate({"id": "R2", "name": "CG", "quantity": "x_cg", "unit": "m", "upper": 4.0})
+    assert spec_cg.quantity == "xcg"
+
+
+def test_duplicate_tool_call_compaction_and_escalating_cooldown():
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+    from app.agent3.task_middleware import (
+        _compact_duplicate_tool_calls,
+        _duplicate_loop_cooldowns,
+    )
+
+    big_code = "import vspkit as vk\n" + ("# line\n" * 60)
+    assert len(big_code) > 300
+
+    # Normal run with no duplicates: returned verbatim (zero KV-cache disruption)
+    normal = [
+        HumanMessage(content="Build eVTOL"),
+        AIMessage(content="", tool_calls=[{"name": "vsp_python", "args": {"code": big_code}, "id": "c1", "type": "tool_call"}]),
+        ToolMessage(
+            content=json.dumps({"ok": True, "summary": "ok", "data": {"candidate_ref": "cand_1"}}),
+            tool_call_id="c1",
+            name="vsp_python",
+        ),
+    ]
+    assert _compact_duplicate_tool_calls(normal) is normal
+    assert _duplicate_loop_cooldowns(normal) == {}
+
+    # Repeat #1 (cache_hit) + Repeat #2 (DUPLICATE_CALL_LOOP):
+    # - Original c1 stays verbatim; c2 & c3 have oversized args compacted
+    # - 1st DUPLICATE_CALL_LOOP triggers immediate 1-turn pause on vsp_python
+    msgs = [
+        *normal,
+        AIMessage(
+            content="",
+            tool_calls=[{"name": "vsp_python", "args": {"code": big_code}, "id": "c2", "type": "tool_call"}],
+            additional_kwargs={"tool_calls": [{"id": "c2"}]},
+        ),
+        ToolMessage(
+            content=json.dumps({"ok": True, "summary": "reused", "data": {"reused": True, "cache_hit": True, "candidate_ref": "cand_1"}}),
+            tool_call_id="c2",
+            name="vsp_python",
+        ),
+        AIMessage(content="", tool_calls=[{"name": "vsp_python", "args": {"code": big_code}, "id": "c3", "type": "tool_call"}]),
+        ToolMessage(
+            content=json.dumps({"ok": False, "summary": "dup", "data": {"code": "DUPLICATE_CALL_LOOP", "candidate_ref": "cand_1"}}),
+            tool_call_id="c3",
+            name="vsp_python",
+            status="error",
+        ),
+    ]
+    compacted = _compact_duplicate_tool_calls(msgs)
+    assert compacted[1].tool_calls[0]["args"]["code"] == big_code  # original preserved!
+    assert compacted[3].tool_calls[0]["args"]["_omitted_duplicate_args"] is True
+    assert compacted[3].tool_calls[0]["args"]["candidate_ref"] == "cand_1"
+    assert "tool_calls" not in (compacted[3].additional_kwargs or {})
+    assert compacted[5].tool_calls[0]["args"]["_omitted_duplicate_args"] is True
+
+    cd1 = _duplicate_loop_cooldowns(msgs)
+    assert cd1["vsp_python"]["dup_turns"] == 1
+    assert cd1["vsp_python"]["remaining_turns"] == 1
+    assert cd1["vsp_python"]["locked_for_turn"] is False
+
+    # After 1 turn with another tool (vsp_analyze), 1-turn cooldown expires
+    msgs.extend([
+        AIMessage(content="", tool_calls=[{"name": "vsp_analyze", "args": {"snapshot_ref": "cand_1"}, "id": "c4", "type": "tool_call"}]),
+        ToolMessage(content=json.dumps({"ok": True, "summary": "analyzed", "data": {}}), tool_call_id="c4", name="vsp_analyze"),
+    ])
+    assert _duplicate_loop_cooldowns(msgs) == {}
+
+    # Sawtooth recurrence: model repeats identical vsp_python again -> escalating 3-turn cooldown!
+    msgs.extend([
+        AIMessage(content="", tool_calls=[{"name": "vsp_python", "args": {"code": big_code}, "id": "c5", "type": "tool_call"}]),
+        ToolMessage(
+            content=json.dumps({"ok": False, "summary": "dup", "data": {"code": "DUPLICATE_CALL_LOOP", "candidate_ref": "cand_1"}}),
+            tool_call_id="c5",
+            name="vsp_python",
+            status="error",
+        ),
+    ])
+    cd2 = _duplicate_loop_cooldowns(msgs)
+    assert cd2["vsp_python"]["dup_turns"] == 2
+    assert cd2["vsp_python"]["remaining_turns"] == 3
+
+    # After 1 more other-tool turn, STILL paused (remaining=2) — no more 1-turn amnesia sawtooth!
+    msgs.extend([
+        AIMessage(content="", tool_calls=[{"name": "vsp_render", "args": {"snapshot_ref": "cand_1"}, "id": "c6", "type": "tool_call"}]),
+        ToolMessage(content=json.dumps({"ok": True, "summary": "rendered", "data": {}}), tool_call_id="c6", name="vsp_render"),
+    ])
+    assert _duplicate_loop_cooldowns(msgs)["vsp_python"]["remaining_turns"] == 2
+
+    # Fresh non-cached success of vsp_python resets the cooldown cleanly
+    msgs.extend([
+        AIMessage(content="", tool_calls=[{"name": "vsp_python", "args": {"code": "new_code()"}, "id": "c7", "type": "tool_call"}]),
+        ToolMessage(content=json.dumps({"ok": True, "summary": "new", "data": {"candidate_ref": "cand_2"}}), tool_call_id="c7", name="vsp_python"),
+    ])
+    assert _duplicate_loop_cooldowns(msgs) == {}
+
+    # DUPLICATE_LOOKUP_LOOP allows 1 immediate retry with fixed query, then pauses 2 turns on recurrence
+    lookup_msgs = [
+        HumanMessage(content="Inspect"),
+        AIMessage(content="", tool_calls=[{"name": "vsp_inspect", "args": {"action": "artifact", "query": "bad"}, "id": "l1", "type": "tool_call"}]),
+        ToolMessage(content=json.dumps({"ok": False, "data": {"code": "DUPLICATE_LOOKUP_LOOP"}}), tool_call_id="l1", name="vsp_inspect", status="error"),
+    ]
+    assert _duplicate_loop_cooldowns(lookup_msgs) == {}
+    lookup_msgs.extend([
+        AIMessage(content="", tool_calls=[{"name": "vsp_inspect", "args": {"action": "artifact", "query": "bad"}, "id": "l2", "type": "tool_call"}]),
+        ToolMessage(content=json.dumps({"ok": False, "data": {"code": "DUPLICATE_LOOKUP_LOOP"}}), tool_call_id="l2", name="vsp_inspect", status="error"),
+    ])
+    assert _duplicate_loop_cooldowns(lookup_msgs)["vsp_inspect"]["remaining_turns"] == 2
+
+
+def test_self_chaining_vsp_python_and_inspect_geometry_routing_and_mass_set():
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+    from app.agent3.design.analysis_options import AnalyzeInput
+    from app.agent3.design.python_preflight import preflight_python_code
+    from app.agent3.model_tools import resolve_call
+    from app.agent3.models import ToolCall, ToolResult, ToolSpec
+    from app.agent3.task_middleware import _prepare_messages_for_summary
+    from app.agent3.tool_adapter import BreakerState, _tool_from_spec
+    from app.agent3.tools import Registry
+
+    # 1) Self-chaining vsp_python (v13->v14->...->v21): running identical script on its own output is immediately blocked
+    reg = Registry()
+    runs = 0
+
+    def py_handler(_args):
+        nonlocal runs
+        runs += 1
+        return ToolResult(call_id="", ok=True, summary="ran", data={"candidate_ref": f"cand_{runs}"})
+
+    py_spec = ToolSpec(
+        name="vsp_python",
+        family="design",
+        effect="execute",
+        approval="auto",
+        description="py",
+        parameters={"type": "object", "properties": {"snapshot_ref": {"type": "string"}, "code": {"type": "string"}}},
+    )
+    reg.register(py_spec, py_handler)
+    py_tool = _tool_from_spec(py_spec, reg, "th_self_chain", breaker=BreakerState())
+
+    _, r1 = py_tool.func(snapshot_ref="base_0", code="vsp.Update()\nprint('x')")
+    assert r1["ok"] is True and r1["data"]["candidate_ref"] == "cand_1"
+    # Passing cand_1 (its own output!) back into the exact same script must immediately hit DUPLICATE_CALL_LOOP
+    _, r2 = py_tool.func(snapshot_ref="cand_1", code="vsp.Update()\nprint('x')")
+    assert r2["ok"] is False and r2["data"]["code"] == "DUPLICATE_CALL_LOOP"
+    assert r2["data"]["self_chained"] is True
+    assert runs == 1
+
+    # 2) vsp_inspect(action="geometry", snapshot_ref=... | model_ref=<frozen>, include=["drivers"]) routes cleanly to candidate
+    cand_spec = ToolSpec(
+        name="design_candidate_inspect",
+        family="design",
+        effect="read",
+        approval="auto",
+        description="cand",
+        parameters={
+            "type": "object",
+            "properties": {
+                "candidate_ref": {"type": "string"},
+                "geometry_id": {"type": "string"},
+                "include": {"type": "array", "items": {"type": "string"}},
+                "parameter_query": {"type": "string"},
+            },
+            "required": ["candidate_ref"],
+        },
+    )
+    reg.register(cand_spec, lambda _a: ToolResult(call_id="", ok=True))
+    res_snap = resolve_call(
+        reg,
+        ToolCall(
+            name="vsp_inspect",
+            arguments={"action": "geometry", "geometry_id": "G1", "snapshot_ref": "cand_abc", "include": ["drivers"]},
+        ),
+    )
+    assert res_snap.name == "design_candidate_inspect"
+    assert res_snap.arguments["candidate_ref"] == "cand_abc"
+    assert res_snap.arguments["include"] == ["geometries"]
+
+    res_mref = resolve_call(
+        reg,
+        ToolCall(
+            name="vsp_inspect",
+            arguments={"action": "geometry", "geometry_id": "G1", "model_ref": "cand_xyz", "include": ["parameters"], "parameter_query": "CG"},
+        ),
+    )
+    assert res_mref.name == "design_candidate_inspect"
+    assert res_mref.arguments["candidate_ref"] == "cand_xyz"
+
+    # 3) add_loft_body accepts super_ellipse shorthand `n` / `m` in preflight
+    pf_errors = preflight_python_code(
+        'import vspkit as vk\n'
+        'vk.add_loft_body("F", length=5.0, sections=['
+        '{"x": 0.0, "width": 0.1, "height": 0.1, "shape": "ellipse"},'
+        '{"x": 2.5, "width": 1.2, "height": 1.1, "shape": "super_ellipse", "n": 2.6},'
+        '{"x": 5.0, "width": 0.1, "height": 0.1, "shape": "ellipse"}])\n'
+    )
+    assert pf_errors == [], pf_errors
+
+    # 4) ReferenceSpec.mass_set separates MassProp set from External_OML set cleanly
+    ai = AnalyzeInput.model_validate({
+        "snapshot_ref": "cand_1",
+        "analyses": ["comp_mass", "parasite_drag"],
+        "flow": {"altitude_m": 1000.0, "vinf_m_s": 65.0},
+        "reference": {"sref": 16.2, "bref": 13.5, "cref": 1.55, "oml_set": 3, "mass_set": 0},
+    })
+    resolved = {opt.analysis: opt for opt in ai.resolved()}
+    assert resolved["comp_mass"].mass.geom_set == 3
+    assert resolved["comp_mass"].mass.mass_set == 0
+
+    # 5) _prepare_messages_for_summary bounds oversized stale tool payloads & code args
+    huge_tool = "x" * 6000
+    huge_code = "y = 1\n" * 600
+    prepped = _prepare_messages_for_summary([
+        HumanMessage(content="Build"),
+        AIMessage(content="", tool_calls=[{"name": "vsp_python", "args": {"code": huge_code}, "id": "c1", "type": "tool_call"}]),
+        ToolMessage(content=huge_tool, tool_call_id="c1", name="vsp_python"),
+    ])
+    assert len(prepped[1].tool_calls[0]["args"]["code"]) < 1600
+    assert len(prepped[2].content) < 2600
+
+
+def test_component_library_and_thread_isolation_contracts(tmp_path):
+    from app.agent3.agent_context import working_set_brief
+    from app.agent3.design.python_api import tier0_vspkit_card
+    from app.agent3.design.python_preflight import preflight_python_code
+    from app.store.sqlite_store import Database
+
+    # 1) Tier-0 card stays < 6000 B and includes all 4 composable aerospace component helpers
+    card = tier0_vspkit_card()
+    assert len(card.encode("utf-8")) < 6000
+    for sym in ("vk.add_tail_assembly(", "vk.add_prop_unit(", "vk.add_packaging_bay(", "vk.finalize_aircraft("):
+        assert sym in card
+
+    # 2) All 6 new zero-false-positive AST preflight rules
+    bad_scripts = {
+        "PropPointMassTrap": (
+            "import vspkit as vk\n"
+            "p = vk.add_prop('P', diameter=1.0)\n"
+            "vk.set_mass_props(p, mass_kg=5.0)\n"
+        ),
+        "ThickBodyInThinSet": (
+            "import vspkit as vk\n"
+            "f = vk.add_fuselage('F', 5.0, 0.8, 0.8)\n"
+            "w = vk.add_wing('W', 6.0, 4.0)\n"
+            "vk.finalize_aircraft(lifting_geoms=[f['geom_id'], w['geom_id']])\n"
+        ),
+        "MassPropSideEffectTrap": (
+            "import openvsp as vsp\n"
+            "vsp.ExecAnalysis('MassProp')\n"
+        ),
+        "DuplicateVarPresetGroup": (
+            "import vspkit as vk\n"
+            "vk.add_var_preset('FlightMode', {'Cruise': {'P1': 0.0}})\n"
+            "vk.add_var_preset('FlightMode', {'Hover': {'P2': 90.0}})\n"
+        ),
+        "UseModeSetConflict": (
+            "import vspkit as vk\n"
+            "vk.configure_vspaero(mode='vlm', UseMode=1, ThinGeomSet=4)\n"
+        ),
+        "UnitSystemMismatch": (
+            "import openvsp as vsp\n"
+            "cid = vsp.FindContainer('ParasiteDragSettings', 0)\n"
+            "vsp.SetParmVal(cid, 'LengthUnit', 'ParasiteDrag', vsp.LEN_M)\n"
+            "vsp.SetParmVal(cid, 'AltLengthUnit', 'ParasiteDrag', 0)\n"
+        ),
+    }
+    for expected_kind, code in bad_scripts.items():
+        errs = preflight_python_code(code)
+        assert any(e["kind"] == expected_kind for e in errs), (expected_kind, errs)
+
+    # Clean composable component script + flow-sensitive reassignment + if/else preset + non-thin set names pass with zero errors
+    clean_errs = preflight_python_code(
+        "import vspkit as vk\n"
+        "with vk.batch():\n"
+        "    f = vk.add_fuselage('F', 7.6, width=1.65, height=1.55, preset='evtol_cabin')\n"
+        "    w = vk.add_wing('W', 13.5, 16.2, x=2.8, z=0.65)\n"
+        "    t = vk.add_tail_assembly('v_tail', x=6.5, h_span=4.2, h_area=3.2, mass_kg=70.0)\n"
+        "    p = vk.add_prop_unit('Tilt', 2.4, x=2.6, y=2.2, z=0.6, kind='tilt_rotor', sym='xz', mass_kg=160.0)\n"
+        "    b = vk.add_packaging_bay('Batt', 2.0, 1.0, 0.35, x=2.6, z=-0.2, parent=f['geom_id'], mass_kg=600.0)\n"
+        "    vk.geometry_set('Everything', members=[f['geom_id'], w['geom_id']])\n"
+        "    vk.geometry_set('LiftingBody_OML', members=[f['geom_id']])\n"
+        "    g = vk.add_fuselage('Tmp', 3.0, 0.5, 0.5)\n"
+        "    g = vk.add_wing('TmpW', 4.0, 2.0)\n"
+        "    vk.geometry_set('Lifting', members=[g['geom_id']])\n"
+        "    if True:\n"
+        "        vk.add_var_preset('FlightMode', {'Cruise': {'P1': 0.0}})\n"
+        "    else:\n"
+        "        vk.add_var_preset('FlightMode', {'Hover': {'P1': 90.0}})\n"
+        "vk.finalize_aircraft(oml_geoms=[f['geom_id'], w['geom_id'], *t['geom_ids'], *p['geom_ids']], "
+        "lifting_geoms=[w['geom_id'], *t['geom_ids']], packaging_geoms=[b['geom_id']], ref_wing=w['geom_id'], length_unit='m')\n"
+    )
+    assert clean_errs == [], clean_errs
+
+    # Keyword arg & sub-0.5 kg float PointMass traps are caught too
+    kw_errs = preflight_python_code(
+        "import openvsp as vsp, vspkit as vk\n"
+        "p = vk.add_prop('P', diameter=1.0)\n"
+        "f = vk.add_fuselage('F', 5.0, 0.8, 0.8)\n"
+        "vk.set_mass_props(geom_id=p, mass_kg=5.0)\n"
+        "vsp.SetParmVal(p, 'PointMass', 'Mass_Props', 0.3)\n"
+        "vk.geometry_set('Lifting', members=[f['geom_id']])\n"
+    )
+    kinds = [e["kind"] for e in kw_errs]
+    assert kinds.count("PropPointMassTrap") == 2 and "ThickBodyInThinSet" in kinds, kw_errs
+
+    # Metric summary extractor handles real native worker parasite_drag & vspaero_stability schemas
+    from app.agent3.design.analysis_tool import _extract_metric_summary
+
+    pd_ms = _extract_metric_summary("parasite_drag", {
+        "data": None,
+        "results": {
+            "objects": [{
+                "id": "R1",
+                "name": "Parasite_Drag",
+                "fields": [{"name": "Total_CD_Total", "type": "double", "index": 0, "value": [0.0245]}],
+            }]
+        },
+    })
+    assert pd_ms == {"cd0": 0.0245}
+    st_ms = _extract_metric_summary("vspaero_stability", {
+        "data": {"stability": [{"derivatives": {"static": {"SM": 0.142, "X_np": 3.85}}, "fields": {"SM": [0.142]}}]},
+    })
+    assert st_ms == {"sm": 0.142, "x_np": 3.85}
+
+    # 3) Thread-scoped list_recent_artifacts prevents LIMIT starvation and isolates working_set_brief
+    from app.domain.schemas import Artifact, Project
+
+    db = Database(tmp_path / "agent.db")
+    db.init()
+    proj = db.save_project(Project(id="p_iso", name="Test Project"))
+    cand_a = db.save_artifact(Artifact(
+        id="art_a",
+        project_id=proj.id,
+        type="design_candidate_vsp3",
+        path="a.vsp3",
+        content_hash="sha_a" + "0" * 59,
+        size_bytes=100,
+        metadata={"label": "ThreadA Model", "thread_id": "th_a", "source": "isolated_python", "script_ref": "scr_a"},
+    ))
+    db.save_artifact(Artifact(
+        id="scr_a",
+        project_id=proj.id,
+        type="python_script_draft",
+        path="scr_a.py",
+        content_hash="sha_sa" + "0" * 58,
+        size_bytes=80,
+        metadata={"thread_id": "th_a", "script_ref": "scr_a"},
+    ))
+    # Flood Thread B with 50 artifacts so an unfiltered LIMIT 40 would hide Thread A
+    for i in range(50):
+        db.save_artifact(Artifact(
+            id=f"art_b_{i}",
+            project_id=proj.id,
+            type="design_candidate_vsp3",
+            path=f"b{i}.vsp3",
+            content_hash=f"sha_b{i:02d}" + "0" * 57,
+            size_bytes=100,
+            metadata={"label": f"ThreadB_{i}", "thread_id": "th_b", "source": "isolated_python"},
+        ))
+    # Cross-thread cached analysis for cand_a's exact sha (should join into Thread A working_set!)
+    db.save_artifact(Artifact(
+        id="art_an_a",
+        project_id=proj.id,
+        type="native_analysis_json",
+        path="an.json",
+        content_hash="sha_an" + "0" * 58,
+        size_bytes=50,
+        metadata={"analysis": "comp_mass", "snapshot_sha256": cand_a.content_hash, "thread_id": "th_b",
+                  "metric_summary": {"mass_kg": 120.0}},
+    ))
+    rows_a = db.list_recent_artifacts(proj.id, limit=10, thread_id="th_a")
+    assert {r.id for r in rows_a} == {cand_a.id, "scr_a"}
+    ws_raw = working_set_brief(SimpleNamespace(database=db), proj.id, "th_a")
+    assert ws_raw and "<working_set>" in ws_raw
+    ws_a = json.loads(ws_raw.split("<working_set>", 1)[1].split("</working_set>", 1)[0])
+    assert ws_a["latest_candidates"][0]["ref"] == cand_a.id
+    assert len(ws_a["latest_candidates"]) == 1  # Thread B's 50 candidates are isolated!
+    assert ws_a["latest_script_ref"] == "scr_a"
+    assert "comp_mass" in ws_a["verified_evidence"]
+
+
+def test_apply_script_edits_blocks_exponential_oom_and_duplicate_loops():
+    from app.agent3.design.common import ScopeError
+    from app.agent3.design.python_tool import ScriptEdit, _apply_script_edits
+
+    line = '    "v_arm": 0.0,  # aft shift of V-tail root LE'
+    base = f"PARAMS = {{\n{line}\n}}\n"
+    # 16x self-duplicating replace_all bomb must fail instantaneously without allocating RAM
+    bomb = [ScriptEdit(old=line, new=f"{line}\n{line}", replace_all=True) for _ in range(16)]
+    with pytest.raises(ScopeError) as exc:
+        _apply_script_edits(base, bomb, "scr_bomb")
+    assert exc.value.code == "SCRIPT_PATCH_FAILED"
+
+    # Pre-allocation projected-length guard blocks non-duplicate expansion past 64 KB
+    big_base = "x = 1\n" * 1000
+    huge_new = "y" * 200
+    with pytest.raises(ScopeError) as exc2:
+        _apply_script_edits(big_base, [ScriptEdit(old="x = 1", new=huge_new, replace_all=True)], "scr_big")
+    assert exc2.value.code == "SCRIPT_PATCH_FAILED"
+    assert "exceed" in str(exc2.value)
+
+    # Legitimate single-anchor line append still works cleanly
+    ok = _apply_script_edits(base, [ScriptEdit(old=line, new=f'{line}\n    "v_cant": 38.0,')], "scr_ok")
+    assert '"v_cant": 38.0,' in ok
+
+
+def test_batched_stability_picks_cruise_midpoint_and_supports_override():
+    p1 = AnalyzeInput.model_validate({
+        "snapshot_ref": "cand_1",
+        "analyses": ["vspaero_sweep", "vspaero_stability"],
+        "flow": {"altitude_m": 11000, "mach": 0.78, "alpha_deg": [0, 2, 4]},
+        "reference": {"sref": 13.5, "bref": 9.2, "cref": 1.61},
+    })
+    r1 = {o.analysis: o for o in p1.resolved()}
+    assert r1["vspaero_stability"].conditions.alpha_start_deg == 2.0
+    assert r1["vspaero_stability"].conditions.alpha_points == 1
+
+    p2 = AnalyzeInput.model_validate({
+        "snapshot_ref": "cand_1",
+        "analyses": ["vspaero_sweep", "vspaero_stability"],
+        "flow": {"altitude_m": 11000, "mach": 0.78, "alpha_deg": [0, 2, 4], "stability_alpha_deg": 4.0},
+        "reference": {"sref": 13.5, "bref": 9.2, "cref": 1.61},
+    })
+    r2 = {o.analysis: o for o in p2.resolved()}
+    assert r2["vspaero_stability"].conditions.alpha_start_deg == 4.0
+
+
+
+
+
+
+
+
 

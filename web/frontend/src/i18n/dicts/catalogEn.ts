@@ -1,31 +1,48 @@
-/** Starter aircraft recipe catalog and template descriptions (EN). */
+/** Composable aerospace component library and external .vsp3 catalog (EN). */
 export const CATALOG_EN = {
-  // Starter library modal UI
-  'starter.insertedPart': 'Inserted custom component {type}',
+  // Component library modal UI
+  'starter.insertedPart': 'Inserted component {type}',
   'starter.errEmptyModel': 'Current model is empty',
   'starter.savedTemplate': 'Saved personal template {name}',
-  'starter.modalAria': 'Starter Library & Custom Components',
-  'starter.modalTitle': 'Starter Library & Custom Components (Optional)',
+  'starter.modalAria': 'Aerospace Component Library & External .vsp3 Examples',
+  'starter.modalTitle': 'Aerospace Component Library',
+  'starter.tabComponents': 'Functional Components ({count})',
   'starter.tabParts': 'Custom .vsppart ({count})',
-  'starter.tabConfigs': 'Reference Aircraft ({count})',
+  'starter.tabConfigs': 'External .vsp3 Examples ({count})',
   'starter.tabPersonal': 'Personal Templates ({count})',
   'starter.dirtyConfirm': 'Current model has unsaved changes. Loading "{name}" will replace it. Continue?',
   'starter.cancel': 'Cancel',
   'starter.replaceAndLoad': 'Replace & Load',
   'starter.insertIntoModel': 'Insert into Model',
-  'starter.createConfig': 'Create Config',
+  'starter.createConfig': 'Import Example',
   'starter.templateNamePlaceholder': 'Template name (saves current model as .vsp3)…',
   'starter.saveCurrentModel': 'Save Current Model',
   'starter.noPersonalTemplates': 'No personal templates yet. Save the current OpenVSP model above into /work/_templates/.',
   'starter.open': 'Open',
 
-  // Custom .vsppart categories
+  // Component categories
   'starter.cat.fuselage': 'Fuselage',
+  'starter.cat.wing': 'Lifting Surface',
+  'starter.cat.empennage': 'Empennage',
   'starter.cat.propulsion': 'Propulsion',
   'starter.cat.payloadCrew': 'Payload / Crew',
   'starter.cat.structureBay': 'Structure / Bay',
   'starter.cat.primitive': 'Primitive',
   'starter.cat.scriptExample': 'Script Example',
+
+  // Functional parametric aerospace components (inserted non-destructively into current model)
+  'starter.comp.fuselage.name': 'Streamlined Fuselage',
+  'starter.comp.fuselage.desc': '7.6 m native parametric fuselage body ready for wing/tail and bay attachment',
+  'starter.comp.sweptWing.name': 'Tapered Swept Main Wing',
+  'starter.comp.sweptWing.desc': '12 m span symmetric swept wing (16 m², taper 0.45, dihedral 2.5°)',
+  'starter.comp.tTail.name': 'T-Tail Empennage Assembly',
+  'starter.comp.tTail.desc': 'Single vertical fin + tip-mounted horizontal tail with verified root overlap',
+  'starter.comp.vTail.name': 'Canted V-Tail Empennage',
+  'starter.comp.vTail.desc': 'Symmetric 35° dihedral V-tail lifting surface for combined pitch/yaw control',
+  'starter.comp.nacelleProp.name': 'Wing-Mount Nacelle + 3-Blade Prop',
+  'starter.comp.nacelleProp.desc': 'Paired XZ-symmetric pod nacelle and 1.8 m 3-blade propeller unit',
+  'starter.comp.payloadBay.name': 'Internal Battery / Payload Bay',
+  'starter.comp.payloadBay.desc': '1.8 × 0.9 × 0.45 m internal packaging box for cabin or battery layout checks',
 
   // Custom .vsppart catalog entries
   'starter.part.transportFuse.name': 'Transport Fuselage',
@@ -49,29 +66,14 @@ export const CATALOG_EN = {
   'starter.part.onOffExample.name': 'On/Off Script Example',
   'starter.part.onOffExample.desc': 'Minimal OpenVSP AngelScript custom component example',
 
-  // Reference aircraft starter configurations
-  'starter.config.gaTrainer.category': 'General Aviation',
-  'starter.config.gaTrainer.name': 'Single-Engine GA Trainer (Wing+Tail+Fuse)',
-  'starter.config.gaTrainer.desc': '11 m span conventional layout (Wing, Fuselage, H-Tail, V-Tail, Prop)',
-  'starter.config.flyingWingUav.category': 'Flying Wing',
-  'starter.config.flyingWingUav.name': 'Swept Flying Wing UAV',
-  'starter.config.flyingWingUav.desc': 'Tailless swept flying wing with center payload pod',
-  'starter.config.evtolLiftCruise.category': 'eVTOL',
-  'starter.config.evtolLiftCruise.name': 'Lift+Cruise eVTOL Baseline',
-  'starter.config.evtolLiftCruise.desc': 'Cabin fuselage, high wing, twin booms, 4 lift rotors, and rear pusher prop',
-  'starter.config.canardPusher.category': 'Canard',
-  'starter.config.canardPusher.name': 'Canard Pusher Aircraft',
-  'starter.config.canardPusher.desc': 'Forward canard, aft swept main wing, and streamlined fuselage',
-  'starter.config.regionalTwin.category': 'Regional Twin',
-  'starter.config.regionalTwin.name': 'Regional Twin Transport',
-  'starter.config.regionalTwin.desc': '24 m span twin-nacelle regional transport with high T-tail',
-  'starter.config.refB7779x.category': 'Public .vsp3 · SI m',
+  // Public external .vsp3 import examples
+  'starter.config.refB7779x.category': 'External .vsp3 · SI m',
   'starter.config.refB7779x.name': 'Boeing 777-9X Widebody (.vsp3)',
-  'starter.config.refB7779x.desc': '15-component reference widebody airliner .vsp3 model (71.8 m span, nacelles & tails)',
-  'starter.config.refTwinProp52.category': 'Public .vsp3 · SI m',
+  'starter.config.refB7779x.desc': '15-component external widebody airliner .vsp3 model (71.8 m span, nacelles & tails)',
+  'starter.config.refTwinProp52.category': 'External .vsp3 · SI m',
   'starter.config.refTwinProp52.name': 'Twin-Prop Commuter · 52-Part Linked (.vsp3)',
   'starter.config.refTwinProp52.desc': '52-component linked parametric commuter .vsp3 with conformal tanks, twin props & mass items',
-  'starter.config.refEcrmEvtol.category': 'Public .vsp3 · US ft',
+  'starter.config.refEcrmEvtol.category': 'External .vsp3 · US ft',
   'starter.config.refEcrmEvtol.name': 'eCRM-002 Lift+Cruise eVTOL (.vsp3)',
-  'starter.config.refEcrmEvtol.desc': '24-component public NASA/Uber eCRM-002 eVTOL .vsp3 (12 lift rotors + 2 cruise props)',
+  'starter.config.refEcrmEvtol.desc': '24-component external NASA/Uber eCRM-002 eVTOL .vsp3 (12 lift rotors + 2 cruise props)',
 } as const

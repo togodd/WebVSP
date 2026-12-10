@@ -359,8 +359,40 @@ def run_comp_mass(snapshot_sha: str, options: dict[str, Any], workdir: Path) -> 
                 if not near(float(vsp.GetParmVal(dens_pid)), target_density, 1e-6):
                     raise ValueError(f"Density readback mismatch on {g['name']} ({g['id']})")
         vsp.Update()
+        all_model_geoms = geom_tree()
+        mass_set_opt = mass_opts.get("mass_set")
+        mass_set = geom_set if mass_set_opt is None else int(mass_set_opt)
+        if not isinstance(mass_set, int) or mass_set < 0 or mass_set >= vsp.GetNumSets():
+            raise ValueError("Unknown native mass geometry set")
+        excluded_pm: list[dict[str, Any]] = []
+        if mass_mode == "stored" and not mode_id and mass_set != 0:
+            for g in all_model_geoms:
+                if vsp.GetSetFlag(g["id"], mass_set):
+                    continue
+                pid = vsp.FindParm(g["id"], "PointMass", "Mass_Props")
+                if pid:
+                    pm_each = float(vsp.GetParmVal(pid))
+                    if pm_each > 0.0:
+                        nsurfs = vsp.GetTotalNumSurfs(g["id"])
+                        copies_n = int(nsurfs) if isinstance(nsurfs, int) and nsurfs >= 1 else 1
+                        excluded_pm.append({
+                            "name": g["name"],
+                            "geom_id": g["id"],
+                            "point_mass_each": round(pm_each, 4),
+                            "copies": copies_n,
+                            "total_mass_stored": round(pm_each * copies_n, 4),
+                        })
+            if excluded_pm:
+                excl_total = round(sum(item["total_mass_stored"] for item in excluded_pm), 3)
+                excl_desc = ", ".join(f"{item['name']}={item['total_mass_stored']:g}" for item in excluded_pm[:6])
+                warnings_out.append(
+                    f"WARNING: {len(excluded_pm)} geometry/geometries with stored PointMass > 0 are OUTSIDE "
+                    f"mass geom_set={mass_set} ({excl_desc}; total excluded={excl_total:g} {stored_unit}). "
+                    "They were NOT included in MassProp total mass or CG! Pass reference.mass_set=0 (SET_ALL) "
+                    "or a combined OML+Packaging set so internal battery/payload/fuel masses are included."
+                )
         vsp.SetAnalysisInputDefaults("MassProp")
-        vsp.SetIntAnalysisInput("MassProp", "Set", [geom_set])
+        vsp.SetIntAnalysisInput("MassProp", "Set", [mass_set])
         vsp.SetIntAnalysisInput("MassProp", "NumMassSlices", [int(mass_opts.get("slices") or 40)])
         vsp.SetIntAnalysisInput("MassProp", "MassSliceDir", [int(mass_opts.get("slice_dir") or 0)])
         vsp.SetIntAnalysisInput("MassProp", "UseModeFlag", [1 if mode_id else 0])
@@ -415,6 +447,8 @@ def run_comp_mass(snapshot_sha: str, options: dict[str, Any], workdir: Path) -> 
             "inertia_kg_length2": inertia,
             "component_masses_kg": comp_masses,
             "components": mass_components,
+            "mass_set": mass_set,
+            **({"excluded_point_mass_geoms": excluded_pm} if excluded_pm else {}),
             "approximation": (
                 f"Native stored solid/shell and point mass properties, interpreting model mass units as {stored_unit}. No equipment, fuel or payload budget is inferred."
                 if mass_mode == "stored"

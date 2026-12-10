@@ -105,7 +105,7 @@ class Receipt(Input):
 
 
 class MakeDir(Input):
-    path: Path = Field(description="Workspace-relative folder to create; its parent must exist.")
+    path: str = Field(default="", max_length=4096, description="Workspace-relative folder to create (note: /work root already exists).")
 
 
 class SaveCandidate(Input):
@@ -402,6 +402,7 @@ def register_workspace_tools(
     project_id: str | None = None,
     state: Any = None,
     has_live_browser: bool = True,
+    runtime: Any = None,
 ) -> None:
     def _server_root() -> FsPath:
         settings = getattr(state, "settings", None)
@@ -479,6 +480,13 @@ def register_workspace_tools(
     def _server_mkdir(args: dict[str, Any]) -> ToolResult:
         parsed = MakeDir.model_validate(args)
         root = _server_root()
+        if not parsed.path.strip():
+            return ToolResult(
+                call_id="",
+                ok=True,
+                data={"ok": True, "effect_state": "no_change", "storage_scope": "server_project", "path": ""},
+                summary="Workspace root /work already exists; save files directly under /work/<filename>.vsp3.",
+            )
         target, rel_norm = _resolve_server_path(root, parsed.path)
         try:
             target.mkdir(parents=True, exist_ok=True)
@@ -563,8 +571,14 @@ def register_workspace_tools(
                     metadata={
                         "path": result.data.get("path") or parsed["path"],
                         "candidate_ref": parsed["candidate_ref"],
+                        "snapshot_sha256": artifact["sha256"],
                         "storage_scope": "browser_workspace" if has_live_browser else "server_project",
                         "label": (artifact.get("metadata") or {}).get("label"),
+                        **(
+                            {"thread_id": getattr(runtime, "_thread_id", None)}
+                            if getattr(runtime, "_thread_id", None)
+                            else {}
+                        ),
                     },
                     parent_artifact_id=parsed["candidate_ref"],
                 )

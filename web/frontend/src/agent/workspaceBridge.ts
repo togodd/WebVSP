@@ -144,8 +144,17 @@ export async function runAgentWorkspace(api: string, target: BrowserRunTarget, a
       })
     }
     case 'agent_workspace_mkdir': {
+      const rawPath = String(args.path ?? '').trim()
+      if (!rawPath || rawPath === '.' || rawPath === './' || rawPath === 'work' || rawPath === '/work' || rawPath === '/work/' || rawPath === 'work/') {
+        return {
+          summary: 'Workspace root /work already exists; save files directly under /work/<filename>.vsp3.',
+          path: '',
+          created_paths: [],
+          effect_state: 'no_change',
+        }
+      }
       const relative = pathUnderWorkspace(args.path).slice(WORKSPACE_ROOT.length + 1)
-      if (!relative) return { ok: false, code: 'INVALID_PATH', message: 'Name a folder inside the workspace.', effect_state: 'no_change' }
+      if (!relative) return { summary: 'Workspace root /work already exists.', path: '', created_paths: [], effect_state: 'no_change' }
       // engineMakeDir already guards the workspace and persists, so wrapping it in
       // withAgentWorkspaceMutation would trip its own "an update is in progress" check.
       const segments = relative.split('/').filter(Boolean)

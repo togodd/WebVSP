@@ -1,33 +1,50 @@
 import type { CATALOG_EN } from './catalogEn'
 
-/** Starter aircraft recipe catalog and template descriptions (ZH). */
+/** Composable aerospace component library and external .vsp3 catalog (ZH). */
 export const CATALOG_ZH: Record<keyof typeof CATALOG_EN, string> = {
-  // Starter library modal UI
-  'starter.insertedPart': '已插入自定义部件 {type}',
+  // Component library modal UI
+  'starter.insertedPart': '已插入组件 {type}',
   'starter.errEmptyModel': '当前模型为空，请先添加几何部件',
   'starter.savedTemplate': '已保存个人模板 {name}',
-  'starter.modalAria': '构型起点库与自定义部件',
-  'starter.modalTitle': '起点库与自定义部件（可选）',
+  'starter.modalAria': '航空参数化组件库与外部 .vsp3 导入样例',
+  'starter.modalTitle': '航空参数化组件库',
+  'starter.tabComponents': '航空功能组件 ({count})',
   'starter.tabParts': '原生 .vsppart 部件 ({count})',
-  'starter.tabConfigs': '参考飞行器构型 ({count})',
+  'starter.tabConfigs': '外部 .vsp3 导入样例 ({count})',
   'starter.tabPersonal': '我的模板 ({count})',
-  'starter.dirtyConfirm': '当前模型有未保存更改，加载「{name}」将替换当前场景。确认继续？',
+  'starter.dirtyConfirm': '当前模型有未保存更改，导入「{name}」将替换当前场景。确认继续？',
   'starter.cancel': '取消',
   'starter.replaceAndLoad': '替换并加载',
   'starter.insertIntoModel': '插入当前模型',
-  'starter.createConfig': '新建此构型',
+  'starter.createConfig': '导入此样例',
   'starter.templateNamePlaceholder': '输入模板名称（保存当前画布为 .vsp3 模板）…',
   'starter.saveCurrentModel': '存为个人模板',
   'starter.noPersonalTemplates': '暂无个人模板。在上方输入名称即可将当前 OpenVSP 模型保存至 /work/_templates/ 反复复用。',
   'starter.open': '打开',
 
-  // Custom .vsppart categories
+  // Component categories
   'starter.cat.fuselage': '机身',
-  'starter.cat.propulsion': '推进',
+  'starter.cat.wing': '气动翼面',
+  'starter.cat.empennage': '尾翼组件',
+  'starter.cat.propulsion': '推进组件',
   'starter.cat.payloadCrew': '载荷/人机',
   'starter.cat.structureBay': '结构/舱段',
   'starter.cat.primitive': '基础体',
   'starter.cat.scriptExample': '示例脚本',
+
+  // Functional parametric aerospace components
+  'starter.comp.fuselage.name': '流线型参数机身',
+  'starter.comp.fuselage.desc': '7.6 m 原生参数化机身，支持直接衔接机翼、尾翼与内部舱段',
+  'starter.comp.sweptWing.name': '梯形后掠主翼',
+  'starter.comp.sweptWing.desc': '12 m 展长对称后掠梯形翼（面积 16 m²，梢根比 0.45，上反 2.5°）',
+  'starter.comp.tTail.name': 'T 型尾翼组件',
+  'starter.comp.tTail.desc': '单中心垂尾 + 顶置平尾组合，自动对齐根部搭接零浮空',
+  'starter.comp.vTail.name': 'V 型尾翼组件',
+  'starter.comp.vTail.desc': '35° 上反对称 V 尾气动面，兼顾俯仰与航向操纵',
+  'starter.comp.nacelleProp.name': '翼吊短舱 + 三叶螺旋桨',
+  'starter.comp.nacelleProp.desc': 'XZ 对称短舱与 1.8 m 三叶推进桨成套组件，直接插入当前画布',
+  'starter.comp.payloadBay.name': '内部电池 / 载荷舱',
+  'starter.comp.payloadBay.desc': '1.8 × 0.9 × 0.45 m 内部包络盒，用于 X-Ray 舱内布置校核',
 
   // Custom .vsppart catalog entries
   'starter.part.transportFuse.name': '民机机身 (TransportFuse)',
@@ -51,29 +68,14 @@ export const CATALOG_ZH: Record<keyof typeof CATALOG_EN, string> = {
   'starter.part.onOffExample.name': '开关示例部件 (OnOffExample)',
   'starter.part.onOffExample.desc': 'OpenVSP AngelScript 自定义部件最小示例',
 
-  // Reference aircraft starter configurations
-  'starter.config.gaTrainer.category': '通航固定翼',
-  'starter.config.gaTrainer.name': '单发通航教练机（翼身尾）',
-  'starter.config.gaTrainer.desc': '11 m 展长常规布局（主翼 + 机身 + 平尾 + 垂尾 + 螺旋桨），适合常规概念设计起点',
-  'starter.config.flyingWingUav.category': '飞翼构型',
-  'starter.config.flyingWingUav.name': '后掠飞翼无人机 (Flying Wing)',
-  'starter.config.flyingWingUav.desc': '无尾后掠飞翼布局（大展弦比后掠主翼 + 中心载荷整流罩），演示非常规构型起点',
-  'starter.config.evtolLiftCruise.category': 'eVTOL',
-  'starter.config.evtolLiftCruise.name': '复合翼 eVTOL（升力+巡航）',
-  'starter.config.evtolLiftCruise.desc': '机身 + 高单翼 + 双尾撑 + 4 升力旋翼 + 后推巡航桨，可直接对接多旋翼/悬停与前飞分析',
-  'starter.config.canardPusher.category': '鸭式布局',
-  'starter.config.canardPusher.name': '前置鸭翼推进布局 (Canard)',
-  'starter.config.canardPusher.desc': '前鸭翼 + 后置后掠主翼 + 流线机身，演示非线性构型建模与纵稳配平',
-  'starter.config.regionalTwin.category': '支线双发',
-  'starter.config.regionalTwin.name': '支线双发涡桨/客机基线',
-  'starter.config.regionalTwin.desc': '24 m 展长双发短舱支线客机基线（机身 + 主翼 + 翼吊短舱 + T 尾）',
-  'starter.config.refB7779x.category': '公开 .vsp3 参考 · SI m',
+  // Public external .vsp3 import examples
+  'starter.config.refB7779x.category': '外部 .vsp3 样例 · SI m',
   'starter.config.refB7779x.name': '波音 777-9X 宽体客机 (.vsp3)',
-  'starter.config.refB7779x.desc': '15 部件完整宽体客机参考 .vsp3 模型（展长 71.8m、含短舱/尾翼/翼梢小翼）',
-  'starter.config.refTwinProp52.category': '公开 .vsp3 参考 · SI m',
+  'starter.config.refB7779x.desc': '15 部件完整宽体客机外部 .vsp3 模型（展长 71.8m、含短舱/尾翼/翼梢小翼）',
+  'starter.config.refTwinProp52.category': '外部 .vsp3 样例 · SI m',
   'starter.config.refTwinProp52.name': '双发通勤螺旋桨机 · 52 部件联动 (.vsp3)',
-  'starter.config.refTwinProp52.desc': '52 部件工业级联动参数化参考 .vsp3（含共形油箱、双发短舱螺旋桨与质量点）',
-  'starter.config.refEcrmEvtol.category': '公开 .vsp3 参考 · US ft',
+  'starter.config.refTwinProp52.desc': '52 部件工业级联动参数化外部 .vsp3（含共形油箱、双发短舱螺旋桨与质量点）',
+  'starter.config.refEcrmEvtol.category': '外部 .vsp3 样例 · US ft',
   'starter.config.refEcrmEvtol.name': 'eCRM-002 复合翼 eVTOL (.vsp3)',
-  'starter.config.refEcrmEvtol.desc': '24 部件 NASA/Uber eCRM-002 公开 eVTOL 参考 .vsp3（12 升力旋翼 + 2 巡航推进桨）',
+  'starter.config.refEcrmEvtol.desc': '24 部件 NASA/Uber eCRM-002 外部 eVTOL .vsp3（12 升力旋翼 + 2 巡航推进桨）',
 }

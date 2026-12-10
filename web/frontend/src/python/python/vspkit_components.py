@@ -851,6 +851,7 @@ _LOFT_SECTION_ALLOWED_KEYS = frozenset({
     'x', 'y', 'z', 'y_delta', 'z_delta', 'width', 'height', 'shape',
     'rx', 'ry', 'rz', 'cluster', 'sect_tess_u', 'skinning',
     'parameters', 'edit_curve', 'file_points',
+    'n', 'm', 'super_n', 'super_m', 'radius',
 })
 
 
@@ -976,6 +977,13 @@ def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='
         'pchip': getattr(vsp, 'PCHIP', 1),
         'cedit': getattr(vsp, 'CEDIT', 2),
     }
+    # Propagate super_ellipse curve exponents passed in body-level `parameters`
+    # as per-section defaults (Super_M/Super_N live on XS_SUPER_ELLIPSE XSecs, never body Design).
+    body_params = dict(parameters or {})
+    default_se_params = {}
+    for se_key in ('Super_M', 'Super_N', 'Super_MaxWidthLoc'):
+        if se_key in body_params:
+            default_se_params[se_key] = body_params.pop(se_key)
     for index, row in enumerate(rows):
         vsp.ChangeXSecShape(surface, index, shapes[row['shape']])
         section = vsp.GetXSec(surface, index)
@@ -986,7 +994,22 @@ def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='
         # balloon outward by ~0.3536 m. Explicit per-station `skinning` is still applied afterward.
         if kind == 'FUSELAGE' and row['shape'] != 'point' and hasattr(vsp, 'ResetXSecSkinParms'):
             vsp.ResetXSecSkinParms(section)
-        for key, value in row.get('parameters', {}).items():
+        params_eff = dict(row.get('parameters') or {})
+        row_shape = row['shape']
+        if row_shape == 'super_ellipse':
+            n_val = row.get('super_n', row.get('n'))
+            m_val = row.get('super_m', row.get('m'))
+            if n_val is not None:
+                params_eff.setdefault('Super_N', _finite(n_val, 'super_ellipse n', True))
+                if m_val is None:
+                    params_eff.setdefault('Super_M', _finite(n_val, 'super_ellipse m', True))
+            if m_val is not None:
+                params_eff.setdefault('Super_M', _finite(m_val, 'super_ellipse m', True))
+            for se_key, se_val in default_se_params.items():
+                params_eff.setdefault(se_key, _finite(se_val, f'super_ellipse {se_key}', se_key != 'Super_MaxWidthLoc'))
+        elif row_shape == 'rounded_rect' and row.get('radius') is not None:
+            params_eff.setdefault('Radius', _finite(row['radius'], 'rounded_rect radius'))
+        for key, value in params_eff.items():
             _write(section, key, value)
         if kind == 'FUSELAGE':
             _write(section, 'XLocPercent', row['x']/length)
@@ -1099,7 +1122,9 @@ def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='
     for index, row in enumerate(rows):
         if row.get('skinning'):
             set_xsec_skinning(geom, index, **row['skinning'])
-    cap_items = _end_cap_parms(cap_min, cap_max, kind=kind, cap_tess=cap_tess)
+    eff_cap_min = 'none' if (rows[0]['shape'] == 'point' and isinstance(cap_min, str) and cap_min.strip().lower() == 'point') else cap_min
+    eff_cap_max = 'none' if (rows[-1]['shape'] == 'point' and isinstance(cap_max, str) and cap_max.strip().lower() == 'point') else cap_max
+    cap_items = _end_cap_parms(eff_cap_min, eff_cap_max, kind=kind, cap_tess=cap_tess)
     if cap_items:
         _set_many(geom, cap_items)
     if tess_w is not None:
@@ -1113,7 +1138,7 @@ def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='
         got_tw = vsp.GetParmVal(pid_tw)
         if not math.isfinite(got_tw) or got_tw < 5.0 or abs(got_tw - req_tw) > 8.0:
             raise ValueError(f'native readback mismatch for Shape/Tess_W: requested {req_tw}, got {got_tw}')
-    for key, value in (parameters or {}).items():
+    for key, value in body_params.items():
         _set(geom, key, 'Design', value)
     _place(geom, pos, rot_eff)
     vsp.Update()
@@ -1694,6 +1719,10 @@ def audit_geometry(pairs=None, *, joints=None, sample_poses=None, slices=None, e
     checks: [{mode:'tipover'|'tipback'|'tail_strike'|'ground_clearance'|'risk_angle'|'visibility', primary_geom_id|primary_set, secondary_geom_id|secondary_set|secondary_z_ground, parameters?}];
     joints: joint receipts; edge_pairs: pairs of [start_xyz,end_xyz] segments or native UV endpoint refs.
     """
+    if isinstance(pairs, dict):
+        pairs = [pairs]
+    if isinstance(checks, dict):
+        checks = [checks]
     joints, poses = joints or [], sample_poses or ['cruise']
     if not 1 <= len(poses) <= 16 or len(pairs or []) > 32 or len(checks or []) > 16:
         raise ValueError('Audit budget is 16 poses / 32 pairs / 16 checks')

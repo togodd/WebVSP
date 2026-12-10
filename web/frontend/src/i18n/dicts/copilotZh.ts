@@ -176,6 +176,10 @@ export const COPILOT_ZH: Record<keyof typeof COPILOT_EN, string> = {
 
   // Tool vocabulary titles
   'turn.tool.vsp_python': '编写并执行建模脚本',
+  'turn.tool.context_compaction': '上下文工程压缩',
+  'turn.cat.context': '上下文',
+  'turn.compaction.stats': '{count} 条历史 · ~{before} → ~{after} tok',
+  'turn.compaction.archived': '{count} 条历史已压缩为工程检查点',
   'turn.tool.vsp_analyze': '执行原生工程求解',
   'turn.tool.vsp_edit': '修改几何参数',
   'turn.tool.vsp_study': '执行参数化研究脚本',

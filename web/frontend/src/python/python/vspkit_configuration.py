@@ -107,8 +107,13 @@ def var_presets():
 
 def add_var_preset(name, settings):
     """Create a native preset group from setting names mapped to {parm_id: value}."""
-    if not name or not settings or len(settings) > 32 or any(row['name'] == name for row in var_presets()):
+    if not name or not settings or len(settings) > 32:
         raise ValueError("Provide a unique group and 1..32 named settings")
+    if any(row['name'] == name for row in var_presets()):
+        raise ValueError(
+            f"VarPreset group {name!r} already exists on this snapshot; "
+            "pass snapshot_ref='blank' when running a full from-scratch build script, or use script_ref + edits."
+        )
     parameters = list(next(iter(settings.values())))
     if not 1 <= len(parameters) <= 64:
         raise ValueError("A preset must bind 1..64 native parameters")
@@ -141,12 +146,26 @@ def add_var_preset(name, settings):
 
 
 def apply_var_preset(group, setting):
-    """Apply a saved setting and verify each native effective value."""
-    if group not in vsp.GetVarPresetGroups() or setting not in vsp.GetVarPresetSettings(group):
-        raise ValueError("Unknown native preset group or setting")
-    parms = vsp.GetVarPresetParmIDs(group)
-    wanted = {parm: vsp.GetVarPresetParmVal(group, setting, parm) for parm in parms}
-    vsp.ApplyVarPresetSetting(group, setting)
+    """Apply a saved setting (by ID or unique human name) and verify each native effective value."""
+    groups = list(vsp.GetVarPresetGroups())
+    group_id = group
+    if group_id not in groups:
+        matches = [g for g in groups if vsp.GetGroupName(g) == str(group)]
+        if len(matches) == 1:
+            group_id = matches[0]
+    if group_id not in groups:
+        raise ValueError(f"Unknown native preset group {group!r}")
+    settings = list(vsp.GetVarPresetSettings(group_id))
+    setting_id = setting
+    if setting_id not in settings:
+        smatches = [s for s in settings if vsp.GetSettingName(s) == str(setting)]
+        if len(smatches) == 1:
+            setting_id = smatches[0]
+    if setting_id not in settings:
+        raise ValueError(f"Unknown native preset setting {setting!r} in group {group!r}")
+    parms = vsp.GetVarPresetParmIDs(group_id)
+    wanted = {parm: vsp.GetVarPresetParmVal(group_id, setting_id, parm) for parm in parms}
+    vsp.ApplyVarPresetSetting(group_id, setting_id)
     vsp.Update()
     actual = {parm: _value(parm) for parm in parms}
     if any(not _matches(actual[parm], value) for parm, value in wanted.items()):

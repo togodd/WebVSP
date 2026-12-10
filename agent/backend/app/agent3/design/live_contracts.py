@@ -120,6 +120,25 @@ class ArtifactRange(Strict):
     line_start: int | None = Field(default=None, ge=1, le=100_000, description="Optional 1-based start line for text artifacts.")
     line_count: int | None = Field(default=None, ge=1, le=300, description="Optional line count when line_start is given.")
 
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_count_alias(cls, data: Any):
+        if isinstance(data, dict) and ("count" in data or "end" in data):
+            out = dict(data)
+            if "count" in out:
+                cnt = out.pop("count")
+                if "line_start" in out and "line_count" not in out:
+                    out["line_count"] = cnt
+                elif "length" not in out:
+                    out["length"] = cnt
+            if "end" in out:
+                end_v = out.pop("end")
+                if "length" not in out and isinstance(end_v, int):
+                    start_v = out.get("start", 0) if isinstance(out.get("start"), int) else 0
+                    out["length"] = max(1, min(8000, end_v - start_v))
+            return out
+        return data
+
 
 class ArtifactGet(Strict):
     artifact_ref: Identifier

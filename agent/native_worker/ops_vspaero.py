@@ -540,6 +540,63 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
     setup_text = _read_setup_text(workdir)
     ref = {k: float(sweep_inputs[vk]) for k, vk in (("sref", "Sref"), ("bref", "bref"), ("cref", "cref"), ("xcg", "Xcg"), ("ycg", "Ycg"), ("zcg", "Zcg"))}
 
+    # Detect early VSPAERO solver abort (missing .polar/.stab or stub empty VSPAERO_History) BEFORE
+    # parsing sectional loads so supersonic Mach>=1.0 aborts never masquerade as missing wing sections.
+    mach_start = float(sweep_inputs.get("MachStart", 0.0) or 0.0)
+    workdir_suffixes = {p.suffix.lower() for p in workdir.iterdir() if p.is_file()}
+    expected_stab_suffix = {
+        "roll_rate": ".pstab",
+        "pitch_rate": ".qstab",
+        "yaw_rate": ".rstab",
+    }.get(stab_mode, ".stab")
+    missing_primary_output = (
+        (expected_stab_suffix not in workdir_suffixes) if stability else (".polar" not in workdir_suffixes)
+    ) or any("Could not open Polar file" in e or "Could not open Stab file" in e for e in vsp_errs)
+    empty_hist_stub = any(
+        vsp.GetResultsName(cid) == "VSPAERO_History"
+        and not list(vsp.GetDoubleResults(cid, "log10( MaxResidual )"))
+        for cid in child_ids
+    )
+    if missing_primary_output or empty_hist_stub:
+        wd_info = _vspaero_workdir_tail(workdir)
+        err_note = f" (vsp_errors: {'; '.join(vsp_errs[:4])})" if vsp_errs else ""
+        if mach_start >= 1.0:
+            raise WorkerDiagnosticError(
+                f"VSPAERO VLM solver aborted without writing {'stability (.stab)' if stability else 'polar (.polar)'} "
+                f"output at supersonic Mach={mach_start:.2f}{err_note}.",
+                code="VSPAERO_SUPERSONIC_ABORT",
+                diagnostic={
+                    "stage": "vspaero_stability" if stability else "vspaero_sweep",
+                    "mach": mach_start,
+                    "vsp_errors": vsp_errs[:6],
+                    "workdir_files": wd_info["files"],
+                    "file_tails": wd_info["tails"],
+                },
+                next_action=(
+                    f"Do NOT rebuild or modify the wing geometry — your wings are fine. OpenVSP 3.55.0 VSPAERO VLM "
+                    f"is subsonic/transonic and aborts on complex supersonic meshes at Mach={mach_start:.2f}. "
+                    f"Use native `wave_drag` (Eminton-Lord) for Ma={mach_start:.2f} supersonic zero-lift wave drag, "
+                    "and run `vspaero_sweep` + `vspaero_stability` at subsonic takeoff/landing (e.g. Ma=0.25-0.30) "
+                    "and/or transonic cruise (e.g. Ma=0.80-0.85)."
+                ),
+            )
+        raise WorkerDiagnosticError(
+            f"VSPAERO solver aborted before writing {'stability (.stab)' if stability else 'polar (.polar)'} "
+            f"output at Mach={mach_start:.2f}{err_note}.",
+            code="VSPAERO_SOLVER_ABORTED",
+            diagnostic={
+                "stage": "vspaero_stability" if stability else "vspaero_sweep",
+                "mach": mach_start,
+                "vsp_errors": vsp_errs[:6],
+                "workdir_files": wd_info["files"],
+                "file_tails": wd_info["tails"],
+            },
+            next_action=(
+                "Check ThinGeomSet/GeomSet membership, reduce wake_iter (e.g. 16-24), or inspect "
+                "diagnostic.file_tails and diagnostic.vsp_errors before retrying."
+            ),
+        )
+
     if stability:
         cs_groups = [{"index": i, "id": gid, "name": vsp.GetVSPAEROControlGroupNameByID(gid)}
                      for i, gid in enumerate(vsp.GetControlSurfaceGroupIDVec())]

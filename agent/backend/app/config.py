@@ -108,7 +108,7 @@ def _int_env(name: str, default: int, *, minimum: int = 1) -> int:
 
 
 def context_tokens() -> int:
-    return _int_env("WEBVSP_CONTEXT_TOKENS", 110000, minimum=1000)
+    return _int_env("WEBVSP_CONTEXT_TOKENS", 88000, minimum=1000)
 
 
 def task_prompt_token_limit() -> int:
@@ -116,7 +116,19 @@ def task_prompt_token_limit() -> int:
 
 
 def context_keep_messages() -> int:
-    return _int_env("WEBVSP_CONTEXT_KEEP", 20, minimum=1)
+    return _int_env("WEBVSP_CONTEXT_KEEP", 10, minimum=1)
+
+
+def context_keep_tokens() -> int:
+    default_keep = min(16000, max(4000, context_tokens() // 5))
+    return _int_env("WEBVSP_CONTEXT_KEEP_TOKENS", default_keep, minimum=1000)
+
+
+def context_keep_policy() -> tuple[str, int]:
+    """Return ('messages', n) when WEBVSP_CONTEXT_KEEP is explicitly set, else token-bounded tail retention."""
+    if os.environ.get("WEBVSP_CONTEXT_KEEP"):
+        return ("messages", context_keep_messages())
+    return ("tokens", context_keep_tokens())
 
 
 def trace_audit_enabled() -> bool:

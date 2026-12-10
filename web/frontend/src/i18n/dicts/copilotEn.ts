@@ -176,6 +176,10 @@ export const COPILOT_EN = {
 
   // Tool vocabulary titles
   'turn.tool.vsp_python': 'Write & run modeling script',
+  'turn.tool.context_compaction': 'Engineering context compaction',
+  'turn.cat.context': 'Context',
+  'turn.compaction.stats': '{count} msgs · ~{before} → ~{after} tok',
+  'turn.compaction.archived': '{count} messages compacted into engineering checkpoint',
   'turn.tool.vsp_analyze': 'Run native analysis',
   'turn.tool.vsp_edit': 'Modify geometry parameters',
   'turn.tool.vsp_study': 'Run parametric study',

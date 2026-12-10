@@ -590,8 +590,14 @@ def project_output(payload: dict, limit: int = MAX_TOOL_MESSAGE_BYTES) -> tuple[
     compact_geometries = None
     if isinstance(original, dict):
         stdout = original.get('stdout')
-        if isinstance(stdout, str) and len(stdout.encode()) <= 1000:
-            short_stdout = stdout
+        if isinstance(stdout, str) and stdout:
+            raw_out = stdout.encode('utf-8')
+            if len(raw_out) <= 2400:
+                short_stdout = stdout
+            else:
+                head = raw_out[:1000].decode('utf-8', errors='ignore')
+                tail = raw_out[-1200:].decode('utf-8', errors='ignore')
+                short_stdout = f"{head}\n…[{len(raw_out) - 2200} bytes omitted]…\n{tail}"
         if original.get('vehicle_summary') and isinstance(original.get('geometries'), list):
             compact_geometries = [
                 {k: v for k, v in row.items() if k in {'id', 'name', 'type', 'parent', 'origin', 'summary', 'detached'}}

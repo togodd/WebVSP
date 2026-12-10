@@ -41,7 +41,7 @@ from app.agent3.tools import exposed_name
 from app.agent3.trace import TraceStepMiddleware
 from app.agent3.workspace_save_guard import SAVE_TOOL, WorkspaceSaveGuard
 from app.config import (
-    context_keep_messages,
+    context_keep_policy,
     context_tokens,
     trace_audit_enabled,
 )
@@ -221,13 +221,15 @@ def build_agent(self, thread: Any, project_id: str, token: Any = None) -> tuple[
     # Pass trim_tokens_to_summarize=None so LangChain does not silently discard
     # history above its 4,000-token default before summarizing.
     trigger_tokens = context_tokens()
-    keep_messages = context_keep_messages()
+    # Default to token-bounded tail retention so post-compaction context reliably drops to ~20-25%
+    # even when individual vsp_python / vsp_analyze messages are large; honor explicit WEBVSP_CONTEXT_KEEP.
+    keep_policy = context_keep_policy()
     from langchain_core.runnables import RunnableLambda
     middleware.append(SummarizationMiddleware(
         model=model,
         summarizer=RunnableLambda(lambda messages: budget.summarize(model, messages)),
         trigger=("tokens", trigger_tokens),
-        keep=("messages", keep_messages),
+        keep=keep_policy,
         trim_tokens_to_summarize=None,
     ))
     # Place audit after guards: a native approval rejection or replay is not a

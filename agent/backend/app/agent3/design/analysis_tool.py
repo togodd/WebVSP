@@ -4,6 +4,7 @@ from __future__ import annotations
 import contextvars
 import hashlib
 import json
+import math
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -105,11 +106,14 @@ def _reconcile_stability_cg(digest: dict, mass_cg: list[float] | None) -> str | 
 
 
 def _stale_snapshot_hint(tools, source) -> str | None:
+    active_tid = getattr(tools.runtime, "_thread_id", None)
     latest = next(
         (
             item
             for item in reversed(tools.state.database.list_artifacts(tools.project_id))
             if item.type == _CANDIDATE_TYPE
+            and not (item.metadata or {}).get("read_only")
+            and (not active_tid or (item.metadata or {}).get("thread_id") == active_tid)
         ),
         None,
     )
@@ -230,11 +234,97 @@ def _analyze_one(tools, source, options: NativeOptions):
     }, "committed"
 
 
+def _finite_scalar(val: Any) -> float | None:
+    if isinstance(val, (list, tuple)) and len(val) == 1:
+        val = val[0]
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return None
+    fval = float(val)
+    return fval if math.isfinite(fval) else None
+
+
+def _extract_metric_summary(analysis: str, evidence: dict[str, Any]) -> dict[str, Any]:
+    """Extract compact read-only headline metrics for lock-free candidate tiering."""
+    data = evidence.get("data") if isinstance(evidence.get("data"), dict) else {}
+    out: dict[str, Any] = {}
+    if analysis == "comp_mass":
+        mp = data.get("mass_properties") if isinstance(data.get("mass_properties"), dict) else {}
+        mval = _finite_scalar(mp.get("mass_kg"))
+        if mval is not None:
+            out["mass_kg"] = round(mval, 3)
+        cg = mp.get("cg")
+        if isinstance(cg, list) and len(cg) == 3:
+            parsed = [_finite_scalar(v) for v in cg]
+            if all(v is not None for v in parsed):
+                out["cg"] = [round(v, 4) for v in parsed if v is not None]
+    elif analysis == "parasite_drag":
+        drag = data.get("drag") if isinstance(data.get("drag"), dict) else {}
+        cd0 = _finite_scalar(drag.get("total_cd0") if drag.get("total_cd0") is not None else drag.get("cd0"))
+        if cd0 is None:
+            res_objs = (evidence.get("results") or {}).get("objects") if isinstance(evidence.get("results"), dict) else None
+            if isinstance(res_objs, list):
+                # Prefer the top-level Parasite_Drag result object first; scan real results.objects[].fields lists.
+                ordered_objs = sorted(
+                    (o for o in res_objs if isinstance(o, dict)),
+                    key=lambda o: 0 if str(o.get("name") or "") == "Parasite_Drag" else 1,
+                )
+                for obj in ordered_objs:
+                    fld_list = obj.get("fields")
+                    if isinstance(fld_list, list):
+                        for fld in fld_list:
+                            if isinstance(fld, dict) and fld.get("name") in {"Total_CD_Total", "Total_CD0", "CD0"}:
+                                cand = _finite_scalar(fld.get("value"))
+                                if cand is not None:
+                                    cd0 = cand
+                                    break
+                    if cd0 is not None:
+                        break
+                    dmap = obj.get("data") if isinstance(obj.get("data"), dict) else obj
+                    for key in ("Total_CD_Total", "Total_CD0", "CD0"):
+                        cand = _finite_scalar(dmap.get(key))
+                        if cand is not None:
+                            cd0 = cand
+                            break
+                    if cd0 is not None:
+                        break
+        if cd0 is not None:
+            out["cd0"] = round(cd0, 6)
+    elif analysis == "vspaero_stability":
+        stab = data.get("stability")
+        rows = stab if isinstance(stab, list) else []
+        if rows and isinstance(rows[0], dict):
+            row0 = rows[0]
+            derivs = row0.get("derivatives") if isinstance(row0.get("derivatives"), dict) else {}
+            static_derivs = derivs.get("static") if isinstance(derivs.get("static"), dict) else {}
+            fields = row0.get("fields") if isinstance(row0.get("fields"), dict) else {}
+            for src in (static_derivs, derivs, fields, row0):
+                for key, out_key in (("SM", "sm"), ("Static_Margin", "sm"), ("X_np", "x_np")):
+                    if out_key in out:
+                        continue
+                    v = _finite_scalar(src.get(key))
+                    if v is not None:
+                        out[out_key] = round(v, 5)
+            if "x_np" not in out:
+                ac = fields.get("AerodynamicCenter")
+                if isinstance(ac, (list, tuple)) and ac:
+                    x_ac = _finite_scalar(ac[0])
+                    if x_ac is not None:
+                        out["x_np"] = round(x_ac, 5)
+    return out
+
+
 def _save_evidence(tools, source, evidence, files, *, cache_key=None):
     analysis = evidence["analysis"]
     evidence_bytes = json.dumps(evidence, allow_nan=False, ensure_ascii=False).encode()
     provenance = {key: evidence[key] for key in ("source",) if key in evidence}
-    metadata = {"source_ref": source.id, "snapshot_sha256": source.content_hash, "analysis": analysis, **provenance}
+    metric_summary = _extract_metric_summary(analysis, evidence)
+    metadata = {
+        "source_ref": source.id,
+        "snapshot_sha256": source.content_hash,
+        "analysis": analysis,
+        **({"metric_summary": metric_summary} if metric_summary else {}),
+        **provenance,
+    }
     products = []
     for name, data in files.items():
         verification = (
@@ -279,17 +369,45 @@ def execute(tools, args: AnalyzeInput):
             effect="committed",
         )
     options_list = args.resolved()
+    auto_cg_requested = args.reference is not None and args.reference.cg == "auto_from_mass"
     if args.analyses is None:
-        summary, payload, effect = _analyze_one(tools, source, options_list[0])
+        opt0 = options_list[0]
+        cm_cg: list[float] | None = None
+        if auto_cg_requested and opt0.analysis in {"vspaero_sweep", "vspaero_stability"}:
+            from .comp_mass import CompMassOptions
+            ref = args.reference
+            cm_cfg = CompMassOptions.model_validate({
+                "length_unit": ref.length_unit,
+                "mass_mode": ref.mass_mode,
+                "stored_mass_unit": ref.stored_mass_unit,
+                **({"geom_set": ref.oml_set} if ref.oml_set is not None else {}),
+                **({"mass_set": ref.mass_set} if ref.mass_set is not None else {}),
+                **({"densities_kg_m3": dict(ref.densities_kg_m3)} if ref.densities_kg_m3 else {}),
+            })
+            _, cm_payload, _ = _analyze_one(tools, source, NativeOptions(analysis="comp_mass", mass=cm_cfg))
+            cm_cg = _extract_cg_triplet(((cm_payload.get("digest") or {}).get("mass_properties") or {}).get("cg"))
+            if cm_cg is not None:
+                s0 = dict(opt0.settings or {})
+                s0["Xcg"], s0["Ycg"], s0["Zcg"] = cm_cg[0], cm_cg[1], cm_cg[2]
+                opt0 = opt0.model_copy(update={"settings": s0})
+        summary, payload, effect = _analyze_one(tools, source, opt0)
         if payload.get("analysis") == "vspaero_stability":
-            mass_cg = _find_snapshot_mass_cg(tools, source.content_hash)
+            mass_cg = cm_cg if cm_cg is not None else _find_snapshot_mass_cg(tools, source.content_hash)
             stab_warn = _reconcile_stability_cg(payload.get("digest"), mass_cg)
             if stab_warn:
                 payload["next_action"] = stab_warn
         elif payload.get("analysis") == "comp_mass":
-            approx = str(((payload.get("digest") or {}).get("mass_properties") or {}).get("approximation") or "")
+            mp_d = (payload.get("digest") or {}).get("mass_properties") or {}
+            approx = str(mp_d.get("approximation") or "")
             if approx.startswith("WARNING: This model ALREADY stores PointMass"):
                 payload["next_action"] = approx
+            elif mp_d.get("excluded_point_mass_geoms"):
+                excl = mp_d["excluded_point_mass_geoms"]
+                excl_names = ", ".join(f"{e['name']}={e['total_mass_stored']:g}" for e in excl[:4])
+                payload["next_action"] = (
+                    f"WARNING: {len(excl)} geometry/geometries with PointMass > 0 were outside mass_set "
+                    f"({excl_names}). Re-run with reference.mass_set=0 (SET_ALL) so internal packaging mass is included in CG."
+                )
         return _result(summary, payload, effect=effect)
 
     started = time.perf_counter()
@@ -351,6 +469,22 @@ def execute(tools, args: AnalyzeInput):
                         "error": str(err),
                     })
         return wave_results
+
+    has_vspaero = any(opt.analysis in {"vspaero_sweep", "vspaero_stability"} for opt in options_list)
+    if auto_cg_requested and has_vspaero and not any(opt.analysis == "comp_mass" for opt in options_list):
+        # Always prepend comp_mass with exact args.reference settings; _analyze_one reuses its exact-options
+        # cache when identical settings already ran on this snapshot SHA, and recomputes fresh if mass_set/mode changed.
+        from .comp_mass import CompMassOptions
+        ref = args.reference
+        cm_cfg = CompMassOptions.model_validate({
+            "length_unit": ref.length_unit,
+            "mass_mode": ref.mass_mode,
+            "stored_mass_unit": ref.stored_mass_unit,
+            **({"geom_set": ref.oml_set} if ref.oml_set is not None else {}),
+            **({"mass_set": ref.mass_set} if ref.mass_set is not None else {}),
+            **({"densities_kg_m3": dict(ref.densities_kg_m3)} if ref.densities_kg_m3 else {}),
+        })
+        options_list = [NativeOptions(analysis="comp_mass", mass=cm_cfg), *options_list]
 
     phase1_opts = [opt for opt in options_list if opt.analysis in {"comp_mass", "parasite_drag"}]
     phase2_opts = [opt for opt in options_list if opt.analysis not in {"comp_mass", "parasite_drag"}]
@@ -470,10 +604,21 @@ def execute(tools, args: AnalyzeInput):
     cg_notes: list[str] = []
     mass_item = next((i for i in items if i["analysis"] == "comp_mass"), None)
     if mass_item:
-        approx = str(((mass_item.get("digest") or {}).get("mass_properties") or {}).get("approximation") or "")
+        mp_d = (mass_item.get("digest") or {}).get("mass_properties") or {}
+        approx = str(mp_d.get("approximation") or "")
         if approx.startswith("WARNING: This model ALREADY stores PointMass"):
             mass_item["next_action"] = approx
             cg_notes.append(approx)
+        elif mp_d.get("excluded_point_mass_geoms"):
+            excl = mp_d["excluded_point_mass_geoms"]
+            excl_names = ", ".join(f"{e['name']}={e['total_mass_stored']:g}" for e in excl[:4])
+            excl_msg = (
+                f"WARNING: {len(excl)} geometry/geometries with PointMass > 0 were outside mass_set "
+                f"({excl_names}) and excluded from MassProp/CG! Re-run with reference.mass_set=0 (SET_ALL) "
+                "or a combined OML+Packaging set."
+            )
+            mass_item["next_action"] = excl_msg
+            cg_notes.append(excl_msg)
     mass_cg = _find_snapshot_mass_cg(tools, source.content_hash, batch_items=items)
     stab_item = next((i for i in items if i["analysis"] == "vspaero_stability"), None)
     if stab_item and mass_cg is not None:

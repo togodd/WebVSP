@@ -430,6 +430,40 @@ export function projectConversationTurns(input: {
             customText: resolved.custom,
           })
         }
+      } else if (ev.type === 'checkpoint' && p.kind === 'context_compacted') {
+        const beforeMsgs = typeof p.before_messages === 'number' ? p.before_messages : 0
+        const beforeTok = typeof p.before_tokens_est === 'number' ? p.before_tokens_est : 0
+        const afterTok = typeof p.after_tokens_est === 'number' ? p.after_tokens_est : 0
+        const durationMs = typeof p.duration_ms === 'number' ? p.duration_ms : null
+        const preview = typeof p.summary_preview === 'string' ? p.summary_preview.trim() : ''
+        const fmtK = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n))
+        const statsText =
+          beforeTok > 0 && afterTok > 0
+            ? translate(
+                'turn.compaction.stats',
+                {
+                  count: beforeMsgs,
+                  before: fmtK(beforeTok),
+                  after: fmtK(afterTok),
+                },
+                locale,
+              )
+            : translate('turn.compaction.archived', { count: beforeMsgs }, locale)
+        processSteps.push({
+          kind: 'tool',
+          id: `checkpoint:${ev.seq}`,
+          callId: `checkpoint:${ev.seq}`,
+          seq: ev.seq,
+          tool: 'context_compaction',
+          title: translate('turn.tool.context_compaction', undefined, locale),
+          category: translate('turn.cat.context', undefined, locale),
+          args: {},
+          analyses: [],
+          status: 'ok',
+          startedAt: Date.parse(ev.created_at) || Date.now(),
+          durationMs,
+          summary: preview ? `${statsText}\n${preview}` : statsText,
+        })
       } else if (ev.type === 'assistant_message') {
         const text = String(p.content ?? p.text ?? '').trim()
         if (!text) continue

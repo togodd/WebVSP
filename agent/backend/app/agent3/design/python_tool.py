@@ -153,13 +153,62 @@ def _apply_unique_ws_fallback(patched: str, old: str, new: str) -> str | None:
     return "".join(src_lines[:idx0]) + new + tail_nl + "".join(src_lines[idx0 + n :])
 
 
+_MAX_SCRIPT_CHARS = 64_000
+
+
 def _apply_script_edits(base_code: str, edits: list[ScriptEdit], script_ref: str) -> str:
+    if edits and all(edit.new == edit.old for edit in edits):
+        raise ScopeError(
+            "SCRIPT_PATCH_FAILED",
+            f"All {len(edits)} edit(s) are no-ops (old and new text are identical) in script_ref='{script_ref}'.",
+            "Provide at least one real modification where new differs from old.",
+            script_ref=script_ref,
+            edit_index=0,
+            python_executions=0,
+            python_usage_verified=True,
+        )
     patched = base_code
+    seen_replace_all: set[tuple[str, str]] = set()
     for idx, edit in enumerate(edits):
+        if edit.new == edit.old:
+            continue
+        if len(edit.old.strip()) >= 8 and edit.new.count(edit.old) >= 2:
+            raise ScopeError(
+                "SCRIPT_PATCH_FAILED",
+                f"Edit #{idx + 1} duplicates existing text verbatim inside new in script_ref='{script_ref}'.",
+                "Modify the target parameter value or statement directly instead of repeating the same line.",
+                script_ref=script_ref,
+                edit_index=idx,
+                python_executions=0,
+                python_usage_verified=True,
+            )
+        if edit.replace_all:
+            pair = (edit.old, edit.new)
+            if pair in seen_replace_all:
+                raise ScopeError(
+                    "SCRIPT_PATCH_FAILED",
+                    f"Edit #{idx + 1} repeats an identical replace_all edit in the same batch for script_ref='{script_ref}'.",
+                    "Do not repeat identical replace_all edits in one call; send each distinct replacement once.",
+                    script_ref=script_ref,
+                    edit_index=idx,
+                    python_executions=0,
+                    python_usage_verified=True,
+                )
+            seen_replace_all.add(pair)
         hits = patched.count(edit.old)
         if hits == 0:
             ws_patched = None if edit.replace_all else _apply_unique_ws_fallback(patched, edit.old, edit.new)
             if ws_patched is not None:
+                if len(ws_patched) > _MAX_SCRIPT_CHARS:
+                    raise ScopeError(
+                        "SCRIPT_PATCH_FAILED",
+                        f"Applying edit #{idx + 1} would exceed {_MAX_SCRIPT_CHARS:,} characters ({len(ws_patched)} chars).",
+                        f"Keep the build script concise under {_MAX_SCRIPT_CHARS:,} characters.",
+                        script_ref=script_ref,
+                        edit_index=idx,
+                        python_executions=0,
+                        python_usage_verified=True,
+                    )
                 patched = ws_patched
                 continue
             needle_first = edit.old.splitlines()[0].strip() if edit.old.splitlines() else edit.old.strip()
@@ -198,6 +247,18 @@ def _apply_script_edits(base_code: str, edits: list[ScriptEdit], script_ref: str
                 python_executions=0,
                 python_usage_verified=True,
             )
+        eff_hits = hits if edit.replace_all else 1
+        projected_len = len(patched) + eff_hits * (len(edit.new) - len(edit.old))
+        if projected_len > _MAX_SCRIPT_CHARS:
+            raise ScopeError(
+                "SCRIPT_PATCH_FAILED",
+                f"Applying edit #{idx + 1} would exceed {_MAX_SCRIPT_CHARS:,} characters (projected {projected_len:,} chars).",
+                f"Keep the build script concise under {_MAX_SCRIPT_CHARS:,} characters and avoid self-expanding replace_all edits.",
+                script_ref=script_ref,
+                edit_index=idx,
+                python_executions=0,
+                python_usage_verified=True,
+            )
         patched = patched.replace(edit.old, edit.new) if edit.replace_all else patched.replace(edit.old, edit.new, 1)
     if not patched.strip():
         raise ScopeError(
@@ -208,11 +269,11 @@ def _apply_script_edits(base_code: str, edits: list[ScriptEdit], script_ref: str
             python_executions=0,
             python_usage_verified=True,
         )
-    if len(patched) > 64_000:
+    if len(patched) > _MAX_SCRIPT_CHARS:
         raise ScopeError(
             "SCRIPT_PATCH_FAILED",
-            f"Patched script exceeds 64,000 characters ({len(patched)} chars).",
-            "Keep the build script concise under 64,000 characters.",
+            f"Patched script exceeds {_MAX_SCRIPT_CHARS:,} characters ({len(patched)} chars).",
+            f"Keep the build script concise under {_MAX_SCRIPT_CHARS:,} characters.",
             script_ref=script_ref,
             python_executions=0,
             python_usage_verified=True,
@@ -272,7 +333,7 @@ def _detect_anomalies(
                 "name": name,
                 "message": f"WING '{name}' has Sym_Planar_Flag=1 (SYM_XY vertical mirror across Z=0) instead of SYM_XZ (2).",
             })
-        if gtype in {"BLANK", "POINT", "HUMAN", "CONFORMAL"}:
+        if gtype in {"BLANK", "POINT", "HUMAN", "CONFORMAL", "HINGE"}:
             continue
         bb = _extract_bbox(row.get("bbox"))
         if bb is None:
@@ -321,11 +382,17 @@ def _detect_anomalies(
             one_sided = (lo[1] > y_center_tol) or (hi[1] < -y_center_tol)
             if one_sided and (sym in (0, None)) and (copies in (1, None)):
                 y_mid = 0.5 * (lo[1] + hi[1])
+                y_span = hi[1] - lo[1]
                 gtype = str(row.get("type") or "").upper()
+                # Odd-blade propellers (e.g. 3 blades at 0/120/240 deg) have asymmetric Y-bboxes relative to hub Y
+                # by up to 0.25*D; allow 0.35*y_span when an opposite-side PROP twin of matching diameter exists.
+                mirror_tol = max(0.2 * abs(y_mid), y_center_tol, 0.35 * y_span if gtype == "PROP" else 0.0)
                 has_mirror_partner = any(
                     j != idx
                     and str(o_row.get("type") or "").upper() == gtype
-                    and abs((0.5 * (o_bb[0][1] + o_bb[1][1])) + y_mid) <= max(0.2 * abs(y_mid), y_center_tol)
+                    and ((0.5 * (o_bb[0][1] + o_bb[1][1])) * y_mid < 0.0)
+                    and abs((0.5 * (o_bb[0][1] + o_bb[1][1])) + y_mid) <= mirror_tol
+                    and (gtype != "PROP" or abs((o_bb[1][1] - o_bb[0][1]) - y_span) <= max(0.15 * max(y_span, 1e-3), 0.05))
                     for j, (o_row, o_bb) in enumerate(valid_boxes)
                 )
                 if not has_mirror_partner:
@@ -562,9 +629,24 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
         # Prevent duplicating geometry when patching a build script: if the caller passed the
         # output candidate produced by that very script_ref (instead of its original base),
         # automatically replay the patched script cleanly on the script's original source_ref.
+        # If the snapshot was mutated by vsp_edit since script_ref, fail fast instead of duplicating.
         if script_source_ref and requested_snapshot_ref not in {"blank", "live", script_source_ref}:
             snap_art = tools.state.database.get_artifact(requested_snapshot_ref)
             snap_meta = (snap_art.metadata or {}) if (snap_art is not None and snap_art.project_id == tools.project_id) else {}
+            if snap_meta.get("script_diverged_from") == args.script_ref:
+                raise ScopeError(
+                    "SCRIPT_DIVERGED",
+                    (
+                        f"Snapshot '{requested_snapshot_ref}' was modified by vsp_edit after script_ref '{args.script_ref}'; "
+                        "replaying the build script on it would duplicate geometry."
+                    ),
+                    (
+                        f"Either pass snapshot_ref='{script_source_ref}' with script_ref='{args.script_ref}' and edits=[...] "
+                        "to rebuild cleanly from the original base, or continue editing via vsp_edit."
+                    ),
+                    python_executions=0,
+                    python_usage_verified=True,
+                )
             if snap_meta.get("script_ref") == args.script_ref or (
                 snap_meta.get("derived_from") == script_source_ref and snap_meta.get("source") == "isolated_python"
             ):
@@ -698,18 +780,41 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
             metadata["configuration"] = {"modes": receipt.model_summary["modes"]}
         if receipt.model_summary.get("adv_links"):
             metadata["has_adv_links"] = True
-    candidate = tools.save(_CANDIDATE_TYPE, data, metadata, source.id)
-    unchanged = candidate.content_hash == source.content_hash
     model_receipt = _build_model_receipt(receipt.model_summary, geom_dicts)
     anomalies = _detect_anomalies(receipt.model_summary, geom_dicts)
+    unchanged = receipt.snapshot_sha256 == source.content_hash
+    if unchanged:
+        # Read-only script: do NOT mint a duplicate candidate artifact or hijack latest_script_ref.
+        candidate = source
+        draft.metadata["read_only"] = True
+        try:
+            tools.state.database.save_artifact(draft)
+        except Exception:
+            pass
+    else:
+        if anomalies:
+            metadata["anomaly_count"] = len(anomalies)
+            metadata["anomalies"] = anomalies[:8]
+        candidate = tools.save(_CANDIDATE_TYPE, data, metadata, source.id)
+    effective_label = (args.label or tools.snapshot_label(source)) if unchanged else metadata["label"]
     result_data: dict[str, Any] = {
         "candidate_ref": candidate.id,
         **({"base_ref": auto_base_ref} if auto_base_ref else {}),
         **({"replayed_on_base_snapshot_ref": replayed_on_base} if replayed_on_base else {}),
         "script_ref": draft.id,
         "script_base_ref": source.id,
+        **(
+            {
+                "patch_tip": (
+                    f"For subsequent parameter/geometry tweaks, patch via vsp_python(snapshot_ref='{source.id}', "
+                    f"script_ref='{draft.id}', edits=[{{'old': '...', 'new': '...'}}]) instead of resending full code."
+                )
+            }
+            if (not unchanged and args.code is not None and len(effective_code) >= 2500)
+            else {}
+        ),
         "snapshot_sha256": candidate.content_hash,
-        "label": metadata["label"],
+        "label": effective_label,
         "geometry_count": receipt.geometry_count,
         "geometries": geom_dicts,
         "model_receipt": model_receipt,
@@ -794,6 +899,7 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
                 "script_ref": draft.id,
                 "snapshot_sha256": candidate.content_hash,
                 "label": metadata["label"],
+                **({"read_only": True} if unchanged else {}),
             },
             source.id,
         )
@@ -806,4 +912,4 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
     )
     if anomalies:
         summary_text += f" [WARNING: {len(anomalies)} structural anomaly(s) detected]"
-    return _result(summary_text, result_data, effect="committed")
+    return _result(summary_text, result_data, effect="no_change" if unchanged else "committed")

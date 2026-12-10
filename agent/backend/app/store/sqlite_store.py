@@ -402,12 +402,32 @@ class Database:
             ).fetchall()
         return [Artifact.model_validate(json.loads(row["payload"])) for row in rows]
 
-    def list_recent_artifacts(self, project_id: str, limit: int = 40) -> list[Artifact]:
+    def list_recent_artifacts(
+        self,
+        project_id: str,
+        limit: int = 40,
+        *,
+        thread_id: str | None = None,
+        exclude_types: tuple[str, ...] = (),
+        artifact_types: tuple[str, ...] = (),
+    ) -> list[Artifact]:
+        clauses = ["project_id = ?"]
+        params: list[Any] = [project_id]
+        if thread_id:
+            clauses.append("json_extract(payload, '$.metadata.thread_id') = ?")
+            params.append(thread_id)
+        if exclude_types:
+            placeholders = ",".join("?" for _ in exclude_types)
+            clauses.append(f"type NOT IN ({placeholders})")
+            params.extend(exclude_types)
+        if artifact_types:
+            placeholders = ",".join("?" for _ in artifact_types)
+            clauses.append(f"type IN ({placeholders})")
+            params.extend(artifact_types)
+        params.append(max(1, int(limit)))
+        query = f"SELECT payload FROM artifacts WHERE {' AND '.join(clauses)} ORDER BY created_at DESC, rowid DESC LIMIT ?"
         with self.transaction() as connection:
-            rows = connection.execute(
-                "SELECT payload FROM artifacts WHERE project_id = ? ORDER BY created_at DESC LIMIT ?",
-                (project_id, max(1, int(limit))),
-            ).fetchall()
+            rows = connection.execute(query, tuple(params)).fetchall()
         return [Artifact.model_validate(json.loads(row["payload"])) for row in rows]
 
     # ---------------------------------------------------------------- tasks

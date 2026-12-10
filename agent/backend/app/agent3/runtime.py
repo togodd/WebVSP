@@ -138,8 +138,8 @@ class Runtime:
                          + (f" [scripts: {', '.join(scripts)}]" if scripts else ""))
         return "\n".join(lines)
 
-    def _memory_block(self, project_id: str) -> str:
-        """Approved memory feeds the model; rejected items are named so they are not re-suggested."""
+    def _memory_block(self, project_id: str, thread_id: str | None = None) -> str:
+        """Approved memory feeds the model; separate global preferences from prior-thread design notes."""
         try:
             approved = self.store.list_memory(project_id, "approved")[:20]
             rejected = self.store.list_memory(project_id, "rejected")[:10]
@@ -147,9 +147,27 @@ class Runtime:
             return ""
         if not approved and not rejected:
             return ""
-        lines = ["Project memory (confirmed by the user):"]
+        global_kinds = {"preference", "units", "style", "workflow"}
+        prefs: list[str] = []
+        same_thread: list[str] = []
+        other_thread: list[str] = []
         for item in approved:
-            lines.append(f"- [{item.kind}] {item.text[:200]}")
+            line = f"- [{item.kind}] {item.text[:200]}"
+            src_tid = getattr(item, "source_thread", None)
+            if str(item.kind or "").lower() in global_kinds or not thread_id or not src_tid:
+                prefs.append(line)
+            elif src_tid == thread_id:
+                same_thread.append(line)
+            else:
+                other_thread.append(line)
+        lines: list[str] = []
+        if prefs or same_thread:
+            lines.append("Project memory (confirmed by the user):")
+            lines.extend(prefs)
+            lines.extend(same_thread)
+        if other_thread:
+            lines.append("Prior notes from other conversations (do NOT assume for a new from-scratch aircraft unless confirmed):")
+            lines.extend(other_thread[:6])
         if rejected:
             lines.append("Previously rejected — do not propose these again:")
             for item in rejected:
@@ -165,7 +183,7 @@ class Runtime:
         system = SYSTEM
         if thread.project_id:
             skill_block = self._skills_block(thread)
-            memory_block = self._memory_block(thread.project_id)
+            memory_block = self._memory_block(thread.project_id, thread.id)
             if skill_block:
                 system = f"{system}\n\n{skill_block}"
             if memory_block:

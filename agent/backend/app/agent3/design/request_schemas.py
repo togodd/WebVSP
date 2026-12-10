@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
@@ -31,6 +31,10 @@ class EditComponent(Strict):
 class ListCandidates(Strict):
     limit: int = Field(default=8, ge=1, le=20)
     offset: int = Field(default=0, ge=0, le=10_000)
+    scope: Literal["thread", "project"] = Field(
+        default="thread",
+        description="Default 'thread' lists only candidates created in the current conversation; pass 'project' for cross-thread history.",
+    )
 
 
 class CompareCandidates(Strict):

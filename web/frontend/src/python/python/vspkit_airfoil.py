@@ -72,6 +72,11 @@ def _parse_airfoil_spec(spec):
             kind = "cst"
         elif kind in ("file", "dat", "airfoil_file"):
             kind = "dat_file"
+        elif kind in ("", "four_series", "naca4", "4") and not digits and ("thickness" in spec or "tc" in spec):
+            tc = float(spec.get("thickness", spec.get("tc")))
+            camber = float(spec.get("camber", 0.0))
+            camber_loc = float(spec.get("camber_loc", spec.get("camber_location", 0.4)))
+            return spec, "four_series", vsp.XS_FOUR_SERIES, tc, camber, camber_loc
     else:
         kind = "naca" if text.startswith("NACA") else text.lower()
         digits = re.sub(r'^NACA[\s-]*', '', text).strip() if text.startswith("NACA") else text

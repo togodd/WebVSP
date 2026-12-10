@@ -90,7 +90,25 @@ def apply_set_parameter(
     pids = list(vsp.GetXSecParmIDs(sec_id) if sec_id else vsp.GetGeomParmIDs(gid))
     rows = [parm_info(p) for p in pids]
     if "parameter_ref" in parm_spec:
-        matches = [r for r in rows if r["id"] == parm_spec["parameter_ref"]]
+        ref = parm_spec["parameter_ref"]
+        matches = [r for r in rows if r["id"] == ref]
+        if not matches:
+            by_name = [r for r in rows if r["name"] == ref]
+            if by_name:
+                # Never silently rewrite parameter_ref into a different native ID (breaks strict _verify_readback);
+                # guide the caller to pass name + group directly (pointing to active *_Rel_* peer if inactive).
+                _xform_rel = {
+                    "X_Location": "X_Rel_Location", "Y_Location": "Y_Rel_Location", "Z_Location": "Z_Rel_Location",
+                    "X_Rotation": "X_Rel_Rotation", "Y_Rotation": "Y_Rel_Rotation", "Z_Rotation": "Z_Rel_Rotation",
+                }
+                rec_name = ref
+                if len(by_name) == 1 and not by_name[0]["active"] and by_name[0]["group"] == "XForm":
+                    rec_name = _xform_rel.get(ref, ref)
+                grps = sorted({r["group"] for r in by_name})[:6]
+                raise ValueError(
+                    f"parameter_ref {ref!r} is a parameter name, not a native ParmID; "
+                    f"pass name={rec_name!r}, group={grps[0]!r} instead (available groups: {grps})."
+                )
     else:
         grp = parm_spec.get("group")
         matches = [r for r in rows if r["name"] == pname and (not grp or r["group"] == grp or r["groupName"] == grp)]
@@ -98,7 +116,29 @@ def apply_set_parameter(
         raise ValueError(f"Parameter {parm_spec} matched {len(matches)} native parameters")
     p = matches[0]
     if not p["active"] or not finite(p["value"]):
-        raise ValueError(f"{p['name']} is inactive or unreadable")
+        # Guide callers directly to the active XForm peer (without silently substituting a different
+        # parameter name/ID that would fail strict _verify_readback).
+        _xform_pairs = {
+            "X_Location": "X_Rel_Location", "Y_Location": "Y_Rel_Location", "Z_Location": "Z_Rel_Location",
+            "X_Rotation": "X_Rel_Rotation", "Y_Rotation": "Y_Rel_Rotation", "Z_Rotation": "Z_Rel_Rotation",
+            "X_Rel_Location": "X_Location", "Y_Rel_Location": "Y_Location", "Z_Rel_Location": "Z_Location",
+            "X_Rel_Rotation": "X_Rotation", "Y_Rel_Rotation": "Y_Rotation", "Z_Rel_Rotation": "Z_Rotation",
+        }
+        peer_name = _xform_pairs.get(p["name"]) if p["group"] == "XForm" else None
+        peer_row = next((r for r in rows if r["name"] == peer_name and r["group"] == "XForm" and r["active"] and finite(r["value"])), None) if peer_name else None
+        if peer_row is not None:
+            parent_id = str(vsp.GetGeomParent(gid) or "").strip()
+            ctx = "root geom (REL==ABS)" if parent_id in ("", "NONE") else "child geom"
+            raise ValueError(
+                f"{p['name']} is inactive in current XForm mode on {ctx}; "
+                f"pass name={peer_row['name']!r}, group='XForm' instead."
+            )
+        active_peers = [
+            r["name"] for r in rows
+            if r["group"] == p["group"] and r["active"] and finite(r["value"])
+        ][:12]
+        hint = f"; active writable parameters in {p['group']}: {active_peers}" if active_peers else ""
+        raise ValueError(f"{p['name']} is inactive or unreadable{hint}")
 
     if op.get("delta") is not None:
         target_val = float(p["value"]) + float(op["delta"])

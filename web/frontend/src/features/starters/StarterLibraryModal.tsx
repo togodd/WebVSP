@@ -1,9 +1,9 @@
 /**
- * Optional Starter Library Modal (Phase A M2 · B4):
- * Non-mandatory gallery showcasing:
- *  1) 10 OpenVSP native `.vsppart` custom scripts (`/CustomScripts/`)
- *  2) 8 curated reference aircraft configurations (5 procedural + 3 public `.vsp3` models)
- *  3) Personal user templates saved under `/work/_templates/*.vsp3`
+ * Composable Component Library Modal:
+ *  1) 6 parametric aerospace functional components (non-destructive direct WASM insertion, zero Pyodide boot)
+ *  2) 10 OpenVSP native `.vsppart` custom scripts (`/CustomScripts/`)
+ *  3) 3 public external `.vsp3` import examples
+ *  4) Personal user templates saved under `/work/_templates/*.vsp3`
  */
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
@@ -14,15 +14,16 @@ import { useStore } from '../../store'
 import {
   CUSTOM_VSPPART_CATALOG,
   deletePersonalTemplate,
+  FUNCTIONAL_COMPONENTS,
   listPersonalTemplates,
   openPersonalTemplate,
-  resetTransientModelState,
   saveCurrentAsPersonalTemplate,
   STARTER_CONFIGS,
+  type FunctionalComponentEntry,
   type PersonalTemplate,
 } from './starterRecipes'
 
-type LibraryTab = 'parts' | 'configs' | 'personal'
+type LibraryTab = 'components' | 'parts' | 'configs' | 'personal'
 
 export function StarterLibraryModal() {
   const open = useLayoutStore((s) => s.starterLibraryOpen)
@@ -39,7 +40,7 @@ function StarterLibraryModalBody({ setOpen }: { setOpen: (open: boolean) => void
   const geomCount = useStore((s) => s.tree?.geoms.length ?? 0)
   const isDirty = useStore((s) => Boolean(s.tree?.dirty))
 
-  const [tab, setTab] = useState<LibraryTab>('parts')
+  const [tab, setTab] = useState<LibraryTab>('components')
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
@@ -69,6 +70,23 @@ function StarterLibraryModalBody({ setOpen }: { setOpen: (open: boolean) => void
     }
   }, [])
 
+  const handleInsertFunctional = async (comp: FunctionalComponentEntry) => {
+    setBusy(true)
+    setError('')
+    setStatus('')
+    try {
+      await run(async () => {
+        await comp.insert()
+        await loadTree()
+      })
+      setStatus(t('starter.insertedPart', { type: t(comp.nameKey) }))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const handleInsertPart = async (type: string) => {
     setBusy(true)
     setError('')
@@ -93,7 +111,7 @@ function StarterLibraryModalBody({ setOpen }: { setOpen: (open: boolean) => void
     setStatus('')
     try {
       await run(async () => {
-        resetTransientModelState()
+        // loadPublicStarterVsp3 resets transient state strictly AFTER fetch + XML validation succeeds.
         await cfg.build()
         await loadTree()
         refitAll()
@@ -134,6 +152,11 @@ function StarterLibraryModalBody({ setOpen }: { setOpen: (open: boolean) => void
     }
   }
 
+  const switchTab = (next: LibraryTab) => {
+    setPendingConfig(null)
+    setTab(next)
+  }
+
   return (
     <div
       className="studio-modal-backdrop"
@@ -158,12 +181,20 @@ function StarterLibraryModalBody({ setOpen }: { setOpen: (open: boolean) => void
         </div>
 
         <div className="studio-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div style={{ display: 'flex', gap: 6, borderBottom: '1px solid var(--border-subtle)', paddingBottom: 8 }}>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', borderBottom: '1px solid var(--border-subtle)', paddingBottom: 8 }}>
+            <Button
+              variant={tab === 'components' ? 'accent' : 'ghost'}
+              size="xs"
+              data-testid="starter-tab-components"
+              onClick={() => switchTab('components')}
+            >
+              {t('starter.tabComponents', { count: FUNCTIONAL_COMPONENTS.length })}
+            </Button>
             <Button
               variant={tab === 'parts' ? 'accent' : 'ghost'}
               size="xs"
               data-testid="starter-tab-parts"
-              onClick={() => setTab('parts')}
+              onClick={() => switchTab('parts')}
             >
               {t('starter.tabParts', { count: CUSTOM_VSPPART_CATALOG.length })}
             </Button>
@@ -171,7 +202,7 @@ function StarterLibraryModalBody({ setOpen }: { setOpen: (open: boolean) => void
               variant={tab === 'configs' ? 'accent' : 'ghost'}
               size="xs"
               data-testid="starter-tab-configs"
-              onClick={() => setTab('configs')}
+              onClick={() => switchTab('configs')}
             >
               {t('starter.tabConfigs', { count: STARTER_CONFIGS.length })}
             </Button>
@@ -179,7 +210,7 @@ function StarterLibraryModalBody({ setOpen }: { setOpen: (open: boolean) => void
               variant={tab === 'personal' ? 'accent' : 'ghost'}
               size="xs"
               data-testid="starter-tab-personal"
-              onClick={() => setTab('personal')}
+              onClick={() => switchTab('personal')}
             >
               {t('starter.tabPersonal', { count: templates.length })}
             </Button>
@@ -218,6 +249,56 @@ function StarterLibraryModalBody({ setOpen }: { setOpen: (open: boolean) => void
                   {t('starter.replaceAndLoad')}
                 </Button>
               </span>
+            </div>
+          )}
+
+          {tab === 'components' && (
+            <div
+              data-testid="starter-components-grid"
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(205px, 1fr))',
+                gap: 8,
+                maxHeight: 360,
+                overflowY: 'auto',
+              }}
+            >
+              {FUNCTIONAL_COMPONENTS.map((comp) => (
+                <div
+                  key={comp.id}
+                  style={{
+                    padding: 10,
+                    borderRadius: 6,
+                    border: '1px solid var(--border-subtle)',
+                    background: 'rgba(255,255,255,0.03)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    gap: 6,
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+                      {t(comp.categoryKey)}
+                    </div>
+                    <div style={{ fontWeight: 600, fontSize: 12, marginTop: 2 }}>
+                      {t(comp.nameKey)}
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 4, lineHeight: 1.4 }}>
+                      {t(comp.descKey)}
+                    </div>
+                  </div>
+                  <Button
+                    variant="subtle"
+                    size="xs"
+                    disabled={busy}
+                    data-testid={`starter-insert-comp-${comp.id}`}
+                    onClick={() => void handleInsertFunctional(comp)}
+                  >
+                    + {t('starter.insertIntoModel')}
+                  </Button>
+                </div>
+              ))}
             </div>
           )}
 
@@ -387,7 +468,12 @@ function StarterLibraryModalBody({ setOpen }: { setOpen: (open: boolean) => void
                           size="xs"
                           disabled={busy}
                           onClick={() => {
-                            void deletePersonalTemplate(tpl.path).then(() => refreshTemplates())
+                            setBusy(true)
+                            setError('')
+                            void deletePersonalTemplate(tpl.path)
+                              .then(() => refreshTemplates())
+                              .catch((err) => setError(err instanceof Error ? err.message : String(err)))
+                              .finally(() => setBusy(false))
                           }}
                         >
                           ✕

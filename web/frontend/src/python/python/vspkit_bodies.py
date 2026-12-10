@@ -42,6 +42,24 @@ def configure_actuator_disk(geom_id, rpm, ct, cp, *, hub_diameter=None):
     first_actual = None
     for surf_idx in range(copies):
         disk = vsp.FindActuatorDiskByGeom(geom_id, surf_idx)
+        if surf_idx == 0 and (not disk or vsp.GetActuatorDiskGeomID(disk) != geom_id):
+            # If a prior finalize_aircraft narrowed VSPAERO GeomSet/ThinGeomSet to a custom set (>1),
+            # add this PROP to that active set so OpenVSP VSPAEROMgr::UpdateRotorDisks creates the disk.
+            from vspkit_core import _vspaero_settings_id
+            vs_cid = _vspaero_settings_id()
+            if vs_cid:
+                first_user = int(getattr(vsp, 'SET_FIRST_USER', 3))
+                added_to_set = False
+                for spname in ('ThinGeomSet', 'GeomSet'):
+                    spid = _api('FindParm')(vs_cid, spname, 'VSPAERO')
+                    if spid:
+                        sidx = int(round(float(_api('GetParmVal')(spid))))
+                        if sidx >= first_user:
+                            vsp.SetSetFlag(geom_id, sidx, True)
+                            added_to_set = True
+                if added_to_set:
+                    vsp.Update()
+                    disk = vsp.FindActuatorDiskByGeom(geom_id, surf_idx)
         if not disk or vsp.GetActuatorDiskGeomID(disk) != geom_id:
             if surf_idx == 0:
                 raise ValueError('Native actuator disk was not created in the active geometry sets')
@@ -123,6 +141,10 @@ def set_mass_props(geom_id, mass_kg=None, density=None, mass_area=None, cg=None,
     """
     geom_id = _unwrap_geom_id(geom_id)
     copies = _geometry_copies(geom_id)
+    # OpenVSP MassProp instantiates one PointMass per total surface copy (GetTotalNumSurfs),
+    # including BOTH symmetry mirrors AND multi-blade Propeller blades (e.g. 5 blades x XZ = 10).
+    total_surfs = _api('GetTotalNumSurfs')(geom_id)
+    mass_copies = total_surfs if isinstance(total_surfs, int) and total_surfs >= 1 else copies
     if isinstance(mass_kg, bool) or mass_kg is not None and (
         not isinstance(mass_kg, (int, float)) or not math.isfinite(mass_kg) or mass_kg <= 0
     ):
@@ -142,7 +164,7 @@ def set_mass_props(geom_id, mass_kg=None, density=None, mass_area=None, cg=None,
             raise ValueError(f'{label} must be a positive finite native value')
     requests = {}
     if mass_kg is not None:
-        requests.update(PointMass=mass_kg / copies, Density=0.0, Mass_Area=0.0, Shell_Flag=0.0)
+        requests.update(PointMass=mass_kg / mass_copies, Density=0.0, Mass_Area=0.0, Shell_Flag=0.0)
     elif density is not None:
         requests.update(PointMass=0.0, Density=density, Shell_Flag=1.0 if shell else 0.0)
     else:
@@ -187,14 +209,14 @@ def set_mass_props(geom_id, mass_kg=None, density=None, mass_area=None, cg=None,
         pass
     cg_warning = ' '.join(warnings) if warnings else None
     out = {
-        'geom_id': geom_id, 'copies': copies,
+        'geom_id': geom_id, 'copies': copies, 'point_mass_copies': mass_copies,
         'point_mass_per_copy': actual.get('PointMass'),
-        'total_point_mass': actual.get('PointMass', 0.0) * copies,
+        'total_point_mass': actual.get('PointMass', 0.0) * mass_copies,
         'density': actual.get('Density'), 'mass_area': actual.get('Mass_Area'),
         'shell': bool(actual.get('Shell_Flag', 0)),
         'cg': cg_local,
         'cg_frame': 'local_component_offset',
-        'units': 'Native model mass and length units; component mass is divided across symmetry copies.',
+        'units': 'Native model mass and length units; component mass is divided across all native MassProp surface copies (symmetry + prop blades).',
     }
     if cg_warning:
         out['cg_warning'] = cg_warning

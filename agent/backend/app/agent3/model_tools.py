@@ -66,11 +66,11 @@ DESCRIPTIONS = {
     'vsp_inspect': (
         'Inspect models, parms, APIs, artifacts. Actions: '
         'model(snapshot_ref|candidate_ref?, geometry_id?, include?), live(), geometry(geometry_id, include?), '
-        'candidate(candidate_ref, geometry_id?, include?), candidates(), artifact(artifact_ref, query?, range?), '
+        'candidate(candidate_ref, geometry_id?, include?), candidates(scope?="thread"|"project"), artifact(artifact_ref, query?, range?), '
         'python_api(module, query?="" for all vspkit or comma-separated names), contract(tool_name, action_name?), assets().'
     ),
     'vsp_edit': (
-        'Atomic rebaseable edits on candidate_ref (label<=64); e.g. '
+        'Atomic rebaseable edits on imported/existing candidate_ref without a script_ref (label<=64; on script-built models prefer vsp_python(script_ref, edits)); e.g. '
         'operations=[{"kind":"set_parameter","target":{"geometry_id":"id"},"parameter":{"group":"WingGeom","name":"TotalSpan"},"value":16.4}].'
     ),
     'vsp_compare': (
@@ -85,13 +85,15 @@ DESCRIPTIONS = {
     ),
     'knowledge': (
         'Skills, vision, KB, memory. Actions: '
-        'skill_load(name, reference?, section?), vision(name="reference_extract"|"visual_diff", params={...}), '
+        'skill_load(name, reference?) [omit section to load full skill in 1 call; pass reference for listed .md files], '
+        'vision(name="reference_extract"|"visual_diff", params={...}), '
         'kb_search(query, collection?, limit?), memory_propose(text, kind?).'
     ),
     'design_ledger': (
         'Project engineering ledger (version optional). Actions: '
-        'get(), update(baseline_ref?, length_unit?, specs?=[{id,name,quantity,unit,lower/upper}] '
-        '[geometry_id/condition optional in Stage 0], mission?={name,propulsion_type,segments:[{name,kind,altitude_m,speed_m_s,duration_s|range_km}]}, '
+        'get(), update(baseline_ref?, length_unit?, specs?=[{id,name,quantity:"span|area|mass|xcg|ycg|zcg|drag|l_d|static_margin|mission_energy|mission_fuel|range",unit,lower?,upper?}] '
+        '[quantity is a metric name, NOT a number; geometry_id/condition optional in Stage 0], '
+        'mission?={name,propulsion_type,segments:[{name,kind,altitude_m,speed_m_s,duration_s|range_km}]}, '
         'load_cases?=[{name,items:[{mass_kg,position_m}]}], vehicle_profile?={aircraft_class,propulsion_type,cruise_mach,airframe_topology?,vtol_mode?,propulsion_architecture?,speed_regime?}), '
         'buildup(snapshot_ref?|evidence, alpha_deg|required_cl, include_dynamics?, loads?), '
         'screen(...), tradeoff(...), sweep(sweep), airfoil(airfoil), loads_weight(loads), '
@@ -432,7 +434,7 @@ def _wire_schema(name, raw):
                     'mass_mode': {'type': 'string', 'enum': ['stored', 'effective_solid']},
                     'length_unit': {'type': 'string', 'enum': ['m', 'ft', 'native']},
                     'stored_mass_unit': {'type': 'string', 'enum': ['kg', 'lbm', 'slug']},
-                    'densities_kg_m3': {'type': 'object'}, 'geom_set': {'type': 'integer'}, 'slices': {'type': 'integer'},
+                    'densities_kg_m3': {'type': 'object'}, 'geom_set': {'type': 'integer'}, 'mass_set': {'type': 'integer'}, 'slices': {'type': 'integer'},
                 },
             },
             'cp_slices': {
@@ -496,6 +498,7 @@ def _wire_schema(name, raw):
                     'cref': {'type': ['number', 'null']},
                     'cg': {'type': ['string', 'array', 'null']},
                     'oml_set': {'type': ['integer', 'null']},
+                    'mass_set': {'type': ['integer', 'null']},
                     'lifting_set': {'type': ['integer', 'null']},
                     'length_unit': {'type': 'string', 'enum': ['m', 'ft', 'native'], 'default': 'm'},
                     'mass_mode': {'type': 'string', 'enum': ['stored', 'effective_solid'], 'default': 'stored'},
@@ -504,14 +507,44 @@ def _wire_schema(name, raw):
                 },
             }
     if name == 'design_ledger' and isinstance(schema.get('properties'), dict):
-        # Nested shapes are discoverable via vsp_inspect(action='contract').
-        for field, kind in (('specs', 'array'), ('load_cases', 'array'), ('conditions', 'array'),
+        # Nested shapes are discoverable via vsp_inspect(action='contract'); expose compact specs
+        # item schema inline so models see the canonical Metric enum and lower/upper bounds on Call #1.
+        for field, kind in (('load_cases', 'array'), ('conditions', 'array'),
                             ('wing_loadings_pa', 'array'), ('mission', 'object'), ('evidence', 'object'),
                             ('vehicle_profile', 'object'), ('study', 'object'), ('candidates', 'array'),
                             ('options', 'object'), ('airfoil', 'object'), ('loads', 'object'),
                             ('dynamics', 'object'), ('performance', 'object'), ('sweep', 'object')):
             if field in schema['properties']:
-                schema['properties'][field] = {'type': [kind, 'null']} if field in ('specs', 'load_cases', 'mission', 'evidence', 'vehicle_profile', 'study', 'candidates', 'options', 'dynamics', 'loads', 'sweep') else {'type': kind}
+                schema['properties'][field] = {'type': [kind, 'null']} if field in ('load_cases', 'mission', 'evidence', 'vehicle_profile', 'study', 'candidates', 'options', 'dynamics', 'loads', 'sweep') else {'type': kind}
+        if 'specs' in schema['properties']:
+            schema['properties']['specs'] = {
+                'type': ['array', 'null'],
+                'description': 'Verifiable engineering specs (metric enum in quantity; numeric target bounds in lower/upper).',
+                'items': {
+                    'type': 'object',
+                    'properties': {
+                        'id': {'type': 'string'},
+                        'name': {'type': 'string'},
+                        'quantity': {
+                            'type': 'string',
+                            'enum': [
+                                'span', 'area', 'mass', 'xcg', 'ycg', 'zcg',
+                                'drag', 'l_d', 'static_margin',
+                                'mission_energy', 'mission_fuel', 'range',
+                            ],
+                            'description': 'Metric enum name (NOT a number); put numeric target bounds in lower/upper.',
+                        },
+                        'unit': {'type': 'string'},
+                        'lower': {'type': ['number', 'null']},
+                        'upper': {'type': ['number', 'null']},
+                        'tolerance': {'type': 'number'},
+                        'hard': {'type': 'boolean'},
+                        'geometry_id': {'type': ['string', 'null']},
+                        'condition': {'type': 'object'},
+                    },
+                    'required': ['id', 'name', 'quantity', 'unit'],
+                },
+            }
     reachable = _reachable_definitions(schema, definitions)
     if reachable:
         schema['$defs'] = reachable
@@ -808,21 +841,38 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
             raise ToolError('Select a declared action and pass its fields at the top level.', code='INVALID_ACTION')
         target = choices[action]
         arguments = {key: value for key, value in call.arguments.items() if key != 'action'}
-        if call.name == 'vsp_inspect' and action in {'model', 'candidate'}:
+        if call.name == 'vsp_inspect' and action in {'model', 'candidate', 'geometry'}:
             snap_val = arguments.pop('snapshot_ref', None)
             has_cand = isinstance(arguments.get('candidate_ref'), str) and bool(arguments['candidate_ref'].strip())
             if not has_cand and isinstance(snap_val, str) and snap_val.strip():
                 arguments['candidate_ref'] = snap_val.strip()
                 has_cand = True
-            if action == 'model':
-                if has_cand:
-                    action, target = 'candidate', choices['candidate']
+            if action == 'geometry' and not has_cand:
+                mref = arguments.get('model_ref')
+                if isinstance(mref, str) and mref.strip() and mref.strip().lower() not in {'live', 'current', 'active'}:
+                    arguments['candidate_ref'] = arguments.pop('model_ref').strip()
+                    has_cand = True
+            if action in {'model', 'geometry'} and has_cand:
+                arguments.pop('model_ref', None)
+                action, target = 'candidate', choices['candidate']
+            elif action == 'model':
+                arguments.pop('candidate_ref', None)
+                if isinstance(arguments.get('geometry_id'), str) and arguments['geometry_id'].strip():
+                    action, target = 'geometry', choices['geometry']
                 else:
-                    arguments.pop('candidate_ref', None)
-                    if isinstance(arguments.get('geometry_id'), str) and arguments['geometry_id'].strip():
-                        action, target = 'geometry', choices['geometry']
-                    else:
-                        action, target = 'live', choices['live']
+                    action, target = 'live', choices['live']
+        if target == 'design_candidate_inspect' and isinstance(arguments.get('include'), list):
+            cand_map = {'drivers': 'geometries', 'dimensions': 'geometries'}
+            valid_cand = {'geometries', 'sets', 'sections', 'parameters', 'constraints', 'semantic_summary'}
+            mapped: list[str] = []
+            for item in arguments['include']:
+                if not isinstance(item, str):
+                    continue
+                norm = cand_map.get(item.strip().lower(), item.strip())
+                if norm in valid_cand and norm not in mapped:
+                    mapped.append(norm)
+            if mapped:
+                arguments['include'] = mapped[:4]
         if target == 'model_inspect':
             if isinstance(arguments.get('geometry_id'), str) and arguments['geometry_id'].strip():
                 action, target = 'geometry', choices['geometry']

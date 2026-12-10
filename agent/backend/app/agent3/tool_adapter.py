@@ -24,7 +24,13 @@ _BLOCKED_BUDGET_FIELDS = {
 }
 
 
-_STATIC_LOOKUP_TOOLS = frozenset({"python_api", "skill.load", "tool_contract"})
+_STATIC_LOOKUP_TOOLS = frozenset({
+    "python_api",
+    "skill.load",
+    "tool_contract",
+    "artifact_get",
+    "design_candidate_inspect",
+})
 
 
 class BreakerState:
@@ -34,7 +40,9 @@ class BreakerState:
         self.lock = threading.Lock()
         self.repeat_failures: dict[str, tuple[int, str]] = {}
         self.python_code_runs: dict[tuple[str, str, str], tuple[str, bool, str, str, str, dict[str, Any]]] = {}
+        self.python_code_produced: dict[tuple[str, str], set[str]] = {}
         self.analyze_successes: dict[str, tuple[str, dict[str, Any]]] = {}
+        self.edit_successes: dict[str, tuple[str, dict[str, Any], bool]] = {}
         self.ledger_mutation_successes: dict[str, tuple[str, dict[str, Any]]] = {}
         self.static_lookup_counts: dict[str, int] = {}
         self.cache_hit_counts: dict[str, int] = {}
@@ -93,6 +101,7 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
     repeat_failures = st.repeat_failures
     python_code_runs = st.python_code_runs
     analyze_successes = st.analyze_successes
+    edit_successes = st.edit_successes
     ledger_mutation_successes = st.ledger_mutation_successes
 
     def run(**kwargs: Any) -> tuple[Any, dict[str, Any]]:
@@ -109,6 +118,7 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
         canon_args = call.arguments
         sig = f"{canon_name}:{json.dumps(canon_args, sort_keys=True, ensure_ascii=False, default=str)}"
         py_key: tuple[str, str, str] | None = None
+        py_code_sig: tuple[str, str] | None = None
         if canon_name == "vsp_python":
             snap_ref = str(canon_args.get("snapshot_ref") or "blank")
             # Never cache against mutable "live" tab state.
@@ -120,7 +130,9 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                     default=str,
                 )
                 if isinstance(canon_args.get("code"), str) and canon_args.get("edits") is None:
-                    py_key = (snap_ref, f"code:{render_sig}", canon_args["code"].strip())
+                    norm_code = canon_args["code"].strip()
+                    py_key = (snap_ref, f"code:{render_sig}", norm_code)
+                    py_code_sig = (f"code:{render_sig}", norm_code)
                 elif isinstance(canon_args.get("script_ref"), str) and canon_args.get("code") is None:
                     edits_sig = json.dumps(canon_args.get("edits") or [], sort_keys=True, ensure_ascii=False, default=str)
                     py_key = (snap_ref, f"patch:{render_sig}", f"{canon_args['script_ref']}:{edits_sig}")
@@ -128,28 +140,45 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
         if canon_name.startswith("ledger_") and canon_name not in {"ledger_get", "ledger_compare_nodes"}:
             norm_ledger = {k: v for k, v in canon_args.items() if k != "version"}
             ledger_mut_key = f"{canon_name}:{json.dumps(norm_ledger, sort_keys=True, ensure_ascii=False, default=str)}"
+        edit_mut_key = None
+        if canon_name == "vsp_edit":
+            norm_edit = {k: v for k, v in canon_args.items() if k not in {"label", "decision_note"}}
+            edit_mut_key = f"vsp_edit:{json.dumps(norm_edit, sort_keys=True, ensure_ascii=False, default=str)}"
 
+        static_reserved = False
+        static_lookup_hits = 0
+        py_self_chained = False
         with repeat_lock:
             prior_count, prior_err = repeat_failures.get(sig, (0, ""))
             py_prior = python_code_runs.get(py_key) if py_key else None
+            if py_prior is None and py_code_sig is not None:
+                produced = st.python_code_produced.get(py_code_sig)
+                if produced and snap_ref in produced:
+                    py_self_chained = True
             an_prior = analyze_successes.get(sig) if canon_name == "vsp_analyze" else None
+            edit_prior = edit_successes.get(edit_mut_key) if edit_mut_key else None
             ledger_prior = ledger_mutation_successes.get(ledger_mut_key) if ledger_mut_key else None
-            static_lookup_hits = st.static_lookup_counts.get(sig, 0) if canon_name in _STATIC_LOOKUP_TOOLS else 0
+            if canon_name in _STATIC_LOOKUP_TOOLS and resolve_error is None and prior_count < 3:
+                static_lookup_hits = st.static_lookup_counts.get(sig, 0)
+                st.static_lookup_counts[sig] = static_lookup_hits + 1
+                static_reserved = static_lookup_hits == 0
 
         if static_lookup_hits >= 2:
-            with repeat_lock:
-                st.static_lookup_counts[sig] = static_lookup_hits + 1
             extra_hint = (
                 " Pass query='' once if you need all vspkit helpers, or proceed directly to vsp_python."
                 if canon_name == "python_api"
-                else " Use the document already in context and proceed to modeling/rendering/analysis."
+                else (
+                    " Use available_keys/did_you_mean/content already returned, or change query/range."
+                    if canon_name == "artifact_get"
+                    else " Use the data already in context and proceed to modeling/rendering/analysis."
+                )
             )
             result = ToolResult(
                 call_id=call.id,
                 ok=False,
                 error=(
                     f"DUPLICATE_LOOKUP_LOOP (call #{static_lookup_hits + 1}): Identical {canon_name} lookup "
-                    f"was already returned verbatim earlier in this conversation.{extra_hint}"
+                    f"was already returned earlier in this conversation.{extra_hint}"
                 ),
                 data={
                     **_BLOCKED_BUDGET_FIELDS,
@@ -159,8 +188,14 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                 },
             )
         elif static_lookup_hits == 1:
-            with repeat_lock:
-                st.static_lookup_counts[sig] = 2
+            reuse_hint = (
+                "Do NOT repeat this identical artifact read — use the content/keys already returned above, or change query/range."
+                if canon_name == "artifact_get"
+                else (
+                    "Do NOT repeat this identical lookup — the full data is already in your conversation context above. "
+                    "Proceed directly to vsp_python / vsp_render / vsp_analyze."
+                )
+            )
             result = ToolResult(
                 call_id=call.id,
                 ok=True,
@@ -169,10 +204,7 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                     **_BLOCKED_BUDGET_FIELDS,
                     "reused": True,
                     "cache_hit": True,
-                    "next_action": (
-                        "Do NOT repeat this identical lookup — the full documentation is already in your conversation context above. "
-                        "Proceed directly to vsp_python / vsp_render / vsp_analyze."
-                    ),
+                    "next_action": reuse_hint,
                 },
             )
         elif ledger_prior is not None:
@@ -202,6 +234,31 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                         "reused": True,
                         "cache_hit": True,
                     },
+                )
+        elif edit_prior is not None:
+            e_hit_key = f"edit:{edit_mut_key}"
+            with repeat_lock:
+                hits = st.cache_hit_counts.get(e_hit_key, 0) + 1
+                st.cache_hit_counts[e_hit_key] = hits
+            ed_summary, ed_data, ed_noop = edit_prior
+            if ed_noop or hits >= 2:
+                result = ToolResult(
+                    call_id=call.id,
+                    ok=False,
+                    error=(
+                        f"DUPLICATE_CALL_LOOP (repeat #{hits}): Identical vsp_edit call already ran "
+                        f"({ed_summary or 'no change'}). Stop resubmitting identical values — change the target "
+                        "parameter values, use vsp_python(script_ref=..., edits=[...]), or proceed to vsp_render / "
+                        "vsp_analyze / design_ledger / workspace(action='save_candidate')."
+                    ),
+                    data={**_BLOCKED_BUDGET_FIELDS, "code": "DUPLICATE_CALL_LOOP", "attempt": hits},
+                )
+            else:
+                result = ToolResult(
+                    call_id=call.id,
+                    ok=True,
+                    summary=f"Reused existing vsp_edit result ({ed_summary or 'identical edit already applied'}).",
+                    data={**ed_data, **_BLOCKED_BUDGET_FIELDS, "reused": True, "cache_hit": True},
                 )
         elif an_prior is not None:
             with repeat_lock:
@@ -237,6 +294,31 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                         "next_action": combined_next,
                     },
                 )
+        elif py_self_chained:
+            sc_hit_key = f"py_self:{py_code_sig}"
+            with repeat_lock:
+                hits = st.cache_hit_counts.get(sc_hit_key, 1) + 1
+                st.cache_hit_counts[sc_hit_key] = hits
+            result = ToolResult(
+                call_id=call.id,
+                ok=False,
+                error=(
+                    f"DUPLICATE_CALL_LOOP (self-chain repeat #{hits}): This exact vsp_python script already "
+                    f"produced snapshot_ref='{snap_ref}'. Do NOT re-run the same script on its own output — "
+                    f"modify the script, use vsp_edit, or advance with vsp_analyze / vsp_render / workspace(action='save_candidate', candidate_ref='{snap_ref}')."
+                ),
+                data={
+                    **_BLOCKED_BUDGET_FIELDS,
+                    "code": "DUPLICATE_CALL_LOOP",
+                    "attempt": hits,
+                    "self_chained": True,
+                    "candidate_ref": snap_ref,
+                    "next_action": (
+                        f"Stop re-running the identical script on its own output '{snap_ref}'. "
+                        "Change the code, inspect the model/warnings, or advance to vsp_analyze / vsp_render / workspace save_candidate."
+                    ),
+                },
+            )
         elif py_prior is not None:
             py_hit_key = f"py:{py_key}"
             with repeat_lock:
@@ -325,7 +407,15 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                 if result.ok:
                     repeat_failures.pop(sig, None)
                     if canon_name in _STATIC_LOOKUP_TOOLS:
-                        st.static_lookup_counts[sig] = max(1, st.static_lookup_counts.get(sig, 0))
+                        if (
+                            canon_name == "artifact_get"
+                            and isinstance(result.data, dict)
+                            and result.data.get("query_available") is False
+                        ):
+                            # Fast-break: repeating a known-missing JSON path is blocked on the very next try.
+                            st.static_lookup_counts[sig] = max(st.static_lookup_counts.get(sig, 1), 2)
+                        else:
+                            st.static_lookup_counts[sig] = max(1, st.static_lookup_counts.get(sig, 0))
                         if canon_name == "python_api" and canon_args.get("module") == "vspkit":
                             if not str(canon_args.get("query") or "").strip():
                                 st.vspkit_all_bundled = True
@@ -380,6 +470,14 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                             if result.data.get(k) is not None
                         }
                         python_code_runs[py_key] = (cand_ref, snap_changed, stdout_snip, ev_ref, s_ref, render_extras)
+                        if py_code_sig is not None:
+                            st.python_code_produced.setdefault(py_code_sig, set()).add(cand_ref)
+                    if edit_mut_key and isinstance(result.data, dict):
+                        ed_noop = (
+                            result.data.get("effect_state") == "no_change"
+                            or "already had the requested values" in str(result.summary or "").lower()
+                        )
+                        edit_successes[edit_mut_key] = (str(result.summary or ""), dict(result.data), ed_noop)
                     if spec.name in {"vsp_edit", "vsp_python", "vsp_analyze"}:
                         ledger_mutation_successes.clear()
                         for k in [key for key in st.cache_hit_counts if key.startswith("ledger:")]:
@@ -394,6 +492,12 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                     if actual_spec is not None and actual_spec.effect in {"write", "artifact", "execute"}:
                         repeat_failures.clear()
                 else:
+                    if static_reserved:
+                        cur_static = st.static_lookup_counts.get(sig, 0)
+                        if cur_static <= 1:
+                            st.static_lookup_counts.pop(sig, None)
+                        else:
+                            st.static_lookup_counts[sig] = cur_static - 1
                     new_count = prior_count + 1
                     err_text = str(result.error or "failed")
                     repeat_failures[sig] = (new_count, err_text)

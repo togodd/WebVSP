@@ -100,9 +100,13 @@ export async function computeCompMass(
       }
     }
     }
+    const massSet = options.mass_set ?? geomSet
+    if (!Number.isInteger(massSet) || massSet < 0 || massSet >= await call<number>('liveNumSets')) {
+      throw new Error('Unknown native mass geometry set')
+    }
     await call('liveUpdate')
     const massId = await execute('MassProp', {
-      Set: geomSet, NumMassSlices: options.slices ?? 40, MassSliceDir: options.slice_dir ?? 0,
+      Set: massSet, NumMassSlices: options.slices ?? 40, MassSliceDir: options.slice_dir ?? 0,
     })
     const massScale =
       options.mass_mode === 'stored'

@@ -162,19 +162,38 @@ def model_sections(body: str, section: int | str | None = None) -> dict[str, Any
 
     if section is None:
         return {"body": body, "sections": sections, "section": None}
+
+    def _slice_entries(entries: list[dict[str, Any]], label: str, *, mode: str | None = None) -> dict[str, Any]:
+        ordered = sorted(entries, key=lambda entry: entry["index"])
+        bodies = [
+            body[starts[e["index"] - 1]: (starts[e["index"]] if e["index"] < len(starts) else len(body))].strip()
+            for e in ordered
+        ]
+        out: dict[str, Any] = {
+            "body": "\n\n".join(bodies),
+            "sections": sections,
+            "section": label,
+            "matched_sections": [e["index"] for e in ordered],
+        }
+        if mode:
+            out["section_match_mode"] = mode
+        return out
+
     if isinstance(section, str):
         requested = section.strip()
+        if not requested:
+            return {"body": body, "sections": sections, "section": None}
         if requested.isdigit():
             section = int(requested)
         else:
             matches = [e for e in sections if e["heading"] and e["heading"].casefold() == requested.casefold()]
             if not matches:
                 matches = [e for e in sections if e["heading"] and requested.casefold() in e["heading"].casefold()]
-            if len(matches) > 1:
-                headings = [e["heading"] for e in sections if e["heading"]]
-                detail = "匹配多个分节：" + ", ".join(item["heading"] for item in matches)
-                raise ValueError(f"无效的 Skill 分节：{section}（{detail}；可用标题：{', '.join(headings)}）")
-            if not matches:
+            if len(matches) == 1:
+                section = matches[0]["index"]
+            elif len(matches) > 1:
+                return _slice_entries(matches[:3], requested, mode="heading_multi")
+            else:
                 stop = {"and", "the", "for", "with", "from", "into", "skill"}
                 req_words = {
                     w[:-1] if len(w) > 3 and w.endswith("s") else w
@@ -195,26 +214,41 @@ def model_sections(body: str, section: int | str | None = None) -> dict[str, Any
                         fuzzy.append((score, entry["index"], entry))
                 if fuzzy:
                     chosen = [entry for _, _, entry in sorted(fuzzy, key=lambda item: (-item[0], item[1]))[:3]]
-                    chosen.sort(key=lambda entry: entry["index"])
-                    bodies = [
-                        body[starts[e["index"] - 1]: (starts[e["index"]] if e["index"] < len(starts) else len(body))].strip()
-                        for e in chosen
-                    ]
-                    return {
-                        "body": "\n\n".join(bodies),
-                        "sections": sections,
-                        "section": requested,
-                        "matched_sections": [e["index"] for e in chosen],
-                    }
-            if len(matches) != 1:
+                    return _slice_entries(chosen, requested, mode="heading_fuzzy")
+
+                # Search section bodies when the caller passed a topic keyword (e.g. "bwb", "convergence").
+                needle = requested.casefold()
+                body_hits = []
+                for entry in sections:
+                    idx = entry["index"]
+                    chunk = body[starts[idx - 1]: (starts[idx] if idx < len(starts) else len(body))].casefold()
+                    if needle in chunk:
+                        body_hits.append((10, idx, entry))
+                    elif req_words:
+                        chunk_words = {
+                            w[:-1] if len(w) > 3 and w.endswith("s") else w
+                            for w in re.findall(r"[a-z0-9]+|[\u4e00-\u9fff]+", chunk)
+                        }
+                        overlap = len(req_words & chunk_words)
+                        if overlap:
+                            body_hits.append((overlap, idx, entry))
+                if body_hits:
+                    chosen = [entry for _, _, entry in sorted(body_hits, key=lambda item: (-item[0], item[1]))[:3]]
+                    return _slice_entries(chosen, requested, mode="body_keyword")
+
+                # Graceful fallback: never fail a skill load on a topic guess; return the full compact SKILL.md.
                 headings = [e["heading"] for e in sections if e["heading"]]
-                detail = (
-                    "匹配多个分节：" + ", ".join(item["heading"] for item in matches)
-                    if matches
-                    else "可用标题：" + (", ".join(headings) if headings else "无")
-                )
-                raise ValueError(f"无效的 Skill 分节：{section}（{detail}）")
-            section = matches[0]["index"]
+                return {
+                    "body": body,
+                    "sections": sections,
+                    "section": None,
+                    "requested_section": requested,
+                    "section_fallback": True,
+                    "note": (
+                        f"No heading or body passage matched {requested!r}; returned full SKILL.md "
+                        f"(headings: {', '.join(headings) if headings else 'none'})."
+                    ),
+                }
     if type(section) is not int or not 1 <= section <= len(starts):
         raise ValueError(f"无效的 Skill 分段编号：{section}（可用分段数：{len(starts)}）")
     end = starts[section] if section < len(starts) else len(body)

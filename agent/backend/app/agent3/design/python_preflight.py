@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ast
 import difflib
+import re
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -522,17 +523,141 @@ def preflight_python_code(code: str) -> list[dict[str, Any]]:
                 fix=fix_msg,
             )
 
-    def visit(node: ast.AST, guarded: set[tuple[str, str]]) -> None:
+    def _var_kind_from_expr(expr: ast.AST, kinds: dict[str, str]) -> str | None:
+        if isinstance(expr, ast.Name):
+            return kinds.get(expr.id)
+        if isinstance(expr, ast.Subscript) and isinstance(expr.value, ast.Name):
+            key = expr.slice
+            if isinstance(key, ast.Constant) and key.value in {"geom_id", "id", "prop_id"}:
+                if key.value == "prop_id":
+                    return "PROP"
+                return kinds.get(expr.value.id)
+            if isinstance(key, ast.Constant) and key.value == "nacelle_id":
+                return "THICK"
+        if isinstance(expr, ast.Call) and isinstance(expr.func, ast.Attribute) and isinstance(expr.func.value, ast.Name):
+            a, fn = expr.func.value.id, expr.func.attr
+            if a in vk_aliases:
+                if fn == "add_prop":
+                    return "PROP"
+                if fn in {"add_fuselage", "add_loft_body", "add_pod", "add_boom", "add_packaging_bay", "add_flow_duct", "add_duct"}:
+                    return "THICK"
+            elif a in vsp_aliases and fn == "AddGeom":
+                garg = _call_arg(expr, 0, "type")
+                if isinstance(garg, ast.Constant) and isinstance(garg.value, str):
+                    gt = garg.value.upper()
+                    if gt == "PROP":
+                        return "PROP"
+                    if gt in {"FUSELAGE", "POD", "STACK", "BOR", "ELLIPSOID", "BODYOFREVOLUTION"}:
+                        return "THICK"
+        return None
+
+    pd_units_written: dict[str, tuple[int, ast.AST]] = {}
+
+    def _const_float(expr: ast.AST | None) -> float | None:
+        if isinstance(expr, ast.Constant) and isinstance(expr.value, (int, float)) and not isinstance(expr.value, bool):
+            return float(expr.value)
+        if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, (ast.USub, ast.UAdd)):
+            inner = _const_float(expr.operand)
+            if inner is not None:
+                return -inner if isinstance(expr.op, ast.USub) else inner
+        return None
+
+    def _const_int(expr: ast.AST | None) -> int | None:
+        if isinstance(expr, ast.Constant) and isinstance(expr.value, (int, float)) and not isinstance(expr.value, bool):
+            return int(round(expr.value))
+        if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, (ast.USub, ast.UAdd)):
+            inner = _const_int(expr.operand)
+            if inner is not None:
+                return -inner if isinstance(expr.op, ast.USub) else inner
+        if isinstance(expr, ast.Attribute) and isinstance(expr.value, ast.Name) and expr.value.id in vsp_aliases:
+            enum_map = {
+                "LEN_M": 2, "LEN_FT": 4,
+                "PD_UNITS_IMPERIAL": 0, "PD_UNITS_METRIC": 1,
+                "V_UNIT_FT_S": 0, "V_UNIT_M_S": 1,
+            }
+            return enum_map.get(expr.attr)
+        return None
+
+    def _is_thin_set_name(raw_name: str) -> bool:
+        words = {w for w in re.split(r"[^a-z0-9]+", raw_name.lower()) if w}
+        if "body" in words:
+            return False
+        return bool(words & {"lifting", "thin"})
+
+    def _check_thin_set_members(seq_node: ast.AST | None, ctx: str, kinds: dict[str, str]) -> None:
+        if not isinstance(seq_node, (ast.List, ast.Tuple, ast.Set)):
+            return
+        for elt in seq_node.elts:
+            if _var_kind_from_expr(elt, kinds) == "THICK":
+                add_error(
+                    elt,
+                    "ThickBodyInThinSet",
+                    f"{ctx} includes a thick body (fuselage/pod/loft/bay), which breaks VSPAERO ThinGeomSet (VLM).",
+                    fix="Keep thick bodies in External_OML (GeomSet) and put ONLY WING/tail surfaces in Lifting / ThinGeomSet.",
+                )
+                break
+
+    def visit(
+        node: ast.AST,
+        guarded: set[tuple[str, str]],
+        var_kinds: dict[str, str],
+        seen_preset_groups: dict[str, int],
+    ) -> None:
         if len(errors) >= _MAX_ERRORS:
             return
 
-        if isinstance(node, ast.If):
-            visit(node.test, guarded)
-            branch_guards = guarded | _extract_hasattr_guards(node.test, all_aliases)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            fn_kinds = dict(var_kinds)
+            fn_presets = dict(seen_preset_groups)
+            for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs):
+                fn_kinds.pop(arg.arg, None)
+            if node.args.vararg:
+                fn_kinds.pop(node.args.vararg.arg, None)
+            if node.args.kwarg:
+                fn_kinds.pop(node.args.kwarg.arg, None)
             for stmt in node.body:
-                visit(stmt, branch_guards)
+                visit(stmt, guarded, fn_kinds, fn_presets)
+            return
+
+        if isinstance(node, ast.If):
+            visit(node.test, guarded, var_kinds, seen_preset_groups)
+            branch_guards = guarded | _extract_hasattr_guards(node.test, all_aliases)
+            body_kinds = dict(var_kinds)
+            body_presets = dict(seen_preset_groups)
+            for stmt in node.body:
+                visit(stmt, branch_guards, body_kinds, body_presets)
+            else_kinds = dict(var_kinds)
+            else_presets = dict(seen_preset_groups)
             for stmt in node.orelse:
-                visit(stmt, guarded)
+                visit(stmt, guarded, else_kinds, else_presets)
+            # Conservatively keep only bindings that agree across branches (or drop if reassigned).
+            for k in list(var_kinds):
+                if body_kinds.get(k) != else_kinds.get(k):
+                    var_kinds.pop(k, None)
+            return
+
+        if isinstance(node, ast.Assign):
+            visit(node.value, guarded, var_kinds, seen_preset_groups)
+            kind = _var_kind_from_expr(node.value, var_kinds)
+            for tgt in node.targets:
+                if isinstance(tgt, ast.Name):
+                    if kind:
+                        var_kinds[tgt.id] = kind
+                    else:
+                        var_kinds.pop(tgt.id, None)
+                else:
+                    visit(tgt, guarded, var_kinds, seen_preset_groups)
+            return
+
+        if isinstance(node, ast.AnnAssign):
+            if node.value is not None:
+                visit(node.value, guarded, var_kinds, seen_preset_groups)
+                if isinstance(node.target, ast.Name):
+                    kind = _var_kind_from_expr(node.value, var_kinds)
+                    if kind:
+                        var_kinds[node.target.id] = kind
+                    else:
+                        var_kinds.pop(node.target.id, None)
             return
 
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
@@ -689,10 +814,19 @@ def preflight_python_code(code: str) -> list[dict[str, Any]]:
                                                     )
 
                 if fname == "configure_vspaero" and index.vspaero_normalized:
+                    use_mode_on = False
+                    has_explicit_set = False
                     for kw in node.keywords:
                         if kw.arg is None or kw.arg == "mode":
                             continue
                         norm_kw = "".join(ch for ch in kw.arg.lower() if ch.isalnum())
+                        if norm_kw == "usemode":
+                            if (isinstance(kw.value, ast.Constant) and kw.value.value in (1, True)) or _is_num_one(kw.value):
+                                use_mode_on = True
+                        if norm_kw in {"geomset", "geometryset", "thingeomset"}:
+                            val_i = _const_int(kw.value)
+                            if val_i is None or val_i >= 0:
+                                has_explicit_set = True
                         if kw.arg.lower() not in index.vspaero_normalized and norm_kw not in index.vspaero_normalized:
                             close = difflib.get_close_matches(kw.arg, sorted(index.vspaero_settings), n=3, cutoff=0.4)
                             add_error(
@@ -706,11 +840,57 @@ def preflight_python_code(code: str) -> list[dict[str, Any]]:
                                     else f"Remove '{kw.arg}='; valid settings: {', '.join(sorted(index.vspaero_settings))}."
                                 ),
                             )
+                    if use_mode_on and has_explicit_set:
+                        add_error(
+                            node,
+                            "UseModeSetConflict",
+                            "vk.configure_vspaero() enables UseMode=1 together with explicit GeomSet/ThinGeomSet.",
+                            fix="Either use a native Mode (UseMode=1 without GeomSet/ThinGeomSet) or omit UseMode when using GeomSet/ThinGeomSet.",
+                        )
 
-                if fname == "add_prop":
+                if fname == "set_mass_props":
+                    target_arg = _call_arg(node, 0, "geom_id") or _call_arg(node, 0, "geom")
+                    mass_arg = _call_arg(node, 1, "mass_kg")
+                    has_non_point_only = (
+                        mass_arg is None
+                        and (_call_arg(node, 99, "density") is not None or _call_arg(node, 99, "mass_area") is not None)
+                    )
+                    if not has_non_point_only and target_arg is not None and _var_kind_from_expr(target_arg, var_kinds) == "PROP":
+                        add_error(
+                            node,
+                            "PropPointMassTrap",
+                            "Calling vk.set_mass_props() directly on a PROP causes OpenVSP's multi-blade PointMass to jump (e.g. 5x) when toggling PROP_BLADES/PROP_DISK.",
+                            fix="Use vk.add_prop_unit(..., mass_kg=...) or place propulsion mass on the nacelle/spinner POD instead of the PROP.",
+                        )
+
+                if fname == "geometry_set":
+                    sname = _call_arg(node, 0, "name")
+                    sgeoms = _call_arg(node, 1, "members") or _call_arg(node, 1, "geoms")
+                    if isinstance(sname, ast.Constant) and isinstance(sname.value, str) and _is_thin_set_name(sname.value):
+                        _check_thin_set_members(sgeoms, f"vk.geometry_set({sname.value!r}, ...)", var_kinds)
+
+                if fname == "finalize_aircraft":
+                    _check_thin_set_members(_call_arg(node, 1, "lifting_geoms"), "vk.finalize_aircraft(lifting_geoms=...)", var_kinds)
+
+                if fname == "add_var_preset":
+                    gname = _call_arg(node, 0, "name")
+                    if isinstance(gname, ast.Constant) and isinstance(gname.value, str):
+                        prev_line = seen_preset_groups.get(gname.value)
+                        if prev_line is not None:
+                            add_error(
+                                node,
+                                "DuplicateVarPresetGroup",
+                                f"vk.add_var_preset({gname.value!r}, ...) is called more than once (first at line {prev_line}); OpenVSP rejects duplicate preset group names.",
+                                fix=f"Combine all parameters (e.g. all tilt-rotor hinge_parm_id values) into ONE vk.add_var_preset({gname.value!r}, ...) call.",
+                            )
+                        else:
+                            seen_preset_groups[gname.value] = int(getattr(node, "lineno", 1) or 1)
+
+                if fname in {"add_prop", "add_prop_unit"}:
                     ad_present: list[str] = []
                     ad_missing: list[str] = []
-                    for pos_idx, ad_kw in ((7, "rpm"), (8, "ct"), (9, "cp")):
+                    ad_specs = ((7, "rpm"), (8, "ct"), (9, "cp")) if fname == "add_prop" else ((99, "rpm"), (99, "ct"), (99, "cp"))
+                    for pos_idx, ad_kw in ad_specs:
                         ad_node = _call_arg(node, pos_idx, ad_kw)
                         if ad_node is not None and not (isinstance(ad_node, ast.Constant) and ad_node.value is None):
                             ad_present.append(ad_kw)
@@ -720,7 +900,7 @@ def preflight_python_code(code: str) -> list[dict[str, Any]]:
                         add_error(
                             node,
                             "IncompleteActuatorDisk",
-                            f"vk.add_prop() passed {ad_present} without {ad_missing}: OpenVSP actuator disk requires rpm, ct, and cp together.",
+                            f"vk.{fname}() passed {ad_present} without {ad_missing}: OpenVSP actuator disk requires rpm, ct, and cp together.",
                             fix=(
                                 "Either omit rpm/ct/cp for a geometry-only propeller, OR pass all three (rpm, ct, cp) "
                                 "together and include the propeller geom in ThinGeomSet/GeomSet when calling vk.configure_vspaero()."
@@ -737,9 +917,11 @@ def preflight_python_code(code: str) -> list[dict[str, Any]]:
                             _CHEVRON_KEY_HINTS,
                         )
 
-            # 2) Raw vsp.SetParmVal(..., "Sym_Planar_Flag", "Sym", 1) trap
+            # 2) Raw OpenVSP traps: Sym_Planar_Flag=1, PROP PointMass, ExecAnalysis("MassProp"), ParasiteDrag unit mismatch
             if alias in vsp_aliases and fname in {"SetParmVal", "SetParmValUpdate"}:
+                p_geom = _call_arg(node, 0, "id")
                 p_name = _call_arg(node, 1, "name")
+                p_grp = _call_arg(node, 2, "group")
                 p_val = _call_arg(node, 3, "val") or _call_arg(node, 3, "value")
                 if (
                     isinstance(p_name, ast.Constant)
@@ -753,9 +935,79 @@ def preflight_python_code(code: str) -> list[dict[str, Any]]:
                         "Literal Sym_Planar_Flag=1 means SYM_XY (vertical mirror across Z=0), NOT left-right symmetry.",
                         fix="Use vsp.SYM_XZ (2) for standard left-right mirror, or vsp.SYM_XY explicitly if vertical mirror is intentional.",
                     )
+                if (
+                    isinstance(p_name, ast.Constant)
+                    and p_name.value == "PointMass"
+                    and p_geom is not None
+                    and _var_kind_from_expr(p_geom, var_kinds) == "PROP"
+                ):
+                    val_f = _const_float(p_val)
+                    if val_f is None or val_f > 0.0:
+                        add_error(
+                            node,
+                            "PropPointMassTrap",
+                            "Setting PointMass directly on a PROP causes OpenVSP's multi-blade mass to jump when toggling PROP_BLADES/PROP_DISK.",
+                            fix="Use vk.add_prop_unit(..., mass_kg=...) or set PointMass on the nacelle/spinner POD instead.",
+                        )
+                if (
+                    isinstance(p_grp, ast.Constant)
+                    and p_grp.value == "ParasiteDrag"
+                    and isinstance(p_name, ast.Constant)
+                    and p_name.value in {"LengthUnit", "AltLengthUnit", "VinfUnitType", "VelocityUnit"}
+                ):
+                    ival = _const_int(p_val)
+                    if ival is not None:
+                        pd_units_written[str(p_name.value)] = (ival, node)
+
+            if alias in vsp_aliases and fname == "ExecAnalysis":
+                aname = _call_arg(node, 0, "analysis_name") or _call_arg(node, 0, "analysis")
+                if isinstance(aname, ast.Constant) and aname.value == "MassProp":
+                    add_error(
+                        node,
+                        "MassPropSideEffectTrap",
+                        "vsp.ExecAnalysis('MassProp') hardcodes hidegeom=true in OpenVSP 3.55.0, hiding all geometries in SET_SHOWN and leaving a stray MeshGeom.",
+                        fix="Remove vsp.ExecAnalysis('MassProp'); use vk.finalize_aircraft(...) for read-only mass/CG rollup and vsp_analyze(analyses=['comp_mass']) for full native MassProp.",
+                    )
+
+        if isinstance(node, ast.Dict):
+            seen_keys: dict[str, int] = {}
+            for k_node in node.keys:
+                if isinstance(k_node, ast.Constant) and isinstance(k_node.value, str):
+                    k_str = k_node.value
+                    prev_ln = seen_keys.get(k_str)
+                    if prev_ln is not None:
+                        add_error(
+                            k_node,
+                            "DuplicateDictKey",
+                            f"Duplicate dictionary key {k_str!r} (first defined on line {prev_ln}, overwritten on line {k_node.lineno}).",
+                            fix=f"Remove the duplicate {k_str!r} entry so edits to the first definition are not silently overwritten.",
+                        )
+                    else:
+                        seen_keys[k_str] = k_node.lineno
 
         for child in ast.iter_child_nodes(node):
-            visit(child, guarded)
+            visit(child, guarded, var_kinds, seen_preset_groups)
 
-    visit(tree, set())
+    visit(tree, set(), {}, {})
+
+    # Cross-check ParasiteDrag unit consistency if literal unit parms were written in the script.
+    if "LengthUnit" in pd_units_written:
+        lu_val, lu_node = pd_units_written["LengthUnit"]
+        alt_entry = pd_units_written.get("AltLengthUnit")
+        vel_entry = pd_units_written.get("VinfUnitType") or pd_units_written.get("VelocityUnit")
+        if lu_val == 2 and ((alt_entry and alt_entry[0] == 0) or (vel_entry and vel_entry[0] == 0)):
+            add_error(
+                lu_node,
+                "UnitSystemMismatch",
+                "ParasiteDrag mixes metric LengthUnit=LEN_M (2) with imperial AltLengthUnit=0 or VinfUnitType=0.",
+                fix="Use vk.finalize_aircraft(..., length_unit='m') or set LengthUnit=2, AltLengthUnit=1, VinfUnitType=1 together.",
+            )
+        elif lu_val == 4 and ((alt_entry and alt_entry[0] == 1) or (vel_entry and vel_entry[0] == 1)):
+            add_error(
+                lu_node,
+                "UnitSystemMismatch",
+                "ParasiteDrag mixes imperial LengthUnit=LEN_FT (4) with metric AltLengthUnit=1 or VinfUnitType=1.",
+                fix="Use vk.finalize_aircraft(..., length_unit='ft') or set LengthUnit=4, AltLengthUnit=0, VinfUnitType=0 together.",
+            )
+
     return errors
