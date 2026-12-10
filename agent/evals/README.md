@@ -2,7 +2,7 @@
 
 Maintained guard scripts for the WebVSP Agent platform:
 
-- [`measure_tool_schemas.py`](measure_tool_schemas.py) — Measures the exact wire JSON schema sent to model providers and enforces the platform contract (`<= 15` public tools, currently `10` with first-class `vsp_render`; `<= 10,500 B` compact UTF-8 JSON; `unavailable_actions == []`).
+- [`measure_tool_schemas.py`](measure_tool_schemas.py) — Observational telemetry script reporting exact wire JSON schema sizes for the v5 atomic toolset (`toolset_v5.py`).
 
 ## Golden End-to-End Verification Suites
 

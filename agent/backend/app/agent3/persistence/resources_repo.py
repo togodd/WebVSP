@@ -212,7 +212,7 @@ class ResourcesRepo:
                     "reason": approval.reason,
                     "args": approval.call.arguments,
                     "call_id": approval.call.id,
-                    "framework": "langchain",
+                    "framework": "native_v5",
                 },
                 approval.run_id,
             )

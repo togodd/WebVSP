@@ -65,6 +65,11 @@ async function transact<T>(work: () => Promise<T>): Promise<T> {
   finally { transactionActive = false }
 }
 
+/** Shared mutual-exclusion lock for all live WASM snapshot writes (manual apply, undo, and AI live sync). */
+export function runWithApplyTransaction<T>(work: () => Promise<T>): Promise<T> {
+  return transact(work)
+}
+
 function currentPath(base: ApplyBase) {
   const association = useModelAssociation.getState()
   return association.status === 'present' && association.epoch === base.identity.modelEpoch ? association.path : null

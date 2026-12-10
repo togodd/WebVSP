@@ -12,8 +12,8 @@ import { WasmEngineError, type VspModule } from './engineTypes'
 export { WasmEngineError } from './engineTypes'
 import { createRequestBridge } from './requestBridge'
 import { createModuleLoader } from './moduleLoader'
-import { createWorkspaceFs } from './workspaceFs'
-export type { EngineFileInfo, EngineEntryInfo } from './workspaceFs'
+import { createWorkspaceFs, type WorkspaceMutationEvent } from './workspaceFs'
+export type { EngineFileInfo, EngineEntryInfo, WorkspaceMutationEvent } from './workspaceFs'
 /**
  * The engine: OpenVSP compiled to WebAssembly (web/wasm/engine/engine.cpp), running in this tab.
  *
@@ -89,6 +89,33 @@ const { load, wakeDrain, markWorkspaceDirty, flushWorkspaceNow } = createModuleL
   drain,
 })
 
+let workspaceMutationHook: ((event: WorkspaceMutationEvent) => void) | null = null
+let workspaceHookSuppressDepth = 0
+
+/** Register a listener notified after user-initiated browser `/work` mutations (zero upward imports). */
+export function registerWorkspaceMutationHook(
+  hook: ((event: WorkspaceMutationEvent) => void) | null,
+): () => void {
+  workspaceMutationHook = hook
+  return () => {
+    if (workspaceMutationHook === hook) workspaceMutationHook = null
+  }
+}
+
+/** Run server->browser mirror updates without echoing them back through the workspace mutation hook. */
+export async function runWithoutWorkspaceSyncHook<T>(fn: () => Promise<T>): Promise<T> {
+  workspaceHookSuppressDepth++
+  try {
+    return await fn()
+  } finally {
+    workspaceHookSuppressDepth = Math.max(0, workspaceHookSuppressDepth - 1)
+  }
+}
+
+function notifyWorkspaceMutation(event: WorkspaceMutationEvent): void {
+  if (workspaceHookSuppressDepth === 0) workspaceMutationHook?.(event)
+}
+
 export const {
   filterExts,
   engineWriteFile,
@@ -113,6 +140,7 @@ export const {
   persistWorkspaceNow: persistWorkspaceMutation,
   mutationActive: () => workspaceMutation,
   persistence: () => workspacePersistence,
+  onMutation: notifyWorkspaceMutation,
 })
 
 export function beginPythonWorkspaceUse() {
@@ -253,6 +281,9 @@ export async function uploadWorkspaceFiles(
     throw error
   }
   await persistWorkspaceMutation()
+  for (const [i, file] of staged.entries()) {
+    notifyWorkspaceMutation({ kind: 'write', path: paths[i], bytes: file.data })
+  }
   return paths
 }
 

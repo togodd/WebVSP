@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { agentBase } from '../../agent/httpClient'
 import { useAgent } from '../../agent/store'
-import { Button } from '../../design-system/primitives'
+import { Button, Popover } from '../../design-system/primitives'
 import { useAgentStore } from '../../domain/agent/agentStore'
 import { projectConversationTurns } from '../../domain/projection/projectConversationTurns'
 import type { StudioSnapshot } from '../../domain/projection/selectStudioState'
@@ -43,12 +43,12 @@ export function CopilotPanel({ snapshot }: { snapshot: StudioSnapshot }) {
   const agentConnected = useAgent((s) => s.connected)
   const connectAgent = useAgent((s) => s.connect)
   const projectId = useAgent((s) => s.projectId)
-  const projects = useAgent((s) => s.projects)
-  const selectProject = useAgent((s) => s.selectProject)
 
-  const [renamingThread, setRenamingThread] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [threadQuery, setThreadQuery] = useState('')
+  const [renamingThreadId, setRenamingThreadId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
-  const [confirmDeleteThread, setConfirmDeleteThread] = useState(false)
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
 
   const feedRef = useRef<HTMLDivElement>(null)
   const isStickyRef = useRef(true)
@@ -138,221 +138,188 @@ export function CopilotPanel({ snapshot }: { snapshot: StudioSnapshot }) {
   const lastTurn = turns.at(-1)
   const hasActiveTurnSteps = Boolean(lastTurn && lastTurn.status === 'running' && lastTurn.processSteps.length > 0)
   const isEmpty = turns.length === 0 && !optimisticUserText && !runActive && !hasStreaming
-  const activeThread = threads.find((t) => t.id === activeThreadId) ?? null
-  const activeProjects = projects.filter((p) => p.status !== 'archived' || p.id === projectId)
+  const activeThread = threads.find((th) => th.id === activeThreadId) ?? null
+  const filteredThreads = useMemo(() => {
+    const q = threadQuery.trim().toLowerCase()
+    if (!q) return threads
+    return threads.filter((th) => (th.title || '').toLowerCase().includes(q))
+  }, [threads, threadQuery])
 
-  const handleRenameSubmit = async () => {
-    if (!activeThreadId || !renameDraft.trim()) {
-      setRenamingThread(false)
+  const handleRenameSubmit = async (id: string) => {
+    const trimmed = renameDraft.trim()
+    if (!trimmed) {
+      setRenamingThreadId(null)
       return
     }
-    await renameThread(activeThreadId, renameDraft.trim())
-    setRenamingThread(false)
+    await renameThread(id, trimmed)
+    setRenamingThreadId(null)
   }
 
   return (
     <div className="copilot" data-testid="agent-drawer">
       {agentConnected && projectId && (
-        <div
-          data-testid="copilot-header-bar"
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 4,
-            padding: '6px 8px',
-            borderBottom: '1px solid var(--border-subtle, rgba(255,255,255,0.08))',
-            background: 'var(--bg-elevated, rgba(255,255,255,0.02))',
-            flexShrink: 0,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-            <span style={{ fontSize: 10, color: 'var(--text-muted)', flexShrink: 0 }}>
-              {t('copilot.projLabel')}
-            </span>
-            <select
-              aria-label={t('copilot.switchProjectAria')}
-              data-testid="copilot-project-select"
-              value={projectId}
-              disabled={runActive}
-              onChange={(e) => void selectProject(e.target.value)}
-              style={{
-                flex: 1,
-                minWidth: 0,
-                fontSize: 11,
-                padding: '2px 4px',
-                borderRadius: 4,
-                background: 'var(--bg-input, rgba(0,0,0,0.25))',
-                color: 'inherit',
-                border: '1px solid var(--border-subtle, rgba(255,255,255,0.1))',
-              }}
-            >
-              {activeProjects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                  {p.status === 'archived' ? t('copilot.archivedParen') : ''}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-            {renamingThread ? (
-              <>
+        <div className="copilot-session-bar" data-testid="copilot-header-bar">
+          <Popover
+            open={historyOpen}
+            onOpenChange={(next) => {
+              setHistoryOpen(next)
+              if (!next) {
+                setThreadQuery('')
+                setRenamingThreadId(null)
+                setConfirmDeleteId(null)
+              }
+            }}
+            align="left"
+            trigger={
+              <button
+                type="button"
+                className="copilot-session-trigger"
+                data-testid="copilot-thread-select"
+                aria-label={t('copilot.switchThreadAria')}
+                title={activeThread?.title || t('copilot.newThreadTitle')}
+              >
+                <span className="copilot-session-title">
+                  {activeThread?.title || t('copilot.newThreadTitle')}
+                </span>
+                <span className="copilot-session-chev" aria-hidden="true">▾</span>
+              </button>
+            }
+          >
+            <div className="copilot-thread-pop" data-testid="copilot-thread-popover">
+              {threads.length > 4 && (
                 <input
                   type="text"
-                  value={renameDraft}
-                  data-testid="copilot-thread-rename-input"
+                  className="copilot-thread-search"
+                  value={threadQuery}
+                  onChange={(e) => setThreadQuery(e.target.value)}
+                  placeholder={t('copilot.searchThreadsPlaceholder')}
                   autoFocus
-                  onChange={(e) => setRenameDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') void handleRenameSubmit()
-                    if (e.key === 'Escape') setRenamingThread(false)
-                  }}
-                  style={{
-                    flex: 1,
-                    minWidth: 0,
-                    fontSize: 11,
-                    padding: '2px 5px',
-                    borderRadius: 4,
-                  }}
                 />
-                <Button variant="accent" size="xs" onClick={() => void handleRenameSubmit()}>
-                  ✓
-                </Button>
-                <Button variant="ghost" size="xs" onClick={() => setRenamingThread(false)}>
-                  ✕
-                </Button>
-              </>
-            ) : (
-              <>
-                <select
-                  aria-label={t('copilot.switchThreadAria')}
-                  data-testid="copilot-thread-select"
-                  value={activeThreadId ?? ''}
-                  onChange={(e) => {
-                    setConfirmDeleteThread(false)
-                    if (e.target.value) void selectThread(e.target.value)
-                  }}
-                  style={{
-                    flex: 1,
-                    minWidth: 0,
-                    fontSize: 11,
-                    padding: '2px 4px',
-                    borderRadius: 4,
-                    background: 'var(--bg-input, rgba(0,0,0,0.25))',
-                    color: 'inherit',
-                    border: '1px solid var(--border-subtle, rgba(255,255,255,0.1))',
-                  }}
-                >
-                  {threads.map((th) => (
-                    <option key={th.id} value={th.id}>
-                      {th.title || t('copilot.untitledThread')}
-                    </option>
-                  ))}
-                </select>
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  iconOnly
-                  title={t('copilot.newThread')}
-                  data-testid="copilot-thread-new-btn"
-                  onClick={() => {
-                    setConfirmDeleteThread(false)
-                    void createThread(projectId).then((created) => {
-                      if (created) void selectThread(created.id)
-                    })
-                  }}
-                >
-                  +
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  iconOnly
-                  disabled={!activeThread}
-                  title={t('copilot.renameThread')}
-                  data-testid="copilot-thread-rename-btn"
-                  onClick={() => {
-                    if (!activeThread) return
-                    setRenameDraft(activeThread.title || '')
-                    setRenamingThread(true)
-                    setConfirmDeleteThread(false)
-                  }}
-                >
-                  ✎
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  iconOnly
-                  disabled={!activeThreadId}
-                  title={t('copilot.exportThreadMd')}
-                  data-testid="copilot-thread-export-btn"
-                  onClick={() => {
-                    if (!activeThreadId) return
-                    window.open(
-                      `${agentBase()}/api/agent3/threads/${encodeURIComponent(activeThreadId)}/export.md`,
-                      '_blank',
-                      'noopener,noreferrer',
+              )}
+              <div className="copilot-thread-list">
+                {filteredThreads.map((th) => {
+                  const isCurrent = th.id === activeThreadId
+                  if (renamingThreadId === th.id) {
+                    return (
+                      <div key={th.id} className="copilot-thread-inline-edit">
+                        <input
+                          type="text"
+                          value={renameDraft}
+                          data-testid="copilot-thread-rename-input"
+                          autoFocus
+                          onChange={(e) => setRenameDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') void handleRenameSubmit(th.id)
+                            if (e.key === 'Escape') setRenamingThreadId(null)
+                          }}
+                        />
+                        <Button variant="accent" size="xs" onClick={() => void handleRenameSubmit(th.id)}>✓</Button>
+                        <Button variant="ghost" size="xs" onClick={() => setRenamingThreadId(null)}>✕</Button>
+                      </div>
                     )
-                  }}
-                >
-                  ↓
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  iconOnly
-                  disabled={!activeThreadId || runActive}
-                  title={t('copilot.deleteThread')}
-                  data-testid="copilot-thread-delete-btn"
-                  onClick={() => setConfirmDeleteThread((v) => !v)}
-                >
-                  ×
-                </Button>
-              </>
-            )}
-          </div>
+                  }
+                  if (confirmDeleteId === th.id) {
+                    return (
+                      <div key={th.id} className="copilot-thread-confirm">
+                        <span>{t('copilot.deleteThreadConfirm')}</span>
+                        <span className="copilot-thread-confirm-btns">
+                          <Button variant="ghost" size="xs" onClick={() => setConfirmDeleteId(null)}>
+                            {t('delete.cancel')}
+                          </Button>
+                          <Button
+                            variant="accent"
+                            size="xs"
+                            data-testid="copilot-thread-delete-confirm"
+                            onClick={() => {
+                              setConfirmDeleteId(null)
+                              void deleteThread(th.id)
+                            }}
+                          >
+                            {t('delete.confirm')}
+                          </Button>
+                        </span>
+                      </div>
+                    )
+                  }
+                  return (
+                    <div
+                      key={th.id}
+                      className={`copilot-thread-row${isCurrent ? ' is-active' : ''}`}
+                      onClick={() => {
+                        if (!isCurrent) void selectThread(th.id)
+                        setHistoryOpen(false)
+                      }}
+                    >
+                      <span className="copilot-thread-row-title">
+                        {th.title || t('copilot.untitledThread')}
+                      </span>
+                      <span className="copilot-thread-row-acts" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          className="copilot-thread-act"
+                          title={t('copilot.renameThread')}
+                          data-testid="copilot-thread-rename-btn"
+                          onClick={() => {
+                            setRenameDraft(th.title || '')
+                            setRenamingThreadId(th.id)
+                            setConfirmDeleteId(null)
+                          }}
+                        >
+                          ✎
+                        </button>
+                        <button
+                          type="button"
+                          className="copilot-thread-act"
+                          title={t('copilot.exportThreadMd')}
+                          data-testid="copilot-thread-export-btn"
+                          onClick={() => {
+                            window.open(
+                              `${agentBase()}/api/agent3/threads/${encodeURIComponent(th.id)}/export.md`,
+                              '_blank',
+                              'noopener,noreferrer',
+                            )
+                          }}
+                        >
+                          ↓
+                        </button>
+                        <button
+                          type="button"
+                          className="copilot-thread-act is-danger"
+                          disabled={runActive && isCurrent}
+                          title={t('copilot.deleteThread')}
+                          data-testid="copilot-thread-delete-btn"
+                          onClick={() => setConfirmDeleteId(th.id)}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          </Popover>
 
-          {confirmDeleteThread && activeThreadId && (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 6,
-                padding: '4px 6px',
-                borderRadius: 4,
-                background: 'rgba(239, 68, 68, 0.14)',
-                fontSize: 11,
+          <div className="copilot-session-right">
+            <CopilotTokenStrip />
+            <Button
+              variant="ghost"
+              size="xs"
+              iconOnly
+              title={t('copilot.newThread')}
+              data-testid="copilot-thread-new-btn"
+              onClick={() => {
+                setHistoryOpen(false)
+                void createThread(projectId).then((created) => {
+                  if (created) void selectThread(created.id)
+                })
               }}
             >
-              <span>{t('copilot.deleteThreadConfirm')}</span>
-              <span style={{ display: 'inline-flex', gap: 4 }}>
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  onClick={() => setConfirmDeleteThread(false)}
-                >
-                  {t('delete.cancel')}
-                </Button>
-                <Button
-                  variant="accent"
-                  size="xs"
-                  data-testid="copilot-thread-delete-confirm"
-                  onClick={() => {
-                    setConfirmDeleteThread(false)
-                    void deleteThread(activeThreadId)
-                  }}
-                >
-                  {t('delete.confirm')}
-                </Button>
-              </span>
-            </div>
-          )}
+              +
+            </Button>
+          </div>
         </div>
       )}
-      <CopilotTokenStrip />
       <div className="copilot-feed-wrap">
         <div ref={feedRef} className="copilot-feed" onScroll={handleFeedScroll}>
           {!agentConnected && isEmpty ? (

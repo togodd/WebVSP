@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -169,6 +170,17 @@ def check_vspkit_parity(errors: list[str]) -> None:
         errors.append(f"[vspkit] gen-python-completions --check failed: {(proc.stderr or proc.stdout).strip()}")
 
 
+def check_component_catalog_parity(errors: list[str]) -> None:
+    proc = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "scripts/gen_component_catalog.py"), "--check"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        errors.append(f"[component-catalog] generated TypeScript drifted: {(proc.stderr or proc.stdout).strip()}")
+
+
 def check_native_analysis_and_export_parity(errors: list[str]) -> None:
     primitives = REPO_ROOT / "agent/backend/app/primitives.py"
     ops_analysis = REPO_ROOT / "agent/native_worker/ops_analysis.py"
@@ -303,15 +315,7 @@ def check_skills_and_tier0_ssot(errors: list[str]) -> None:
         errors.append("[skills] agent/skills directory missing")
         return
 
-    # Extract MAX_DOC_TOOL_MESSAGE_BYTES from tool_output.py via AST
-    to_tree = ast.parse((REPO_ROOT / "agent/backend/app/agent3/tool_output.py").read_text(encoding="utf-8"))
     max_doc_bytes = 512_000
-    for node in to_tree.body:
-        if isinstance(node, ast.Assign) and any(
-            isinstance(t, ast.Name) and t.id == "MAX_DOC_TOOL_MESSAGE_BYTES" for t in node.targets
-        ):
-            if isinstance(node.value, ast.Constant) and isinstance(node.value.value, int):
-                max_doc_bytes = node.value.value
 
     skill_dirs = sorted(p for p in skills_dir.iterdir() if p.is_dir() and (p / "SKILL.md").is_file())
     if not skill_dirs:
@@ -401,6 +405,7 @@ def main() -> int:
     check_event_type_parity(errors)
     check_sandbox_csp_parity(errors)
     check_vspkit_parity(errors)
+    check_component_catalog_parity(errors)
     check_native_analysis_and_export_parity(errors)
     check_vehicle_taxonomy_parity(errors)
     check_skills_and_tier0_ssot(errors)
@@ -409,7 +414,7 @@ def main() -> int:
             print(err)
         return 1
     print(
-        "check-contracts passed: EventType, sandbox CSP, vspkit modules/completions, "
+        "check-contracts passed: EventType, sandbox CSP, vspkit modules/completions/catalog parity, "
         "native analyses, CAD export formats, vehicle taxonomy, and skills/Tier-0 SSOT verified."
     )
     return 0

@@ -66,6 +66,7 @@ function pruneCheckpoints(list: HistoryCheckpoint[]): HistoryCheckpoint[] {
 interface HistoryState {
   busy: boolean
   restoring: boolean
+  aiSyncing: boolean
   parmUndoSteps: NativeUndoStep[]
   parmRedoSteps: NativeUndoStep[]
   checkpoints: HistoryCheckpoint[]
@@ -73,6 +74,8 @@ interface HistoryState {
   lastTopologySig: string | null
   lastError: string | null
 
+  setAiSyncing: (syncing: boolean) => void
+  acknowledgeAiSync: (tree: ModelTree | null) => void
   refreshNativeHistory: () => Promise<void>
   observeModelTree: (tree: ModelTree | null) => void
   captureCheckpoint: (kind: CheckpointKind, label: string) => Promise<HistoryCheckpoint | null>
@@ -86,12 +89,21 @@ interface HistoryState {
 export const useHistoryStore = create<HistoryState>((set, get) => ({
   busy: false,
   restoring: false,
+  aiSyncing: false,
   parmUndoSteps: [],
   parmRedoSteps: [],
   checkpoints: [],
   redoCheckpoints: [],
   lastTopologySig: null,
   lastError: null,
+
+  setAiSyncing: (aiSyncing) => set({ aiSyncing }),
+
+  acknowledgeAiSync: (tree) => {
+    if (!tree) return
+    activeModelKey = modelIdentityKey(tree)
+    set({ lastTopologySig: topologySignature(tree) })
+  },
 
   refreshNativeHistory: async () => {
     try {
@@ -107,7 +119,7 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
   },
 
   observeModelTree: (tree) => {
-    if (!tree || get().restoring) return
+    if (!tree || get().restoring || get().aiSyncing) return
     if (captureInFlight) {
       pendingObserveTree = tree
       return

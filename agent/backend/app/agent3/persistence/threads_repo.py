@@ -153,6 +153,9 @@ class ThreadsRepo:
                 "DELETE FROM a3_events WHERE thread_id = ?", (thread_id,)
             )
             connection.execute(
+                "DELETE FROM a3_messages WHERE thread_id = ?", (thread_id,)
+            )
+            connection.execute(
                 "DELETE FROM a3_run_audit WHERE thread_id = ?", (thread_id,)
             )
             connection.execute(
@@ -201,6 +204,7 @@ class ThreadsRepo:
             thread_ids = [str(row["id"]) for row in rows]
             for tid in thread_ids:
                 connection.execute("DELETE FROM a3_events WHERE thread_id = ?", (tid,))
+                connection.execute("DELETE FROM a3_messages WHERE thread_id = ?", (tid,))
                 connection.execute("DELETE FROM a3_run_audit WHERE thread_id = ?", (tid,))
                 connection.execute(
                     "DELETE FROM a3_run_hosts WHERE run_id IN (SELECT id FROM a3_runs WHERE thread_id = ?)",
@@ -278,6 +282,14 @@ class ThreadsRepo:
         with self._connect() as connection:
             self._insert_run(connection, run, browser_session_id)
         return run
+
+    def increment_run_step(self, run_id: str) -> int:
+        if not run_id:
+            return 0
+        with closing(self._connect(load_vec=False)) as connection, connection:
+            connection.execute("UPDATE a3_runs SET step = step + 1 WHERE id = ?", (run_id,))
+            row = connection.execute("SELECT step FROM a3_runs WHERE id = ?", (run_id,)).fetchone()
+            return int(row["step"]) if row is not None else 0
 
     def enqueue_run(
         self,
@@ -693,3 +705,146 @@ class ThreadsRepo:
                 "SELECT * FROM a3_runs WHERE status = ? ORDER BY started_at", (status,)
             ).fetchall()
         return [self._run(row) for row in rows]
+
+    # ------------------------------------------------------------- a3_messages
+
+    @staticmethod
+    def _message_row(row: sqlite3.Row) -> dict[str, Any]:
+        tool_calls = None
+        if row["tool_calls_json"]:
+            try:
+                tool_calls = json.loads(row["tool_calls_json"])
+            except ValueError:
+                tool_calls = None
+        metadata = None
+        if row["metadata_json"]:
+            try:
+                metadata = json.loads(row["metadata_json"])
+            except ValueError:
+                metadata = None
+        return {
+            "id": int(row["id"]),
+            "thread_id": row["thread_id"],
+            "run_id": row["run_id"],
+            "role": row["role"],
+            "content": row["content"] or "",
+            "reasoning_content": row["reasoning_content"],
+            "tool_calls": tool_calls,
+            "tool_call_id": row["tool_call_id"],
+            "tool_name": row["tool_name"],
+            "artifact_ref": row["artifact_ref"],
+            "ok": None if row["ok"] is None else bool(row["ok"]),
+            "metadata": metadata,
+            "created_at": row["created_at"],
+        }
+
+    def append_message(
+        self,
+        thread_id: str,
+        role: str,
+        content: str = "",
+        *,
+        run_id: str | None = None,
+        reasoning_content: str | None = None,
+        tool_calls: list[dict[str, Any]] | None = None,
+        tool_call_id: str | None = None,
+        tool_name: str | None = None,
+        artifact_ref: str | None = None,
+        ok: bool | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> int:
+        now = utcnow().isoformat()
+        with closing(self._connect(load_vec=False)) as connection, connection:
+            cursor = connection.execute(
+                "INSERT INTO a3_messages ("
+                "thread_id, run_id, role, content, reasoning_content, tool_calls_json, "
+                "tool_call_id, tool_name, artifact_ref, ok, metadata_json, created_at"
+                ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    thread_id,
+                    run_id,
+                    role,
+                    content,
+                    reasoning_content,
+                    _json(tool_calls) if tool_calls is not None else None,
+                    tool_call_id,
+                    tool_name,
+                    artifact_ref,
+                    None if ok is None else (1 if ok else 0),
+                    _json(metadata) if metadata is not None else None,
+                    now,
+                ),
+            )
+            return int(cursor.lastrowid or 0)
+
+    def list_all_messages(self, thread_id: str) -> list[dict[str, Any]]:
+        with closing(self._connect(load_vec=False)) as connection:
+            rows = connection.execute(
+                "SELECT * FROM a3_messages WHERE thread_id = ? ORDER BY id ASC",
+                (thread_id,),
+            ).fetchall()
+        return [self._message_row(row) for row in rows]
+
+    def list_messages_since_summary(self, thread_id: str) -> list[dict[str, Any]]:
+        """Load messages from the latest durable `role='summary'` compaction onward."""
+        with closing(self._connect(load_vec=False)) as connection:
+            summary_row = connection.execute(
+                "SELECT id FROM a3_messages WHERE thread_id = ? AND role = 'summary' "
+                "ORDER BY id DESC LIMIT 1",
+                (thread_id,),
+            ).fetchone()
+            if summary_row is not None:
+                rows = connection.execute(
+                    "SELECT * FROM a3_messages WHERE thread_id = ? AND id >= ? ORDER BY id ASC",
+                    (thread_id, int(summary_row["id"])),
+                ).fetchall()
+            else:
+                rows = connection.execute(
+                    "SELECT * FROM a3_messages WHERE thread_id = ? ORDER BY id ASC",
+                    (thread_id,),
+                ).fetchall()
+        return [self._message_row(row) for row in rows]
+
+    def dangling_tool_calls(self, thread_id: str) -> list[dict[str, Any]]:
+        """Return any tool calls from the latest assistant turn lacking a subsequent `role='tool'` message."""
+        messages = self.list_messages_since_summary(thread_id)
+        last_assistant_idx = -1
+        for idx in range(len(messages) - 1, -1, -1):
+            role = messages[idx]["role"]
+            if role == "assistant":
+                last_assistant_idx = idx
+                break
+            if role in {"user", "summary"}:
+                return []
+        if last_assistant_idx < 0:
+            return []
+        tool_calls = messages[last_assistant_idx].get("tool_calls") or []
+        if not tool_calls:
+            return []
+        answered = {
+            m["tool_call_id"]
+            for m in messages[last_assistant_idx + 1 :]
+            if m["role"] == "tool" and m.get("tool_call_id")
+        }
+        return [
+            tc
+            for tc in tool_calls
+            if isinstance(tc, dict) and str(tc.get("id") or "call_0") not in answered
+        ]
+
+    def run_user_payload(self, thread_id: str, run_id: str) -> dict[str, Any] | None:
+        """Fetch the exact `user_message` event payload for a run without any tail limit."""
+        with closing(self._connect(load_vec=False)) as connection:
+            row = connection.execute(
+                "SELECT payload FROM a3_events "
+                "WHERE thread_id = ? AND run_id = ? AND type = 'user_message' "
+                "ORDER BY seq DESC LIMIT 1",
+                (thread_id, run_id),
+            ).fetchone()
+        if row is None:
+            return None
+        try:
+            parsed = json.loads(row["payload"])
+            return parsed if isinstance(parsed, dict) else None
+        except ValueError:
+            return None

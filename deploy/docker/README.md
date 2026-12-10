@@ -111,4 +111,4 @@ Nginx 在所有路径发送 COOP/COEP/CORP；哈希 assets 长期 immutable，WA
 工程筛选或计算成功不自动证明任务可行、实际质量重心或动态稳定；缺失原生真值时严格阻断为 `unverified`。实时应用、覆盖/删除、实时 Python 与预算增加按动作审批；隔离 Python 不修改实时模型。
 
 端到端验证收口为 4 条零重叠黄金 E2E（`web/frontend/scripts/e2e/e2e-*.mjs`），测试必须使用临时数据目录与独立端口；参见
-[评估说明](../../agent/evals/README.md)、[当前平台规划](../../docs/agent-v2/OPENVSP_AGENT_PLATFORM_PLAN_V3.md)。
+[评估说明](../../agent/evals/README.md)、[当前平台规划](../../docs/agent-v2/OPENVSP_AGENT_NATIVE_V5_PLAN.md)。

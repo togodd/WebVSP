@@ -50,6 +50,7 @@ class WebSocketHost(ComputeHost):
         measurement = bridge_measurement.get()
         call_id = uuid.uuid4().hex[:12]
         wire: dict[str, Any] = {"id": call_id, "api": api, "args": arguments,
+                                "timeout_ms": math.ceil(limit * 1000),
                                 "expires_at_ms": math.ceil((time.time() + limit) * 1000)}
         if measurement is not None:
             wire["measure_bridge"] = True

@@ -68,14 +68,14 @@ class EngineeringTask(Schema):
 
 class QuestionOption(Schema):
     id: str = Field(min_length=1, max_length=80)
-    label: str = Field(min_length=1, max_length=80)
+    label: str = Field(min_length=1, max_length=120)
     description: str | None = Field(default=None, max_length=240)
     recommended: bool = False
 
 
 class QuestionArgs(Schema):
-    question: str = Field(min_length=1, max_length=500)
-    options: list[QuestionOption] = Field(min_length=2, max_length=3)
+    question: str = Field(min_length=1, max_length=2000)
+    options: list[QuestionOption] = Field(default_factory=list, max_length=8)
     required: bool = True
     allow_custom: bool = True
     multi_select: bool = False

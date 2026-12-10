@@ -207,7 +207,7 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
         const callId = typeof p.call_id === 'string' ? p.call_id : ''
         if (callId && failedCallIds.has(callId)) continue
         const args = asRecord(p.args ?? p.input)
-        if ((tool === 'vsp_python' || tool === 'vsp_study') && typeof args.code === 'string' && args.code.trim() && scriptCount < 1) {
+        if ((tool === 'run_python' || tool === 'vsp_python' || tool === 'vsp_study') && typeof args.code === 'string' && args.code.trim() && scriptCount < 1) {
           scriptCount++
           push({
             key: `script:${ev.seq}`,

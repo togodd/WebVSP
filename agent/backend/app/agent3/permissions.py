@@ -1,6 +1,5 @@
-"""Project permission domains for the platform tool surface."""
-
-from app.agent3.model_tools import ACTIONS
+"""Project permission domains for the v5 atomic tool surface."""
+from __future__ import annotations
 
 DEFAULT_POLICY = {
     "readonly_compute": "allow",
@@ -11,45 +10,49 @@ DEFAULT_POLICY = {
 DOMAINS = {
     "readonly_compute": {
         "zh": "只读检索与计算", "en": "Read and compute",
-        "capabilities": {"zh": ["几何检查", "对比与渲染", "工程计算", "资料检索", "任务记录"],
-                         "en": ["Geometry inspection", "Comparison and rendering", "Engineering calculations",
-                                "Knowledge retrieval", "Task tracking"]},
+        "capabilities": {
+            "zh": ["文件与技能读取", "视图渲染与几何审计", "工程资料检索"],
+            "en": ["File and skill reads", "Rendering and geometry audits", "Reference lookup"],
+        },
     },
     "isolated_modeling": {
         "zh": "隔离建模与仿真", "en": "Isolated modeling and simulation",
-        "capabilities": {"zh": ["候选模型", "隔离 Python", "求解、配平与参数研究"],
-                         "en": ["Candidate modeling", "Isolated Python", "Solvers, trim and studies"]},
+        "capabilities": {
+            "zh": ["Python 建模与多物理分析", "原生求解器与配平"],
+            "en": ["Python modeling & multi-physics", "Native solvers and trim"],
+        },
     },
     "workspace_write": {
         "zh": "工作区文件写入", "en": "Workspace writes",
-        "capabilities": {"zh": ["新建、写入和保存", "清理与恢复"],
-                         "en": ["Create, write and save", "Cleanup and restore"]},
+        "capabilities": {
+            "zh": ["新建、编辑、覆盖与删除文件", "保存候选 .vsp3"],
+            "en": ["Create, edit, overwrite & delete files", "Save candidate .vsp3"],
+        },
     },
     "live_model_edit": {
         "zh": "实时模型修改", "en": "Live model edits",
-        "capabilities": {"zh": ["应用候选模型", "打开实时模型"],
-                         "en": ["Apply a candidate", "Open a live model"]},
+        "capabilities": {
+            "zh": ["应用候选模型", "打开实时模型"],
+            "en": ["Apply a candidate", "Open a live model"],
+        },
     },
 }
 
-_PUBLIC_DOMAINS = {
-    "readonly_compute": {"vsp_inspect", "vsp_compare", "vsp_render",
-                         "knowledge", "design_ledger", "ask_user", "workspace"},
-    "isolated_modeling": {"vsp_edit", "vsp_python", "vsp_analyze"},
-}
 TOOL_DOMAINS = {
-    name: domain
-    for domain, names in _PUBLIC_DOMAINS.items()
-    for tool in names
-    for name in (tool, *ACTIONS.get(tool, {}).values())
+    "fs_read": "readonly_compute",
+    "vsp_render": "readonly_compute",
+    "ask_user": "readonly_compute",
+    "run_python": "isolated_modeling",
+    "vsp_analyze": "isolated_modeling",
+    "fs_write": "workspace_write",
+    "fs_write:write": "workspace_write",
+    "fs_write:edit": "workspace_write",
+    "fs_write:mkdir": "workspace_write",
+    "fs_write:delete": "workspace_write",
+    "fs_write:save_candidate": "workspace_write",
+    "fs_write:apply_live": "live_model_edit",
+    "fs_write:open_model": "live_model_edit",
 }
-TOOL_DOMAINS.update({
-    "design_snapshot": "isolated_modeling", "design_new_base": "isolated_modeling",
-    "workspace_mkdir": "workspace_write", "workspace_save_candidate": "workspace_write",
-    "workspace_write_text": "workspace_write", "workspace_plan_change": "workspace_write",
-    "workspace_apply_change": "workspace_write", "workspace_restore": "workspace_write",
-    "design_candidate_apply": "live_model_edit", "model_open": "live_model_edit",
-})
 
 
 def decision_for(policy: dict, tool: str) -> str:

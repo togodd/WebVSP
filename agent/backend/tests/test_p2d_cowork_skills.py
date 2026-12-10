@@ -14,21 +14,21 @@ from app.config import Settings
 
 
 def test_vsp_render_wire_schema_exposes_all_annotations_fields() -> None:
-    # Regression guard: _wire_schema('vsp_render') MUST expose every Annotations & CameraSpec field
-    from app.agent3.agent_context import AGENT_PROMPT
-    from app.agent3.design.render_tool import Annotations, CameraSpec, RenderInput
-    from app.agent3.model_tools import _wire_schema
+    # Regression guard: v5 RenderV5Input wire schema exposes every Annotations field with zero $defs/prefixItems
+    import json
 
-    assert "blueprint_overlay" in AGENT_PROMPT
-    assert "section_sheet" in AGENT_PROMPT
-    assert "sears_haack" in AGENT_PROMPT
+    from app.agent3.context_assembler import SYSTEM_PROMPT
+    from app.agent3.design.render_tool import Annotations
+    from app.agent3.toolset_v5 import RenderV5Input, _clean_json_schema
 
-    wire = _wire_schema("vsp_render", RenderInput.model_json_schema())
-    wire_ann_props = set(wire["properties"]["annotations"]["properties"].keys())
-    assert wire_ann_props == set(Annotations.model_fields.keys())
-    cam_schema = wire["properties"]["annotations"]["properties"]["camera"]
-    assert set(cam_schema["properties"].keys()) == set(CameraSpec.model_fields.keys())
-    assert set(cam_schema["required"]) == {"azimuth_deg", "elevation_deg"}
+    assert "vsp_render" in SYSTEM_PROMPT
+    assert "blueprint-overlay" in SYSTEM_PROMPT or "section-sheet" in SYSTEM_PROMPT
+
+    schema = _clean_json_schema(RenderV5Input)
+    wire_str = json.dumps(schema)
+    assert "$defs" not in wire_str and "prefixItems" not in wire_str
+    exposed = set(schema["properties"].keys()) - {"snapshot_ref"}
+    assert set(Annotations.model_fields.keys()) <= exposed
 
 
 def test_ui_context_accepts_active_view_and_blueprints_with_strict_bounds() -> None:

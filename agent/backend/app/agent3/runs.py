@@ -134,7 +134,7 @@ class RunService:
         return event, outcome
 
     def close(self, state: Any, timeout: float = 5.0) -> bool:
-        from app.agent3.model_factory import cancel_run
+        from app.agent3.provider_client import cancel_run
 
         self._stop.set()
         with self._approval_lock:
@@ -143,6 +143,7 @@ class RunService:
         for run in self.store.list_runs_by_status("running"):
             thread = self.store.get_thread(run.thread_id)
             if thread and thread.status == "running":
+                self.runtime_factory(run.thread_id)._signal_terminal_cancel(run.id)
                 cancel_run(state, run.id)
         return self.stop(timeout)
 
@@ -209,7 +210,7 @@ class RunService:
     def _reap_stale(self, now=None) -> None:
         from datetime import datetime
 
-        from app.agent3.model_factory import cancel_run
+        from app.agent3.provider_client import cancel_run
 
         now = now or datetime.now(UTC)
 

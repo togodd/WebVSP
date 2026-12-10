@@ -169,22 +169,24 @@ export function FloatingWindow({
         onPointerCancel={finishDrag}
         onLostPointerCapture={finishDrag}
       >
-        <span>{displayLabel(win.title || win.screen)}</span>
+        <span className="m-float-title-text">{displayLabel(win.title || win.screen)}</span>
         {win.screen === 'VSPAERO' && <SolverTimer />}
-        {headerExtra}
-        {onDock && !win.modal && (
-          <button
-            className="ghost"
-            data-testid={`m-float-dock-btn-${win.id}`}
-            title={t('window.dockInspector')}
-            onClick={() => onDock(win.id)}
-          >
-            ⊡
+        <div className="m-float-actions">
+          {headerExtra}
+          {onDock && !win.modal && (
+            <button
+              className="ghost"
+              data-testid={`m-float-dock-btn-${win.id}`}
+              title={t('window.dockInspector')}
+              onClick={() => onDock(win.id)}
+            >
+              ⊡
+            </button>
+          )}
+          <button className="ghost" title={t('window.close')} onClick={() => sendMirror({ op: 'close', win: win.id })}>
+            ✕
           </button>
-        )}
-        <button className="ghost" title={t('window.close')} onClick={() => sendMirror({ op: 'close', win: win.id })}>
-          ✕
-        </button>
+        </div>
       </div>
       <MirrorWindow win={win} scale={scale} />
     </div>

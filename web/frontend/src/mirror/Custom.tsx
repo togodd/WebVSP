@@ -1,5 +1,5 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { t, useLocale } from '../i18n'
+import { displaySvgText, t, useLocale } from '../i18n'
 import { base64ToBytes } from '../lib/crypto'
 import { modsOf } from './fltk'
 import { sendMirror } from './store'
@@ -230,8 +230,12 @@ export function ImageBody({ w }: { w: MWidget }) {
     c.height = w.ih
     c.getContext('2d')!.putImageData(img, 0, 0)
   }, [w.img, w.iw, w.ih])
+  const locale = useLocale((s) => s.locale)
   const isAxis = w.k === 'canvas' && !w.plot
-  const themedSvg = useMemo(() => (w.svg ? themeInlineSvg(w.svg, isAxis) : ''), [w.svg, isAxis])
+  const themedSvg = useMemo(() => {
+    void locale
+    return w.svg ? themeInlineSvg(w.svg, isAxis, displaySvgText) : ''
+  }, [w.svg, isAxis, locale])
   if (themedSvg && w.plot) return <PlotImage w={w} svgHtml={themedSvg} input={input} />
   if (themedSvg) {
     const cls = 'm-image-svg' + (isAxis ? ' m-axis' : '')

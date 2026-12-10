@@ -6,6 +6,7 @@ import {
   getEngineSessionId,
   persistWorkspaceNow,
   readPersistedWorkspaceFile,
+  runWithoutWorkspaceSyncHook,
   withAgentWorkspaceMutation,
   workspaceEngineFs,
 } from '../api/wasmEngine'
@@ -163,7 +164,7 @@ export async function runAgentWorkspace(api: string, target: BrowserRunTarget, a
       for (const segment of segments) {
         current = `${current}/${segment}`
         try {
-          await engineMakeDir(current)
+          await runWithoutWorkspaceSyncHook(() => engineMakeDir(current))
           createdPaths.push(current.slice(WORKSPACE_ROOT.length + 1))
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
@@ -183,7 +184,7 @@ export async function runAgentWorkspace(api: string, target: BrowserRunTarget, a
       const fs = await workspaceEngineFs()
       const path = pathUnderWorkspace(args.path)
       const encoded = args.base64
-      if (typeof encoded !== 'string' || encoded.length > 8 * 1024 * 1024) throw new Error('Expected a bounded byte payload.')
+      if (typeof encoded !== 'string' || encoded.length > 44 * 1024 * 1024) throw new Error('Expected a bounded byte payload.')
       const bytes = base64ToBytes(encoded)
       const digest = await fingerprint(bytes)
       if (typeof args.sha256 === 'string' && args.sha256 && args.sha256 !== digest) {
@@ -205,7 +206,7 @@ export async function runAgentWorkspace(api: string, target: BrowserRunTarget, a
       }
       const evidence = { path: path.slice(WORKSPACE_ROOT.length + 1), expected_sha256: digest }
       try {
-        await engineWriteFile(path, bytes)
+        await runWithoutWorkspaceSyncHook(() => engineWriteFile(path, bytes))
       } catch (error) {
         // A checkpoint can fail after the live file has already changed.
         const message = error instanceof Error ? error.message : String(error)

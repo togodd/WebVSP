@@ -665,6 +665,9 @@ def execute(tools, args: AnalyzeInput):
         if errors
         else f"Completed {len(items)} parallel native analyses on one frozen snapshot in {wall_ms:.0f} ms"
     )
+    fresh_analyses = sum(1 for item in items if not item.get("cache_hit"))
+    analysis_launches = fresh_analyses + len(errors)
+    all_cached = bool(items) and fresh_analyses == 0 and not errors
     return _result(
         summary_text,
         {
@@ -672,8 +675,11 @@ def execute(tools, args: AnalyzeInput):
             "evidence_map": evidence_map,
             "snapshot_sha256": source.content_hash,
             "analysis_count": len(items),
+            "analysis_launches": analysis_launches,
+            "analysis_usage_verified": True,
             "wall_ms": wall_ms,
             "solver_launches": launches,
+            **({"cache_hit": True} if all_cached else {}),
             **({"dag_injected": dag_injected} if dag_injected else {}),
             **({"errors": errors, "partial": True} if errors else {}),
             **({"next_action": cg_note} if cg_note else {}),

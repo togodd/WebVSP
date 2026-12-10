@@ -11,8 +11,6 @@ import threading
 import time
 from pathlib import Path
 
-from langgraph.checkpoint.sqlite import SqliteSaver
-
 from app.config import housekeeping_disabled, housekeeping_interval_s
 from app.store.connection import incremental_vacuum
 
@@ -66,9 +64,6 @@ def _discard_references(
 
 
 def _collect_orphans(state, connection: sqlite3.Connection, cutoff: float) -> tuple[int, int]:
-    saver = state.a3checkpointer
-    if not isinstance(saver, SqliteSaver):
-        return 0, 0  # References in a fallback in-memory graph cannot be scanned safely.
     candidates = _artifact_candidates(state.settings.artifacts_dir, cutoff)
     if not candidates:
         return 0, 0
@@ -77,36 +72,30 @@ def _collect_orphans(state, connection: sqlite3.Connection, cutoff: float) -> tu
     if not candidates:
         return 0, 0
     removed = freed = 0
-    with saver.lock:
-        _discard_references(saver.conn, candidates)
-        if not candidates:
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        if connection.execute("PRAGMA data_version").fetchone()[0] != version:
             return 0, 0
-        # Refuse to collect from a stale reference scan. Keep the commit fence
-        # and checkpoint lock until the unlink, including a final stat check.
-        connection.execute("BEGIN IMMEDIATE")
-        try:
-            if connection.execute("PRAGMA data_version").fetchone()[0] != version:
-                return 0, 0
-            with state.artifacts.lock:
-                for path, original in candidates.values():
-                    try:
-                        current = path.lstat()
-                        if (current.st_ino, current.st_dev, current.st_mtime_ns, current.st_size) != (
-                            original.st_ino, original.st_dev, original.st_mtime_ns, original.st_size,
-                        ):
-                            continue
-                        path.unlink()
-                    except FileNotFoundError:
+        with state.artifacts.lock:
+            for path, original in candidates.values():
+                try:
+                    current = path.lstat()
+                    if (current.st_ino, current.st_dev, current.st_mtime_ns, current.st_size) != (
+                        original.st_ino, original.st_dev, original.st_mtime_ns, original.st_size,
+                    ):
                         continue
-                    removed += 1
-                    freed += current.st_size
-                for shard in {path.parent for path, _ in candidates.values()}:
-                    try:
-                        shard.rmdir()
-                    except OSError:
-                        pass  # A shard may still contain referenced files or .part writes.
-        finally:
-            connection.rollback()
+                    path.unlink()
+                except FileNotFoundError:
+                    continue
+                removed += 1
+                freed += current.st_size
+            for shard in {path.parent for path, _ in candidates.values()}:
+                try:
+                    shard.rmdir()
+                except OSError:
+                    pass  # A shard may still contain referenced files or .part writes.
+    finally:
+        connection.rollback()
     return removed, freed
 
 
@@ -143,19 +132,9 @@ def run_housekeeping(
         removed, freed = _collect_orphans(state, connection, cutoff)
         chunks = _prune_knowledge(connection, superseded_max_age_hours)
         agent_pages = _compact(connection, vacuum_pages)
-    checkpoint_pages = 0
-    saver = state.a3checkpointer
-    if isinstance(saver, SqliteSaver):
-        with saver.lock:
-            timeout = saver.conn.execute("PRAGMA busy_timeout").fetchone()[0]
-            try:
-                saver.conn.execute("PRAGMA busy_timeout=250")
-                checkpoint_pages = _compact(saver.conn, vacuum_pages)
-            finally:
-                saver.conn.execute(f"PRAGMA busy_timeout={timeout}")
     return {
         "orphan_files": removed, "orphan_bytes": freed, "knowledge_chunks": chunks,
-        "agent_pages_reclaimed": agent_pages, "checkpoint_pages_reclaimed": checkpoint_pages,
+        "agent_pages_reclaimed": agent_pages, "checkpoint_pages_reclaimed": 0,
     }
 
 

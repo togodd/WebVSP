@@ -1,4 +1,4 @@
-/* Bottom Collapsible Engineering Deck — Default collapsed 28px whisper bar, calm dark graphite tables & SVGs */
+/* Bottom Collapsible Engineering Deck — Clean 2-Tab Live CAD Layout (Aero & Performance + Python) */
 
 .eng-deck {
   display: flex;
@@ -27,7 +27,7 @@
 
 .eng-deck-tab {
   height: 22px;
-  padding: 0 8px;
+  padding: 0 9px;
   border-radius: var(--radius-sm);
   font-size: 11px;
   font-weight: 500;
@@ -49,9 +49,6 @@
   display: inline-flex;
   align-items: center;
   gap: var(--sp-2);
-  font-size: 10.5px;
-  color: var(--text-muted);
-  font-family: var(--font-mono);
   flex-shrink: 0;
 }
 
@@ -62,18 +59,127 @@
   min-height: 0;
 }
 
-/* Constraints & Polar Pane */
-.deck-pane-grid {
+/* Live Model-Coupled Aero & Performance Pane */
+.aero-deck {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  min-height: 100%;
+}
+
+.aero-deck-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.aero-deck-model {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.aero-deck-model-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.aero-deck-model-meta {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.aero-sync-pill {
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.aero-sync-pill.is-synced {
+  background: rgba(34, 197, 94, 0.14);
+  color: var(--success);
+}
+
+.aero-sync-pill.is-stale {
+  background: rgba(245, 158, 11, 0.14);
+  color: var(--warning);
+}
+
+.aero-sync-pill.is-empty {
+  background: var(--bg-surface);
+  color: var(--text-muted);
+}
+
+.aero-deck-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.aero-cond-pop {
+  width: 280px;
+  padding: 10px;
+}
+
+.aero-cond-grid {
   display: grid;
-  grid-template-columns: minmax(340px, 1.4fr) minmax(240px, 1fr);
-  gap: var(--sp-3);
-  padding: var(--sp-3);
-  height: 100%;
-  min-height: 0;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.aero-cond-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.aero-cond-field select,
+.aero-cond-field input {
+  height: 26px;
+  padding: 0 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-size: 11.5px;
+}
+
+.aero-deck-error {
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 11px;
+}
+
+.aero-deck-empty {
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.aero-deck-grid {
+  display: grid;
+  grid-template-columns: minmax(280px, 1fr) minmax(320px, 1.35fr);
+  gap: 10px;
+  align-items: start;
 }
 
 @media (max-width: 960px) {
-  .deck-pane-grid {
+  .aero-deck-grid {
     grid-template-columns: 1fr;
   }
 }
@@ -82,471 +188,93 @@
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  padding: var(--sp-2) var(--sp-3);
+  padding: 10px 12px;
   display: flex;
   flex-direction: column;
-  gap: var(--sp-2);
+  gap: 8px;
   min-width: 0;
+}
+
+.deck-card.is-stale {
+  opacity: 0.72;
+  border-style: dashed;
 }
 
 .deck-card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--sp-2);
-  font-size: var(--text-xs);
+  gap: 8px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--text-primary);
 }
 
-.deck-card-sub {
+.aero-stale-note {
   font-size: 10.5px;
-  font-weight: 400;
-  color: var(--text-muted);
-}
-
-.spec-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 11px;
-}
-
-.spec-table th {
-  text-align: left;
-  padding: 4px 6px;
-  font-size: 10px;
-  font-weight: 600;
-  color: var(--text-muted);
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.spec-table td {
-  padding: 5px 6px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.03);
-  color: var(--text-secondary);
-}
-
-.spec-table td.num {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-}
-
-.spec-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  border-radius: var(--radius-pill);
-  font-size: 10px;
-  font-weight: 600;
-}
-
-.spec-badge.is-pass {
-  background: var(--success-soft);
-  color: var(--success);
-}
-
-.spec-badge.is-fail {
-  background: var(--danger-soft);
-  color: var(--danger);
-}
-
-.spec-badge.is-pending {
-  background: var(--warning-soft);
+  font-weight: 500;
   color: var(--warning);
 }
 
-.spec-badge.is-neutral {
-  background: var(--bg-surface-hover);
+.aero-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+  gap: 6px;
+}
+
+.aero-kpi {
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.aero-kpi span {
+  font-size: 10px;
   color: var(--text-muted);
 }
 
-.deck-empty {
-  padding: var(--sp-4);
+.aero-kpi strong {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.aero-card-empty {
+  padding: 18px 10px;
   text-align: center;
   color: var(--text-muted);
-  font-size: var(--text-xs);
+  font-size: 11.5px;
   line-height: 1.5;
 }
 
-/* Envelopes & Modes Grid */
-.envelopes-grid {
+.aero-conv-wrap {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 6px;
+}
+
+.aero-perf-charts {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
-  gap: var(--sp-3);
-  padding: var(--sp-3);
-}
-
-.envelopes-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--sp-2) var(--sp-3) 0;
-  font-size: var(--text-xs);
-  color: var(--text-tertiary);
-}
-
-/* Minimal shared styles for pure-SVG chart components (replacing legacy ledger.css) */
-.wb-led-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  border-radius: var(--radius-pill);
-  font-size: 10px;
-  font-weight: 600;
-  font-family: var(--font-mono);
-}
-
-.wb-led-pill.is-pass { background: var(--success-soft); color: var(--success); }
-.wb-led-pill.is-fail { background: var(--danger-soft); color: var(--danger); }
-.wb-led-pill.is-stale { background: var(--warning-soft); color: var(--warning); }
-.wb-led-pill.is-unverified { background: var(--bg-surface-hover); color: var(--text-muted); }
-
-.wb-led-dyn,
-.wb-led-tree {
-  font-size: 11px;
-  color: var(--text-secondary);
-}
-
-.wb-led-dyn table,
-.wb-led-tree table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 10.5px;
-}
-
-.wb-led-dyn th,
-.wb-led-dyn td,
-.wb-led-tree th,
-.wb-led-tree td {
-  padding: 4px 6px;
-  border-bottom: 1px solid var(--border-subtle);
-  text-align: left;
-}
-
-.wb-led-reason {
-  color: var(--text-tertiary);
-  font-size: 11px;
-}
-
-.wb-led-gaps {
-  margin: 4px 0 0 16px;
-  color: var(--warning);
-  font-family: var(--font-mono);
-  font-size: 10px;
-}
-
-/* C1–C3 Non-AI Engineering Deck Extensions */
-.deck-pane-stack,
-.perf-pane {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
-  min-height: 100%;
-}
-
-.deck-right-col {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-3);
-  min-width: 0;
-}
-
-.closure-strip {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 6px var(--sp-3);
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-rail);
-}
-
-.closure-top-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 8px;
 }
 
-.closure-profile-form {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.closure-label {
-  font-size: 10.5px;
-  font-weight: 600;
-  color: var(--text-tertiary);
-}
-
-.closure-mach-field {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 10.5px;
-  color: var(--text-secondary);
-  font-family: var(--font-mono);
-}
-
-.closure-pills {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.closure-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 7px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
-  font-size: 10px;
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-
-.closure-chip:hover {
-  border-color: var(--border-default);
-  color: var(--text-primary);
-}
-
-.closure-chip-state {
-  font-weight: 600;
-  font-family: var(--font-mono);
-}
-
-.closure-chip.is-pass .closure-chip-state { color: var(--success); }
-.closure-chip.is-pending .closure-chip-state { color: var(--warning); }
-.closure-chip.is-na { border-color: rgba(248, 113, 113, 0.35); }
-.closure-chip.is-na .closure-chip-state { color: var(--danger); }
-.closure-chip.is-ready .closure-chip-state { color: var(--accent); }
-
-.applicability-alert {
-  padding: 6px 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid rgba(248, 113, 113, 0.35);
-  background: var(--danger-soft);
-  color: var(--text-primary);
-  font-size: 11px;
-  line-height: 1.45;
-}
-
-.applicability-hint {
-  color: var(--text-tertiary);
-  margin-left: 4px;
-}
-
-/* Provenance Badges (C3) */
-.prov-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 5px;
-  border-radius: var(--radius-pill);
-  font-size: 9.5px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.prov-badge.is-prov-native { background: var(--success-soft); color: var(--success); }
-.prov-badge.is-prov-prior { background: rgba(56, 189, 248, 0.14); color: #38bdf8; }
-.prov-badge.is-prov-user { background: var(--bg-surface-hover); color: var(--text-secondary); }
-.prov-badge.is-prov-assumption { background: var(--warning-soft); color: var(--warning); }
-
-/* Non-AI Action Toolbar & Drawers */
-.deck-action-bar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 0 var(--sp-3);
-}
-
-.deck-drawer {
-  margin: 0 var(--sp-3);
-  padding: var(--sp-2) var(--sp-3);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.deck-form-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
-  gap: 6px 8px;
-}
-
-.deck-field {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  font-size: 10px;
-  color: var(--text-muted);
-}
-
-.deck-input {
-  height: 24px;
-  padding: 0 6px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-default);
-  background: var(--bg-canvas);
-  color: var(--text-primary);
-  font-size: 11px;
-  font-family: var(--font-mono);
-  min-width: 0;
-}
-
-.deck-select {
-  font-family: var(--font);
-}
-
-.deck-num-xs { width: 58px; }
-.deck-num-sm { width: 72px; }
-
-.deck-textarea {
-  width: 100%;
-  padding: 6px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-default);
-  background: var(--bg-canvas);
-  color: var(--text-primary);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  resize: vertical;
-}
-
-.deck-checkbox {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11px;
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-
-.deck-drawer-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.deck-segments-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.deck-segment-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.deck-export-btns {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.deck-icon-del {
-  background: transparent;
-  border: none;
-  color: var(--text-muted);
-  cursor: pointer;
-  font-size: 13px;
-  padding: 0 4px;
-}
-
-.deck-icon-del:hover {
-  color: var(--danger);
-}
-
-.deck-error {
-  padding: 5px 8px;
-  border-radius: var(--radius-sm);
-  background: var(--danger-soft);
-  color: var(--danger);
-  font-size: 11px;
-}
-
-/* Performance Pane KPIs & Cards */
-.perf-form-card,
-.perf-na-card {
-  margin: 0 var(--sp-3);
-}
-
-.perf-na-card {
-  border-color: rgba(248, 113, 113, 0.45);
-}
-
-.perf-kpi-row {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(126px, 1fr));
-  gap: 6px;
-  padding: 0 var(--sp-3);
-}
-
-.perf-kpi {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
+.aero-subchart {
   padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
-  gap: 2px;
-}
-
-.perf-kpi-label {
-  font-size: 10px;
-  color: var(--text-muted);
-}
-
-.perf-kpi strong {
-  font-size: 12.5px;
-  font-family: var(--font-mono);
-  color: var(--text-primary);
-}
-
-.perf-prov-ribbon {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 0 var(--sp-3);
-}
-
-.perf-prov-item {
-  display: inline-flex;
-  align-items: center;
   gap: 4px;
-  font-size: 10px;
-  color: var(--text-secondary);
 }
 
-.wb-led-svg {
-  width: 100%;
-  height: auto;
-  display: block;
-}
-
-.applicability-warn {
-  padding: 5px 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid rgba(245, 158, 11, 0.35);
-  background: var(--warning-soft);
-  color: var(--text-primary);
+.aero-subchart-title {
   font-size: 10.5px;
-  line-height: 1.4;
-}
-
-.perf-c4-strip {
-  margin: 0 var(--sp-3);
+  font-weight: 500;
+  color: var(--text-secondary);
 }

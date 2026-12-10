@@ -72,7 +72,11 @@ export async function computeVspGeometry(engine: Pick<IsolatedEngine, 'fs' | 'ca
     ? `Thick body (${thickInThinNames}) is inside ThinGeomSet=${diagnostic.ThinGeomSet}; OpenVSP cannot panel thick fuselages as thin VLM surfaces. Create lifting-only user set 3 via vsp_edit({kind:"set_geom_set", target:{geometry_id:<wing_id>}, set_index:3, name:"LiftingThin", enabled:true}) on wings/tails ONLY, then run vsp_analyze on the NEW returned candidate_ref with GeomSet=-1, ThinGeomSet=3, RefFlag=0, Sref, bref, cref.`
     : 'Check the effective thick and thin sets for valid, nonintersecting OpenVSP surfaces, then edit the geometry before retrying.'
   const slash = path.lastIndexOf('/')
-  if (fs.readdir(path.slice(0, slash)).includes(path.slice(slash + 1))) fs.unlink(path)
+  try {
+    if (slash > 0 && fs.readdir(path.slice(0, slash)).includes(path.slice(slash + 1))) fs.unlink(path)
+  } catch {
+    /* directory or stale mesh file not present yet */
+  }
   let meshId: string
   try {
     meshId = await call<string>('liveAnalysisRun', MESH)

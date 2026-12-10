@@ -116,7 +116,11 @@ function remapStyleString(style: string, tag: string, isAxis: boolean): string {
  * Parse and dark-theme raw SVG emitted by OpenVSP's `Fl_SVG_File_Surface`.
  * Strips active elements (`<script>`, `<foreignObject>`, `on*` handlers) for safety.
  */
-export function themeInlineSvg(rawSvg: string, isAxis: boolean): string {
+export function themeInlineSvg(
+  rawSvg: string,
+  isAxis: boolean,
+  translateText?: (raw: string) => string,
+): string {
   if (!rawSvg) return ''
   try {
     const doc = new DOMParser().parseFromString(rawSvg, 'image/svg+xml')
@@ -168,6 +172,19 @@ export function themeInlineSvg(rawSvg: string, isAxis: boolean): string {
       const styleAttr = el.getAttribute('style')
       if (styleAttr) {
         el.setAttribute('style', remapStyleString(styleAttr, tag, isAxis))
+      }
+      if (translateText && (tag === 'text' || tag === 'tspan')) {
+        for (const child of Array.from(el.childNodes)) {
+          if (child.nodeType === Node.TEXT_NODE && child.nodeValue) {
+            const rawText = child.nodeValue
+            if (/[A-Za-z]/.test(rawText) && !/^[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(rawText.trim())) {
+              const nextText = translateText(rawText)
+              if (nextText && nextText !== rawText) {
+                child.nodeValue = nextText
+              }
+            }
+          }
+        }
       }
     }
 

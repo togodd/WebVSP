@@ -7,13 +7,14 @@ import { useState } from 'react'
 import {
   applyCandidateToLive,
   CandidateConflict,
-  undoCandidateApply,
 } from '../../agent/candidateApply'
 import { useCandidateView } from '../../agent/candidateView'
 import { openCandidateAsModel, saveCandidateCopyOnly } from '../../agent/designBridge'
+import { reconnectAgentBridge } from '../../agent/bridge'
 import { useAgent } from '../../agent/store'
 import { Button } from '../../design-system/primitives'
 import { useAgentStore } from '../../domain/agent/agentStore'
+import { useHistoryStore } from '../../domain/history/historyStore'
 import type { ActionPillSpec, StudioSnapshot } from '../../domain/projection/selectStudioState'
 import { useT } from '../../i18n'
 import { useLayoutStore } from '../../shell/layoutStore'
@@ -87,8 +88,13 @@ export function FloatingActionPill({ snapshot }: { snapshot: StudioSnapshot }) {
           break
         }
         case 'undo': {
-          await undoCandidateApply()
-          flash(t('vp.pillUndone'))
+          const ok = await useHistoryStore.getState().revertCandidateApply()
+          if (ok) {
+            flash(t('vp.pillUndone'))
+          } else {
+            const err = useHistoryStore.getState().lastError
+            if (err) flash(err)
+          }
           break
         }
         case 'stop': {
@@ -100,6 +106,8 @@ export function FloatingActionPill({ snapshot }: { snapshot: StudioSnapshot }) {
           break
         }
         case 'reconnect': {
+          useAgentStore.getState().clearError()
+          reconnectAgentBridge()
           await connectAgent()
           reconnectStream()
           await loadTree().catch(() => {})
@@ -125,7 +133,7 @@ export function FloatingActionPill({ snapshot }: { snapshot: StudioSnapshot }) {
           break
         }
         case 'open_constraints': {
-          setDeckOpen(true, 'constraints')
+          setDeckOpen(true, 'aero')
           break
         }
         case 'clear_candidate': {

@@ -1,0 +1,468 @@
+"""Clean single-layer atomic toolset (v5): 6 orthogonal primitives, zero dual-layer facades.
+
+Tools:
+  1. run_python   — Execute Python (`openvsp`/`vspkit` on Native/WASM OR `aerolib` multi-physics+ledger on backend)
+  2. vsp_analyze  — Parallel multi-modal native OpenVSP solver across all 16 NativeAnalysisName modalities
+  3. vsp_render   — Native orthographic/detail/xray/section/custom PNG views + deterministic mesh audits
+  4. fs_read      — Paginated line-numbered reads & directory listing over /work, /skills, /priors, /docs/api
+  5. fs_write     — Workspace CRUD, deterministic line-range edits, candidate save, model open & live apply
+  6. ask_user     — Unconstrained human clarification when requirements are ambiguous
+"""
+from __future__ import annotations
+
+import copy
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from app.agent3.design.analysis_options import AnalyzeInput
+from app.agent3.design.analysis_tool import execute as run_native_analysis
+from app.agent3.design.common import Number, ScopeError, _failure
+from app.agent3.design.operation_schemas import Snapshot
+from app.agent3.design.python_tool import PythonInput
+from app.agent3.design.python_tool import execute as run_vsp_python
+from app.agent3.design.render_tool import RenderInput
+from app.agent3.design.render_tool import execute as run_vsp_render
+from app.agent3.design.tools import DesignTools
+from app.agent3.engineering_python import detect_python_runtime, run_engineering_python
+from app.agent3.fs_tools import (
+    FsReadInput,
+    FsWriteInput,
+    _normalize_rel_work,
+    execute_fs_read,
+    execute_fs_write,
+    read_work_text,
+    server_work_root,
+)
+from app.agent3.models import ToolResult, ToolSpec
+from app.agent3.tools import Registry, ToolError
+from app.primitives import CadExportFormat, NativeAnalysisName
+
+
+class RunPythonInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    code: str | None = Field(default=None, min_length=1, max_length=64_000, description="Inline Python code to execute.")
+    script_path: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=4096,
+        description="Workspace '/work/.../*.py' script path to execute (preferred for iterative multi-step modeling).",
+    )
+    runtime: Literal["auto", "vsp", "engineering"] = Field(
+        default="auto",
+        description=(
+            "'auto' routes `aerolib`/`aerosandbox`/`neuralfoil` scripts to backend engineering Python "
+            "and `openvsp`/`vspkit` scripts to Native/WASM OpenVSP."
+        ),
+    )
+    snapshot_ref: str = Field(
+        default="blank",
+        min_length=1,
+        max_length=160,
+        description="For vsp runtime: 'blank', 'live', or existing snapshot/candidate ref.",
+    )
+    render: Literal["ortho_4view", "detail_4view", "xray", "section_sheet", "blueprint_overlay"] | None = Field(
+        default=None,
+        description="Optional immediate post-build render preset (vsp runtime only).",
+    )
+    label: str | None = Field(default=None, min_length=1, max_length=120)
+    decision_note: str | None = Field(default=None, max_length=400)
+    max_solver_launches: int = Field(default=0, ge=0, le=40)
+
+    @model_validator(mode="after")
+    def _exactly_one_source(self) -> RunPythonInput:
+        if bool(self.code) == bool(self.script_path):
+            raise ValueError("Provide either `code` OR `script_path` (not both, not neither).")
+        if self.script_path is not None:
+            _normalize_rel_work(self.script_path, allow_root=False)
+        return self
+
+
+class AnalyzeV5Input(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    snapshot_ref: str = Field(min_length=1, max_length=160, description="Frozen snapshot/candidate ref (or 'live' to freeze current model).")
+    analyses: list[NativeAnalysisName] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=6,
+        description="One or more native OpenVSP analyses to run in parallel on one frozen snapshot.",
+    )
+    flow: dict[str, Any] | None = Field(
+        default=None,
+        description="Flight condition (altitude_m, mach, vinf_m_s, re_cref, alpha_deg or alpha_start_deg/alpha_end_deg/alpha_points, stability_alpha_deg, beta_deg, wake_iter).",
+    )
+    reference: dict[str, Any] | None = Field(
+        default=None,
+        description="Reference geometry & sets (sref, bref, cref, cg='auto_from_mass'|[x,y,z], oml_set, lifting_set, mass_set, length_unit, mass_mode).",
+    )
+    options: dict[str, Any] | None = Field(
+        default=None,
+        description="Optional NativeOptions overrides (settings, inputs, trim, cp_slices, flight_grid, stability_mode, fea_structure_id, export_format, etc.).",
+    )
+    batch_options: dict[str, dict[str, Any]] | None = Field(
+        default=None,
+        max_length=6,
+        description="Optional per-analysis NativeOptions overrides keyed by analysis name.",
+    )
+    export_format: CadExportFormat | None = Field(default=None, description="CAD format shortcut when analyses includes 'export_cad'.")
+    polar_path: str | None = Field(default=None, max_length=1024, description="Optional '/work/.../*.polar' file to import.")
+
+    @model_validator(mode="after")
+    def _has_work(self) -> AnalyzeV5Input:
+        if not self.analyses and not self.options and not self.polar_path:
+            raise ValueError("Provide at least one of `analyses`, `options`, or `polar_path`.")
+        return self
+
+
+class RenderV5Input(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    snapshot_ref: str = Field(min_length=1, max_length=160, description="Frozen snapshot/candidate ref.")
+    view_preset: Literal["ortho_4view", "detail_4view", "xray", "section_sheet", "blueprint_overlay"] = Field(
+        default="ortho_4view",
+    )
+    style: Literal["shaded", "shaded_wireframe", "xray", "silhouette"] | None = None
+    silhouette_view: Literal["top_ortho", "side_ortho", "front_ortho"] | None = None
+    camera: dict[str, Number] | None = Field(
+        default=None,
+        description="Optional custom camera angles: {azimuth_deg, elevation_deg, roll_deg?}.",
+    )
+    highlight_geoms: list[str] | None = Field(default=None, max_length=16)
+    exclude_geoms: list[str] | None = Field(default=None, max_length=16)
+    focus_geoms: list[str] | None = Field(default=None, max_length=12)
+    audit_level: Literal["fast", "detailed"] | None = None
+    length_unit: Literal["m", "ft", "native"] = "m"
+    cg: list[Number] | None = Field(default=None, min_length=3, max_length=3, description="Optional [x, y, z] CG marker.")
+    neutral_point: list[Number] | None = Field(default=None, min_length=3, max_length=3, description="Optional [x, y, z] NP marker.")
+    area_ruling_ref: Literal["none", "sears_haack"] | None = None
+    blueprint_ref: str | None = Field(default=None, max_length=64)
+    highlight_diff: bool | None = None
+    show_feature_lines: bool | None = None
+    show_xsecs: bool | None = None
+    tile: Literal[512, 768, 1024] | None = None
+
+    @model_validator(mode="after")
+    def _valid_view_combo(self) -> RenderV5Input:
+        if self.camera is not None and self.view_preset in ("section_sheet", "blueprint_overlay"):
+            raise ValueError(f"custom camera cannot be combined with view_preset={self.view_preset!r}")
+        if self.silhouette_view is not None and self.camera is not None:
+            raise ValueError("silhouette_view and custom camera cannot be combined")
+        return self
+
+
+class AskUserOption(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(min_length=1, max_length=64)
+    label: str = Field(min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=240)
+    recommended: bool = False
+
+
+class AskUserInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    question: str = Field(min_length=1, max_length=2000, description="Clear, concise engineering clarification question.")
+    options: list[AskUserOption] = Field(default_factory=list, max_length=8, description="Optional suggested choices.")
+    multi_select: bool = False
+    allow_custom: bool = True
+    unit: str | None = Field(default=None, max_length=32)
+
+
+def _clean_json_schema(model_cls: type[BaseModel]) -> dict[str, Any]:
+    """Produce a compact, OpenAI-compatible JSON Schema with `$defs` inlined and `title` stripped."""
+    raw = model_cls.model_json_schema()
+    defs = raw.pop("$defs", {})
+
+    def resolve(node: Any) -> Any:
+        if isinstance(node, dict):
+            if "$ref" in node and isinstance(node["$ref"], str) and node["$ref"].startswith("#/$defs/"):
+                key = node["$ref"].split("/")[-1]
+                if key in defs:
+                    merged = copy.deepcopy(defs[key])
+                    for k, v in node.items():
+                        if k != "$ref":
+                            merged[k] = v
+                    return resolve(merged)
+            return {k: resolve(v) for k, v in node.items() if k not in {"title"}}
+        if isinstance(node, list):
+            return [resolve(x) for x in node]
+        return node
+
+    return resolve(raw)
+
+
+def _format_validation_error(error: ValidationError) -> ToolResult:
+    detail = "; ".join(
+        f"{'.'.join(map(str, item['loc'])) or 'arguments'}: {item['msg']}"
+        for item in error.errors(include_input=False, include_url=False)[:4]
+    )
+    return _failure(
+        ScopeError(
+            "INVALID_ARGUMENT",
+            detail,
+            "Correct the arguments using the tool schema.",
+            stage="preflight",
+        )
+    )
+
+
+def _attach_vision_warnings(result: ToolResult, warnings: list[dict[str, str]]) -> ToolResult:
+    if warnings and isinstance(result.data, dict):
+        result.data = {**result.data, "vision_warnings": warnings, "visual_alignment_status": "warning"}
+    return result
+
+
+def build_v5_registry(runtime: Any, project_id: str) -> Registry:
+    """Register the 6 clean single-layer atomic primitives directly onto Registry."""
+    registry = Registry()
+    design_ctx = DesignTools(registry, runtime, project_id)
+
+    def handle_run_python(raw_args: dict[str, Any]) -> ToolResult:
+        try:
+            args = RunPythonInput.model_validate(raw_args)
+        except ValidationError as err:
+            return _format_validation_error(err)
+
+        code = args.code
+        rel_script: str | None = None
+        if args.script_path:
+            rel_script = _normalize_rel_work(args.script_path, allow_root=False)
+            code = read_work_text(runtime, project_id, rel_script)
+        assert code is not None
+        if not code.strip():
+            label = f"Script '/work/{rel_script}'" if rel_script else "Inline code"
+            raise ToolError(f"{label} is empty.", code="INVALID_ARGUMENT")
+        if len(code) > 64_000:
+            raise ToolError(f"Script exceeds 64,000 char limit ({len(code)} chars).", code="INVALID_ARGUMENT")
+
+        target_rt = detect_python_runtime(code) if args.runtime == "auto" else args.runtime
+        if target_rt == "engineering":
+            work_dir = server_work_root(runtime.state, project_id)
+            out = run_engineering_python(code, runtime=runtime, project_id=project_id, work_dir=work_dir)
+            if not out["ok"]:
+                hint = f" {out['hint']}" if out.get("hint") else ""
+                raise ToolError(
+                    f"{out['error']}{hint}\n{out.get('traceback', '')}".strip(),
+                    code="ENGINEERING_PYTHON_ERROR",
+                    stdout=out.get("stdout", ""),
+                    hint=out.get("hint"),
+                )
+            summary = f"Executed engineering Python in {out['elapsed_ms']:.0f} ms"
+            if out.get("ledger_updated"):
+                summary += f" (ledger v{out.get('ledger_version')})"
+            return ToolResult(call_id="", ok=True, summary=summary, data=out)
+
+        derived_label = args.label
+        if not derived_label and rel_script:
+            derived_label = rel_script.rsplit("/", 1)[-1][:120] or "script.py"
+        try:
+            vsp_args = PythonInput(
+                snapshot_ref=args.snapshot_ref,
+                code=code,
+                render=args.render,
+                label=derived_label,
+                decision_note=args.decision_note,
+                max_solver_launches=args.max_solver_launches,
+            )
+            vision_warnings: list[dict[str, str]] = []
+            if vsp_args.max_solver_launches > 0 and vsp_args.snapshot_ref not in {"blank", "live"}:
+                from app.agent3.vision_gate import require_visual_ready
+
+                source = design_ctx.project_snapshot(vsp_args.snapshot_ref)
+                vision_warnings = require_visual_ready(runtime, project_id, source.content_hash) or []
+            return _attach_vision_warnings(run_vsp_python(design_ctx, vsp_args), vision_warnings)
+        except ValidationError as err:
+            return _format_validation_error(err)
+        except ScopeError as err:
+            return _failure(err)
+
+    def handle_vsp_analyze(raw_args: dict[str, Any]) -> ToolResult:
+        try:
+            args = AnalyzeV5Input.model_validate(raw_args)
+        except ValidationError as err:
+            return _format_validation_error(err)
+
+        payload = args.model_dump(exclude_none=True)
+        # Support snapshot_ref='live' by freezing the connected browser tab cleanly.
+        if payload.get("snapshot_ref") == "live":
+            has_live = runtime.has_live_browser() if hasattr(runtime, "has_live_browser") else False
+            if not has_live:
+                return _failure(
+                    ScopeError(
+                        "BROWSER_UNAVAILABLE",
+                        "No live WebVSP browser tab is bound for snapshot_ref='live'.",
+                        "Pass an existing frozen snapshot/candidate ref.",
+                    )
+                )
+            try:
+                snap_res = design_ctx.snapshot(Snapshot())
+                base_id = (snap_res.data or {}).get("base_ref") if getattr(snap_res, "data", None) else None
+                if not base_id:
+                    return _failure(ScopeError("BROWSER_UNAVAILABLE", "Could not freeze live tab.", "Retry with a frozen candidate_ref."))
+                payload["snapshot_ref"] = str(base_id)
+            except ScopeError as err:
+                return _failure(err)
+
+        export_fmt = payload.pop("export_format", None)
+        if export_fmt:
+            analyses = payload.get("analyses") or []
+            if len(analyses) > 1:
+                bopts = dict(payload.get("batch_options") or {})
+                cad_entry = dict(bopts.get("export_cad") or {})
+                cad_entry.setdefault("export_format", export_fmt)
+                bopts["export_cad"] = cad_entry
+                payload["batch_options"] = bopts
+            else:
+                opts = dict(payload.get("options") or {})
+                if not opts.get("analysis") and analyses:
+                    opts["analysis"] = analyses[0]
+                opts.setdefault("export_format", export_fmt)
+                payload["options"] = opts
+
+        try:
+            parsed = AnalyzeInput.model_validate(payload)
+            vision_warnings: list[dict[str, str]] = []
+            if parsed.polar_path is None:
+                from app.agent3.vision_gate import require_visual_ready
+
+                source = design_ctx.project_snapshot(parsed.snapshot_ref)
+                vision_warnings = require_visual_ready(runtime, project_id, source.content_hash) or []
+            return _attach_vision_warnings(run_native_analysis(design_ctx, parsed), vision_warnings)
+        except ValidationError as err:
+            return _format_validation_error(err)
+        except ScopeError as err:
+            return _failure(err)
+
+    def handle_vsp_render(raw_args: dict[str, Any]) -> ToolResult:
+        try:
+            args = RenderV5Input.model_validate(raw_args)
+            payload = args.model_dump(exclude_none=True)
+            snap = payload.pop("snapshot_ref")
+            parsed = RenderInput.model_validate({"snapshot_ref": snap, "annotations": payload})
+            return run_vsp_render(design_ctx, parsed)
+        except ValidationError as err:
+            return _format_validation_error(err)
+        except ScopeError as err:
+            return _failure(err)
+
+    def handle_fs_read(raw_args: dict[str, Any]) -> ToolResult:
+        return execute_fs_read(runtime, project_id, raw_args)
+
+    def handle_fs_write(raw_args: dict[str, Any]) -> ToolResult:
+        return execute_fs_write(runtime, project_id, raw_args, design_tools=design_ctx)
+
+    def handle_ask_user(raw_args: dict[str, Any]) -> ToolResult:
+        parsed = AskUserInput.model_validate(raw_args)
+        return ToolResult(call_id="", ok=True, summary="Asked user for clarification", data=parsed.model_dump(mode="json"))
+
+    specs: list[tuple[ToolSpec, Any, Any]] = [
+        (
+            ToolSpec(
+                name="run_python",
+                family="compute",
+                description=(
+                    "Execute Python code or a '/work/.../*.py' script. "
+                    "Use `import openvsp as vsp; import vspkit as vk` for 3D CAD geometry modeling, "
+                    "or `import aerolib as aero` for 2D NeuralFoil airfoils, constraint screening, IPOPT Pareto, "
+                    "Class II weights/V-n, 4-DOF dynamics, performance, native buildup, ledger updates, and reading analysis artifacts."
+                ),
+                parameters=_clean_json_schema(RunPythonInput),
+                effect="artifact",
+                approval="auto",
+                timeout_s=300,
+            ),
+            handle_run_python,
+            RunPythonInput.model_validate,
+        ),
+        (
+            ToolSpec(
+                name="vsp_analyze",
+                family="analysis",
+                description=(
+                    "Run one or more native OpenVSP analyses in parallel on a frozen snapshot "
+                    "(comp_mass, parasite_drag, vspaero_sweep, vspaero_stability, wave_drag, blade_element, export_cad, etc.). "
+                    "Returns compact metrics and evidence artifact_refs readable via `aero.artifacts.read_json(ref)`."
+                ),
+                parameters=_clean_json_schema(AnalyzeV5Input),
+                effect="artifact",
+                approval="auto",
+                timeout_s=300,
+            ),
+            handle_vsp_analyze,
+            AnalyzeV5Input.model_validate,
+        ),
+        (
+            ToolSpec(
+                name="vsp_render",
+                family="render",
+                description=(
+                    "Render native orthographic/detail/xray/section/custom PNG views and deterministic geometry/interference audits "
+                    "for a frozen snapshot."
+                ),
+                parameters=_clean_json_schema(RenderV5Input),
+                effect="artifact",
+                approval="auto",
+                timeout_s=180,
+            ),
+            handle_vsp_render,
+            RenderV5Input.model_validate,
+        ),
+        (
+            ToolSpec(
+                name="fs_read",
+                family="workspace",
+                description=(
+                    "Read line-numbered paginated slices or list directories across '/work' (project files), "
+                    "'/skills' (domain skills & references), '/priors' (aerospace prior cards), and '/docs/api' (aerolib & vspkit signatures)."
+                ),
+                parameters=_clean_json_schema(FsReadInput),
+                effect="read",
+                approval="auto",
+            ),
+            handle_fs_read,
+            FsReadInput.model_validate,
+        ),
+        (
+            ToolSpec(
+                name="fs_write",
+                family="workspace",
+                description=(
+                    "Create/overwrite or line-range edit '/work' files (auto-checks Python syntax), create folders, "
+                    "save frozen candidate_ref '.vsp3' files, open a '/work' model, or apply a candidate to the live viewport."
+                ),
+                parameters=_clean_json_schema(FsWriteInput),
+                effect="write",
+                approval="auto",
+            ),
+            handle_fs_write,
+            FsWriteInput.model_validate,
+        ),
+        (
+            ToolSpec(
+                name="ask_user",
+                family="interaction",
+                description="Ask the engineer a concise clarification question when critical mission targets or trade-offs are ambiguous.",
+                parameters=_clean_json_schema(AskUserInput),
+                effect="read",
+                approval="auto",
+            ),
+            handle_ask_user,
+            AskUserInput.model_validate,
+        ),
+    ]
+    for spec, handler, validator in specs:
+        registry.register(spec, handler, validator=validator)
+    return registry
+
+
+def openai_tool_schemas(registry: Registry) -> list[dict[str, Any]]:
+    """Convert Registry specs directly to OpenAI-compatible function tool definitions (byte-stable for KV cache)."""
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": spec.name,
+                "description": spec.description,
+                "parameters": spec.parameters,
+            },
+        }
+        for spec in registry.specs()
+    ]

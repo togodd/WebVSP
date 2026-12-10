@@ -39,7 +39,6 @@ export const CORE_ZH: Record<keyof typeof CORE_EN, string> = {
   'viewer.vorticity': '涡量',
   'viewer.shaded': '着色',
 
-  'view.fit': '适应',
   'geomBrowser.tree': '组件树',
   'geomBrowser.collapseBranch': '折叠 {name} 的子项',
   'geomBrowser.expandBranch': '展开 {name} 的子项',
@@ -138,7 +137,6 @@ export const CORE_ZH: Record<keyof typeof CORE_EN, string> = {
   'studio.mode.codesign': '协同',
   'studio.mode.aero': '气动',
   'studio.untitled': '未命名模型',
-  'studio.searchCmd': '命令',
   'studio.offlineBanner': 'AI 后端离线 — 本地 3D 建模、原生 VSPAERO 与 Python 仍可完整使用。',
   'studio.reconnect': '重连',
   'studio.cancelTask': '取消',
@@ -153,7 +151,6 @@ export const CORE_ZH: Record<keyof typeof CORE_EN, string> = {
   'studio.keymap.blender': 'Blender 兼容方案（G/R/X/H/Z）',
   'studio.keymap.label': '快捷键方案',
   'studio.keys.global': '工作台与工具',
-  'studio.keys.cmdPalette': '打开命令面板',
   'studio.keys.undoRedo': '撤销 / 重做',
   'studio.keys.pythonDeck': '展开 / 收起 Python 控制台',
   'studio.keys.boxSelect': '3D 框选模式（Studio / Blender）',
@@ -161,7 +158,6 @@ export const CORE_ZH: Record<keyof typeof CORE_EN, string> = {
   'studio.keys.openvspCor': 'OpenVSP 设置旋转中心（Studio / 经典方案）',
   'studio.keys.openvspFront': 'OpenVSP 正视当前面（Studio / 经典方案）',
   'studio.tokens.context': '上下文',
-  'studio.tokens.breakdown': 'Token 与审计遥测',
 
   'notice.partialImportAria': '导入严重警告',
   'notice.partialImportTitle': '导入可能只完成了一部分',

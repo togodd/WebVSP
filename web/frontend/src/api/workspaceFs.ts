@@ -13,6 +13,12 @@ export interface EngineFileInfo {
 export interface EngineEntryInfo extends EngineFileInfo {
   isDir: boolean
 }
+export type WorkspaceMutationEvent =
+  | { kind: 'write'; path: string; bytes: Uint8Array }
+  | { kind: 'delete'; path: string }
+  | { kind: 'mkdir'; path: string }
+  | { kind: 'rename'; from: string; to: string }
+
 export function createWorkspaceFs(dependencies: {
   load: () => Promise<VspModule>
   call: (op: string, a?: string, b?: string, value?: number) => Promise<unknown>
@@ -20,8 +26,9 @@ export function createWorkspaceFs(dependencies: {
   persistWorkspaceNow: () => Promise<void>
   mutationActive: () => boolean
   persistence: () => Awaited<ReturnType<typeof createWorkspacePersistence>> | undefined
+  onMutation?: (event: WorkspaceMutationEvent) => void
 }) {
-  const { load, call, workspaceEngineFs, persistWorkspaceNow } = dependencies
+  const { load, call, workspaceEngineFs, persistWorkspaceNow, onMutation } = dependencies
   /** Extensions in an FLTK filter like "*.vsp3", "*.{af,dat}" or "Images (*.{jpg,png})". */
   function filterExts(filter?: string): string[] {
     const exts: string[] = []
@@ -55,8 +62,10 @@ export function createWorkspaceFs(dependencies: {
     if (options?.exclusive && vsp.FS.analyzePath(target).exists) {
       throw new WasmEngineError(409, 'The workspace file already exists.', 'not_written', null, 'FILE_EXISTS')
     }
-    vsp.FS.writeFile(target, new Uint8Array(bytes))
+    const copy = new Uint8Array(bytes)
+    vsp.FS.writeFile(target, copy)
     await persistWorkspaceNow()
+    onMutation?.({ kind: 'write', path: target, bytes: copy })
   }
 
   async function saveWorkspaceCopy(bytes: Uint8Array<ArrayBuffer>, label: string, extension: 'vsp3' | 'py') {
@@ -121,7 +130,9 @@ export function createWorkspaceFs(dependencies: {
   async function engineDeletePath(path: string): Promise<void> {
     const vsp = await load()
     assertWorkspaceWritable()
-    await deleteWorkspacePath(vsp.FS, path, persistWorkspaceNow)
+    const normalized = workspacePath(path)
+    await deleteWorkspacePath(vsp.FS, normalized, persistWorkspaceNow)
+    onMutation?.({ kind: 'delete', path: normalized })
   }
 
   /** Rename a file or folder inside the workspace. */
@@ -139,6 +150,7 @@ export function createWorkspaceFs(dependencies: {
       throw new Error(`Folder not found: ${dirname(target)}`)
     vsp.FS.rename(source, target)
     await persistWorkspaceNow()
+    onMutation?.({ kind: 'rename', from: source, to: target })
     return target
   }
 
@@ -155,6 +167,7 @@ export function createWorkspaceFs(dependencies: {
       throw new Error(`Folder not found: ${dirname(target)}`)
     vsp.FS.mkdir(target)
     await persistWorkspaceNow()
+    onMutation?.({ kind: 'mkdir', path: target })
     return target
   }
 
@@ -197,6 +210,12 @@ export function createWorkspaceFs(dependencies: {
     path = await resolveWorkspaceDialogPath(path, true)
     await call('writeFile', path)
     await dependencies.persistence()?.save(true)
+    if (onMutation) {
+      const fs = await workspaceEngineFs()
+      if (fs.analyzePath(path).exists) {
+        onMutation({ kind: 'write', path, bytes: new Uint8Array(fs.readFile(path)) })
+      }
+    }
   }
 
   function assertWorkspaceWritable() {

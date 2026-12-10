@@ -1,4 +1,4 @@
-/* Right Wing — Native OpenVSP FLTK Inspector Host (zero CSS scaling, native coordinate fidelity) */
+/* Left Wing — Native OpenVSP FLTK Inspector Host (1:1 native scale, unified tabs live in StudioShell) */
 
 .fltk-inspector {
   display: flex;
@@ -6,33 +6,6 @@
   height: 100%;
   min-height: 0;
   background: var(--bg-rail);
-}
-
-.fltk-inspector-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-2);
-  padding: var(--sp-1) var(--sp-3);
-  border-bottom: 1px solid var(--border-subtle);
-  flex-shrink: 0;
-  min-height: 30px;
-}
-
-.fltk-inspector-title {
-  font-size: var(--text-xs);
-  font-weight: 500;
-  color: var(--text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.fltk-inspector-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-1);
-  flex-shrink: 0;
 }
 
 .fltk-inspector-scroll {
@@ -49,109 +22,4 @@
   color: var(--text-muted);
   font-size: var(--text-xs);
   line-height: 1.6;
-}
-
-.fltk-dock-tabs {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 3px 6px;
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-rail);
-  overflow-x: auto;
-  flex-shrink: 0;
-}
-
-.fltk-dock-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 160px;
-  padding: 2px 6px;
-  border-radius: var(--radius-sm);
-  border: 1px solid transparent;
-  font-size: 11px;
-  color: var(--text-muted);
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.fltk-dock-tab:hover {
-  background: var(--bg-surface-hover);
-  color: var(--text-primary);
-}
-
-.fltk-dock-tab.is-active {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--text-primary);
-}
-
-.fltk-dock-tab.is-secondary {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: var(--border-subtle);
-  color: var(--text-secondary);
-}
-
-.fltk-dock-tab-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.fltk-dock-tab-btn {
-  background: none;
-  border: none;
-  color: inherit;
-  opacity: 0.65;
-  cursor: pointer;
-  padding: 0 2px;
-  font-size: 10px;
-  line-height: 1;
-}
-
-.fltk-dock-tab-btn:hover {
-  opacity: 1;
-}
-
-.fltk-split-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-
-.fltk-inspector-split {
-  flex: 1;
-  min-height: 0;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.fltk-inspector-split.is-horizontal {
-  flex-direction: row;
-}
-
-.fltk-inspector-pane {
-  flex: 1;
-  min-height: 0;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.fltk-split-resizer {
-  flex-shrink: 0;
-}
-
-.fltk-pane-minihead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 2px 8px;
-  font-size: 10.5px;
-  color: var(--text-muted);
-  background: var(--bg-rail);
-  border-bottom: 1px solid var(--border-subtle);
-  flex-shrink: 0;
 }

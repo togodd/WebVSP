@@ -72,13 +72,12 @@ class AppState:
             )
             self.llm = ChatClient(self.llm.config, recorder=self._record_model_call)
             self.a3retry = saved_provider["retry"]
-        self.a3checkpointer = _build_checkpointer(settings)
         from app.agent3.runs import RunService
 
         def _factory(thread_id: str) -> Any:
-            from app.agent3.langchain_engine import LangChainRuntime
+            from app.agent3.native_loop import NativeRuntime
 
-            return LangChainRuntime(self, self.a3store)
+            return NativeRuntime(self, self.a3store)
 
         workers = agent_workers()
         self.a3runs = RunService(_factory, self.a3store, workers=workers)
@@ -98,24 +97,14 @@ class AppState:
         if hosts is not None:
             hosts.close()
         runs = getattr(self, "a3runs", None)
-        runs_stopped = runs is None or runs.close(self)
+        if runs is not None:
+            runs.close(self)
         runner = getattr(self, "runner", None)
         if runner is not None:
             runner.close()
         housekeeper = getattr(self, "housekeeper", None)
         if housekeeper is not None:
             housekeeper.close()
-        # A worker still inside a third-party call must not lose its checkpointer.
-        # The process owns that final connection until the worker exits.
-        connection = getattr(getattr(self, "a3checkpointer", None), "conn", None)
-        if runs_stopped and connection is not None:
-            connection.close()
 
     def _record_model_call(self, call: dict[str, Any]) -> None:
         self.database.save_model_call(None, call)
-
-
-def _build_checkpointer(settings: Settings):
-    from app.agent3.persistence.checkpoints import open_checkpointer
-
-    return open_checkpointer(settings.database_path.parent)

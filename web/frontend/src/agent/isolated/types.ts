@@ -423,9 +423,17 @@ export interface SweepRequest {
   flight_grid?: NativeAnalysisOptions['flight_grid']
 }
 
+export interface StagedComponentFile {
+  scope: 'project' | 'global'
+  component_id: string
+  size_bytes?: number
+  sha256?: string
+  content_base64: string
+}
+
 export type IsolatedJob =
   | { kind: 'native_analysis'; options: NativeAnalysisOptions }
-  | { kind: 'python'; code: string; owner: string; solver?: boolean; max_solver_launches?: number }
+  | { kind: 'python'; code: string; owner: string; solver?: boolean; max_solver_launches?: number; components?: StagedComponentFile[] }
   | { kind: 'design'; operations: DesignOperation[]; display?: boolean }
   | { kind: 'inspect'; query: DesignInspection }
   | { kind: 'preview' }

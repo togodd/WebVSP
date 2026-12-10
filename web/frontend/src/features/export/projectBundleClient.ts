@@ -5,12 +5,14 @@
  * - Import: restores backend state (if connected & present) + browser /work files + live model.
  */
 import { agentFetch } from '../../agent/httpClient'
+import { useLiveSyncStore } from '../../agent/liveSync'
 import { useAgent } from '../../agent/store'
 import {
   engineListFiles,
   engineWriteFile,
   readEngineFile,
   restoreCheckpointModel,
+  runWithoutWorkspaceSyncHook,
   snapshotModel,
 } from '../../api/wasmEngine'
 import { WORKSPACE_ROOT } from '../../api/workspacePath'
@@ -202,8 +204,17 @@ export async function importProjectBundle(file: File, signal?: AbortSignal): Pro
       live_model: { name: string; base64: string } | null
     }
 
-    for (const item of payload.workspace_files ?? []) {
-      await engineWriteFile(item.path, base64ToBytes(item.base64))
+    // Backend bundle import already wrote workspace files to the imported server project;
+    // suppress reverse browser->server echo so we never write into the previously active project.
+    const writeImportedFiles = async () => {
+      for (const item of payload.workspace_files ?? []) {
+        await engineWriteFile(item.path, base64ToBytes(item.base64))
+      }
+    }
+    if (payload.project?.id) {
+      await runWithoutWorkspaceSyncHook(writeImportedFiles)
+    } else {
+      await writeImportedFiles()
     }
     let restoredLiveModel = false
     if (payload.live_model?.base64) {
@@ -214,6 +225,9 @@ export async function importProjectBundle(file: File, signal?: AbortSignal): Pro
     }
     await useWorkspaceFiles.getState().refresh(true)
     if (payload.project?.id) {
+      if (restoredLiveModel) {
+        useLiveSyncStore.getState().markImportedProject(payload.project.id)
+      }
       await useAgent.getState().refreshProjects()
       await useAgent.getState().selectProject(payload.project.id)
     }

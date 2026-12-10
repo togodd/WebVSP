@@ -22,15 +22,22 @@ def build_router() -> APIRouter:
         current = agent_state(websocket)
         await websocket.accept()
         loop = asyncio.get_running_loop()
+        send_lock = asyncio.Lock()
 
         async def send(payload: str) -> None:
-            await websocket.send_text(payload)
+            async with send_lock:
+                await websocket.send_text(payload)
 
         host = WebSocketHost(send, loop)
         try:
             while True:
                 wire = await websocket.receive_text()
                 message = json.loads(wire)
+                if message.get("type") == "ping":
+                    await send(
+                        json.dumps({"type": "pong", "ts": message.get("ts")})
+                    )
+                    continue
                 if message.get("type") == "hello":
                     session_id = message.get("session_id")
                     if not isinstance(session_id, str) or not re.fullmatch(
@@ -40,7 +47,7 @@ def build_router() -> APIRouter:
                     if host.session_id is None:
                         host.session_id = session_id
                         current.hosts.connect(host, session_id)
-                    await websocket.send_text(
+                    await send(
                         json.dumps({"type": "welcome", "host": "webvsp"})
                     )
                     continue

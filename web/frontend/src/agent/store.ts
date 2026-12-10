@@ -8,12 +8,14 @@ import { AgentHttpError } from './httpClient'
 
 interface AgentState {
   connected: boolean
+  bridgeConnected: boolean
   model: ModelInfo | null
   nativeWorker: NativeWorkerHealth | null
   projects: Project[]
   projectId: string | null
   project: ProjectState | null
   error: string
+  setBridgeConnected: (connected: boolean) => void
   connect: () => Promise<void>
   refresh: () => Promise<void>
   refreshHealth: () => Promise<NativeWorkerHealth | null>
@@ -34,12 +36,14 @@ function defaultProjectName(): string {
 
 export const useAgent = create<AgentState>((set, get) => ({
   connected: false,
+  bridgeConnected: false,
   model: null,
   nativeWorker: null,
   projects: [],
   projectId: storedConnection(PROJECT_KEY),
   project: null,
   error: '',
+  setBridgeConnected: (bridgeConnected) => set({ bridgeConnected }),
 
   connect: () => {
     if (connecting) return connecting

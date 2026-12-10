@@ -10,7 +10,6 @@ import { sendMirror, useMirror } from '../mirror/store'
 import { NO_GEOMS, useStore, type ViewName } from '../store'
 import { useViewer } from '../viewer/store'
 import { useWorkspaceFiles } from '../workspace/store'
-import { Background3DPlanes } from './Background3DPlanes'
 import { Navigation } from './camera'
 import { CandidateView } from './CandidateView'
 import { GeomMesh } from './GeomMesh'
@@ -508,7 +507,6 @@ export function Scene({
   const shown = geoms.filter((g) => g.shown)
   const setBounds = useStore((s) => s.setBounds)
   const showGrid = useStore((s) => s.grid)
-  const showBlueprints = useStore((s) => s.showBlueprints)
   const candidateOnly = useCandidateView((s) => s.mode === 'candidate' && s.meshes.length > 0)
   const deepClip = useViewer((s) => s.open && (s.wakes || s.wakeSurfaces))
   const vspLights = useMirror((s) => s.viewState?.lights)
@@ -583,7 +581,6 @@ export function Scene({
       <BoxSelectDriver paneIdx={paneIdx} req={boxSelectReq} />
       {showGrid && <GroundGrid center={gridPlace.center} size={gridPlace.size} />}
       <OriginAxesTriad />
-      {showBlueprints && <Background3DPlanes />}
       {!candidateOnly && shown.map((g) => (
         <GeomMesh key={g.id} id={g.id} />
       ))}

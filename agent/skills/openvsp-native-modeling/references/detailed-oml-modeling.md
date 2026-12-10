@@ -5,7 +5,7 @@ Use this reference when designing a brand-new aircraft from scratch (no 3-view b
 ## Stage 0–4 Inside-Out Engineering Workflow
 
 ### Stage 0 — Physics Sizing & Propulsion Flow-Path Areas First
-Before adding geometry, compute from the mission spec and `design_ledger`:
+Before adding geometry, compute from the mission spec and `aerolib` (`run_python(runtime="engineering")`):
 - Wing reference $S_{\text{ref}}$, span $b$, mean aerodynamic chord $\bar{c}$, fuselage volume $V_{\text{fuel}} + V_{\text{payload}}$.
 - Jet / ducted propulsion streamtube areas from design mass flow $\dot{m}$:
   - Inlet capture area $A_0$, highlight area $A_{\text{hi}}$, throat area $A_{\text{th}}$ with contraction ratio $A_{\text{hi}}/A_{\text{th}} \approx 1.15\text{–}1.25$ (subsonic/transonic) or $1.05\text{–}1.15$ (supersonic).
@@ -37,7 +37,7 @@ Key P2-A `vspkit` primitives (all handle OpenVSP 3.55.0 C++ container/symmetry/s
   - Use `blends={station_idx: {"InLEMode": "angles", "OutLEMode": "match_in_angles", ...}}` (lowercase blend mode strings or `vsp.BLEND_*` ints) for BWB wing-body blending, smooth LERX strakes, and curved blended winglets; keep `strength <= 1.5` to prevent self-intersection.
   - Wing `cap_root` / `cap_tip` support full `0..9` (`'round_ext_none'`, `'round_ext_le'`, `'round_ext_te'`, `'round_ext_both'` for smooth rounded wingtips).
 - **Packaging Clearance Verification**:
-  - Run `vk.audit_geometry(pairs=[{"part_a": fuselage, "part_b": pkg, "mode": "packaging"}, ...])` (`part_a` = OUTER container, `part_b` = INNER component!) AND `vsp_render(snapshot_ref=..., annotations={"length_unit": "m", "view_preset": "detail_4view", "style": "xray", "highlight_geoms": ["Packaging"]})`.
+  - Run `vk.audit_geometry(pairs=[{"part_a": fuselage, "part_b": pkg, "mode": "packaging"}, ...])` (`part_a` = OUTER container, `part_b` = INNER component!) AND `vsp_render(snapshot_ref=..., length_unit="m", view_preset="detail_4view", style="xray", highlight_geoms=["Packaging"])`.
 
 ### Stage 3 — Flow-Through Propulsion, Surface Attachment, AdvLink & Area Ruling
 - **Flow-through ducts & nozzles**:
@@ -50,11 +50,11 @@ Key P2-A `vspkit` primitives (all handle OpenVSP 3.55.0 C++ container/symmetry/s
   - Use `vk.add_subsurface(geom_id, kind="rectangle"|"ellipse"|"intersect"|"line", register_wavedrag_flow=...)` for wave-drag flow planes and control/fairing regions.
   - Bind key master dimensions via `vk.add_adv_link(...)` so resizing span or fuselage length keeps tails/pylons/nacelles attached without breaking; compare fine configuration variants with `vk.add_var_preset(...)`.
 - **Transonic / Supersonic Area Ruling**:
-  - Call `vsp_render(snapshot_ref=..., annotations={"length_unit": "m", "view_preset": "section_sheet", "area_ruling_ref": "sears_haack", "exclude_geoms": ["Packaging"], "audit_level": "detailed"})`.
+  - Call `vsp_render(snapshot_ref=..., length_unit="m", view_preset="section_sheet", area_ruling_ref="sears_haack", exclude_geoms=["Packaging"], audit_level="detailed")`.
   - Inspect `slice_audit` (`max_step_jump_ratio`, `sears_haack_l2_rel_err`, `peak_dev_x`, `open_slice_stations`). Smooth fuselage waisting across the wing-root peak, while remembering closed-form Sears-Haack assumes $A(x_{\max})=0$: **do NOT over-pinch finite-area flow-through jet nozzles near $x_{\max}$**.
 
 ### Stage 4 — Microscopic Visual Audit & Clean External OML Analysis
-- Inspect `vsp_render(snapshot_ref=..., annotations={"length_unit": "m", "view_preset": "detail_4view", "style": "shaded_wireframe", "exclude_geoms": ["Packaging"], "audit_level": "detailed"})` and verify:
+- Inspect `vsp_render(snapshot_ref=..., length_unit="m", view_preset="detail_4view", style="shaded_wireframe", exclude_geoms=["Packaging"], audit_level="detailed")` and verify:
   - `geometry_audit`: zero `detached_parts`, zero unintended `asymmetry_warnings`;
   - `seam_audit`: zero `floating_seam_count`;
   - `mesh_quality`: zero `degenerate_triangles`;
@@ -85,7 +85,7 @@ Use these physical proportion rules to prevent geometrically valid but aerodynam
 
 ## One-Shot Verified Stage 1–3 Recipe (Avoid Fragmented `python_api` Probing)
 
-Build the entire initial Stage 1–3 model inside **one** `vsp_python` call (`with vk.batch():`) before calling `vsp_render`:
+Build the entire initial Stage 1–3 model inside **one** `run_python(runtime="vsp")` call (`with vk.batch():`) before calling `vsp_render`:
 ```python
 import openvsp as vsp, vspkit as vk
 with vk.batch():

@@ -3,33 +3,26 @@
 The agent designs and evaluates frozen native OpenVSP models in the browser. One
 conversation is a thread, one user turn is a run, and public events form its durable
 history. Geometry, solver evidence and engineering assumptions have separate provenance.
-See the [Agent platform plan](../../docs/agent-v2/OPENVSP_AGENT_PLATFORM_PLAN_V3.md) and
+See the [Agent platform plan](../../docs/agent-v2/OPENVSP_AGENT_NATIVE_V5_PLAN.md) and
 [maintained evaluations](../evals/README.md).
 
 ## Current tool contract
 
-The model receives **10** orthogonal public tools (budget cap `<= 15` tools, `<= 10,500 B` compact
-UTF-8 JSON, verified by `agent/evals/measure_tool_schemas.py`). Action fields are flat and typed;
-the provider schema and runtime validation retain required fields, unions, bounds and JSON Schema
-references. Validation happens before approvals, budget reservations or effects. Historical event
-names remain readable but cannot execute as tool aliases.
+The model receives **6** single-layer atomic primitives registered in `app/agent3/toolset_v5.py`
+and driven by the zero-LangChain event-sourced `NativeRuntime` (`app/agent3/native_loop.py`,
+persisted in `a3_messages` + `a3_events` inside `agent.db`). Schema size is observed via
+`agent/evals/measure_tool_schemas.py` without artificial hard caps.
 
 | Tool | Purpose |
 | --- | --- |
-| `vsp_inspect` | Live/frozen model, geometry, parameters, sets, assets, artifacts, Python API catalog and indexed evidence |
-| `vsp_edit` | Apply ordered, rebaseable atomic native edits to a frozen candidate with verified readback |
-| `vsp_python` | Coordinated native Python/`vspkit` operations in an isolated Worker or Native Sidecar |
-| `vsp_analyze` | Native mass, aerodynamic/stability (including parallel multi-modality batches), geometry analyses and CAD/mesh exports |
-| `vsp_compare` | Geometry and explicitly compatible engineering evidence comparisons |
-| `vsp_render` | Orthographic and isometric 4-view candidate renders for visual inspection |
-| `design_ledger` | Engineering specs, constraints, mission closure, NeuralFoil 2D→CST airfoils, Class II weights/V-n, 4-DOF dynamics, IPOPT Pareto tradeoff and design tree lineage |
-| `workspace` | Freeze live/blank base snapshots, read/save files, reversible cleanup, receipts and gated live application |
-| `knowledge` | Load method/reference text, retrieve citations and propose memory |
-| `ask_user` | Durable questions with two or three choices and a custom answer |
+| `run_python` | Execute inline or `/work/.../*.py` scripts (`openvsp`/`vspkit` on Native/WASM OR `aerolib` multi-physics, ledger & artifact reads on backend) |
+| `vsp_analyze` | Parallel multi-modal native OpenVSP analyses (mass, drag, VSPAERO sweep/stability, wave drag, blade element, FEA, CAD exports) |
+| `vsp_render` | Native orthographic, detail, X-Ray, section-sheet, blueprint-overlay & custom-camera PNG renders with deterministic geometry audits |
+| `fs_read` | Paginated line-numbered reads and directory listing over `/work`, `/skills`, `/priors`, and `/docs/api/{aerolib,vspkit,components}` |
+| `fs_write` | Workspace file create/overwrite/line-range edit (with Python syntax checking), `mkdir`, `delete`, atomic `save_candidate`, `open_model`, and `apply_live` |
+| `ask_user` | Durable human clarification questions with optional choices and custom answers |
 
-`model_tools.py` maps public actions to private handlers. These handler names in stored
-receipts identify implementation events; they are not extra model tools. Public project,
-task and Inspector evidence REST APIs remain available independently of the model surface.
+Public project, ledger, task and Inspector evidence REST APIs remain available independently of the model surface.
 
 ## Native ownership and modeling
 
@@ -90,20 +83,18 @@ comparison requires matching source lineage, solver/flow/reference settings and 
 
 ## Agent loop, context and budgets
 
-`langchain_engine.py` uses LangChain `create_agent`, the configured chat provider and
-SQLite checkpointer. Middleware owns schema delivery, scoped approvals/questions,
-transient read/model retries, progress, durable task usage, context editing, summary,
-final review and audit. Tool failures are model-visible observations. Unknown write
-outcomes and deterministic refusals are not automatically repeated.
+`native_loop.py` (`NativeRuntime`) runs a direct, zero-LangChain event-sourced agent loop over
+`provider_client.py` (`openai.OpenAI` + `_CancelTransport`), storing durable message history in
+`a3_messages` and events in `a3_events` inside `agent.db` (zero `checkpoints.db`).
+`governance.py` enforces permission policies (`allow`/`ask`/`deny`), action-scoped grants
+(`fs_write:<action>`), and post-build `pinned_parms` drift verification.
 
-History stays strictly append-only (preserving provider KV prefix caching) until
-summarization triggers at `WEBVSP_CONTEXT_TOKENS` (default 110,000 tokens) while retaining
-`WEBVSP_CONTEXT_KEEP` (default 20 messages) with `trim_tokens_to_summarize=None` so full
-prior context is summarized without truncation. Task state and the trailing `<working_set>`
-retain active candidates, geometry IDs, script refs, and evidence beyond prose compaction.
-Pending draft answers survive suspension; final review may request one text-only repair.
-A review or explanation returns text/citations without creating files or models unless the
-user requested those effects.
+History stays strictly append-only (preserving provider KV prefix caching) with Level-1
+non-destructive tool-result clearing on wire projection and Level-2 deterministic engineering
+compaction persisted as `role='summary'` rows in `a3_messages` when context exceeds 65% of
+`WEBVSP_CONTEXT_LIMIT` (default 128,000 tokens). Active turn `<workspace_state>` injects
+enabled skill paths, confirmed memory, `<ledger_brief>`, `<pinned_parms>`,
+`<manual_model_edits>`, and `<installed_components>` without breaking strict role alternation.
 
 Usage is reserved before work. `vsp_python` declares an explicit native solver-launch budget
 (`max_solver_launches`, default zero); multi-modality `vsp_analyze` batches and solver calls

@@ -11,6 +11,8 @@ import vspkit from './python/vspkit.py?raw'
 import vspkitCore from './python/vspkit_core.py?raw'
 import vspkitAirfoilCoords from './python/vspkit_airfoil_coords.py?raw'
 import vspkitAirfoil from './python/vspkit_airfoil.py?raw'
+import vspkitAirfoilPresets from './python/vspkit_airfoil_presets.py?raw'
+import vspkitCatalog from './python/vspkit_catalog.py?raw'
 import vspkitBodies from './python/vspkit_bodies.py?raw'
 import vspkitGeometry from './python/vspkit_geometry.py?raw'
 import vspkitAero from './python/vspkit_aero.py?raw'
@@ -131,6 +133,8 @@ async function setupLive(pyodide: PyodideInterface): Promise<void> {
     'vspkit_core.py': vspkitCore,
     'vspkit_airfoil_coords.py': vspkitAirfoilCoords,
     'vspkit_airfoil.py': vspkitAirfoil,
+    'vspkit_airfoil_presets.py': vspkitAirfoilPresets,
+    'vspkit_catalog.py': vspkitCatalog,
     'vspkit_bodies.py': vspkitBodies,
     'vspkit_geometry.py': vspkitGeometry,
     'vspkit_aero.py': vspkitAero,

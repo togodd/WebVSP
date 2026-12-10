@@ -1008,7 +1008,7 @@ def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='
             for se_key, se_val in default_se_params.items():
                 params_eff.setdefault(se_key, _finite(se_val, f'super_ellipse {se_key}', se_key != 'Super_MaxWidthLoc'))
         elif row_shape == 'rounded_rect' and row.get('radius') is not None:
-            params_eff.setdefault('Radius', _finite(row['radius'], 'rounded_rect radius'))
+            params_eff.setdefault('RoundRectXSec_Radius', _finite(row['radius'], 'rounded_rect radius'))
         for key, value in params_eff.items():
             _write(section, key, value)
         if kind == 'FUSELAGE':

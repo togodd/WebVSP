@@ -1,6 +1,6 @@
 import { useCallback,useContext,useRef,useState } from 'react'
 import { api } from '../../api/client'
-import { t } from '../../i18n'
+import { displayBrowserCell, t } from '../../i18n'
 import { useStore } from '../../store'
 import { GeomContextMenu,type GeomMenuAnchor } from '../GeomContextMenu'
 import { browserCell,modsOf } from '../fltk'
@@ -51,7 +51,7 @@ export function BrowserBody({ w }: { w: MWidget }) {
                       textAlign: cell.center ? 'center' : cell.right ? 'right' : undefined,
                     }}
                   >
-                    {cell.text}
+                    {displayBrowserCell(cell.text)}
                   </span>
                 )
               })}

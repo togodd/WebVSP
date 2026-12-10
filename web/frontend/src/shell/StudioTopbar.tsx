@@ -3,7 +3,6 @@ import { useAgent } from '../agent/store'
 import { useAutosaveStatus } from '../workspace/autosave'
 import { useWorkspacePersistence } from '../api/workspacePersistence'
 import { Button, Popover, Segmented, StatusPill } from '../design-system/primitives'
-import type { StudioSnapshot } from '../domain/projection/selectStudioState'
 import { useUnitStore } from '../domain/units/unitSystem'
 import { useT } from '../i18n'
 import { MirrorMenuBar } from '../mirror/Window'
@@ -11,13 +10,12 @@ import { useStore } from '../store'
 import { useLayoutStore } from './layoutStore'
 import type { StudioMode } from './registry'
 import { useTaskStore } from './taskStore'
+import { TopbarProjectSwitcher } from './TopbarProjectSwitcher'
 
 export function StudioTopbar({
-  snapshot,
   overflowMenu,
   historyControls,
 }: {
-  snapshot: StudioSnapshot
   overflowMenu: ReactNode
   historyControls?: ReactNode
 }) {
@@ -37,10 +35,7 @@ export function StudioTopbar({
   const setMode = useLayoutStore((s) => s.setMode)
   const unitSystem = useUnitStore((s) => s.system)
   const setProjectUnitSystem = useAgent((s) => s.setProjectUnitSystem)
-  const setCommandPaletteOpen = useLayoutStore((s) => s.setCommandPaletteOpen)
   const setShortcutsOpen = useLayoutStore((s) => s.setShortcutsOpen)
-  const setDeckOpen = useLayoutStore((s) => s.setDeckOpen)
-  const deckOpen = useLayoutStore((s) => s.deckOpen)
   const mobileDrawer = useLayoutStore((s) => s.mobileDrawer)
   const setMobileDrawer = useLayoutStore((s) => s.setMobileDrawer)
 
@@ -69,9 +64,9 @@ export function StudioTopbar({
           variant={mobileDrawer === 'left' ? 'accent' : 'ghost'}
           size="xs"
           onClick={() => setMobileDrawer(mobileDrawer === 'left' ? 'none' : 'left')}
-          aria-label={t('studio.topbar.toggleOutliner')}
+          aria-label={t('studio.topbar.toggleAiParams')}
         >
-          ☰
+          AI
         </Button>
       </div>
 
@@ -81,6 +76,8 @@ export function StudioTopbar({
         </span>
         <span>WebVSP</span>
       </div>
+
+      <TopbarProjectSwitcher />
 
       <span className="studio-topbar-sep" aria-hidden="true" />
 
@@ -237,16 +234,6 @@ export function StudioTopbar({
         ariaLabel={t('studio.topbar.modeAria')}
       />
 
-      <button
-        type="button"
-        className="studio-cmd-trigger"
-        onClick={() => setCommandPaletteOpen(true)}
-        title={t('studio.topbar.cmdPaletteTitle')}
-      >
-        <span>{t('studio.searchCmd')}</span>
-        <kbd>⌘K</kbd>
-      </button>
-
       <Button
         variant="ghost"
         size="xs"
@@ -268,24 +255,14 @@ export function StudioTopbar({
         {unitSystem === 'si' ? 'SI' : 'IMP'}
       </Button>
 
-      <StatusPill
-        tone={snapshot.topbarConstraintPill.tone}
-        pulse={snapshot.phase === 'running'}
-        testId="topbar-constraint-pill"
-        onClick={() => setDeckOpen(!deckOpen, 'constraints')}
-        title={t('studio.topbar.toggleConstraintsDeck')}
-      >
-        {snapshot.topbarConstraintPill.text}
-      </StatusPill>
-
       <div className="studio-mobile-toggles">
         <Button
           variant={mobileDrawer === 'right' ? 'accent' : 'ghost'}
           size="xs"
           onClick={() => setMobileDrawer(mobileDrawer === 'right' ? 'none' : 'right')}
-          aria-label={t('studio.topbar.toggleAiParams')}
+          aria-label={t('studio.topbar.toggleOutliner')}
         >
-          AI
+          ☰
         </Button>
       </div>
 

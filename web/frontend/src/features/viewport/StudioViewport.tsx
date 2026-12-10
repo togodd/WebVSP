@@ -1,13 +1,11 @@
 import { Canvas } from '@react-three/fiber'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useCandidateView } from '../../agent/candidateView'
-import { useAgent } from '../../agent/store'
-import { blueprintClient } from '../../agent/transport/blueprintClient'
 import { api } from '../../api/client'
 import type { StudioSnapshot } from '../../domain/projection/selectStudioState'
-import { useT, type I18nKey } from '../../i18n'
+import { useT } from '../../i18n'
 import { useMirror } from '../../mirror/store'
-import { useLayoutStore, type ViewportBg } from '../../shell/layoutStore'
+import { useLayoutStore } from '../../shell/layoutStore'
 import { useStore, type Layout, type ViewName } from '../../store'
 import { useViewKeys } from '../../viewport/useViewKeys'
 import { useGridPlace } from '../../viewport/useGridPlace'
@@ -16,7 +14,6 @@ import { gizmoInteraction, isToggleClick } from '../../viewport/paneContext'
 import { isSoftwareWebGL, viewportEnabled, visibleViewport } from '../../viewport/renderPolicy'
 import { TransformHud } from '../../viewport/transform'
 import { CpFieldHud, CpFieldMesh } from './CpFieldOverlay'
-import { BlueprintCalibrationModal } from './BlueprintCalibrationModal'
 import { FloatingActionPill } from './FloatingActionPill'
 import './viewport.css'
 
@@ -49,11 +46,7 @@ const LAYOUT_VIEWS: Record<Layout, ViewName[]> = {
   four: ['top', 'leftiso', 'front', 'left'],
 }
 
-const BG_MAP: Record<ViewportBg, { hex: string; light: boolean; titleKey: I18nKey }> = {
-  dark: { hex: '#0b0e13', light: false, titleKey: 'vp.bgDark' },
-  studio: { hex: '#2a323d', light: false, titleKey: 'vp.bgStudio' },
-  paper: { hex: '#f5f7fa', light: true, titleKey: 'vp.bgPaper' },
-}
+const CANVAS_BG_HEX = '#0b0e13'
 
 export function StudioViewport({ snapshot }: { snapshot: StudioSnapshot }) {
   const t = useT()
@@ -65,51 +58,8 @@ export function StudioViewport({ snapshot }: { snapshot: StudioSnapshot }) {
   const fitAll = useStore((s) => s.fitAll)
   const grid = useStore((s) => s.grid)
   const toggleGrid = useStore((s) => s.toggleGrid)
-  const showBlueprints = useStore((s) => s.showBlueprints)
-  const toggleBlueprints = useStore((s) => s.toggleBlueprints)
   const displayMode = useStore((s) => s.displayMode)
   const setDisplayMode = useStore((s) => s.setDisplayMode)
-  const setBlueprintSummary = useStore((s) => s.setBlueprintSummary)
-  const projectId = useAgent((s) => s.projectId)
-
-  // Hydrate or reset project-scoped blueprint summary on cold start and every project switch
-  // so Agent <live_ui_context> never leaks stale blueprints across projects or omits active ones.
-  useEffect(() => {
-    if (!projectId) {
-      setBlueprintSummary(null)
-      return
-    }
-    const existing = useStore.getState().blueprintSummary
-    if (existing && existing.projectId !== projectId) {
-      setBlueprintSummary(null)
-    }
-    let cancelled = false
-    void blueprintClient
-      .get(projectId)
-      .then((resp) => {
-        if (cancelled) return
-        if (resp.active && resp.calibration) {
-          setBlueprintSummary({
-            projectId,
-            active: true,
-            views: Object.keys(resp.calibration.views),
-            length_unit: resp.calibration.length_unit,
-            consistency_ok: resp.derived?.consistency?.ok,
-          })
-        } else {
-          setBlueprintSummary({ projectId, active: false, views: [] })
-        }
-      })
-      .catch(() => {
-        // Keep null on offline/standalone mode without backend
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [projectId, setBlueprintSummary])
-
-  const viewportBg = useLayoutStore((s) => s.viewportBg)
-  const setViewportBg = useLayoutStore((s) => s.setViewportBg)
 
   const gridPlace = useGridPlace()
   const showWebGL = viewportEnabled(typeof window !== 'undefined' ? window.location.search : '')
@@ -203,9 +153,6 @@ export function StudioViewport({ snapshot }: { snapshot: StudioSnapshot }) {
   const [boxSelectReq, setBoxSelectReq] = useState<BoxSelectRequest | null>(null)
   const boxSeq = useRef(0)
   const [pinningOverlay, setPinningOverlay] = useState(false)
-  const [blueprintOpen, setBlueprintOpen] = useState(false)
-  const bg3dCount = useMirror((s) => (s.viewState?.bg3d ?? []).length)
-  const bg = BG_MAP[viewportBg]
   const current = panes[active] ?? panes[0]
 
   // Blender-style 'B' key toggles 3D box-select mode (Escape cancels)
@@ -272,7 +219,7 @@ export function StudioViewport({ snapshot }: { snapshot: StudioSnapshot }) {
               : null
 
   return (
-    <div className="studio-vp" data-testid="studio-viewport" data-vp-bg={viewportBg}>
+    <div className="studio-vp" data-testid="studio-viewport" data-vp-bg="dark">
       {showWebGL ? (
         <div className={`studio-vp-grid layout-${layout}`}>
           {panes.slice(0, count).map((pane, idx) => (
@@ -369,8 +316,8 @@ export function StudioViewport({ snapshot }: { snapshot: StudioSnapshot }) {
                   active={active === idx}
                   request={pane.request}
                   gridPlace={gridPlace}
-                  bgHex={bg.hex}
-                  lightBg={bg.light}
+                  bgHex={CANVAS_BG_HEX}
+                  lightBg={false}
                   extraContent={<CpFieldMesh />}
                   boxSelectReq={boxSelectReq}
                   onRotate={() => {
@@ -387,7 +334,7 @@ export function StudioViewport({ snapshot }: { snapshot: StudioSnapshot }) {
           ))}
         </div>
       ) : (
-        <div className="studio-vp-pane" style={{ background: bg.hex }} />
+        <div className="studio-vp-pane" style={{ background: CANVAS_BG_HEX }} />
       )}
 
       {/* Minimalist Top-Left View & Backdrop Controls */}
@@ -486,46 +433,6 @@ export function StudioViewport({ snapshot }: { snapshot: StudioSnapshot }) {
         >
           {t('vp.pinOverlay')}
         </button>
-        <button
-          type="button"
-          data-testid="vp-blueprint-btn"
-          className={`vp-hud-btn${bg3dCount > 0 && showBlueprints ? ' is-active' : ''}`}
-          title={t('vp.blueprintTitle')}
-          onClick={() => setBlueprintOpen(true)}
-        >
-          {t('vp.blueprint')}
-        </button>
-        {bg3dCount > 0 && (
-          <button
-            type="button"
-            data-testid="vp-blueprint-toggle-btn"
-            className={`vp-hud-btn${showBlueprints ? ' is-active' : ''}`}
-            title={t('vp.blueprintToggleTitle')}
-            onClick={toggleBlueprints}
-          >
-            {showBlueprints ? t('vp.blueprintShown') : t('vp.blueprintHidden')}
-          </button>
-        )}
-
-        <span className="vp-hud-sep" aria-hidden="true" />
-
-        <div className="vp-bg-swatches" role="group" aria-label={t('vp.canvasBgAria')}>
-          {(['dark', 'studio', 'paper'] as const).map((k) => {
-            const bgTitle = t(BG_MAP[k].titleKey)
-            return (
-              <button
-                key={k}
-                type="button"
-                className={`vp-bg-swatch${viewportBg === k ? ' is-active' : ''}`}
-                style={{ background: BG_MAP[k].hex }}
-                title={bgTitle}
-                aria-label={bgTitle}
-                data-testid={`vp-bg-${k}`}
-                onClick={() => setViewportBg(k)}
-              />
-            )
-          })}
-        </div>
       </div>
 
       {pickBanner && (
@@ -642,7 +549,6 @@ export function StudioViewport({ snapshot }: { snapshot: StudioSnapshot }) {
       <TransformHud />
       <CpFieldHud />
       <FloatingActionPill snapshot={snapshot} />
-      <BlueprintCalibrationModal open={blueprintOpen} onClose={() => setBlueprintOpen(false)} />
     </div>
   )
 }

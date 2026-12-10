@@ -10,7 +10,6 @@ import json
 import os
 import re
 import shutil
-import signal
 import sys
 import threading
 import time
@@ -30,7 +29,10 @@ from native_worker.config import (
     RUNS_DIR,
     STEP_MARKER,
     VSPAERO_BIN,
+    WARM_POOL_ENABLED,
+    build_worker_env,
 )
+from native_worker.worker_pool import WarmWorkerPool, kill_process_group_pid
 
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 RUNS_DIR.mkdir(parents=True, exist_ok=True)
@@ -51,7 +53,6 @@ _SEM_BY_LOOP: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semap
     weakref.WeakKeyDictionary()
 )
 
-_ENV_WHITELIST = ("PATH", "PYTHONPATH", "LANG", "LC_ALL", "PYTHONDONTWRITEBYTECODE", "PYTHONUNBUFFERED")
 _DISCONNECT_POLL_S = 0.25
 
 
@@ -76,7 +77,32 @@ def _solver_build_hash() -> str:
 
 SOLVER_BUILD = _solver_build_hash()
 STEP_EXPORT_AVAILABLE = STEP_MARKER.is_file()
-app = FastAPI(title="WebVSP Native OpenVSP Worker", version="3.55.0")
+_POOL_BY_LOOP: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, WarmWorkerPool] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _warm_pool() -> WarmWorkerPool:
+    loop = asyncio.get_running_loop()
+    pool = _POOL_BY_LOOP.get(loop)
+    if pool is None:
+        pool = WarmWorkerPool(MAX_CONCURRENCY)
+        _POOL_BY_LOOP[loop] = pool
+    return pool
+
+
+@contextlib.asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    if WARM_POOL_ENABLED:
+        await _warm_pool().prewarm()
+    try:
+        yield
+    finally:
+        for pool in list(_POOL_BY_LOOP.values()):
+            await pool.shutdown()
+
+
+app = FastAPI(title="WebVSP Native OpenVSP Worker", version="3.55.0", lifespan=_lifespan)
 
 
 class ExecuteRequest(BaseModel):
@@ -289,23 +315,11 @@ def _resolve_snapshot(args: dict[str, Any], *, pin_guard: _PinGuard | None = Non
 
 
 def _child_env(workdir: Path) -> dict[str, str]:
-    env = {k: os.environ[k] for k in _ENV_WHITELIST if k in os.environ}
-    env["HOME"] = str(workdir)
-    env["TMPDIR"] = str(workdir)
-    env["OMP_NUM_THREADS"] = str(OPENMP_THREADS)
-    env["WEBVSP_NATIVE_NCPU"] = str(OPENMP_THREADS)
-    env["WEBVSP_NATIVE_VSPAERO_BIN"] = str(VSPAERO_BIN)
-    return env
+    return build_worker_env(workdir)
 
 
 def _kill_process_group_pid(pid: int) -> None:
-    try:
-        os.killpg(pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
-    except PermissionError:
-        with contextlib.suppress(ProcessLookupError):
-            os.kill(pid, signal.SIGKILL)
+    kill_process_group_pid(pid)
 
 
 async def _acquire_slot(sem: asyncio.Semaphore, request: Request) -> bool:
@@ -344,6 +358,11 @@ async def _acquire_slot(sem: asyncio.Semaphore, request: Request) -> bool:
 def healthz() -> dict[str, Any]:
     with _STATE_LOCK:
         active = _ACTIVE_JOBS
+    pool_stats: dict[str, int] = {}
+    if WARM_POOL_ENABLED and _POOL_BY_LOOP:
+        for pool in list(_POOL_BY_LOOP.values()):
+            for k, v in pool.stats().items():
+                pool_stats[k] = pool_stats.get(k, 0) + v
     return {
         "ok": True,
         "engine": "native_openvsp",
@@ -351,6 +370,8 @@ def healthz() -> dict[str, Any]:
         "openmp_threads": OPENMP_THREADS,
         "max_concurrency": MAX_CONCURRENCY,
         "active_jobs": active,
+        "warm_pool_enabled": WARM_POOL_ENABLED,
+        **pool_stats,
         "cache_bytes": _cache_usage_bytes(),
         "cache_max_bytes": CACHE_MAX_BYTES,
         "step_export": STEP_EXPORT_AVAILABLE,
@@ -417,78 +438,108 @@ async def execute(req: ExecuteRequest, request: Request) -> dict[str, Any]:
                     "message": "Snapshot handle evicted before execution.",
                     "effect_state": "no_change",
                 }
-            payload = json.dumps({
+            job_payload = {
                 "operation": req.operation,
                 "args": args,
                 "snapshot_file": str(snap_path) if snap_path else None,
                 "snapshot_sha256": snap_sha,
                 "output_file": str(out_path),
                 "workdir": str(workdir),
-            }).encode("utf-8")
-            proc = await asyncio.create_subprocess_exec(
-                sys.executable,
-                "-B",
-                "-m",
-                "native_worker.vsp_runner",
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                env=_child_env(workdir),
-                start_new_session=True,
-            )
-            comm_task = asyncio.create_task(proc.communicate(input=payload))
-            deadline = time.monotonic() + req.timeout_s
-            while True:
-                if comm_task.done():
-                    out_b, err_b = comm_task.result()
-                    stdout = out_b.decode("utf-8", errors="replace")
-                    stderr = err_b.decode("utf-8", errors="replace")
-                    returncode = proc.returncode if proc.returncode is not None else -1
-                    break
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    if proc.returncode is None:
-                        _kill_process_group_pid(proc.pid)
-                    try:
-                        await asyncio.wait_for(comm_task, timeout=5)
-                    except TimeoutError:
-                        comm_task.cancel()
-                        with contextlib.suppress(asyncio.CancelledError, Exception):
-                            await comm_task
+                "log_file": str(job_dir / "worker.log"),
+            }
+            if WARM_POOL_ENABLED:
+                try:
+                    status, log_tail, returncode = await _warm_pool().run_job(
+                        job_payload, timeout_s=req.timeout_s, request=request
+                    )
+                except Exception as exc:  # noqa: BLE001 - never leak HTTP 500 from warm pool
+                    return {
+                        "ok": False,
+                        "code": "NATIVE_WORKER_FAILED",
+                        "message": f"Warm worker pool error: {exc}",
+                        "effect_state": "no_change",
+                    }
+                stderr = log_tail
+                if status == "HOST_TIMEOUT":
                     return {
                         "ok": False,
                         "code": "HOST_TIMEOUT",
                         "message": f"Native worker exceeded {req.timeout_s}s timeout.",
                         "effect_state": "no_change",
                     }
-                done, _ = await asyncio.wait({comm_task}, timeout=min(_DISCONNECT_POLL_S, remaining))
-                if done:
-                    out_b, err_b = comm_task.result()
-                    stdout = out_b.decode("utf-8", errors="replace")
-                    stderr = err_b.decode("utf-8", errors="replace")
-                    returncode = proc.returncode if proc.returncode is not None else -1
-                    break
-                if await request.is_disconnected():
-                    if comm_task.done():
-                        out_b, err_b = comm_task.result()
-                        stdout = out_b.decode("utf-8", errors="replace")
-                        stderr = err_b.decode("utf-8", errors="replace")
-                        returncode = proc.returncode if proc.returncode is not None else -1
-                        break
-                    if proc.returncode is None:
-                        _kill_process_group_pid(proc.pid)
-                    try:
-                        await asyncio.wait_for(comm_task, timeout=5)
-                    except TimeoutError:
-                        comm_task.cancel()
-                        with contextlib.suppress(asyncio.CancelledError, Exception):
-                            await comm_task
+                if status == "CLIENT_DISCONNECTED":
                     return {
                         "ok": False,
                         "code": "CLIENT_DISCONNECTED",
                         "message": "Client disconnected; native worker process group terminated.",
                         "effect_state": "no_change",
                     }
+            else:
+                payload = json.dumps(job_payload).encode("utf-8")
+                proc = await asyncio.create_subprocess_exec(
+                    sys.executable,
+                    "-B",
+                    "-m",
+                    "native_worker.vsp_runner",
+                    stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    env=_child_env(workdir),
+                    start_new_session=True,
+                )
+                comm_task = asyncio.create_task(proc.communicate(input=payload))
+                deadline = time.monotonic() + req.timeout_s
+                while True:
+                    if comm_task.done():
+                        out_b, err_b = comm_task.result()
+                        stdout = out_b.decode("utf-8", errors="replace")
+                        stderr = err_b.decode("utf-8", errors="replace")
+                        returncode = proc.returncode if proc.returncode is not None else -1
+                        break
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        if proc.returncode is None:
+                            _kill_process_group_pid(proc.pid)
+                        try:
+                            await asyncio.wait_for(comm_task, timeout=5)
+                        except TimeoutError:
+                            comm_task.cancel()
+                            with contextlib.suppress(asyncio.CancelledError, Exception):
+                                await comm_task
+                        return {
+                            "ok": False,
+                            "code": "HOST_TIMEOUT",
+                            "message": f"Native worker exceeded {req.timeout_s}s timeout.",
+                            "effect_state": "no_change",
+                        }
+                    done, _ = await asyncio.wait({comm_task}, timeout=min(_DISCONNECT_POLL_S, remaining))
+                    if done:
+                        out_b, err_b = comm_task.result()
+                        stdout = out_b.decode("utf-8", errors="replace")
+                        stderr = err_b.decode("utf-8", errors="replace")
+                        returncode = proc.returncode if proc.returncode is not None else -1
+                        break
+                    if await request.is_disconnected():
+                        if comm_task.done():
+                            out_b, err_b = comm_task.result()
+                            stdout = out_b.decode("utf-8", errors="replace")
+                            stderr = err_b.decode("utf-8", errors="replace")
+                            returncode = proc.returncode if proc.returncode is not None else -1
+                            break
+                        if proc.returncode is None:
+                            _kill_process_group_pid(proc.pid)
+                        try:
+                            await asyncio.wait_for(comm_task, timeout=5)
+                        except TimeoutError:
+                            comm_task.cancel()
+                            with contextlib.suppress(asyncio.CancelledError, Exception):
+                                await comm_task
+                        return {
+                            "ok": False,
+                            "code": "CLIENT_DISCONNECTED",
+                            "message": "Client disconnected; native worker process group terminated.",
+                            "effect_state": "no_change",
+                        }
             raw_out = out_path.read_text(encoding="utf-8") if out_path.is_file() else ""
         finally:
             try:

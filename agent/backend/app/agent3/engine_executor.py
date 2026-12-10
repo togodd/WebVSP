@@ -8,9 +8,8 @@ from app.agent3.browser_target import (
     READ_ONLY_CALLS,
     call_browser,
 )
-from app.agent3.observability import active_tool_call
 from app.agent3.ports import EngineExecutor as EngineExecutor
-from app.agent3.run_audit import audited_browser_call
+from app.agent3.run_audit import active_tool_call, audited_browser_call
 from app.agent3.tools import ToolError
 from app.compute.native_executor import (
     NativeExecError,
@@ -118,10 +117,6 @@ class RoutingEngineExecutor:
         self.native = native
         self.mode = mode  # "browser" | "auto" | "native"
 
-    def _has_browser(self) -> bool:
-        session = getattr(self.runtime, "_browser_session", None)
-        return bool(session and self.runtime.state.hosts.session(session) is not None)
-
     def _use_native(self, operation: str, args: dict[str, Any] | None = None) -> bool:
         if self.mode == "browser" or self.native is None:
             return False
@@ -133,8 +128,6 @@ class RoutingEngineExecutor:
 
     def has_snapshot(self, snapshot_sha256: str, api: str | None = None) -> bool:
         if api == "candidate_apply":
-            return self.browser.has_snapshot(snapshot_sha256)
-        if api == "render_views" and self.mode == "auto" and self._has_browser():
             return self.browser.has_snapshot(snapshot_sha256)
         if self.mode == "native":
             return self.native is not None and self.native.has_snapshot(snapshot_sha256)
@@ -188,28 +181,6 @@ class RoutingEngineExecutor:
         return self._dispatch("native_analysis", args, lambda: self.browser.run_analysis(args))
 
     def render_views(self, args: dict[str, Any]) -> Any:
-        if self.mode == "browser" or self.native is None:
-            return self.browser.render_views(args)
-        if self.mode == "native":
-            return self._dispatch("render_views", args, lambda: self.browser.render_views(args))
-        if self._has_browser():
-            try:
-                return self.browser.render_views(args)
-            except ToolError as error:
-                if error.data.get("code") in {"HOST_OFFLINE", "ISOLATED_INTERRUPTED"} and self._use_native("render_views", args):
-                    try:
-                        return self.native.render_views(args)
-                    except NativeExecError as native_err:
-                        raise ToolError(
-                            str(native_err),
-                            code=native_err.code or "NATIVE_EXEC_ERROR",
-                            effect_state=native_err.effect_state,
-                            next_action=native_err.next_action,
-                            **({"diagnostic": native_err.diagnostic} if isinstance(native_err.diagnostic, dict) else {}),
-                        ) from native_err
-                    except NativeWorkerUnavailable:
-                        raise error from None
-                raise
         return self._dispatch("render_views", args, lambda: self.browser.render_views(args))
 
 

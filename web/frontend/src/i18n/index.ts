@@ -4,6 +4,7 @@ import { readStorage, writeStorage } from '../lib/storage'
 import { labelText, parseSymbol } from '../lib/fltkLabel'
 import { ANALYSIS_ZH } from './analysisZh'
 import { CODEMIRROR_ZH } from './codeMirrorZh'
+import { MIRROR_EXTRA_ZH } from './mirrorExtraZh'
 import { MODEL_ZH } from './modelZh'
 import { EN, type I18nKey } from './strings_en'
 import { ZH } from './strings_zh'
@@ -11,8 +12,23 @@ import { VSP_ZH } from './vspDict'
 
 export type { I18nKey }
 
-// Keep established shared terminology when screen dictionaries contain the same key.
-const MIRROR_ZH: Record<string, string> = { ...MODEL_ZH, ...ANALYSIS_ZH, ...VSP_ZH }
+// Keep established shared terminology, layered with comprehensive Plan-A mirror translations.
+const MIRROR_ZH: Record<string, string> = {
+  ...MODEL_ZH,
+  ...ANALYSIS_ZH,
+  ...VSP_ZH,
+  ...MIRROR_EXTRA_ZH,
+  // Unify geometry type terminology with GEOM_TYPE_ZH
+  Stack: '堆叠体',
+  BOR: '回转体',
+  Blank: '基准点',
+}
+
+const MIRROR_ZH_LOWER: Record<string, string> = Object.create(null)
+for (const [k, v] of Object.entries(MIRROR_ZH)) {
+  const lower = k.toLowerCase()
+  if (!(lower in MIRROR_ZH_LOWER)) MIRROR_ZH_LOWER[lower] = v
+}
 
 export type Locale = 'en' | 'zh'
 export type I18nParams = Record<string, string | number>
@@ -98,7 +114,7 @@ export function useT(): TranslateFn {
   return useCallback((key: I18nKey, params?: I18nParams) => translate(key, params, locale), [locale])
 }
 
-/** Searchable bilingual concatenation of EN + ZH strings for CommandPalette / ShortcutsModal filtering. */
+/** Searchable bilingual concatenation of EN + ZH strings for ShortcutsModal filtering. */
 export function tSearch(key: I18nKey): string {
   return `${EN[key]} ${ZH[key]}`
 }
@@ -142,6 +158,118 @@ export function renderDeferredMessage(
   return translate(message.key, params, locale)
 }
 
+const RANGE_PARAM_ZH: Record<string, string> = {
+  alpha: '迎角 (α)',
+  beta: '侧滑角 (β)',
+  mach: '马赫数 (Ma)',
+  recref: '雷诺数 (Re)',
+  rpm: '转速 (RPM)',
+  time: '时间',
+  vinf: '来流速度 (Vinf)',
+  alt: '高度',
+}
+
+const RANGE_KIND_ZH: Record<string, string> = {
+  start: '起始',
+  end: '终止',
+  num: '点数',
+  delta: '步长',
+}
+
+const AXIS_PROP_ZH: Record<string, string> = {
+  loc: '位置',
+  location: '位置',
+  rot: '旋转',
+  rotation: '旋转',
+  scale: '缩放',
+  offset: '偏移',
+  min: '最小值',
+  max: '最大值',
+  ref: '参考',
+  center: '中心',
+  width: '宽度',
+  start: '起始',
+  end: '终止',
+  axis: '轴',
+  plane: '平面',
+  delta: '增量',
+  shift: '平移',
+  sym: '对称',
+}
+
+const INDEXED_PREFIX_ZH: Record<string, string> = {
+  section: '翼段',
+  xsec: '截面',
+  sub: '子面',
+  set: '集合',
+  blade: '桨叶',
+  rotor: '旋翼',
+  curve: '曲线',
+  point: '点',
+  part: '零件',
+  group: '分组',
+  case: '工况',
+  mode: '模态',
+  plot: '图',
+  layer: '铺层',
+  station: '站位',
+  wing: '机翼',
+  surf: '曲面',
+  surface: '曲面',
+  dim: '尺寸',
+  value: '数值',
+}
+
+function lookupMirrorCore(core: string): string | undefined {
+  const exact = MIRROR_ZH[core]
+  if (exact !== undefined) return exact
+
+  // Structured range vectors: "Alpha Start", "Beta End", "Mach Num", "ReCref Start"
+  const rangeMatch = /^(Alpha|Beta|Mach|ReCref|RPM|Time|Vinf|Alt)\s+(Start|End|Num|Delta)$/i.exec(core)
+  if (rangeMatch) {
+    const param = RANGE_PARAM_ZH[rangeMatch[1].toLowerCase()]
+    const kind = RANGE_KIND_ZH[rangeMatch[2].toLowerCase()]
+    if (param && kind) {
+      return rangeMatch[2].toLowerCase() === 'num' ? `${param}点数` : `${kind}${param}`
+    }
+  }
+
+  // Axis/component prefixed labels: "X Offset", "Global X", "Abs Y", "W Center"
+  const axisLead = /^(X|Y|Z|U|V|W)\s+(Loc|Location|Rot|Rotation|Scale|Offset|Min|Max|Ref|Center|Width|Start|End|Axis|Plane|Delta|Shift|Sym)$/i.exec(core)
+  if (axisLead) {
+    const prop = AXIS_PROP_ZH[axisLead[2].toLowerCase()]
+    if (prop) return `${axisLead[1].toUpperCase()} ${prop}`
+  }
+  const modAxis = /^(Abs|Rel|Global|Comp)\s+(X|Y|Z|XYZ)$/i.exec(core)
+  if (modAxis) {
+    const mod = modAxis[1].toLowerCase() === 'abs'
+      ? '绝对'
+      : modAxis[1].toLowerCase() === 'rel'
+        ? '相对'
+        : modAxis[1].toLowerCase() === 'global'
+          ? '全局'
+          : '分量'
+    return `${mod} ${modAxis[2].toUpperCase()}`
+  }
+
+  // Parenthesized unit / file extension suffix: "Airfoil Points (.dat)", "L_ref (m)", "Rough. Ht. (mm)"
+  const parenMatch = /^(.+?)\s+(\([^)]+\))$/.exec(core)
+  if (parenMatch) {
+    const baseTr = MIRROR_ZH[parenMatch[1]] ?? MIRROR_ZH_LOWER[parenMatch[1].toLowerCase()]
+    if (baseTr !== undefined) return `${baseTr} ${parenMatch[2]}`
+  }
+
+  // Indexed entity labels: "Section 1", "XSec 2", "Dim1"
+  const idxMatch = /^(Section|XSec|Sub|Set|Blade|Rotor|Curve|Point|Part|Group|Case|Mode|Plot|Layer|Station|Wing|Surf|Surface|Dim|Value)\s*#?(\d+)$/i.exec(core)
+  if (idxMatch) {
+    const pfx = INDEXED_PREFIX_ZH[idxMatch[1].toLowerCase()]
+    if (pfx) return `${pfx} ${idxMatch[2]}`
+  }
+
+  // Case-insensitive fallback for safe enum/keyword tokens
+  return MIRROR_ZH_LOWER[core.toLowerCase()]
+}
+
 /**
  * An OpenVSP mirrored label for display. Logic comparisons elsewhere keep using the raw
  * English labelText(); only rendering goes through here so Blender keys, View menu routing,
@@ -156,11 +284,54 @@ export function displayLabel(raw: string | undefined): string {
   if (!plain) return ''
   const exact = MIRROR_ZH[plain]
   if (exact !== undefined) return exact
-  // Preserve ellipses (which signal that a dialog will open) and surrounding whitespace.
-  const match = /^(\s*)(.*?)(\.\.\.|…)?(\s*)$/.exec(plain)
+  // Preserve surrounding whitespace and trailing ellipses or colons.
+  const match = /^(\s*)(.*?)(\.\.\.|…|:)?(\s*)$/.exec(plain)
   if (!match) return plain
-  const translated = MIRROR_ZH[match[2]]
-  return translated === undefined ? plain : `${match[1]}${translated}${match[3] ?? ''}${match[4]}`
+  const normalizedCore = match[2].replace(/\s+/g, ' ').trim()
+  if (!normalizedCore) return plain
+  const translated = lookupMirrorCore(normalizedCore)
+  if (translated === undefined) return plain
+  const suffix = match[3] === ':' ? '：' : (match[3] ?? '')
+  return `${match[1]}${translated}${suffix}${match[4]}`
+}
+
+/** Conservative translator for Fl_Browser cells: exact MIRROR_ZH match only so user geom names & numbers stay untouched. */
+export function displayBrowserCell(text: string): string {
+  if (!text || useLocale.getState().locale !== 'zh') return text
+  const trimmed = text.trim()
+  if (!trimmed || /^[\d\s.,:;+\-*/()[\]%eE]+$/.test(trimmed)) return text
+  const match = /^(\s*)(.*?)(:)?(\s*)$/.exec(text)
+  if (!match) return text
+  const core = match[2].replace(/\s+/g, ' ').trim()
+  const translated = MIRROR_ZH[core]
+  if (translated === undefined) return text
+  const suffix = match[3] === ':' ? '：' : ''
+  return `${match[1]}${translated}${suffix}${match[4]}`
+}
+
+/**
+ * Translator for inline SVG `<text>` nodes in OpenVSP `Fl_Table` / `Vsp_Canvas` plots:
+ * bypasses FLTK `&` mnemonic / `@` symbol stripping and uses exact/structured matches
+ * so user geometry legend names and `"A&B"` strings are never corrupted.
+ */
+export function displaySvgText(raw: string): string {
+  if (!raw || useLocale.getState().locale !== 'zh') return raw
+  const trimmed = raw.trim()
+  if (!trimmed || /^[\d\s.,:;+\-*/()[\]%eE]+$/.test(trimmed)) return raw
+  const match = /^(\s*)(.*?)(:)?(\s*)$/.exec(raw)
+  if (!match) return raw
+  const core = match[2].replace(/\s+/g, ' ').trim()
+  if (!core) return raw
+  let translated = MIRROR_ZH[core]
+  if (translated === undefined) {
+    const paren = /^(.+?)\s+(\([^)]+\))$/.exec(core)
+    if (paren && MIRROR_ZH[paren[1]] !== undefined) {
+      translated = `${MIRROR_ZH[paren[1]]} ${paren[2]}`
+    }
+  }
+  if (translated === undefined) return raw
+  const suffix = match[3] === ':' ? '：' : ''
+  return `${match[1]}${translated}${suffix}${match[4]}`
 }
 
 /** A full-sentence prompt message for display; unknown sentences stay in English. */

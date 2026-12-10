@@ -7,7 +7,6 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
-from app.agent3.persistence.checkpoints import delete_thread_checkpoints
 from app.agent3.store import RunEnqueueConflict
 from app.api.deps import agent_state
 from app.api.schemas import CreateProject, UpdateProject
@@ -92,18 +91,19 @@ def build_router() -> APIRouter:
                     )
                 acquired.append(lock)
             try:
-                thread_ids = current.a3store.delete_project_data(project_id)
+                current.a3store.delete_project_data(project_id)
             except RunEnqueueConflict as exc:
                 raise HTTPException(
                     status_code=409,
                     detail={"code": exc.code, "message": str(exc)},
                 ) from exc
-            for tid in thread_ids:
-                delete_thread_checkpoints(current.a3checkpointer, tid)
             current.database.delete_project_domain(project_id)
             upload_dir = current.settings.home / "uploads" / project_id
             if upload_dir.is_dir():
                 shutil.rmtree(upload_dir, ignore_errors=True)
+            project_dir = current.settings.home / "projects" / project_id
+            if project_dir.is_dir():
+                shutil.rmtree(project_dir, ignore_errors=True)
         finally:
             for lock in acquired:
                 lock.release()

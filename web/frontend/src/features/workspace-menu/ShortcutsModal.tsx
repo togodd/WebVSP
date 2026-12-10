@@ -69,7 +69,6 @@ function ShortcutsModalBody({ setOpen }: { setOpen: (open: boolean) => void }) {
 
   const sections = [
     sec('studio.keys.global', [
-      row('⌘K / Ctrl+K', 'studio.keys.cmdPalette'),
       row('Ctrl+Z / Ctrl+Y', 'studio.keys.undoRedo'),
       row('Ctrl+`', 'studio.keys.pythonDeck'),
       row('?', 'studio.keys.help'),

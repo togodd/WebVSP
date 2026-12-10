@@ -15,6 +15,7 @@ export const COPILOT_ZH: Record<keyof typeof COPILOT_EN, string> = {
   'copilot.switchProjectAria': '切换设计项目',
   'copilot.archivedParen': ' (已归档)',
   'copilot.switchThreadAria': '切换设计会话',
+  'copilot.searchThreadsPlaceholder': '搜索会话…',
   'copilot.untitledThread': '未命名会话',
   'copilot.newThread': '新建会话',
   'copilot.renameThread': '重命名会话',
@@ -135,6 +136,7 @@ export const COPILOT_ZH: Record<keyof typeof COPILOT_EN, string> = {
   'card.approval.reasonPlaceholder': '可选：填写拒绝理由或改向约束（如“仅改翼梢，保持翼根弦长”）',
   'card.approval.reject': '拒绝并改向',
   'card.approval.approve': '批准执行',
+  'card.approval.approveThread': '本会话自动允许',
   'card.approval.pinnedTitle': '请求修改用户已锁定参数',
   'card.approval.pinnedColParm': '锁定参数',
   'card.approval.pinnedColLocked': '当前锁定值',
@@ -151,7 +153,7 @@ export const COPILOT_ZH: Record<keyof typeof COPILOT_EN, string> = {
   'card.candidate.convergence': '收敛性',
   'card.candidate.focusTooltip': '点击在 3D 视口高亮定位该部件',
   'card.candidate.cascadeBadge': '联动',
-  'card.candidate.openConstraints': '查看约束表与极曲线',
+  'card.candidate.openConstraints': '查看气动与性能',
 
   // Live turn tail & process timeline
   'turn.live.stoppingSafely': '正在安全中止…',
@@ -175,6 +177,10 @@ export const COPILOT_ZH: Record<keyof typeof COPILOT_EN, string> = {
   'turn.timeline.notes': '执行过程说明',
 
   // Tool vocabulary titles
+  'turn.tool.run_python': '执行 Python 脚本',
+  'turn.tool.fs_read': '读取工作区与参考资料',
+  'turn.tool.fs_write': '写入与编辑工作区',
+  'turn.tool.ask_user': '向工程师确认需求',
   'turn.tool.vsp_python': '编写并执行建模脚本',
   'turn.tool.context_compaction': '上下文工程压缩',
   'turn.cat.context': '上下文',

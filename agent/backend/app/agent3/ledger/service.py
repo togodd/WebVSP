@@ -57,6 +57,16 @@ class LedgerService:
     def read(self, project_id: str) -> dict:
         return self.report(project_id)
 
+    @staticmethod
+    def validate_screen_input(payload: dict) -> ScreenInput:
+        return ScreenInput.model_validate(payload)
+
+    @staticmethod
+    def validate_sweep_input(payload: dict) -> dict[str, Any]:
+        from .contracts_physics import SweepSpec
+
+        return SweepSpec.model_validate(payload).model_dump(mode="json", exclude_none=True)
+
     def update(self, project_id: str, payload: dict) -> dict:
         update = HttpLedgerUpdate.model_validate(payload)
         current = self.repo.read(project_id)

@@ -66,6 +66,8 @@ export interface StudioProjectionInput {
   locale: Locale
   engineConnected: boolean
   agentConnected: boolean
+  bridgeConnected?: boolean
+  sseConnected?: boolean
   tree: ModelTree | null
   candidateLabel: string | null
   candidateDigest: string | null
@@ -88,15 +90,13 @@ export interface StudioProjectionInput {
 export interface StudioSnapshot {
   phase: StudioPhase
   gate: NormalizedGate
+  bridgeConnected: boolean
+  sseConnected: boolean
   hasCandidate: boolean
   isStaleCandidate: boolean
   manualEditCount: number
   pinnedCount: number
   hasUnresolvedInterrupt: boolean
-  topbarConstraintPill: {
-    tone: ActionPillTone
-    text: string
-  }
   actionPill: ActionPillSpec
 }
 
@@ -114,6 +114,8 @@ export function selectStudioState(input: StudioProjectionInput): StudioSnapshot 
     locale,
     engineConnected,
     agentConnected,
+    bridgeConnected = true,
+    sseConnected = true,
     tree,
     candidateLabel,
     candidateDigest,
@@ -157,8 +159,9 @@ export function selectStudioState(input: StudioProjectionInput): StudioSnapshot 
   const hasUnresolvedInterrupt = pendingApprovals.length > 0 || pendingQuestions.length > 0
 
   // 11-state strict priority resolution
+  const transportOffline = Boolean(agentConnected && runActive && !bridgeConnected && !sseConnected)
   let phase: StudioPhase
-  if (!engineConnected || lastError?.kind === 'HOST_OFFLINE') {
+  if (!engineConnected || lastError?.kind === 'HOST_OFFLINE' || transportOffline) {
     phase = 'offline'
   } else if (lastError?.kind === 'OUTCOME_UNKNOWN') {
     phase = 'error_unknown'
@@ -195,9 +198,6 @@ export function selectStudioState(input: StudioProjectionInput): StudioSnapshot 
     phase = 'ready'
   }
 
-  // Topbar SSOT constraint badge
-  const topbarConstraintPill = buildTopbarPill(phase, gate, agentConnected, locale)
-
   // Floating 3D Action Pill spec
   const actionPill = buildActionPill({
     phase,
@@ -217,56 +217,15 @@ export function selectStudioState(input: StudioProjectionInput): StudioSnapshot 
   return {
     phase,
     gate,
+    bridgeConnected,
+    sseConnected,
     hasCandidate,
     isStaleCandidate,
     manualEditCount,
     pinnedCount,
     hasUnresolvedInterrupt,
-    topbarConstraintPill,
     actionPill,
   }
-}
-
-function buildTopbarPill(
-  phase: StudioPhase,
-  gate: NormalizedGate,
-  agentConnected: boolean,
-  locale: Locale,
-): StudioSnapshot['topbarConstraintPill'] {
-  if (phase === 'offline') {
-    return { tone: 'danger', text: translate('studio.pill.engineOffline', undefined, locale) }
-  }
-  if (!agentConnected) {
-    return { tone: 'neutral', text: translate('studio.pill.localCad', undefined, locale) }
-  }
-  if (phase === 'approval') {
-    return { tone: 'warning', text: translate('studio.pill.approval', undefined, locale) }
-  }
-  if (phase === 'question') {
-    return { tone: 'accent', text: translate('studio.pill.question', undefined, locale) }
-  }
-  if (phase === 'running') {
-    return { tone: 'accent', text: translate('studio.pill.running', undefined, locale) }
-  }
-  if (phase === 'unconverged') {
-    return { tone: 'danger', text: translate('studio.pill.unconverged', undefined, locale) }
-  }
-  if (gate.alignment === 'pending_verification') {
-    return { tone: 'warning', text: translate('studio.pill.gatePending', undefined, locale) }
-  }
-  if (gate.hardFailures.length > 0) {
-    return {
-      tone: 'danger',
-      text: gate.primaryReason || translate('studio.pill.failedCount', { count: gate.hardFailures.length }, locale),
-    }
-  }
-  if (gate.totalSpecs > 0) {
-    return {
-      tone: gate.staleOrUnverifiedCount > 0 ? 'warning' : 'success',
-      text: translate('studio.pill.specsProgress', { passed: gate.passedSpecs, total: gate.totalSpecs }, locale),
-    }
-  }
-  return { tone: 'neutral', text: translate('studio.pill.noSpecs', undefined, locale) }
 }
 
 function buildActionPill(args: {

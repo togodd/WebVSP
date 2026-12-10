@@ -21,7 +21,7 @@
 ### 1.2 核心问题盘点（全部已通过源码核实）
 
 #### A. 已确认的线上 Bug 与严重隐患
-1. **跨端协议错配（运行即报错）**：[tools_impl.py:138](../agent/backend/app/agent3/tools_impl.py:138) 调用 `write_work_file` 发送字段 `{"path": path, "data": payload}`，而浏览器端 [bridge.ts:120-122](../web/frontend/src/agent/bridge.ts:120-122) 读取 `args['base64']`，触发 `KeyError`。
+1. **跨端协议错配（运行即报错）**：历史 `tools_impl.py:138`（已于 v5 移除）调用 `write_work_file` 发送字段 `{"path": path, "data": payload}`，而浏览器端 [bridge.ts:120-122](../web/frontend/src/agent/bridge.ts:120-122) 读取 `args['base64']`，触发 `KeyError`。
 2. **超时参数被吞掉**：[main.py:735-751](../agent/backend/app/api/main.py:735-751) 中 `POST /api/projects/{project_id}/python` 声明了 `PythonRun.timeout_s`，但调用 `call_tool("run_python", ...)` 时完全未透传。
 3. **CORS 端口配置过时**：[main.py:676-682](../agent/backend/app/api/main.py:676-682) 硬编码允许 `5191`/`4175`（遗留测试端口），缺少常规开发端口 `5173`/`4173`/`8090` 且不支持环境变量配置。
 4. **破坏性数据库重建逻辑**：[sqlite_store.py:213-224](../agent/backend/app/store/sqlite_store.py:213-224) 在 `PRAGMA user_version < SCHEMA_VERSION` 时直接 `DROP TABLE IF EXISTS` 全部 17 张表，后续一旦升级 Schema 将清空用户数据。
@@ -125,7 +125,7 @@ flowchart TD
 #### `WP-03` 修复 `write_work_file` 字段错配与 `/python` 忽略超时参数（G-17）
 - **目标**：消除两个已确认的功能 Bug。
 - **涉及文件**：
-  - [agent/backend/app/agent3/tools_impl.py](../agent/backend/app/agent3/tools_impl.py)（约第 138 行）
+  - `agent/backend/app/agent3/tools_impl.py`（已于 v5 迁出并删除）
   - [web/frontend/src/agent/bridge.ts](../web/frontend/src/agent/bridge.ts)（约第 120-123 行）
   - [agent/backend/app/api/main.py](../agent/backend/app/api/main.py)（约第 735-751 行）
   - `agent/backend/app/tools/registry.py`（已在本轮删除）

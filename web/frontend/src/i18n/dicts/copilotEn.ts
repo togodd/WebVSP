@@ -13,6 +13,7 @@ export const COPILOT_EN = {
   'copilot.switchProjectAria': 'Switch design project',
   'copilot.archivedParen': ' (archived)',
   'copilot.switchThreadAria': 'Switch design thread',
+  'copilot.searchThreadsPlaceholder': 'Search threads…',
   'copilot.untitledThread': 'Untitled',
   'copilot.newThread': 'New thread',
   'copilot.renameThread': 'Rename thread',
@@ -135,6 +136,7 @@ export const COPILOT_EN = {
   'card.approval.reasonPlaceholder': 'Optional: redirect reason if rejecting…',
   'card.approval.reject': 'Reject',
   'card.approval.approve': 'Approve',
+  'card.approval.approveThread': 'Allow in thread',
   'card.approval.pinnedTitle': 'Locked parameter change requested',
   'card.approval.pinnedColParm': 'Parameter',
   'card.approval.pinnedColLocked': 'Locked',
@@ -151,7 +153,7 @@ export const COPILOT_EN = {
   'card.candidate.convergence': 'Convergence',
   'card.candidate.focusTooltip': 'Click to focus this component in 3D',
   'card.candidate.cascadeBadge': 'Link',
-  'card.candidate.openConstraints': 'Open Constraints',
+  'card.candidate.openConstraints': 'Open Aero & Performance',
 
   // Live turn tail & process timeline
   'turn.live.stoppingSafely': 'Stopping safely…',
@@ -175,6 +177,10 @@ export const COPILOT_EN = {
   'turn.timeline.notes': 'Execution notes',
 
   // Tool vocabulary titles
+  'turn.tool.run_python': 'Run Python script',
+  'turn.tool.fs_read': 'Read workspace / docs',
+  'turn.tool.fs_write': 'Write / edit workspace',
+  'turn.tool.ask_user': 'Ask clarification question',
   'turn.tool.vsp_python': 'Write & run modeling script',
   'turn.tool.context_compaction': 'Engineering context compaction',
   'turn.cat.context': 'Context',

@@ -55,10 +55,10 @@ export function parseSymbol(raw: string | undefined): FltkSymbol | null {
   return { glyph, rotate: -ccw, flipX, flipY }
 }
 
-/** Render an FLTK label as text: '&' shortcut markers removed, symbols as their glyph. */
+/** Render an FLTK label as text: '&' shortcut markers removed (preserving literal " & "), symbols as their glyph. */
 export function labelText(raw: string | undefined): string {
   if (!raw) return ''
   const sym = parseSymbol(raw)
   if (sym) return sym.glyph
-  return raw.replace(/&&|&(?=.)|@@/g, (match) => (match === '&&' ? '&' : match === '@@' ? '@' : ''))
+  return raw.replace(/&&|&(?=\S)|@@/g, (match) => (match === '&&' ? '&' : match === '@@' ? '@' : ''))
 }

@@ -1,113 +1,97 @@
-# Multi-Physics Closed-Loop Quick Reference
+# Multi-Physics Closed-Loop Quick Reference (v5 CodeAct)
 
-Configuration-agnostic exact parameter keys to complete a full conceptual loop in minimum turns (avoid repeated `tool_contract` / `python_api` probing).
+Configuration-agnostic exact `aerolib` + `vspkit` + `vsp_analyze` recipes to complete a full conceptual loop in minimum turns.
 
-## 1. Exact `design_ledger` Action Keys (always pass latest `version`)
+## 1. Engineering Multi-Physics SDK (`run_python(runtime="engineering")`)
 
-### `action="airfoil"` (NeuralFoil 2D polar + Kulfan CST)
-```json
-{
-  "action": "airfoil", "version": 0,
-  "airfoil": {
-    "name": "naca2412", "reynolds": 2.5e6, "mach": 0.25,
-    "alpha_min_deg": -6, "alpha_max_deg": 18, "alpha_points": 25,
-    "n_weights_per_side": 6, "sweep_c4_deg": 0.0, "model_size": "large"
-  }
-}
-```
-Returns `summary` (`cl_max`, `cd_min`, `cm0`, `mach_dd`, `cl_max_3d_est`) and `kulfan_parameters` (`upper_weights`, `lower_weights`, `TE_thickness`, `leading_edge_weight`).
+Import `aerolib as al` inside `run_python(runtime="engineering")`. You can chain multiple studies in **one** Python script!
 
-### `action="update"` (ModelBaseline + MissionSpec + LoadCases + Specs + Lineage)
-```json
-{
-  "action": "update", "version": 1,
-  "baseline_ref": "<candidate_ref>", "length_unit": "m",
-  "parent_candidate_id": "<optional_parent_ref>",
-  "decision_note": "Why this branch/baseline was created",
-  "mission": {
-    "name": "Mission name",
-    "propulsion_type": "fuel",
-    "engine_type": "turboprop",
-    "fuel_available_kg": 180.0,
-    "bsfc_kg_kw_hr": 0.30,
-    "propulsive_efficiency": 0.80,
-    "reserve_fraction": 0.15,
-    "cl_max": 1.45,
-    "assumption_source": "user_input + prior.breguet.fuel_and_evtol",
-    "segments": [
-      {"name": "climb", "kind": "climb", "altitude_m": 1500, "speed_m_s": 55, "climb_m_s": 5, "duration_s": 600},
-      {"name": "cruise", "kind": "cruise", "altitude_m": 3000, "speed_m_s": 85, "climb_m_s": 0, "duration_s": 7200}
-    ]
-  },
-  "load_cases": [
-    {"name": "empty", "items": []},
-    {"name": "mtow", "items": [{"mass_kg": 300.0, "position_m": [2.2, 0.0, 0.0]}]}
-  ]
-}
-```
-(For `propulsion_type="electric"` supply `energy_available_wh`, `propulsive_efficiency`; for `engine_type="jet"` supply `tsfc_kg_n_hr`; for `evtol` also supply `hover_disk_loading_pa`, `figure_of_merit`; `hybrid` accepts both `fuel_available_kg` + `energy_available_wh` + `hybrid_power_ratio`; `unpowered` supports sailplane glide closure. `specs` is optional — omit `specs` when `mission` + `load_cases` already capture your requirements; if passed, each `DesignSpec` allows `id, name, quantity (span|area|mass|xcg|ycg|zcg|drag|static_margin|mission_energy|mission_fuel|range), unit, lower, upper, hard`.)
-
-### `action="buildup"` (Atomic Buildup + Dynamics + Mission Closure + Optional Class II / V-n)
-Pass `vsp_analyze`'s returned `evidence_map` directly:
-```json
-{
-  "action": "buildup", "version": 2,
-  "evidence": {"comp_mass": "...", "parasite_drag": "...", "vspaero_sweep": "...", "vspaero_stability": "..."},
-  "alpha_deg": 2.0,
-  "include_dynamics": true,
-  "dynamics": {"max_deflection_deg": 25.0},
-  "loads": {
-    "aircraft_class": "ga", "category": "normal",
-    "mtow_kg": 1200, "sref_m2": 14.0, "aspect_ratio": 9.0, "taper_ratio": 0.5,
-    "t_c_ratio": 0.15, "sweep_c4_deg": 0.0, "fuselage_length_m": 8.0, "fuselage_diameter_m": 1.2,
-    "htail_area_m2": 2.2, "vtail_area_m2": 1.3, "altitude_m": 3000, "v_cruise_m_s": 85,
-    "cl_max": 1.5, "fuel_mass_kg": 180, "payload_mass_kg": 250
-  }
-}
+### 2D Airfoil Polar + Kulfan CST (`al.airfoil`) + Atmosphere (`al.atmosphere`)
+```python
+import aerolib as al
+atm = al.atmosphere(altitude_m=3000.0, speed_m_s=85.0, chord_m=1.25)
+af = al.airfoil(
+    name="naca2412", reynolds=atm["re_per_m"] * 1.25, mach=atm["mach"],
+    alpha_min_deg=-6, alpha_max_deg=18, alpha_points=25,
+    n_weights_per_side=6, sweep_c4_deg=0.0,
+)
+print("atm:", atm)
+print("af summary:", af["summary"])
+print("cst:", af["kulfan_parameters"])
 ```
 
-### `action="screen"` (Constraint Envelope — run AFTER `buildup` establishes `CD0`)
-```json
-{
-  "action": "screen", "version": 1,
-  "conditions": [{"name": "cruise", "altitude_m": 3000, "speed_m_s": 85, "climb_m_s": 0}],
-  "wing_loadings_pa": [600, 900, 1200, 1500, 1800],
-  "cl_max": 1.5, "induced_factor": 0.045, "thrust_weight_available": 0.25,
-  "assumption_source": "user_input + prior",
-  "options": {"propulsion_type": "fuel"}
-}
+### Continuous Pareto Tradeoff (`al.tradeoff`) & Constraint Screen (`al.screen`)
+```python
+trade = al.tradeoff(
+    propulsion_type="fuel", engine_type="turboprop",
+    altitude_m=3000, speed_m_s=85, duration_s=7200,
+    payload_mass_kg=400, ar_bounds=[7.0, 12.0], ws_bounds=[800, 1800],
+    cl_max=1.5, thrust_weight_available=0.25, oswald_e=0.80,
+    empty_weight_fraction=0.56, propulsive_efficiency=0.82,
+    reserve_fraction=0.15, bsfc_kg_kw_hr=0.31, cd0=0.024,
+    assumption_source="user_input + prior",
+)
+# (For electric: battery_specific_energy_wh_kg; for jet: tsfc_kg_n_hr; hybrid & unpowered supported.)
+
+scr = al.screen(
+    conditions=[{"name": "cruise", "altitude_m": 3000, "speed_m_s": 85, "climb_m_s": 0}],
+    wing_loadings_pa=[600, 900, 1200, 1500, 1800],
+    cl_max=1.5, induced_factor=0.045, thrust_weight_available=0.25,
+    assumption_source="user_input + prior",
+    options={"propulsion_type": "fuel"},
+)
 ```
 
-### `action="tradeoff"` (IPOPT Continuous Pareto + Reverse-Mode AD — works BEFORE or AFTER 3D modeling!)
-```json
-{
-  "action": "tradeoff", "version": 2,
-  "study": {
-    "propulsion_type": "fuel", "engine_type": "turboprop",
-    "altitude_m": 3000, "speed_m_s": 85, "duration_s": 7200,
-    "payload_mass_kg": 400, "ar_bounds": [7.0, 12.0], "ws_bounds": [800, 1800],
-    "cl_max": 1.5, "thrust_weight_available": 0.25, "oswald_e": 0.80,
-    "empty_weight_fraction": 0.56, "propulsive_efficiency": 0.82,
-    "reserve_fraction": 0.15, "bsfc_kg_kw_hr": 0.31, "cd0": 0.024,
-    "assumption_source": "user_input + prior"
-  }
-}
+### Ledger Baseline + Mission Closure + Atomic Buildup + Dynamics + Loads + Performance
+```python
+al.ledger.update(
+    baseline_ref="<candidate_ref>", length_unit="m",
+    decision_note="Initial turboprop baseline",
+    mission={
+        "name": "Mission", "propulsion_type": "fuel", "engine_type": "turboprop",
+        "fuel_available_kg": 180.0, "bsfc_kg_kw_hr": 0.30, "propulsive_efficiency": 0.80,
+        "reserve_fraction": 0.15, "cl_max": 1.45,
+        "assumption_source": "user_input + prior",
+        "segments": [
+            {"name": "climb", "kind": "climb", "altitude_m": 1500, "speed_m_s": 55, "climb_m_s": 5, "duration_s": 600},
+            {"name": "cruise", "kind": "cruise", "altitude_m": 3000, "speed_m_s": 85, "climb_m_s": 0, "duration_s": 7200},
+        ],
+    },
+    load_cases=[
+        {"name": "empty", "items": []},
+        {"name": "mtow", "items": [{"mass_kg": 300.0, "position_m": [2.2, 0.0, 0.0]}]},
+    ],
+)
+# Pass vsp_analyze's returned evidence_map directly to al.buildup:
+buildup = al.buildup(
+    evidence={"comp_mass": "...", "parasite_drag": "...", "vspaero_sweep": "...", "vspaero_stability": "..."},
+    alpha_deg=2.0,
+    include_dynamics=True,
+    dynamics_options={"max_deflection_deg": 25.0},
+    loads={
+        "aircraft_class": "ga", "category": "normal",
+        "mtow_kg": 1200, "sref_m2": 14.0, "aspect_ratio": 9.0, "taper_ratio": 0.5,
+        "t_c_ratio": 0.15, "sweep_c4_deg": 0.0, "fuselage_length_m": 8.0, "fuselage_diameter_m": 1.2,
+        "htail_area_m2": 2.2, "vtail_area_m2": 1.3, "altitude_m": 3000, "v_cruise_m_s": 85,
+        "cl_max": 1.5, "fuel_mass_kg": 180, "payload_mass_kg": 250,
+    },
+)
+perf = al.performance(
+    aircraft_class="ga", propulsion_type="fuel", engine_type="turboprop",
+    mtow_kg=1200, sref_m2=14.0, aspect_ratio=9.0, cd0=0.024, oswald_e=0.80,
+    cl_max=1.5, cruise_altitude_m=3000, v_cruise_m_s=85.0,
+)
+# Design-tree inspection / rollback:
+# al.ledger.get() / al.ledger.rollback(candidate_ref="<earlier_candidate_ref>", decision_note="...")
+# Discover any helper signature: al.help("buildup") or fs_read(path="/docs/api/aerolib")
 ```
-(For `propulsion_type="electric"` replace `bsfc_kg_kw_hr` with `battery_specific_energy_wh_kg`; for `engine_type="jet"` use `tsfc_kg_n_hr`; `hybrid` and `unpowered` are also supported.)
 
-### `action="performance"` / `action="rollback"` & `vsp_compare(action="ledger_nodes")`
-- `design_ledger(action="performance", version=..., performance={...})`: cross-configuration Payload-Range, Takeoff/Landing/VTOL field, Climb & Ceilings, $V-h$ flight envelope, Glider MacCready/Helicopter power curves, and DAPCA-IV lifecycle cost across all 8 vehicle classes.
-- `design_ledger(action="rollback", version=..., baseline_ref="<earlier_candidate_ref>", decision_note="...")`: roll back the active ledger baseline to a prior design-tree node without losing branch history.
-- `vsp_compare(action="ledger_nodes", candidate_a="...", candidate_b="...")`: compare two design-tree branches side-by-side.
-
-### Recommended Minimal-Turn Closed Loop (5–7 tool calls total)
-1. `design_ledger(action="airfoil")` + `workspace(action="freeze_blank")` (parallel)
-2. `design_ledger(action="tradeoff")` or `"screen"` (optional sizing)
-3. `vsp_python` (ONE `with vk.batch():` script: geoms + CST airfoil + controls + mass + `vk.configure_vspaero`)
-4. `vsp_analyze(analyses=["comp_mass","parasite_drag","vspaero_sweep","vspaero_stability"], ...)` (ONE parallel batch! If `buildup` flags CG mismatch, rerun ONLY `["vspaero_sweep","vspaero_stability"]` on the **same** `snapshot_ref` with exact `comp_mass` `Xcg/Ycg/Zcg` and reuse `comp_mass`/`parasite_drag` refs.)
-5. `design_ledger(action="update")` → `design_ledger(action="buildup", include_dynamics=true, loads=...)`
-6. `workspace(action="save_candidate", candidate_ref=..., path="/work/<name>.vsp3")` (+ `vsp_render` self-check)
-Do **not** call `tool_contract` or `python_api` upfront—all keys above are exact.
+### Recommended Minimal-Turn Closed Loop (5–6 tool calls total)
+1. `run_python(runtime="engineering")`: `al.atmosphere` + `al.airfoil` + `al.tradeoff` / `al.screen` in ONE script.
+2. `run_python(runtime="vsp", snapshot_ref="blank")`: ONE `with vk.batch():` script (geoms + CST airfoil + controls + mass + `vk.configure_vspaero` + `vk.finalize_aircraft`).
+3. `vsp_render(snapshot_ref=cand_ref, length_unit="m")` + `vsp_analyze(snapshot_ref=cand_ref, analyses=["comp_mass","parasite_drag","vspaero_sweep","vspaero_stability"], ...)` in parallel! (If CG differs from `comp_mass`, rerun ONLY `["vspaero_sweep","vspaero_stability"]` on the **same** `snapshot_ref` with exact `comp_mass` `Xcg/Ycg/Zcg`.)
+4. `run_python(runtime="engineering")`: `al.ledger.update(...)` → `al.buildup(..., include_dynamics=True, loads=...)` → `al.performance(...)` in ONE script.
+5. `fs_write(action="save_candidate", candidate_ref=cand_ref, path="/work/<name>.vsp3")`.
 
 ## 2. Single-Call Parallel `vsp_analyze` Multi-Modality Batch
 
@@ -132,14 +116,13 @@ Do **not** call `tool_contract` or `python_api` upfront—all keys above are exa
 }
 ```
 **Critical SI & VLM rules**:
-- Match ISA `(Rho, a, mu)` at `Altitude` so `vspaero_sweep` (`Vinf`, `Rho`, `MachStart`, `ReCref`) matches `parasite_drag` (`AltLengthUnit=1, LengthUnit=2, VelocityUnit=1, Altitude=...`) within 1%, and match `Xcg/Ycg/Zcg` to `comp_mass` CG.
+- Match ISA `(Rho, a, mu)` at `Altitude` (from `al.atmosphere`) so `vspaero_sweep` (`Vinf`, `Rho`, `MachStart`, `ReCref`) matches `parasite_drag` (`AltLengthUnit=1, LengthUnit=2, VelocityUnit=1, Altitude=...`) within 1%, and match `Xcg/Ycg/Zcg` to `comp_mass` CG.
 - Avoid thin/thin VLM intersections and wing-wake tail impingement: offset `VTail` root `z`/`x` ≥ 0.15 m from `HTail`, keep `HTail` clear of the wing wake (`z_wake ≈ z_wing - dx*tan(alpha)`), use `WakeNumIter=12..16`, omit `NumWakeNodes`.
-- Never page raw `artifact_get(query="data")` after `vsp_analyze`: `digest` + `evidence_map` already carry summary metrics & refs for `buildup`.
 - Supersonic (`Mach > 1.0`): add `"wave_drag"` with `batch_options.wave_drag.inputs={"Mach":{"type":"double","values":[1.6]},"Sref":{"type":"double","values":[27.87]}}`.
 
-## 3. Programmatic Tool Calling (`vsp_python`) & `vsp_render`
+## 3. Programmatic CAD (`run_python(runtime="vsp")`) & `vsp_render`
 
-Combine CST airfoil, `with vk.batch():` topology + controls + mass + `ModeMgr` + VSPAERO setup in **one** `vsp_python` call, then run standalone `vsp_render(snapshot_ref=..., annotations={"length_unit": "m"})` (inspect PNG + deterministic `geometry_audit`; never call `knowledge(action="vision")` on rendered snapshots).
+Combine CST airfoil, `with vk.batch():` topology + controls + mass + `ModeMgr` + VSPAERO setup in **one** `run_python(runtime="vsp")` call, then run `vsp_render(snapshot_ref=..., length_unit="m")` and inspect the rendered PNG + deterministic `geometry_audit`.
 
 ### Exact `vspkit` Core Signatures
 - `vk.batch()` — batches Pyodide↔WASM calls into C++ `liveApiBatch`.

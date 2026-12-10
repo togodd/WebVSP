@@ -95,31 +95,6 @@
   background: rgba(255, 255, 255, 0.1);
 }
 
-/* Independent 3D Background Swatches (does not affect dark UI chrome) */
-.vp-bg-swatches {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0 4px;
-}
-
-.vp-bg-swatch {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  border: 1.5px solid rgba(255, 255, 255, 0.22);
-  transition: transform var(--ease-fast), border-color var(--ease-fast);
-}
-
-.vp-bg-swatch:hover {
-  transform: scale(1.12);
-}
-
-.vp-bg-swatch.is-active {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft);
-}
-
 /* Floating Cp Field HUD (top-right, non-blocking) */
 .vp-cp-hud {
   position: absolute;

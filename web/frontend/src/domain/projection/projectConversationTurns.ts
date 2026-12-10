@@ -16,7 +16,13 @@ import type {
 } from '../agent/agentStore'
 
 const TOOL_KEYS: Record<string, { titleKey: I18nKey; categoryKey: I18nKey }> = {
-  // Direct tools
+  // v5 atomic primitives
+  run_python: { titleKey: 'turn.tool.run_python', categoryKey: 'turn.cat.script' },
+  fs_read: { titleKey: 'turn.tool.fs_read', categoryKey: 'turn.cat.workspace' },
+  fs_write: { titleKey: 'turn.tool.fs_write', categoryKey: 'turn.cat.write' },
+  ask_user: { titleKey: 'turn.tool.ask_user', categoryKey: 'turn.cat.inspect' },
+
+  // Direct / legacy tools (kept so historical threads render cleanly)
   vsp_python: { titleKey: 'turn.tool.vsp_python', categoryKey: 'turn.cat.script' },
   vsp_analyze: { titleKey: 'turn.tool.vsp_analyze', categoryKey: 'turn.cat.analysis' },
   vsp_edit: { titleKey: 'turn.tool.vsp_edit', categoryKey: 'turn.cat.edit' },

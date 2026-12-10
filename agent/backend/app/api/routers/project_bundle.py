@@ -213,16 +213,16 @@ def build_router() -> APIRouter:
                 import hashlib
                 import shutil
 
-                from app.agent3.workspace_tools import _atomic_write_verified
+                from app.agent3.fs_tools import atomic_write_verified
 
                 def _persist_server_workspace(pid: str, items: list[tuple[str, bytes]]) -> None:
                     root = state.settings.project_workspace_dir(pid)
                     try:
                         for rel_ws, raw_bytes in items:
                             sha = hashlib.sha256(raw_bytes).hexdigest()
-                            res = _atomic_write_verified(
+                            res = atomic_write_verified(
                                 root,
-                                path=rel_ws,
+                                rel=rel_ws,
                                 data=raw_bytes,
                                 sha256=sha,
                                 overwrite=True,

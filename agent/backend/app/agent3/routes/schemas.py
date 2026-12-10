@@ -170,6 +170,16 @@ class UiBlueprintsIn(BaseModel):
     consistency_ok: bool | None = None
 
 
+class UiInstalledComponentIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    component_id: str = Field(max_length=64)
+    geom_id: str = Field(max_length=64)
+    geom_name: str = Field(max_length=64)
+    parent_name: str | None = Field(default=None, max_length=64)
+    airfoil: str | None = Field(default=None, max_length=48)
+    summary: str | None = Field(default=None, max_length=120)
+
+
 class UiContextIn(BaseModel):
     """Bounded, advisory context captured from the live workbench."""
     model_config = ConfigDict(extra='forbid')
@@ -182,6 +192,7 @@ class UiContextIn(BaseModel):
     active_results: UiResultsIn | None = None
     manual_edit_diff: ManualEditDiffIn | None = None
     pinned_parms: list[PinnedParmIn] | None = Field(default=None, max_length=24)
+    installed_components: list[UiInstalledComponentIn] | None = Field(default=None, max_length=12)
     active_view: UiActiveViewIn | None = None
     blueprints: UiBlueprintsIn | None = None
 
@@ -192,8 +203,8 @@ class UiContextIn(BaseModel):
             part in {'', '.', '..'} for part in self.workspace_path[6:].split('/')
         )):
             raise ValueError('workspace_path must be a canonical /work file path')
-        if len(encoded) > 3072:
-            raise ValueError('ui_context exceeds 3072 UTF-8 bytes')
+        if len(encoded) > 8192:
+            raise ValueError('ui_context exceeds 8192 UTF-8 bytes')
         return self
 
 

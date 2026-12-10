@@ -37,7 +37,6 @@ export const CORE_EN = {
   'viewer.vorticity': 'Vorticity',
   'viewer.shaded': 'Shaded',
 
-  'view.fit': 'Fit',
   'geomBrowser.tree': 'Geometry tree',
   'geomBrowser.collapseBranch': 'Collapse children of {name}',
   'geomBrowser.expandBranch': 'Expand children of {name}',
@@ -136,7 +135,6 @@ export const CORE_EN = {
   'studio.mode.codesign': 'Co-Design',
   'studio.mode.aero': 'Aero',
   'studio.untitled': 'Untitled',
-  'studio.searchCmd': 'Search',
   'studio.offlineBanner': 'AI backend offline — local 3D CAD, native VSPAERO, and Python remain available.',
   'studio.reconnect': 'Reconnect',
   'studio.cancelTask': 'Cancel',
@@ -151,7 +149,6 @@ export const CORE_EN = {
   'studio.keymap.blender': 'Blender Compatible (G/R/X/H/Z)',
   'studio.keymap.label': 'Keymap Scheme',
   'studio.keys.global': 'Studio & Tools',
-  'studio.keys.cmdPalette': 'Open Command Palette',
   'studio.keys.undoRedo': 'Undo / Redo',
   'studio.keys.pythonDeck': 'Toggle Python Console',
   'studio.keys.boxSelect': '3D Box Select mode (Studio / Blender)',
@@ -159,7 +156,6 @@ export const CORE_EN = {
   'studio.keys.openvspCor': 'OpenVSP Set Rotation Center (Studio / Classic)',
   'studio.keys.openvspFront': 'OpenVSP View Front Of (Studio / Classic)',
   'studio.tokens.context': 'Context',
-  'studio.tokens.breakdown': 'Token & Audit Telemetry',
 
   'notice.partialImportAria': 'Serious import warnings',
   'notice.partialImportTitle': 'Import may have only partially completed',

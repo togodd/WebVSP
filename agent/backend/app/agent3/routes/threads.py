@@ -11,7 +11,7 @@ from typing import Any
 from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response, StreamingResponse
 
-from app.agent3.persistence.checkpoints import delete_thread_checkpoints
+from app.agent3.governance import grant_key_for_call
 from app.agent3.routes.context import ctx, service
 from app.agent3.routes.schemas import (
     _APPROVAL_WAIT_SECONDS,
@@ -142,7 +142,6 @@ def build_router() -> APIRouter:
             })
         try:
             store.delete_thread(thread_id)
-            delete_thread_checkpoints(state.a3checkpointer, thread_id)
         except KeyError as error:
             raise HTTPException(status_code=404, detail="thread not found") from error
         except RunEnqueueConflict as error:
@@ -422,7 +421,7 @@ def build_router() -> APIRouter:
             raise HTTPException(status_code=404, detail="thread not found")
         if mode not in {"pause", "stop"}:
             raise HTTPException(status_code=422, detail="mode must be pause or stop")
-        from app.agent3.model_factory import cancel_run
+        from app.agent3.provider_client import cancel_run
         from app.agent3.runtime import Runtime
 
         cancelled = store.stop_runs(
@@ -461,14 +460,18 @@ def build_router() -> APIRouter:
         runs = service(request)
         reason = body.reason.strip() if isinstance(body.reason, str) and body.reason.strip() else None
         grant = None
-        if body.approved and body.scope in ("thread", "project"):
+        is_pinned_override = isinstance(claimed.call.arguments, dict) and "pinned_conflicts" in claimed.call.arguments
+        if body.approved and body.scope in ("thread", "project") and not is_pinned_override:
             project_id = claimed.project_id or (
                 store.get_thread(claimed.thread_id).project_id
                 if store.get_thread(claimed.thread_id)
                 else ""
             )
             grant = store.add_grant(
-                project_id, claimed.thread_id, claimed.call.name, body.scope
+                project_id,
+                claimed.thread_id,
+                grant_key_for_call(claimed.call.name, claimed.call.arguments),
+                body.scope,
             )
         completed, outcome = runs.submit_approval(claimed, body.approved, reason=reason)
         completed.wait(_APPROVAL_WAIT_SECONDS)

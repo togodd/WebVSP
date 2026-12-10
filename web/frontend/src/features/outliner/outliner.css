@@ -199,6 +199,74 @@
   outline: none;
 }
 
+/* Compact save-as-component entry */
+.outliner-save-component {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  flex-shrink: 0;
+  margin: var(--sp-1);
+  padding: var(--sp-2);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+}
+
+.outliner-save-component-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+}
+
+.outliner-save-component-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-2);
+}
+
+.outliner-save-component-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+  color: var(--text-tertiary);
+  font-size: 10px;
+}
+
+.outliner-save-component-field input,
+.outliner-save-component-field select,
+.outliner-save-component-field textarea {
+  width: 100%;
+  min-width: 0;
+  padding: var(--sp-1);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  outline: none;
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+}
+
+.outliner-save-component-field textarea {
+  min-height: 44px;
+  resize: vertical;
+}
+
+.outliner-save-component-field input:focus,
+.outliner-save-component-field select:focus,
+.outliner-save-component-field textarea:focus {
+  border-color: var(--border-focus);
+}
+
+.outliner-save-component-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+}
+
 /* Add-part popover */
 .add-geom-list {
   display: flex;
@@ -464,4 +532,14 @@
   color: var(--text-secondary);
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.outliner-sync-badge {
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 500;
+  white-space: nowrap;
 }

@@ -636,15 +636,12 @@ def test_cca_yfq_combat_mission_payload_drop_vtail_weights_and_profile_merge() -
     assert "airframe_topology" not in repo.data["vehicle_profile"]
     assert repo.data["vehicle_profile"]["notes"] == "YFQ-44A baseline"
 
-    # Verify LLM tool path (`design_ledger(action="loads_weight")`) inherits wingless profile without pre-validation failure!
+    # Verify v5 aerolib path (`aero.loads_weight(...)`) inherits wingless profile without pre-validation failure!
     import tempfile
     from pathlib import Path
 
-    from app.agent3.ledger.tools import register as register_ledger_tools
-    from app.agent3.model_tools import resolve_call
-    from app.agent3.models import ToolCall
+    from app.agent3.engineering_python import run_engineering_python
     from app.agent3.store import AgentStore
-    from app.agent3.tools import Registry
     from app.domain.schemas import Project
     from app.store.sqlite_store import Database
 
@@ -661,40 +658,27 @@ def test_cca_yfq_combat_mission_payload_drop_vtail_weights_and_profile_merge() -
         class _FakeRuntime:
             state = _FakeState()
 
-        reg = Registry()
-        register_ledger_tools(reg, _FakeRuntime(), "proj-llm-mc")
-        # Seed vehicle_profile with wingless multicopter via ledger_update.
-        upd_resolved = resolve_call(reg, ToolCall(
-            id="c1",
-            name="design_ledger",
-            arguments={
-                "action": "update",
-                "version": 0,
-                "vehicle_profile": {
-                    "aircraft_class": "uav",
-                    "propulsion_type": "electric",
-                    "cruise_mach": 0.04,
-                    "airframe_topology": "rotary_wing",
-                    "vtol_mode": "multicopter",
-                },
-            },
-        ))
-        upd_res = reg.execute(upd_resolved, "thread-vv")
-        assert upd_res.ok is True
-        # Now invoke design_ledger(action="loads_weight") omitting sref_m2, aspect_ratio, and 4D keys.
-        lw_resolved = resolve_call(reg, ToolCall(
-            id="c2",
-            name="design_ledger",
-            arguments={
-                "action": "loads_weight",
-                "version": 1,
-                "loads": {"aircraft_class": "uav", "mtow_kg": 12.0, "n_rotors": 4, "v_cruise_m_s": 12.0},
-            },
-        ))
-        assert lw_resolved.name == "ledger_loads_weight"
-        tool_res = reg.execute(lw_resolved, "thread-vv")
-        assert tool_res.ok is True
-        lw_data = tool_res.data["loads_weight"]
+        res = run_engineering_python(
+            """
+import aerolib as aero
+aero.ledger.update(
+    vehicle_profile={
+        "aircraft_class": "uav",
+        "propulsion_type": "electric",
+        "cruise_mach": 0.04,
+        "airframe_topology": "rotary_wing",
+        "vtol_mode": "multicopter",
+    }
+)
+RESULT = aero.loads_weight({"aircraft_class": "uav", "mtow_kg": 12.0, "n_rotors": 4, "v_cruise_m_s": 12.0})
+""",
+            runtime=_FakeRuntime(),
+            project_id="proj-llm-mc",
+        )
+        assert res["ok"] is True, res
+        import json
+
+        lw_data = json.loads(res["value"])
         assert lw_data["status"] == "pass"
         assert lw_data["class2_weights"]["taxonomy"]["is_wingless"] is True
         assert lw_data["class2_weights"]["vspkit_mass_plan"][0]["component"] == "MainRotor"

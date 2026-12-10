@@ -26,6 +26,7 @@ import {
 import type { StreamingDraft } from '../../agent/workbench/streaming'
 import { t } from '../../i18n'
 import { asRecord } from '../../lib/records'
+import { cancelPendingLiveSync } from '../../agent/liveSync'
 import { cancelPendingCandidatePreview } from '../../kernel/transport/candidateArtifacts'
 import {
   classifyRuntimeErrorCode,
@@ -198,10 +199,30 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
       bounded = merged.slice(cut)
     }
     const derived = deriveFromEvents(bounded, nextProgress, nextOptAnswers)
-    const boundedProgress = pruneToolProgress(nextProgress, derived.activeToolsById)
-    if (!derived.runActive) stream.clearStopReconcile()
-
+    // Preserve optimistic runActive across user_message / approval_decided / question_answered
+    // that arrive before the backend's `run_state: running` SSE frame.
+    const incomingSetsRunState = incoming.some((ev) => {
+      if (
+        ev.type === 'approval_requested' ||
+        ev.type === 'question_requested' ||
+        ev.type === 'task_suspended' ||
+        ev.type === 'error'
+      ) {
+        return true
+      }
+      if (ev.type === 'run_state') {
+        const st = asRecord(ev.payload).status
+        return typeof st === 'string' && st.trim().length > 0
+      }
+      return false
+    })
     const prevRunActive = state.runActive
+    const hasPendingInterrupt = derived.approvals.length > 0 || derived.questions.length > 0
+    const nextRunActive =
+      derived.runActive || (prevRunActive && !incomingSetsRunState && !hasPendingInterrupt)
+    const boundedProgress = pruneToolProgress(nextProgress, derived.activeToolsById)
+    if (!nextRunActive) stream.clearStopReconcile()
+
     const nextTelemetry = mergeTelemetry(bounded, state.telemetry.contextBudget)
     set({
       events: bounded,
@@ -211,8 +232,8 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
       toolProgressByCallId: boundedProgress,
       pendingApprovals: derived.approvals,
       pendingQuestions: derived.questions,
-      runActive: derived.runActive,
-      stopping: derived.runActive ? get().stopping : false,
+      runActive: nextRunActive,
+      stopping: nextRunActive ? get().stopping : false,
       lastError: derived.lastError,
       activeToolsById: derived.activeToolsById,
       activeTool: derived.activeTool,
@@ -225,7 +246,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
         stepCount: Math.max(nextTelemetry.stepCount, state.telemetry.stepCount),
       },
     })
-    if (prevRunActive && !derived.runActive && state.activeThreadId) {
+    if (prevRunActive && !nextRunActive && state.activeThreadId) {
       const tid = state.activeThreadId
       void fetchHydratedTelemetry(tid, useAgent.getState().projectId, get().events, get().telemetry.contextBudget).then(
         (hydrated) => {
@@ -284,6 +305,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
       evictedUpToSeq = 0
       stream.close()
       cancelPendingCandidatePreview()
+      cancelPendingLiveSync()
       set({
         threads: [],
         activeThreadId: null,
@@ -323,6 +345,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
       evictedUpToSeq = 0
       stream.close()
       cancelPendingCandidatePreview()
+      cancelPendingLiveSync()
       const activeProjectId = useAgent.getState().projectId
       saveConnection(THREAD_KEY, threadId)
       if (activeProjectId) saveConnection(threadKeyForProject(activeProjectId), threadId)
@@ -611,7 +634,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
 
     reconnectStream: () => {
       const threadId = get().activeThreadId
-      if (threadId) stream.open(threadId, get().lastSeq)
+      if (threadId) stream.open(threadId, get().lastSeq, true)
     },
 
     disconnect: () => {

@@ -238,3 +238,17 @@ def housekeeping_interval_s() -> float:
     if not math.isfinite(val):
         return 21600.0
     return max(1.0, val)
+
+
+def context_window_limit() -> int:
+    raw = os.environ.get("WEBVSP_CONTEXT_LIMIT", "").strip()
+    if raw.isdigit() and int(raw) >= 16_000:
+        return int(raw)
+    return 128_000
+
+
+def agent_max_steps() -> int:
+    raw = os.environ.get("WEBVSP_AGENT_MAX_STEPS", "40").strip()
+    if raw.isdigit() and 1 <= int(raw) <= 200:
+        return int(raw)
+    return 40

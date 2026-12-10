@@ -136,9 +136,29 @@ const createWorker = () => new Worker(new URL('./isolated/worker.ts', import.met
   type: 'module', name: 'WebVSP isolated engine',
 })
 
-export function runIsolatedPython(snapshot: Snapshot, code: string, owner: string, options: WorkerOptions & { solver?: boolean; max_solver_launches?: number } = {}) {
+export function runIsolatedPython(
+  snapshot: Snapshot,
+  code: string,
+  owner: string,
+  options: WorkerOptions & {
+    solver?: boolean
+    max_solver_launches?: number
+    components?: import('./isolated/types').StagedComponentFile[]
+  } = {},
+) {
   if (typeof code !== 'string' || !code.trim() || code.length > 64_000 || !owner) return Promise.reject(new Error('Invalid isolated Python request'))
-  return runIsolatedJob<import('./isolated/types').IsolatedPythonResult>(snapshot, { kind: 'python', code, owner, solver: options.solver ?? true, max_solver_launches: options.max_solver_launches }, { timeoutMs: 120_000, ...options })
+  return runIsolatedJob<import('./isolated/types').IsolatedPythonResult>(
+    snapshot,
+    {
+      kind: 'python',
+      code,
+      owner,
+      solver: options.solver ?? true,
+      max_solver_launches: options.max_solver_launches,
+      ...(options.components?.length ? { components: options.components } : {}),
+    },
+    { timeoutMs: 120_000, ...options },
+  )
 }
 
 export function runIsolatedNativeAnalysis(snapshot: Snapshot, analysis: import('./isolated/types').NativeAnalysisOptions, options: WorkerOptions = {}) {
@@ -149,6 +169,6 @@ const createChild = (kind: 'python' | 'program') => kind === 'python'
   : new Worker(new URL(`${import.meta.env.BASE_URL}program.worker.js`, window.location.href), { type: 'module' })
 // Controlled coarse-grained concurrency: up to min(4, max(1, floor(cores/2))) isolated workers
 // for independent solver/candidate batches, while Python sandboxes stay serialized to cap RAM.
-const pool = new IsolatedEnginePool(createWorker, 15_000, createChild, 24, defaultIsolatedConcurrency())
+const pool = new IsolatedEnginePool(createWorker, 180_000, createChild, 24, defaultIsolatedConcurrency())
 export function isolatedEngineConcurrency() { return pool.concurrency }
 export function disposeIsolatedEngines() { pool.dispose() }

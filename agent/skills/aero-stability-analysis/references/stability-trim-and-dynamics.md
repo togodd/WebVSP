@@ -13,11 +13,11 @@ A two-variable trim solve targets required `CL` and zero `CMy` via alpha and one
 - The control surface is active, inside physical deflection bounds, and matches native readback.
 - If a solver returns a best point without convergence, report the residual and do not label it trimmed.
 
-Native adjoint trim is available via `vsp_analyze` (`vspaero_sweep` with `options.trim={"cl_required": ..., "tolerance": 0.01}`) for 1 active pitch control group & 1 flight case; general multi-variable trim/parameter studies run via `vsp_python` with `vk.trim(variables, residuals, max_evaluations=..., tolerance=...)` or `vk.study(variables, evaluate, presets=..., max_evaluations=...)` (set `max_solver_launches > 0`).
+Native adjoint trim is available via `vsp_analyze` (`vspaero_sweep` with `options.trim={"cl_required": ..., "tolerance": 0.01}`) for 1 active pitch control group & 1 flight case; general multi-variable trim/parameter studies run via `run_python(runtime="vsp")` with `vk.trim(variables, residuals, max_evaluations=..., tolerance=...)` or `vk.study(variables, evaluate, presets=..., max_evaluations=...)` (set `max_solver_launches > 0`).
 
 ## Rigid-Body Dynamic Modes
 
-Dynamic mode linearization (`design_ledger(action="buildup", include_dynamics=True)` or `action="dynamics"`) requires one frozen snapshot providing native mass, CG, full 6-component inertia tensor (`Ixx..Iyz`), aerodynamic reference, and converged 6-DOF derivatives (`vspaero_stability`).
+Dynamic mode linearization (`run_python(runtime="engineering")` via `aerolib.buildup(..., include_dynamics=True)` or `aerolib.dynamics(...)`) requires one frozen snapshot providing native mass, CG, full 6-component inertia tensor (`Ixx..Iyz`), aerodynamic reference, and converged 6-DOF derivatives (`vspaero_stability`).
 - Never combine mismatched mass and aerodynamic references without explicit transfer.
 - Preserve the full eigenvalue set including unstable modes: negative real part = decay, positive real part = growth; report frequency and damping ratio with units.
 - Rigid-body modes exclude aeroelasticity, flight-control laws, actuator dynamics, and structural flexibility unless modeled separately.

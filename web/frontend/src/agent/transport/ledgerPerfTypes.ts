@@ -221,6 +221,7 @@ export interface LedgerSupersonicSummary {
 
 export interface LedgerPerformance {
   status: 'verified' | 'not_applicable' | 'stale'
+  snapshot_sha256?: string | null
   configuration_model?: string
   taxonomy?: Record<string, unknown> | null
   regime_analysis?: Record<string, unknown> | null

@@ -1,7 +1,7 @@
 ---
 name: verification-and-delivery
 description: Verify engineering evidence, fair comparisons, durable model/artifact delivery and scoped approvals. Use before making completion, feasibility or stability claims.
-version: 7.0.0
+version: 8.0.0
 allowed-tools: []
 ---
 
@@ -28,13 +28,10 @@ Common contradictions to resolve before writing final prose:
 ## Delivery Checklist & Tool Recipes
 
 - **Result**: state satisfied / not satisfied / unverified, governing values with units, and key assumptions/limitations.
-- **Evidence**: cite exact snapshot, run, artifact, or file receipt; state convergence, reference tuple, mass source, and CG basis.
-- **Files**: deliver a `.vsp3` only through `workspace(action="save_candidate", candidate_ref=..., path=...)` (works in both live browser and headless native runs); report the actual saved path and durable SHA-256 hash. Do not claim live application after saving a candidate, and do not claim overwrite without an approved receipt.
-- **Remaining work**: list unresolved analyses, missing inputs, or approval steps candidly. Preserve old artifacts when a measured input is superseded and track branches with `vsp_compare(action="ledger_nodes")` or `design_ledger(action="rollback")`.
+- **Evidence**: cite exact snapshot, run, artifact, or file receipt; state convergence, reference tuple, mass source, and CG basis. Read detailed solver JSON evidence inside `run_python` via `aero.artifacts.read_json("<artifact_ref>")`.
+- **Files**: deliver a `.vsp3` only through `fs_write(action="save_candidate", candidate_ref=..., path="/work/<name>.vsp3")`; report the actual saved path and durable SHA-256 hash. Do not claim live application after saving a candidate (`apply_live` requires separate approval), and do not claim overwrite without an approved receipt.
+- **Remaining work**: list unresolved analyses, missing inputs, or approval steps candidly.
 
-```json
-{"action": "artifact", "artifact_ref": "<native_analysis_artifact_ref>", "query": "digest"}
-```
 ```json
 {"action": "save_candidate", "candidate_ref": "<candidate_ref>", "path": "/work/<model-name>.vsp3"}
 ```

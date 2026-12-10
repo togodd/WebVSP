@@ -1,17 +1,16 @@
 /**
  * Bottom Collapsible Engineering Deck:
- * - Collapsed by default into a calm 28px whisper bar so 70%+ of the screen stays pure 3D CAD canvas.
- * - Consumes declaratively registered panels from shell/registry.ts.
+ * - Collapsed by default into a calm 28px bar so 70%+ of the screen stays pure 3D CAD canvas.
+ * - Hosts only 2 focused panels: Live Aero & Performance (`aero`) and Python (`python`).
  */
 import { useSyncExternalStore } from 'react'
 import { Button, DragResizer } from '../../design-system/primitives'
-import type { StudioSnapshot } from '../../domain/projection/selectStudioState'
 import { useT } from '../../i18n'
 import { DEFAULT_DECK_H, useLayoutStore } from '../../shell/layoutStore'
 import { getDeckPanels, subscribeRegistry } from '../../shell/registry'
 import './deck.css'
 
-export function BottomEngineeringDeck({ snapshot }: { snapshot: StudioSnapshot }) {
+export function BottomEngineeringDeck() {
   const t = useT()
   const deckOpen = useLayoutStore((s) => s.deckOpen)
   const deckHeight = useLayoutStore((s) => s.deckHeight)
@@ -64,7 +63,6 @@ export function BottomEngineeringDeck({ snapshot }: { snapshot: StudioSnapshot }
         </div>
 
         <div className="eng-deck-meta">
-          <span>{snapshot.topbarConstraintPill.text}</span>
           <Button
             variant="ghost"
             size="xs"

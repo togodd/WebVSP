@@ -1,40 +1,37 @@
 /**
  * Studio Layout Store:
- * - Persists workspace preset, panel widths, bottom deck state, right tab, split mode, and 3D canvas background.
- * - Enforces real FLTK minimum native width (>= 448px) when viewing native OpenVSP parameter screens,
- *   while keeping the AI tab light (~316px).
- * - Split side-by-side mode (AI + FLTK) is allowed ONLY when viewport >= 1360px.
+ * - Persists workspace preset, wing widths, bottom deck state, active tab, split mode, and keymap.
+ * - Left Wing hosts unified tabs: pinned AI tab + docked OpenVSP native FLTK dialogs at 1:1 scale.
+ * - Right Rail hosts the Outliner (Structure + Files).
+ * - Split side-by-side mode (AI + active FLTK dialog) is allowed when viewport >= 1360px.
  */
 import { create } from 'zustand'
 import { readStorage, writeStorage } from '../lib/storage'
 import type { DeckPanelId, StudioMode } from './registry'
 
 export type RightTab = 'ai' | 'params'
-export type ViewportBg = 'dark' | 'studio' | 'paper'
 export type MobileDrawer = 'none' | 'left' | 'right'
 export type KeymapScheme = 'studio' | 'openvsp' | 'blender'
-export type DockSplitMode = 'off' | 'vertical' | 'horizontal'
 
 export const MIN_LEFT_W = 196
 export const MAX_LEFT_W = 340
-export const DEFAULT_LEFT_W = 224
+export const DEFAULT_LEFT_W = 240
 
-export const MIN_RIGHT_AI_W = 292
-export const MAX_RIGHT_AI_W = 460
-export const DEFAULT_RIGHT_AI_W = 320
+export const MIN_RIGHT_AI_W = 300
+export const MAX_RIGHT_AI_W = 500
+export const DEFAULT_RIGHT_AI_W = 348
 
 export const MIN_RIGHT_PARAMS_W = 448
-export const MAX_RIGHT_PARAMS_W = 640
-export const MAX_RIGHT_PARAMS_HORIZONTAL_W = 1080
-export const DEFAULT_RIGHT_PARAMS_W = 464
+export const MAX_RIGHT_PARAMS_W = 680
+export const DEFAULT_RIGHT_PARAMS_W = 472
 
 export const MIN_SPLIT_VIEWPORT_W = 1360
 
 export const MIN_DECK_H = 160
 export const MAX_DECK_H = 480
-export const DEFAULT_DECK_H = 228
+export const DEFAULT_DECK_H = 248
 
-const STORAGE_KEY = 'webvsp-studio-layout-v1'
+const STORAGE_KEY = 'webvsp-studio-layout-v2'
 
 interface PersistedLayout {
   mode: StudioMode
@@ -43,7 +40,6 @@ interface PersistedLayout {
   rightParamsWidth: number
   deckHeight: number
   activeDeckTab: DeckPanelId
-  viewportBg: ViewportBg
   keymap: KeymapScheme
   tokenPriceInputPerM: number
   tokenPriceOutputPerM: number
@@ -53,7 +49,11 @@ function loadPersisted(): Partial<PersistedLayout> {
   try {
     const raw = readStorage(STORAGE_KEY)
     if (!raw) return {}
-    return JSON.parse(raw) as Partial<PersistedLayout>
+    const parsed = JSON.parse(raw) as Partial<PersistedLayout>
+    if (parsed.activeDeckTab !== 'aero' && parsed.activeDeckTab !== 'python') {
+      parsed.activeDeckTab = 'aero'
+    }
+    return parsed
   } catch {
     return {}
   }
@@ -71,7 +71,6 @@ interface LayoutState extends PersistedLayout {
   rightTab: RightTab
   splitRight: boolean
   deckOpen: boolean
-  commandPaletteOpen: boolean
   settingsOpen: boolean
   shortcutsOpen: boolean
   cadExportOpen: boolean
@@ -79,13 +78,12 @@ interface LayoutState extends PersistedLayout {
   mobileDrawer: MobileDrawer
   dockOverrides: Record<number, 'docked' | 'floating'>
   activeDockedWinId: number | null
-  secondaryDockedWinId: number | null
-  dockSplitMode: DockSplitMode
-  dockSplitRatio: number
 
   setMode: (mode: StudioMode) => void
+  /** Outliner rail width (now mounted on the Right side). */
   setLeftWidth: (w: number) => void
-  setRightWidth: (w: number) => void
+  /** Primary AI / Params wing width (now mounted on the Left side). */
+  setRightWidth: (w: number, target?: RightTab) => void
   setDeckHeight: (h: number) => void
   setLeftOpen: (open: boolean) => void
   setRightOpen: (open: boolean) => void
@@ -93,24 +91,18 @@ interface LayoutState extends PersistedLayout {
   toggleSplitRight: (viewportWidth?: number) => void
   setDeckOpen: (open: boolean, tab?: DeckPanelId) => void
   setActiveDeckTab: (tab: DeckPanelId) => void
-  setViewportBg: (bg: ViewportBg) => void
   setKeymap: (keymap: KeymapScheme) => void
   setTokenPricing: (inputPerM: number, outputPerM: number) => void
   resetLayout: () => void
-  setCommandPaletteOpen: (open: boolean) => void
   setSettingsOpen: (open: boolean) => void
   setShortcutsOpen: (open: boolean) => void
   setCadExportOpen: (open: boolean) => void
   setStarterLibraryOpen: (open: boolean) => void
   setMobileDrawer: (drawer: MobileDrawer) => void
   setWindowDock: (winId: number, mode: 'docked' | 'floating') => void
-  setActiveDockedWin: (winId: number | null, prevPrimaryId?: number | null) => void
-  setSecondaryDockedWin: (winId: number | null) => void
-  setDockSplitMode: (mode: DockSplitMode) => void
-  setDockSplitRatio: (ratio: number) => void
-  swapDockedPanes: (primaryId?: number, secondaryId?: number) => void
+  setActiveDockedWin: (winId: number | null) => void
   focusAi: () => void
-  focusParams: () => void
+  focusParams: (winId?: number | null) => void
 }
 
 const initial = loadPersisted()
@@ -125,7 +117,6 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       rightParamsWidth: s.rightParamsWidth,
       deckHeight: s.deckHeight,
       activeDeckTab: s.activeDeckTab,
-      viewportBg: s.viewportBg,
       keymap: s.keymap,
       tokenPriceInputPerM: s.tokenPriceInputPerM,
       tokenPriceOutputPerM: s.tokenPriceOutputPerM,
@@ -138,8 +129,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     rightAiWidth: clamp(initial.rightAiWidth ?? DEFAULT_RIGHT_AI_W, MIN_RIGHT_AI_W, MAX_RIGHT_AI_W),
     rightParamsWidth: clamp(initial.rightParamsWidth ?? DEFAULT_RIGHT_PARAMS_W, MIN_RIGHT_PARAMS_W, MAX_RIGHT_PARAMS_W),
     deckHeight: clamp(initial.deckHeight ?? DEFAULT_DECK_H, MIN_DECK_H, MAX_DECK_H),
-    activeDeckTab: initial.activeDeckTab ?? 'constraints',
-    viewportBg: initial.viewportBg ?? 'dark',
+    activeDeckTab: initial.activeDeckTab ?? 'aero',
     keymap: initial.keymap ?? 'studio',
     tokenPriceInputPerM: typeof initial.tokenPriceInputPerM === 'number' && Number.isFinite(initial.tokenPriceInputPerM) ? Math.max(0, initial.tokenPriceInputPerM) : 0,
     tokenPriceOutputPerM: typeof initial.tokenPriceOutputPerM === 'number' && Number.isFinite(initial.tokenPriceOutputPerM) ? Math.max(0, initial.tokenPriceOutputPerM) : 0,
@@ -148,9 +138,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     rightOpen: true,
     rightTab: 'ai',
     splitRight: false,
-    // Bottom Engineering Deck is collapsed by default to keep 70%+ calm 3D canvas
     deckOpen: false,
-    commandPaletteOpen: false,
     settingsOpen: false,
     shortcutsOpen: false,
     cadExportOpen: false,
@@ -158,15 +146,12 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     mobileDrawer: 'none',
     dockOverrides: {},
     activeDockedWinId: null,
-    secondaryDockedWinId: null,
-    dockSplitMode: 'off',
-    dockSplitRatio: 0.5,
 
     setMode: (mode) => {
       if (mode === 'design') {
         set({ mode, leftOpen: true, rightOpen: true, rightTab: 'params', splitRight: false, deckOpen: false })
       } else if (mode === 'aero') {
-        set({ mode, leftOpen: true, rightOpen: true, rightTab: 'ai', deckOpen: true, activeDeckTab: 'constraints' })
+        set({ mode, leftOpen: true, rightOpen: true, rightTab: 'ai', deckOpen: true, activeDeckTab: 'aero' })
       } else {
         set({ mode, leftOpen: true, rightOpen: true, rightTab: 'ai', deckOpen: false })
       }
@@ -178,11 +163,11 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       persist()
     },
 
-    setRightWidth: (w) => {
+    setRightWidth: (w, target) => {
       const s = get()
-      if (s.rightTab === 'params') {
-        const maxW = s.dockSplitMode === 'horizontal' ? MAX_RIGHT_PARAMS_HORIZONTAL_W : MAX_RIGHT_PARAMS_W
-        set({ rightParamsWidth: clamp(w, MIN_RIGHT_PARAMS_W, maxW) })
+      const kind = target ?? s.rightTab
+      if (kind === 'params') {
+        set({ rightParamsWidth: clamp(w, MIN_RIGHT_PARAMS_W, MAX_RIGHT_PARAMS_W) })
       } else {
         set({ rightAiWidth: clamp(w, MIN_RIGHT_AI_W, MAX_RIGHT_AI_W) })
       }
@@ -217,11 +202,6 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       persist()
     },
 
-    setViewportBg: (viewportBg) => {
-      set({ viewportBg })
-      persist()
-    },
-
     setKeymap: (keymap) => {
       set({ keymap })
       persist()
@@ -248,14 +228,11 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         splitRight: false,
         deckOpen: false,
         dockOverrides: {},
-        dockSplitMode: 'off',
-        secondaryDockedWinId: null,
-        dockSplitRatio: 0.5,
+        activeDockedWinId: null,
       })
       persist()
     },
 
-    setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
     setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
     setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),
     setCadExportOpen: (cadExportOpen) => set({ cadExportOpen }),
@@ -265,47 +242,26 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       set((s) => ({
         dockOverrides: { ...s.dockOverrides, [winId]: mode },
         activeDockedWinId: mode === 'docked' ? winId : s.activeDockedWinId === winId ? null : s.activeDockedWinId,
-        secondaryDockedWinId: mode === 'floating' && s.secondaryDockedWinId === winId ? null : s.secondaryDockedWinId,
       })),
-    setActiveDockedWin: (activeDockedWinId, prevPrimaryId) =>
+    setActiveDockedWin: (activeDockedWinId) =>
       set((s) => ({
         activeDockedWinId,
-        secondaryDockedWinId:
-          activeDockedWinId !== null && s.secondaryDockedWinId === activeDockedWinId
-            ? (s.activeDockedWinId ?? prevPrimaryId ?? null)
-            : s.secondaryDockedWinId,
-      })),
-    setSecondaryDockedWin: (secondaryDockedWinId) =>
-      set((s) => ({
-        secondaryDockedWinId:
-          secondaryDockedWinId === s.activeDockedWinId ? s.secondaryDockedWinId : secondaryDockedWinId,
-      })),
-    setDockSplitMode: (dockSplitMode) => {
-      set((s) => ({
-        dockSplitMode,
-        rightParamsWidth:
-          dockSplitMode === 'horizontal'
-            ? clamp(Math.max(s.rightParamsWidth, 780), MIN_RIGHT_PARAMS_W, MAX_RIGHT_PARAMS_HORIZONTAL_W)
-            : clamp(s.rightParamsWidth, MIN_RIGHT_PARAMS_W, MAX_RIGHT_PARAMS_W),
-      }))
-      persist()
-    },
-    setDockSplitRatio: (ratio) =>
-      set({ dockSplitRatio: Math.max(0.25, Math.min(0.75, Number.isFinite(ratio) ? ratio : 0.5)) }),
-    swapDockedPanes: (primaryId, secondaryId) =>
-      set((s) => ({
-        activeDockedWinId: secondaryId ?? s.secondaryDockedWinId,
-        secondaryDockedWinId: primaryId ?? s.activeDockedWinId,
+        ...(activeDockedWinId !== null ? { rightOpen: true, rightTab: 'params' as const } : { rightTab: s.rightTab }),
       })),
 
     focusAi: () => {
       const narrow = typeof window !== 'undefined' && window.innerWidth < 960
-      set({ rightOpen: true, rightTab: 'ai', ...(narrow ? { mobileDrawer: 'right' as const } : {}) })
+      set({ rightOpen: true, rightTab: 'ai', splitRight: false, ...(narrow ? { mobileDrawer: 'left' as const } : {}) })
     },
 
-    focusParams: () => {
+    focusParams: (winId) => {
       const narrow = typeof window !== 'undefined' && window.innerWidth < 960
-      set({ rightOpen: true, rightTab: 'params', ...(narrow ? { mobileDrawer: 'right' as const } : {}) })
+      set((s) => ({
+        rightOpen: true,
+        rightTab: 'params',
+        activeDockedWinId: winId !== undefined ? winId : s.activeDockedWinId,
+        ...(narrow ? { mobileDrawer: 'left' as const } : {}),
+      }))
     },
   }
 })

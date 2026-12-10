@@ -1,9 +1,9 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button, DragResizer } from '../design-system/primitives'
 import type { StudioSnapshot } from '../domain/projection/selectStudioState'
-import { useT } from '../i18n'
+import { displayLabel, useT } from '../i18n'
+import { sendMirror } from '../mirror/store'
 import type { MWindow } from '../mirror/types'
-import { CommandPalette } from './CommandPalette'
 import {
   MAX_RIGHT_PARAMS_W,
   MIN_RIGHT_PARAMS_W,
@@ -16,8 +16,8 @@ import './studio.css'
 
 export interface StudioShellProps {
   snapshot: StudioSnapshot
+  dockedWindows: MWindow[]
   floatingWindows: MWindow[]
-  dockedWindowCount?: number
   mainWindow?: MWindow
   overflowMenu: ReactNode
   historyControls?: ReactNode
@@ -31,8 +31,8 @@ export interface StudioShellProps {
 
 export function StudioShell({
   snapshot,
+  dockedWindows,
   floatingWindows,
-  dockedWindowCount = 0,
   mainWindow,
   overflowMenu,
   historyControls,
@@ -46,18 +46,20 @@ export function StudioShell({
   const t = useT()
   const leftOpen = useLayoutStore((s) => s.leftOpen)
   const rightOpen = useLayoutStore((s) => s.rightOpen)
-  const leftWidth = useLayoutStore((s) => s.leftWidth)
-  const rightAiWidth = useLayoutStore((s) => s.rightAiWidth)
-  const rightParamsWidth = useLayoutStore((s) => s.rightParamsWidth)
-  const rightTab = useLayoutStore((s) => s.rightTab)
-  const splitRight = useLayoutStore((s) => s.splitRight)
-  const dockSplitMode = useLayoutStore((s) => s.dockSplitMode)
+  const outlinerWidth = useLayoutStore((s) => s.leftWidth)
+  const wingAiWidth = useLayoutStore((s) => s.rightAiWidth)
+  const wingParamsWidth = useLayoutStore((s) => s.rightParamsWidth)
+  const activeWingTab = useLayoutStore((s) => s.rightTab)
+  const activeDockedWinId = useLayoutStore((s) => s.activeDockedWinId)
+  const splitWing = useLayoutStore((s) => s.splitRight)
   const mobileDrawer = useLayoutStore((s) => s.mobileDrawer)
 
-  const setLeftWidth = useLayoutStore((s) => s.setLeftWidth)
-  const setRightWidth = useLayoutStore((s) => s.setRightWidth)
-  const setRightTab = useLayoutStore((s) => s.setRightTab)
-  const toggleSplitRight = useLayoutStore((s) => s.toggleSplitRight)
+  const setOutlinerWidth = useLayoutStore((s) => s.setLeftWidth)
+  const setWingWidth = useLayoutStore((s) => s.setRightWidth)
+  const setWingTab = useLayoutStore((s) => s.setRightTab)
+  const setActiveDockedWin = useLayoutStore((s) => s.setActiveDockedWin)
+  const setWindowDock = useLayoutStore((s) => s.setWindowDock)
+  const toggleSplitWing = useLayoutStore((s) => s.toggleSplitRight)
   const setMobileDrawer = useLayoutStore((s) => s.setMobileDrawer)
 
   const [viewportW, setViewportW] = useState(() =>
@@ -69,7 +71,7 @@ export function StudioShell({
       const w = window.innerWidth
       setViewportW(w)
       if (w < MIN_SPLIT_VIEWPORT_W && useLayoutStore.getState().splitRight) {
-        toggleSplitRight(w)
+        toggleSplitWing(w)
       }
       if (w >= 960 && useLayoutStore.getState().mobileDrawer !== 'none') {
         setMobileDrawer('none')
@@ -77,30 +79,54 @@ export function StudioShell({
     }
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
-  }, [toggleSplitRight, setMobileDrawer])
+  }, [toggleSplitWing, setMobileDrawer])
 
-  const canSplit = viewportW >= MIN_SPLIT_VIEWPORT_W
-  const effectiveSplit = splitRight && canSplit
-  const effectiveDockHorizontal = dockSplitMode === 'horizontal' && dockedWindowCount >= 2
-  const maxRightAvail = Math.max(MIN_RIGHT_PARAMS_W, viewportW - (leftOpen ? leftWidth : 0) - 260)
+  // Auto-focus newly opened docked FLTK dialogs (initialized with mount-time IDs so mount never hijacks AI or pops mobile drawer)
+  const seenDockedIdsRef = useRef<Set<number> | null>(null)
+  useEffect(() => {
+    const currentIds = new Set(dockedWindows.map((w) => w.id))
+    if (seenDockedIdsRef.current === null) {
+      seenDockedIdsRef.current = currentIds
+      return
+    }
+    const prevSeen = seenDockedIdsRef.current
+    const newlyOpened = dockedWindows.filter((w) => !prevSeen.has(w.id))
+    seenDockedIdsRef.current = currentIds
 
-  // Enforce real FLTK minimum native width (>= 448px) when viewing native OpenVSP parameters;
-  // widen gracefully when dual-pane horizontal FLTK split has >= 2 docked windows without starving the viewport.
-  const rawRightWidth =
-    rightTab === 'params'
-      ? effectiveDockHorizontal
-        ? Math.max(MIN_RIGHT_PARAMS_W, rightParamsWidth)
-        : Math.min(MAX_RIGHT_PARAMS_W, Math.max(MIN_RIGHT_PARAMS_W, rightParamsWidth))
-      : rightAiWidth
-  const computedRightWidth = effectiveSplit
-    ? Math.min(maxRightAvail, Math.max(312 + MIN_RIGHT_PARAMS_W, Math.min(820, Math.floor(viewportW * 0.56))))
-    : Math.min(maxRightAvail, rawRightWidth)
+    if (newlyOpened.length > 0) {
+      const newest = newlyOpened[newlyOpened.length - 1]
+      useLayoutStore.getState().focusParams(newest.id)
+    } else if (dockedWindows.length === 0) {
+      const st = useLayoutStore.getState()
+      if (st.rightTab === 'params' || st.splitRight) {
+        st.setRightTab('ai')
+      }
+    }
+  }, [dockedWindows])
 
-  const showAiUnreadDot = snapshot.hasUnresolvedInterrupt && !effectiveSplit && rightTab !== 'ai'
+  const primaryDocked =
+    (activeDockedWinId !== null ? dockedWindows.find((w) => w.id === activeDockedWinId) : undefined) ??
+    dockedWindows[dockedWindows.length - 1] ??
+    null
+
+  const canSplit = viewportW >= MIN_SPLIT_VIEWPORT_W && dockedWindows.length > 0
+  const effectiveSplit = splitWing && canSplit
+  const showingParams = dockedWindows.length > 0 && (effectiveSplit || activeWingTab === 'params')
+
+  const maxWingAvail = Math.max(MIN_RIGHT_PARAMS_W, viewportW - (leftOpen ? outlinerWidth : 0) - 260)
+  const rawWingWidth =
+    activeWingTab === 'params' && dockedWindows.length > 0
+      ? Math.min(MAX_RIGHT_PARAMS_W, Math.max(MIN_RIGHT_PARAMS_W, wingParamsWidth))
+      : wingAiWidth
+  const computedWingWidth = effectiveSplit
+    ? Math.min(maxWingAvail, Math.max(320 + MIN_RIGHT_PARAMS_W, Math.min(840, Math.floor(viewportW * 0.56))))
+    : Math.min(maxWingAvail, rawWingWidth)
+
+  const showAiUnreadDot = snapshot.hasUnresolvedInterrupt && !effectiveSplit && showingParams
 
   return (
     <div className="studio-root" data-phase={snapshot.phase}>
-      <StudioTopbar snapshot={snapshot} overflowMenu={overflowMenu} historyControls={historyControls} />
+      <StudioTopbar overflowMenu={overflowMenu} historyControls={historyControls} />
 
       <div className="studio-body">
         <div
@@ -108,68 +134,26 @@ export function StudioShell({
           onClick={() => setMobileDrawer('none')}
         />
 
-        {leftOpen && (
-          <>
-            <div
-              className={`studio-left${mobileDrawer === 'left' ? ' is-mobile-open' : ''}`}
-              style={{ width: leftWidth }}
-            >
-              {outliner}
-            </div>
-            <DragResizer
-              orientation="vertical"
-              className="studio-left-resizer"
-              ariaLabel={t('studio.shell.resizeLeft')}
-              onDelta={(dx) => setLeftWidth(useLayoutStore.getState().leftWidth + dx)}
-            />
-          </>
-        )}
-
-        <main className="studio-center">
-          <div className="studio-viewport-slot">{viewport}</div>
-          <div className="studio-deck-slot">{deck}</div>
-        </main>
-
+        {/* LEFT WING: Unified single-row tabs (AI + open docked FLTK mirrored dialogs) */}
         {rightOpen && (
           <>
-            {!effectiveSplit && (
-              <DragResizer
-                orientation="vertical"
-                className="studio-right-resizer"
-                ariaLabel={t('studio.shell.resizeRight')}
-                onDelta={(dx) => {
-                  const s = useLayoutStore.getState()
-                  const maxAvail = Math.max(MIN_RIGHT_PARAMS_W, viewportW - (s.leftOpen ? s.leftWidth : 0) - 260)
-                  const effHoriz = s.dockSplitMode === 'horizontal' && dockedWindowCount >= 2
-                  const liveW =
-                    s.rightTab === 'params'
-                      ? Math.min(
-                          maxAvail,
-                          effHoriz
-                            ? Math.max(MIN_RIGHT_PARAMS_W, s.rightParamsWidth)
-                            : Math.min(MAX_RIGHT_PARAMS_W, Math.max(MIN_RIGHT_PARAMS_W, s.rightParamsWidth)),
-                        )
-                      : Math.min(maxAvail, s.rightAiWidth)
-                  setRightWidth(Math.min(maxAvail, liveW - dx))
-                }}
-              />
-            )}
             <aside
-              className={`studio-right${mobileDrawer === 'right' ? ' is-mobile-open' : ''}`}
-              style={{ width: computedRightWidth }}
+              className={`studio-wing${mobileDrawer === 'left' ? ' is-mobile-open' : ''}`}
+              style={{ width: computedWingWidth }}
               aria-label={t('studio.shell.rightWingAria')}
-              data-testid="studio-right-wing"
+              data-testid="studio-left-wing"
             >
-              <div className="studio-right-head">
-                <div className="studio-right-tabs" role="tablist">
+              <div className="studio-wing-head">
+                <div className="studio-unified-tabs" role="tablist" data-testid="unified-wing-tabs">
                   <button
                     type="button"
                     role="tab"
-                    aria-selected={effectiveSplit || rightTab === 'ai'}
-                    className={`studio-right-tab${!effectiveSplit && rightTab === 'ai' ? ' is-active' : ''}`}
+                    aria-selected={effectiveSplit || !showingParams}
+                    className={`studio-unified-tab is-ai${effectiveSplit || !showingParams ? ' is-active' : ''}`}
                     data-testid="agent-open"
-                    onClick={() => setRightTab('ai')}
+                    onClick={() => setWingTab('ai')}
                   >
+                    <span className="studio-tab-spark" aria-hidden="true">✦</span>
                     <span>AI</span>
                     {showAiUnreadDot && (
                       <span
@@ -178,16 +162,45 @@ export function StudioShell({
                       />
                     )}
                   </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={effectiveSplit || rightTab === 'params'}
-                    className={`studio-right-tab${!effectiveSplit && rightTab === 'params' ? ' is-active' : ''}`}
-                    data-testid="right-tab-params"
-                    onClick={() => setRightTab('params')}
-                  >
-                    <span>{t('studio.shell.paramsTab')}</span>
-                  </button>
+
+                  {dockedWindows.map((w) => {
+                    const isWinActive = showingParams && primaryDocked?.id === w.id
+                    return (
+                      <div
+                        key={w.id}
+                        data-testid={`fltk-dock-tab-${w.id}`}
+                        className={`studio-unified-tab${isWinActive ? ' is-active' : ''}`}
+                      >
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={isWinActive}
+                          className="studio-unified-tab-main"
+                          onClick={() => setActiveDockedWin(w.id)}
+                        >
+                          <span className="studio-unified-tab-label">{displayLabel(w.title || w.screen)}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="studio-unified-tab-act"
+                          title={t('inspector.undockTabTitle')}
+                          data-testid={`fltk-undock-tab-${w.id}`}
+                          onClick={() => setWindowDock(w.id, 'floating')}
+                        >
+                          ↗
+                        </button>
+                        <button
+                          type="button"
+                          className="studio-unified-tab-act"
+                          title={t('inspector.closeWindowTitle')}
+                          data-testid={`fltk-close-tab-${w.id}`}
+                          onClick={() => sendMirror({ op: 'close', win: w.id })}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    )
+                  })}
                 </div>
 
                 {canSplit && (
@@ -196,33 +209,75 @@ export function StudioShell({
                     size="xs"
                     data-testid="right-tab-split"
                     title={t('studio.shell.splitTitle')}
-                    onClick={() => toggleSplitRight(viewportW)}
+                    onClick={() => toggleSplitWing(viewportW)}
                   >
                     {t('studio.shell.split')}
                   </Button>
                 )}
               </div>
 
-              <div className="studio-right-body">
+              <div className="studio-wing-body">
                 {effectiveSplit ? (
                   <>
-                    <div className="studio-right-pane is-split-ai">{copilot}</div>
-                    <div className="studio-right-pane is-split-fltk">{inspector}</div>
+                    <div className="studio-wing-pane is-split-ai">{copilot}</div>
+                    <div className="studio-wing-pane is-split-fltk">{inspector}</div>
                   </>
-                ) : rightTab === 'ai' ? (
-                  <div className="studio-right-pane">{copilot}</div>
+                ) : showingParams ? (
+                  <div className="studio-wing-pane">{inspector}</div>
                 ) : (
-                  <div className="studio-right-pane">{inspector}</div>
+                  <div className="studio-wing-pane">{copilot}</div>
                 )}
               </div>
             </aside>
+
+            {!effectiveSplit && (
+              <DragResizer
+                orientation="vertical"
+                className="studio-wing-resizer"
+                ariaLabel={t('studio.shell.resizeRight')}
+                onDelta={(dx) => {
+                  const s = useLayoutStore.getState()
+                  const maxAvail = Math.max(MIN_RIGHT_PARAMS_W, viewportW - (s.leftOpen ? s.leftWidth : 0) - 260)
+                  const target = s.rightTab === 'params' && dockedWindows.length > 0 ? 'params' : 'ai'
+                  const liveW =
+                    target === 'params'
+                      ? Math.min(MAX_RIGHT_PARAMS_W, Math.max(MIN_RIGHT_PARAMS_W, s.rightParamsWidth))
+                      : s.rightAiWidth
+                  setWingWidth(Math.min(maxAvail, liveW + dx), target)
+                }}
+              />
+            )}
+          </>
+        )}
+
+        {/* CENTER STAGE: 3D Viewport + 2-Tab Bottom Engineering Deck */}
+        <main className="studio-center">
+          <div className="studio-viewport-slot">{viewport}</div>
+          <div className="studio-deck-slot">{deck}</div>
+        </main>
+
+        {/* RIGHT RAIL: Model Structure Tree & Workspace Files */}
+        {leftOpen && (
+          <>
+            <DragResizer
+              orientation="vertical"
+              className="studio-outliner-resizer"
+              ariaLabel={t('studio.shell.resizeLeft')}
+              onDelta={(dx) => setOutlinerWidth(useLayoutStore.getState().leftWidth - dx)}
+            />
+            <div
+              className={`studio-outliner${mobileDrawer === 'right' ? ' is-mobile-open' : ''}`}
+              style={{ width: outlinerWidth }}
+              data-testid="studio-right-outliner"
+            >
+              {outliner}
+            </div>
           </>
         )}
 
         <NativeWindowsHost floating={floatingWindows} mainWin={mainWindow} />
       </div>
 
-      <CommandPalette />
       {settingsModal}
     </div>
   )

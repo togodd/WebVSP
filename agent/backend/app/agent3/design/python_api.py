@@ -88,6 +88,10 @@ _TIER0_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
         ("add_packaging_bay", "add_hinge", "add_control_surface", "add_var_preset", "apply_var_preset", "geometry_set"),
     ),
     (
+        "Component Reuse & Airfoils",
+        ("insert_component", "get_airfoil_preset", "apply_airfoil_preset", "insert_vsp3_component"),
+    ),
+    (
         "Mass, Finalize & Audit",
         ("set_mass_props", "finalize_aircraft", "configure_vspaero", "audit_geometry", "model_summary"),
     ),

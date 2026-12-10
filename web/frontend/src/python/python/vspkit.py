@@ -33,11 +33,33 @@ from vspkit_airfoil import (  # noqa: F401
     airfoil_profile,
     set_airfoil,
 )
+from vspkit_airfoil_presets import (  # noqa: F401
+    AIRFOIL_PRESETS,
+    apply_airfoil_preset,
+    get_airfoil_preset,
+    list_airfoil_presets,
+)
 from vspkit_assemblies import (  # noqa: F401
     add_packaging_bay,
     add_prop_unit,
     add_tail_assembly,
     finalize_aircraft,
+)
+from vspkit_catalog import (  # noqa: F401
+    COMPONENT_CATALOG,
+    add_belly_fairing,
+    add_bemt_prop,
+    add_canopy,
+    add_human_crew,
+    add_landing_gear,
+    add_s_duct_inlet,
+    add_standard_payload,
+    add_turbofan_nacelle_pylon,
+    add_winglet,
+    get_component,
+    insert_component,
+    insert_vsp3_component,
+    list_components,
 )
 from vspkit_components import (  # noqa: F401
     add_conformal,
@@ -127,6 +149,8 @@ _VSPKIT_MODULES = frozenset({
     'vspkit_core',
     'vspkit_airfoil',
     'vspkit_airfoil_coords',
+    'vspkit_airfoil_presets',
+    'vspkit_catalog',
     'vspkit_geometry',
     'vspkit_bodies',
     'vspkit_aero',

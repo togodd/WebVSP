@@ -1,11 +1,7 @@
-"""Shared context for the agent engine.
+"""Shared context for the native v5 agent engine.
 
-The loop lives in `langchain_engine` (LangChain's `create_agent`); this class keeps the
-pieces both the engine and the tests need: the compact conversation history, the enabled
-skills block, confirmed memory, and the per-run cancellation/timeout state.
-
-There is no fallback planner and no JSON action protocol: without a model there is
-nothing to run, and the engine reports that instead of pretending to answer.
+The execution loop lives in `native_loop.py` (`NativeRuntime`); this base class keeps
+per-run cancellation/timeout helpers and compact history/skills/memory utilities.
 """
 from __future__ import annotations
 

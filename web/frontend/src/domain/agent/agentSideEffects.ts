@@ -2,6 +2,7 @@
  * Side-effects, progress folding, draft-snapshot retention, and telemetry hydration
  * extracted from `agentStore.ts` to keep the Zustand store lean and cycle-free.
  */
+import { enqueueCandidateLiveSync, syncWorkspaceFileFromToolResult } from '../../agent/liveSync'
 import { useCandidateView } from '../../agent/candidateView'
 import { useAgent } from '../../agent/store'
 import { agent3, type A3Event } from '../../agent/workbench/api3'
@@ -11,7 +12,6 @@ import {
   normalizeParmDiff,
   type CandidateConvergence,
 } from '../../kernel/transport/contractAdapter'
-import { previewProjectCandidate } from '../../kernel/transport/candidateArtifacts'
 import { asRecord } from '../../lib/records'
 import { useLedgerStore } from '../ledger/ledgerStore'
 import {
@@ -28,12 +28,21 @@ import {
 const MAX_REASONING_SNAPSHOTS = 64
 
 let ledgerRefreshTimer: number | null = null
-const autoPreviewInFlight = new Set<string>()
 const convergenceBySha = new Map<string, CandidateConvergence>()
 const CANDIDATE_PRODUCER_TOOLS = new Set([
+  'run_python',
   'vsp_edit',
   'vsp_python',
   'design_candidate_create',
+])
+const WORKSPACE_MUTATION_TOOLS = new Set([
+  'fs_write',
+  'workspace',
+  'workspace_save_candidate',
+  'workspace_write_text',
+  'workspace_mkdir',
+  'workspace_apply_change',
+  'workspace_restore',
 ])
 
 export function clearLedgerRefresh() {
@@ -95,32 +104,29 @@ export function inspectEventSideEffects(ev: A3Event, projectId: string | null, r
       candRef &&
       data.no_change !== true &&
       data.no_new_version !== true &&
-      data.snapshot_unchanged !== true &&
-      !autoPreviewInFlight.has(sha)
+      data.snapshot_unchanged !== true
     ) {
-      autoPreviewInFlight.add(sha)
-      void previewProjectCandidate(projectId, candRef, {
-        ...(hasAdvLinks ? { hasAdvLinks: true } : {}),
-        ...(parmDiff.length ? { parmDiff } : {}),
-        ...(effectiveConv ? { convergence: effectiveConv } : {}),
+      const label = typeof data.label === 'string' ? data.label : undefined
+      enqueueCandidateLiveSync(projectId, candRef, sha, {
+        label,
+        hints: {
+          ...(hasAdvLinks ? { hasAdvLinks: true } : {}),
+          ...(parmDiff.length ? { parmDiff } : {}),
+          ...(effectiveConv ? { convergence: effectiveConv } : {}),
+        },
       })
-        .catch(() => {
-          /* best-effort auto-preview; user can still click DeliverableStrip */
-        })
-        .finally(() => {
-          autoPreviewInFlight.delete(sha)
-          const latestConv = convergenceBySha.get(sha)
-          if (latestConv && useCandidateView.getState().digest === sha) {
-            useCandidateView.getState().updateSnapshotMeta(sha, { convergence: latestConv })
-          }
-        })
     }
+  }
+
+  const hasWrittenFiles = Array.isArray(data.files_written) && data.files_written.length > 0
+  if (refreshLedger && p.ok !== false && projectId && (WORKSPACE_MUTATION_TOOLS.has(tool) || hasWrittenFiles)) {
+    void syncWorkspaceFileFromToolResult(projectId, tool, data)
   }
 
   if (
     refreshLedger &&
     projectId &&
-    /(ledger|candidate|vspaero|compgeom|massprop|spec|evaluat|polar|analysis|study|vsp_analyze|vsp_edit|vsp_python)/i.test(tool)
+    /(ledger|candidate|vspaero|compgeom|massprop|spec|evaluat|polar|analysis|study|vsp_analyze|vsp_edit|vsp_python|run_python|fs_write)/i.test(tool)
   ) {
     if (ledgerRefreshTimer !== null) window.clearTimeout(ledgerRefreshTimer)
     ledgerRefreshTimer = window.setTimeout(() => {

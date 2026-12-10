@@ -9,6 +9,7 @@
  */
 import { useState } from 'react'
 import { useCandidateView } from '../../agent/candidateView'
+import { reconnectAgentBridge } from '../../agent/bridge'
 import { useAgent } from '../../agent/store'
 import { Button } from '../../design-system/primitives'
 import { useAgentStore } from '../../domain/agent/agentStore'
@@ -44,12 +45,40 @@ export function RuntimeCards({ snapshot }: { snapshot: StudioSnapshot }) {
   const focusGeom = useCandidateView((s) => s.focusGeom)
   const setDeckOpen = useLayoutStore((s) => s.setDeckOpen)
 
-  const [rejectReason, setRejectReason] = useState('')
-  const [selectedOpts, setSelectedOpts] = useState<string[]>([])
-  const [customAnswer, setCustomAnswer] = useState('')
+  const [rejectDraft, setRejectDraft] = useState<{ approvalId: string | null; text: string }>({
+    approvalId: null,
+    text: '',
+  })
+  const [questionDraft, setQuestionDraft] = useState<{
+    questionId: string | null
+    selected: string[]
+    custom: string
+  }>({ questionId: null, selected: [], custom: '' })
 
   const approval = pendingApprovals[0]
+  const activeApprovalId = approval?.id ?? null
+  const rejectReason = rejectDraft.approvalId === activeApprovalId ? rejectDraft.text : ''
+  const setRejectReason = (text: string) => setRejectDraft({ approvalId: activeApprovalId, text })
   const question = pendingQuestions[0]
+  const activeQuestionId = question?.question_id ?? null
+  const selectedOpts = questionDraft.questionId === activeQuestionId ? questionDraft.selected : []
+  const customAnswer = questionDraft.questionId === activeQuestionId ? questionDraft.custom : ''
+
+  const setSelectedOpts = (updater: string[] | ((cur: string[]) => string[])) => {
+    setQuestionDraft((prev) => {
+      const base = prev.questionId === activeQuestionId ? prev.selected : []
+      const next = typeof updater === 'function' ? updater(base) : updater
+      const custom = prev.questionId === activeQuestionId ? prev.custom : ''
+      return { questionId: activeQuestionId, selected: next, custom }
+    })
+  }
+  const setCustomAnswer = (custom: string) => {
+    setQuestionDraft((prev) => ({
+      questionId: activeQuestionId,
+      selected: prev.questionId === activeQuestionId ? prev.selected : [],
+      custom,
+    }))
+  }
 
   return (
     <>
@@ -67,6 +96,8 @@ export function RuntimeCards({ snapshot }: { snapshot: StudioSnapshot }) {
               variant="soft-danger"
               size="xs"
               onClick={() => {
+                clearError()
+                reconnectAgentBridge()
                 void connectAgent()
                 reconnectStream()
                 void loadTree().catch(() => {})
@@ -87,6 +118,7 @@ export function RuntimeCards({ snapshot }: { snapshot: StudioSnapshot }) {
           </div>
           <div className="rt-card-body">
             {t('card.outcomeUnknown.body')}
+            {lastError.message ? <div className="rt-card-meta">{lastError.message}</div> : null}
           </div>
           <div className="rt-card-actions">
             <Button
@@ -128,6 +160,16 @@ export function RuntimeCards({ snapshot }: { snapshot: StudioSnapshot }) {
           ? (approval.args.pinned_conflicts as Record<string, unknown>[])
           : []
         const isPinned = rawConflicts.length > 0
+        const argsPreview = !isPinned && approval.args && Object.keys(approval.args).length > 0
+          ? (() => {
+              try {
+                const raw = JSON.stringify(approval.args, null, 2)
+                return raw.length > 600 ? `${raw.slice(0, 600)}…` : raw
+              } catch {
+                return ''
+              }
+            })()
+          : ''
         return (
           <div className="rt-card tone-warning" data-testid="card-approval">
             <div className="rt-card-head">
@@ -137,6 +179,14 @@ export function RuntimeCards({ snapshot }: { snapshot: StudioSnapshot }) {
               <span className="rt-card-meta">{approval.tool}</span>
             </div>
             {approval.reason && <div className="rt-card-body">{approval.reason}</div>}
+            {argsPreview && (
+              <pre
+                className="rt-card-meta"
+                style={{ maxHeight: 140, overflow: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-word', margin: '4px 0 6px' }}
+              >
+                {argsPreview}
+              </pre>
+            )}
             {isPinned && (
               <table className="rt-pin-table" data-testid="card-approval-pinned-table">
                 <thead>
@@ -185,6 +235,18 @@ export function RuntimeCards({ snapshot }: { snapshot: StudioSnapshot }) {
               >
                 {t('card.approval.reject')}
               </Button>
+              {!isPinned && (
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => {
+                    setRejectReason('')
+                    void decideApproval(approval.id, true, 'thread')
+                  }}
+                >
+                  {t('card.approval.approveThread')}
+                </Button>
+              )}
               <Button
                 variant="primary"
                 size="xs"
@@ -343,7 +405,7 @@ export function RuntimeCards({ snapshot }: { snapshot: StudioSnapshot }) {
           )}
 
           <div className="rt-card-actions">
-            <Button variant="ghost" size="xs" onClick={() => setDeckOpen(true, 'constraints')}>
+            <Button variant="ghost" size="xs" onClick={() => setDeckOpen(true, 'aero')}>
               {t('card.candidate.openConstraints')}
             </Button>
           </div>

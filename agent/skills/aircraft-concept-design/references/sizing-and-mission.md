@@ -19,9 +19,14 @@ Use a common weight fraction and wing-loading grid for each operating point:
 ## Mission Mass & Energy Closure
 
 Build explicit mission segments (`climb`, `cruise`, `loiter`, `dash`, `hover`, `transition`, `descent`, `reserve`) with declared altitude, speed, duration, reserve fraction, propulsion/battery specific energy or TSFC/BSFC, and payload drops.
-- Use `design_ledger(action="screen")` / `design_ledger(action="tradeoff")` / `design_ledger(action="performance")` / `design_ledger(action="buildup")` (`version` is optional!) rather than ad-hoc arithmetic.
+- Use `run_python(runtime="engineering")` with `aerolib.screen(...)` / `aerolib.tradeoff(...)` / `aerolib.performance(...)` / `aerolib.buildup(...)` rather than ad-hoc arithmetic.
 - Always state the governing constraints, margin (Wh or kg), and most sensitive assumption. If closure fails, show the exact gap and which design variable must change — never silently relax a hard requirement.
 
-```json
-{"action": "performance", "performance": {"aircraft_class": "ga", "propulsion_type": "fuel", "engine_type": "piston", "cruise_altitude_m": 3000, "v_cruise_m_s": 75.0}}
+```python
+import aerolib as al
+perf = al.performance(
+    aircraft_class="ga", propulsion_type="fuel", engine_type="piston",
+    cruise_altitude_m=3000, v_cruise_m_s=75.0,
+)
+print(perf["summary"])
 ```

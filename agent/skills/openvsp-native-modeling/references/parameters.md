@@ -25,9 +25,7 @@ In declarative tool selectors, do not pass a scoped group such as `XSec_2` as a 
 
 ## Native Python Discovery
 
-Prefer `vsp_inspect(action='candidate', candidate_ref=..., geometry_id=...,
-include=['parameters'], parameter_names=[...])` for bounded readback. In a coordinated
-Python edit, `vk.find_parms(geom_id, 'Span')` returns native IDs, family `group`,
+In a `run_python(runtime="vsp")` script, `vk.find_parms(geom_id, 'Span')` returns native IDs, family `group`,
 scoped `display_group` (such as `XSec_1`), active flag and value.
 Use `vsp.GetParmName(pid)`, `GetParmDisplayGroupName(pid)` and `GetParmVal(pid)`
 when additional metadata is needed. Do not infer station scope from family alone.

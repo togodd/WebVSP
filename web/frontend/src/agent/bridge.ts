@@ -29,32 +29,99 @@ export function startAgentBridge(options: BridgeOptions = {}): () => void {
   let closed = false
   let socket: WebSocket | null = null
   let retry: ReturnType<typeof setTimeout> | undefined
+  let heartbeat: ReturnType<typeof setInterval> | undefined
+
+  const HEARTBEAT_INTERVAL_MS = 15_000
+  const HEARTBEAT_TIMEOUT_MS = 10_000
+
+  const clearHeartbeat = () => {
+    if (heartbeat !== undefined) {
+      clearInterval(heartbeat)
+      heartbeat = undefined
+    }
+  }
 
   const scheduler = new BridgeScheduler()
   const controllers = new Set<AbortController>()
 
   const open = () => {
     if (closed) return
+    clearHeartbeat()
     const connection = new WebSocket(url)
     socket = connection
-    connection.onopen = () => {
-      connection.send(JSON.stringify({ type: 'hello', session_id: getEngineSessionId(), runtime: { engine: 'webvsp' } }))
-    }
+    let awaitingPongSince: number | null = null
     // Live writes cannot be rolled back by cancelling their transport. Isolated
     // operations can be terminated because they never own the page model.
     const queued = new Map<string, { cancelled: boolean; controller: AbortController; isolated: boolean }>()
+
+    const dropConnection = (scheduleRetry: boolean) => {
+      for (const request of queued.values()) if (request.isolated) request.controller.abort()
+      if (socket === connection) {
+        socket = null
+        clearHeartbeat()
+        useAgent.getState().setBridgeConnected(false)
+        if (scheduleRetry && !closed && retry === undefined) {
+          retry = setTimeout(() => {
+            retry = undefined
+            open()
+          }, 2000)
+        }
+      }
+      try { connection.close() } catch { /* ignore */ }
+    }
+
+    connection.onopen = () => {
+      if (closed || socket !== connection) {
+        try { connection.close() } catch { /* ignore */ }
+        return
+      }
+      useAgent.getState().setBridgeConnected(true)
+      connection.send(JSON.stringify({ type: 'hello', session_id: getEngineSessionId(), runtime: { engine: 'webvsp' } }))
+      heartbeat = setInterval(() => {
+        if (closed || socket !== connection || connection.readyState !== WebSocket.OPEN) {
+          clearHeartbeat()
+          return
+        }
+        const now = performance.now()
+        if (awaitingPongSince !== null && now - awaitingPongSince >= HEARTBEAT_TIMEOUT_MS) {
+          // Detach and schedule reconnect immediately rather than waiting 30-60s for a half-open TCP close handshake.
+          dropConnection(true)
+          return
+        }
+        if (awaitingPongSince === null) {
+          awaitingPongSince = now
+          try {
+            connection.send(JSON.stringify({ type: 'ping', ts: Date.now() }))
+          } catch {
+            dropConnection(true)
+          }
+        }
+      }, HEARTBEAT_INTERVAL_MS)
+    }
     const cancelledReceipt = {
       ok: false, code: 'CANCELLED', effect_state: 'no_change', message: 'The browser call was cancelled.',
     }
     connection.onmessage = async (event) => {
+      if (closed || socket !== connection) return
       const receivedAt = performance.now()
-      let message: { type?: string; id?: string; api?: string; expires_at_ms?: number; measure_bridge?: boolean; args?: Record<string, unknown> }
+      let message: {
+        type?: string
+        id?: string
+        api?: string
+        timeout_ms?: number
+        expires_at_ms?: number
+        measure_bridge?: boolean
+        args?: Record<string, unknown>
+      }
       try {
         message = JSON.parse(String(event.data))
       } catch {
         return
       }
       if (!message || typeof message !== 'object' || Array.isArray(message)) return
+      // Any valid server frame proves the socket is alive.
+      awaitingPongSince = null
+      if (message.type === 'pong' || message.type === 'welcome') return
       if (typeof message.id !== 'string' || !message.id) return
       if (message.type === 'cancel') {
         const request = queued.get(message.id)
@@ -65,10 +132,13 @@ export function startAgentBridge(options: BridgeOptions = {}): () => void {
         return
       }
       if (typeof message.api !== 'string' || !message.api || queued.has(message.id)) return
-      const { api, id, expires_at_ms } = message
-      // Convert the wire timestamp once; subsequent queue time uses a monotonic clock.
-      const deadline = typeof expires_at_ms === 'number' && Number.isSafeInteger(expires_at_ms)
-        ? performance.now() + (expires_at_ms - Date.now()) : undefined
+      const { api, id, timeout_ms, expires_at_ms } = message
+      // Prefer relative timeout_ms to stay immune to browser/server wall-clock skew.
+      const deadline = typeof timeout_ms === 'number' && Number.isFinite(timeout_ms) && timeout_ms > 0
+        ? performance.now() + timeout_ms
+        : typeof expires_at_ms === 'number' && Number.isSafeInteger(expires_at_ms)
+          ? performance.now() + (expires_at_ms - Date.now())
+          : undefined
       const request = { cancelled: false, controller: new AbortController(), isolated: bridgeLane(api) === 'isolated' }
       controllers.add(request.controller)
       queued.set(id, request)
@@ -133,26 +203,46 @@ export function startAgentBridge(options: BridgeOptions = {}): () => void {
     }
     connection.onclose = () => {
       for (const request of queued.values()) if (request.isolated) request.controller.abort()
-      if (socket !== connection) return
+      if (closed || socket !== connection) return
+      clearHeartbeat()
       socket = null
-      if (!closed) retry = setTimeout(open, 2000)
+      useAgent.getState().setBridgeConnected(false)
+      if (!closed && retry === undefined) {
+        retry = setTimeout(() => {
+          retry = undefined
+          open()
+        }, 2000)
+      }
     }
-    connection.onerror = () => connection.close()
+    connection.onerror = () => dropConnection(true)
   }
 
   const reconnect = () => {
-    if (closed || socket !== null) return
+    if (closed) return
     clearTimeout(retry)
+    retry = undefined
+    if (socket !== null) {
+      const stale = socket
+      socket = null
+      clearHeartbeat()
+      useAgent.getState().setBridgeConnected(false)
+      try { stale.close() } catch { /* ignore */ }
+    }
     open()
   }
   reconnectActiveBridge = reconnect
   open()
   return () => {
     closed = true
+    clearHeartbeat()
     if (reconnectActiveBridge === reconnect) reconnectActiveBridge = undefined
     if (retry) clearTimeout(retry)
+    retry = undefined
     for (const controller of controllers) controller.abort()
-    socket?.close()
+    const stale = socket
+    socket = null
+    try { stale?.close() } catch { /* ignore */ }
+    useAgent.getState().setBridgeConnected(false)
   }
 }
 

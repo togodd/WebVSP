@@ -1,15 +1,12 @@
 """Backend SQLite, checkpoint, artifact, and upload extraction for unified project bundle export."""
 from __future__ import annotations
 
-import sqlite3
-from contextlib import closing
 from typing import Any
 
 from fastapi import HTTPException
 
 from app.agent3.persistence.schema import vision_round_scope
 from app.bootstrap import AppState
-from app.store.connection import connect as connect_sqlite
 
 from .bundle_codec import (
     A3_TABLES_BY_PROJECT,
@@ -70,10 +67,11 @@ def export_backend_state(
 
         if thread_ids:
             q = ",".join("?" for _ in thread_ids)
-            for table in ("a3_runs", "a3_run_audit", "a3_events", "a3_approvals", "a3_thread_attachments", "a3_engineering_tasks"):
+            for table in ("a3_runs", "a3_run_audit", "a3_events", "a3_messages", "a3_approvals", "a3_thread_attachments", "a3_engineering_tasks"):
                 if not table_exists(conn, table):
                     continue
-                rows = conn.execute(f"SELECT * FROM {table} WHERE thread_id IN ({q})", thread_ids).fetchall()
+                order_clause = " ORDER BY id ASC" if table == "a3_messages" else ""
+                rows = conn.execute(f"SELECT * FROM {table} WHERE thread_id IN ({q}){order_clause}", thread_ids).fetchall()
                 serialized = [serialize_row(r) for r in rows]
                 if table == "a3_runs":
                     for item in serialized:
@@ -110,56 +108,8 @@ def export_backend_state(
             ).fetchall()
             a3_tables["a3_vision_rounds"] = [serialize_row(r) for r in rows]
 
+    # Native v5 stores conversation history directly in `a3_messages` inside `agent.db` (zero checkpoints.db).
     checkpoints_data: dict[str, list[dict[str, Any]]] = {"checkpoints": [], "writes": []}
-    cp_path = state.settings.home / "checkpoints.db"
-    thread_ids = [str(r["id"]) for r in a3_tables.get("a3_threads", [])]
-    if thread_ids:
-        from langgraph.checkpoint.sqlite import SqliteSaver
-
-        from app.agent3.persistence.checkpoints import get_checkpointer
-
-        def _cur_table_exists(cur: sqlite3.Cursor, table: str) -> bool:
-            row = cur.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
-                (table,),
-            ).fetchone()
-            return row is not None
-
-        def _read_cp_tables(conn: sqlite3.Connection) -> None:
-            started_tx = False
-            with closing(conn.cursor()) as cur:
-                cur.row_factory = sqlite3.Row
-                if not conn.in_transaction:
-                    cur.execute("BEGIN")
-                    started_tx = True
-                try:
-                    for table in ("checkpoints", "writes"):
-                        if _cur_table_exists(cur, table):
-                            rows = cur.execute(
-                                f"SELECT * FROM {table} WHERE thread_id IN ({q})",
-                                thread_ids,
-                            ).fetchall()
-                            checkpoints_data[table] = [serialize_row(r) for r in rows]
-                finally:
-                    if started_tx:
-                        try:
-                            cur.execute("ROLLBACK")
-                        except sqlite3.Error:
-                            pass
-
-        active_cp = getattr(state, "a3checkpointer", None)
-        if isinstance(active_cp, SqliteSaver) or cp_path.is_file():
-            q = ",".join("?" for _ in thread_ids)
-            saver = get_checkpointer(state, state.settings.home)
-            if isinstance(saver, SqliteSaver):
-                with saver.lock:
-                    _read_cp_tables(saver.conn)
-            elif cp_path.is_file():
-                try:
-                    with connect_sqlite(cp_path) as cp_conn:
-                        _read_cp_tables(cp_conn)
-                except sqlite3.Error:
-                    checkpoints_data = {"checkpoints": [], "writes": []}
 
     upload_root = state.settings.home / "uploads" / project_id
     if upload_root.is_dir():

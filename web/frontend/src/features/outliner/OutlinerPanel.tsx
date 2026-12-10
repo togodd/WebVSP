@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useLiveSyncStore } from '../../agent/liveSync'
 import { api } from '../../api/client'
 import { Button, Popover } from '../../design-system/primitives'
 import { geomTypeLabel, useLocale, useT } from '../../i18n'
@@ -6,6 +7,7 @@ import { useLayoutStore } from '../../shell/layoutStore'
 import { useStore } from '../../store'
 import { BranchFilesList } from './BranchFilesList'
 import { GeomTreeList } from './GeomTreeList'
+import { SaveAsComponentForm } from './SaveAsComponentForm'
 import { SetsSurfaceBar } from './SetsSurfaceBar'
 import './outliner.css'
 
@@ -17,11 +19,14 @@ export function OutlinerPanel() {
   const geomTypes = useStore((s) => s.geomTypes)
   const run = useStore((s) => s.run)
   const loadTree = useStore((s) => s.loadTree)
+  const aiSyncing = useLiveSyncStore((s) => s.syncing)
 
   const [tab, setTab] = useState<'structure' | 'files'>('structure')
   const [searchOpen, setSearchOpen] = useState(false)
   const [filter, setFilter] = useState('')
   const [addOpen, setAddOpen] = useState(false)
+  const [saveComponentOpen, setSaveComponentOpen] = useState(false)
+  const [saveComponentStatus, setSaveComponentStatus] = useState('')
 
   const orderedTypes = (() => {
     const all = geomTypes.length ? geomTypes : COMMON_TYPES
@@ -66,6 +71,15 @@ export function OutlinerPanel() {
         </div>
 
         <div className="outliner-tools">
+          {aiSyncing && (
+            <span
+              className="outliner-sync-badge"
+              data-testid="outliner-ai-syncing"
+              title={t('outliner.aiSyncingTitle')}
+            >
+              {t('outliner.aiSyncing')}
+            </span>
+          )}
           <Button
             variant="ghost"
             size="xs"
@@ -89,6 +103,21 @@ export function OutlinerPanel() {
                 onClick={() => useLayoutStore.getState().setStarterLibraryOpen(true)}
               >
                 {t('outliner.libraryBtn')}
+              </Button>
+              <Button
+                variant="ghost"
+                size="xs"
+                iconOnly
+                data-testid="outliner-save-component-btn"
+                title={t('outliner.saveAsComponentTitle')}
+                aria-label={t('outliner.saveAsComponentTitle')}
+                aria-pressed={saveComponentOpen}
+                onClick={() => {
+                  setSaveComponentOpen((open) => !open)
+                  setSaveComponentStatus('')
+                }}
+              >
+                ⤓
               </Button>
               <Popover
               open={addOpen}
@@ -142,6 +171,20 @@ export function OutlinerPanel() {
             }
           />
         </div>
+      )}
+
+      {saveComponentStatus && tab === 'structure' && (
+        <div className="files-banner" role="status" data-testid="outliner-save-component-status">{saveComponentStatus}</div>
+      )}
+
+      {tab === 'structure' && saveComponentOpen && (
+        <SaveAsComponentForm
+          onClose={() => setSaveComponentOpen(false)}
+          onSaved={(name) => {
+            setSaveComponentOpen(false)
+            setSaveComponentStatus(t('outliner.saveComponentSaved', { name }))
+          }}
+        />
       )}
 
       <div className="outliner-body" id={tab === 'files' ? 'right-pane-workspace' : undefined}>

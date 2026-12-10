@@ -72,7 +72,6 @@
 .m-float-title {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
   height: 34px;
   padding: 0 8px 0 12px;
@@ -84,7 +83,20 @@
   cursor: move;
   user-select: none;
 }
-.m-float-title > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-float-title-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.m-float-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
 .m-float-title button {
   width: 24px;
   height: 24px;

@@ -6,10 +6,16 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { startAgentBridge } from '../agent/bridge'
-import { useCandidateApply } from '../agent/candidateApply'
+import { runWithApplyTransaction, useCandidateApply } from '../agent/candidateApply'
 import { useCandidateView } from '../agent/candidateView'
+import {
+  cancelPendingLiveSync,
+  installWorkspaceServerPush,
+  syncServerWorkspaceToBrowser,
+  useLiveSyncStore,
+} from '../agent/liveSync'
 import { useAgent } from '../agent/store'
-import { connectEvents } from '../api/client'
+import { api, connectEvents } from '../api/client'
 import type { ServerEvent } from '../api/types'
 import { useWorkspacePersistence } from '../api/workspacePersistence'
 import { useAgentStore } from '../domain/agent/agentStore'
@@ -17,19 +23,15 @@ import { useConsole } from '../domain/console/consoleStore'
 import { useHistoryStore } from '../domain/history/historyStore'
 import { useLedgerStore } from '../domain/ledger/ledgerStore'
 import { selectStudioState } from '../domain/projection/selectStudioState'
-import { useRelayStore } from '../domain/relay/relayStore'
+import { clearManualBaseline, useRelayStore } from '../domain/relay/relayStore'
 import { PythonDeckPane } from '../features/console/PythonDeckPane'
 import { CopilotPanel } from '../features/copilot/CopilotPanel'
+import { AeroPerformancePane } from '../features/engineering-deck/AeroPerformancePane'
 import { BottomEngineeringDeck } from '../features/engineering-deck/BottomEngineeringDeck'
-import { ConstraintsPolarPane } from '../features/engineering-deck/ConstraintsPolarPane'
-import { DesignTreePane } from '../features/engineering-deck/DesignTreePane'
-import { EnvelopesModesPane } from '../features/engineering-deck/EnvelopesModesPane'
-import { PerformancePane } from '../features/engineering-deck/PerformancePane'
 import { CadExportModal } from '../features/export/CadExportModal'
 import { exportProjectBundle, importProjectBundle } from '../features/export/projectBundleClient'
 import { HistoryControls } from '../features/history/HistoryControls'
 import { FltkInspectorHost } from '../features/inspector/FltkInspectorHost'
-import { exportNativeResultCsv, listNativeResults } from '../features/inspector/nativeResultsCsv'
 import { OutlinerPanel } from '../features/outliner/OutlinerPanel'
 import { StarterLibraryModal } from '../features/starters/StarterLibraryModal'
 import { StudioViewport } from '../features/viewport/StudioViewport'
@@ -41,44 +43,27 @@ import { useMirror } from '../mirror/store'
 import type { MDialog, MirrorMsg, MWidget, MWindow } from '../mirror/types'
 import { useStore } from '../store'
 import { startAutosave } from '../workspace/autosave'
+import { clearWorkspaceModelAssociation } from '../workspace/modelAssociation'
 import { useBlenderKeys } from './blenderKeys'
 import { useLayoutStore } from './layoutStore'
 import { installProgramHostHooks } from './programHost'
-import { registerCommands, registerDeckPanel } from './registry'
+import { registerDeckPanel } from './registry'
 import { StudioShell } from './StudioShell'
 import { nextTaskId, useTaskStore } from './taskStore'
 
 installProgramHostHooks()
 
-// Register Bottom Engineering Deck panels declaratively once
+// Register Bottom Engineering Deck panels declaratively once (2 focused tabs)
 registerDeckPanel({
-  id: 'constraints',
-  titleKey: 'studio.deckTab.constraints',
+  id: 'aero',
+  titleKey: 'studio.deckTab.aero',
   order: 1,
-  component: ConstraintsPolarPane,
-})
-registerDeckPanel({
-  id: 'envelopes',
-  titleKey: 'studio.deckTab.envelopes',
-  order: 2,
-  component: EnvelopesModesPane,
-})
-registerDeckPanel({
-  id: 'performance',
-  titleKey: 'studio.deckTab.performance',
-  order: 3,
-  component: PerformancePane,
-})
-registerDeckPanel({
-  id: 'tree',
-  titleKey: 'studio.deckTab.tree',
-  order: 4,
-  component: DesignTreePane,
+  component: AeroPerformancePane,
 })
 registerDeckPanel({
   id: 'python',
   titleKey: 'studio.deckTab.python',
-  order: 5,
+  order: 2,
   component: PythonDeckPane,
 })
 
@@ -103,10 +88,12 @@ export function StudioApp() {
   const windows = useMirror((s) => s.windows)
 
   const agentConnected = useAgent((s) => s.connected)
+  const bridgeConnected = useAgent((s) => s.bridgeConnected)
   const projectId = useAgent((s) => s.projectId)
   const connectAgent = useAgent((s) => s.connect)
 
   const locale = useLocale((s) => s.locale)
+  const sseConnected = useAgentStore((s) => s.sseConnected)
   const runActive = useAgentStore((s) => s.runActive)
   const stopping = useAgentStore((s) => s.stopping)
   const task = useAgentStore((s) => s.task)
@@ -296,21 +283,44 @@ export function StudioApp() {
     return startAgentBridge()
   }, [connected, connectAgent])
 
+  // 3b. Push user-initiated browser `/work` mutations back to authoritative server `/work`
+  useEffect(() => installWorkspaceServerPush(), [])
+
   // 4. Load threads & engineering ledger when Agent backend is connected; only wipe local undo/pins on genuine project switch
   useEffect(() => {
     if (!agentConnected || !projectId) return
+    let cancelled = false
     const switched = prevProjectIdRef.current !== null && prevProjectIdRef.current !== projectId
     prevProjectIdRef.current = projectId
-    if (switched) {
-      useAgentStore.getState().resetForProjectSwitch()
-      useCandidateView.getState().clear()
-      useCandidateApply.getState().clearUndo()
-      useHistoryStore.getState().clearCheckpoints()
-      useLedgerStore.getState().reset()
-      useRelayStore.getState().clearPins()
+    const importedLiveModel = useLiveSyncStore.getState().consumeImportedProject(projectId)
+    const runSwitch = async () => {
+      if (switched) {
+        cancelPendingLiveSync()
+        useAgentStore.getState().resetForProjectSwitch()
+        useCandidateView.getState().clear()
+        useCandidateApply.getState().clearUndo()
+        useLiveSyncStore.getState().clearSync()
+        useHistoryStore.getState().clearCheckpoints()
+        useLedgerStore.getState().reset()
+        useRelayStore.getState().clearPins()
+        clearManualBaseline()
+        if (!importedLiveModel) {
+          clearWorkspaceModelAssociation()
+          await runWithApplyTransaction(async () => {
+            await api.newFile()
+            await useStore.getState().loadTree()
+          }).catch(() => {})
+        }
+      }
+      if (cancelled || useAgent.getState().projectId !== projectId) return
+      void useAgentStore.getState().loadThreads(projectId)
+      void useLedgerStore.getState().refresh(projectId)
+      void syncServerWorkspaceToBrowser(projectId)
     }
-    void useAgentStore.getState().loadThreads(projectId)
-    void useLedgerStore.getState().refresh(projectId)
+    void runSwitch()
+    return () => {
+      cancelled = true
+    }
   }, [agentConnected, projectId])
 
   // 5. Reconcile Relay baseline & non-destructively refresh RelayBar preview on model edits
@@ -340,171 +350,8 @@ export function StudioApp() {
     }
   }, [incomingScript])
 
-  // 7. Register global commands & Ctrl+` Python console toggle
+  // 7. Global keyboard shortcuts (?, Ctrl+` Python console, Ctrl+Z/Y undo/redo)
   useEffect(() => {
-    const unregister = registerCommands([
-      {
-        id: 'mode.design',
-        groupKey: 'cmd.group.mode',
-        titleKey: 'cmd.title.modeDesign',
-        run: () => useLayoutStore.getState().setMode('design'),
-      },
-      {
-        id: 'mode.codesign',
-        groupKey: 'cmd.group.mode',
-        titleKey: 'cmd.title.modeCodesign',
-        run: () => useLayoutStore.getState().setMode('codesign'),
-      },
-      {
-        id: 'mode.aero',
-        groupKey: 'cmd.group.mode',
-        titleKey: 'cmd.title.modeAero',
-        run: () => useLayoutStore.getState().setMode('aero'),
-      },
-      {
-        id: 'view.fit',
-        groupKey: 'cmd.group.view',
-        titleKey: 'cmd.title.viewFit',
-        shortcut: 'F',
-        run: () => useStore.getState().requestView('fit'),
-      },
-      {
-        id: 'view.bg.dark',
-        groupKey: 'cmd.group.view',
-        titleKey: 'cmd.title.bgDark',
-        run: () => useLayoutStore.getState().setViewportBg('dark'),
-      },
-      {
-        id: 'view.bg.studio',
-        groupKey: 'cmd.group.view',
-        titleKey: 'cmd.title.bgStudio',
-        run: () => useLayoutStore.getState().setViewportBg('studio'),
-      },
-      {
-        id: 'view.bg.paper',
-        groupKey: 'cmd.group.view',
-        titleKey: 'cmd.title.bgPaper',
-        run: () => useLayoutStore.getState().setViewportBg('paper'),
-      },
-      {
-        id: 'deck.constraints',
-        groupKey: 'cmd.group.deck',
-        titleKey: 'cmd.title.deckConstraints',
-        run: () => useLayoutStore.getState().setDeckOpen(true, 'constraints'),
-      },
-      {
-        id: 'deck.envelopes',
-        groupKey: 'cmd.group.deck',
-        titleKey: 'cmd.title.deckEnvelopes',
-        run: () => useLayoutStore.getState().setDeckOpen(true, 'envelopes'),
-      },
-      {
-        id: 'deck.performance',
-        groupKey: 'cmd.group.deck',
-        titleKey: 'cmd.title.deckPerformance',
-        run: () => useLayoutStore.getState().setDeckOpen(true, 'performance'),
-      },
-      {
-        id: 'deck.tree',
-        groupKey: 'cmd.group.deck',
-        titleKey: 'cmd.title.deckTree',
-        run: () => useLayoutStore.getState().setDeckOpen(true, 'tree'),
-      },
-      {
-        id: 'deck.python',
-        groupKey: 'cmd.group.deck',
-        titleKey: 'cmd.title.deckPython',
-        shortcut: 'Ctrl+`',
-        run: () => {
-          const s = useLayoutStore.getState()
-          s.setDeckOpen(!(s.deckOpen && s.activeDeckTab === 'python'), 'python')
-        },
-      },
-      {
-        id: 'history.undo',
-        groupKey: 'cmd.group.edit',
-        titleKey: 'cmd.title.undo',
-        shortcut: 'Ctrl+Z',
-        run: () => void useHistoryStore.getState().performUndo(),
-      },
-      {
-        id: 'history.redo',
-        groupKey: 'cmd.group.edit',
-        titleKey: 'cmd.title.redo',
-        shortcut: 'Ctrl+Shift+Z',
-        run: () => void useHistoryStore.getState().performRedo(),
-      },
-      {
-        id: 'history.checkpoint',
-        groupKey: 'cmd.group.edit',
-        titleKey: 'cmd.title.checkpoint',
-        run: () => void useHistoryStore.getState().captureCheckpoint('manual', t('history.manualCheckpointPlain')),
-      },
-      {
-        id: 'results.exportCsv',
-        groupKey: 'cmd.group.analysisExport',
-        titleKey: 'cmd.title.exportCsv',
-        run: () => {
-          void (async () => {
-            try {
-              const list = await listNativeResults()
-              if (!list.length) {
-                showBundleNotice(t('studio.results.noneToExport'), 4000)
-                return
-              }
-              const res = await exportNativeResultCsv(list[0], false)
-              showBundleNotice(
-                t('studio.results.exportedCsv', {
-                  filename: res.filename,
-                  bytes: res.bytes.toLocaleString(),
-                }),
-                5000,
-              )
-            } catch (err) {
-              showBundleNotice(err instanceof Error ? err.message : String(err))
-            }
-          })()
-        },
-      },
-      {
-        id: 'starter.library',
-        groupKey: 'cmd.group.modeling',
-        titleKey: 'cmd.title.starterLibrary',
-        run: () => useLayoutStore.getState().setStarterLibraryOpen(true),
-      },
-      {
-        id: 'export.cad',
-        groupKey: 'cmd.group.export',
-        titleKey: 'cmd.title.exportCad',
-        run: () => useLayoutStore.getState().setCadExportOpen(true),
-      },
-      {
-        id: 'bundle.export',
-        groupKey: 'cmd.group.project',
-        titleKey: 'cmd.title.exportBundle',
-        run: () => handleExportBundle(),
-      },
-      {
-        id: 'bundle.import',
-        groupKey: 'cmd.group.project',
-        titleKey: 'cmd.title.importBundle',
-        run: () => handleImportBundleTrigger(),
-      },
-      {
-        id: 'shortcuts.open',
-        groupKey: 'cmd.group.settings',
-        titleKey: 'cmd.title.shortcuts',
-        shortcut: '?',
-        run: () => useLayoutStore.getState().setShortcutsOpen(true),
-      },
-      {
-        id: 'settings.open',
-        groupKey: 'cmd.group.settings',
-        titleKey: 'cmd.title.settings',
-        run: () => useLayoutStore.getState().setSettingsOpen(true),
-      },
-    ])
-
     const onKey = (e: KeyboardEvent) => {
       if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         const target = e.target as HTMLElement | null
@@ -550,10 +397,9 @@ export function StudioApp() {
     }
     window.addEventListener('keydown', onKey)
     return () => {
-      unregister()
       window.removeEventListener('keydown', onKey)
     }
-  }, [handleExportBundle, handleImportBundleTrigger, showBundleNotice])
+  }, [])
 
   // 8. Partition OpenVSP mirror windows into docked vs floating (GeomBrowser stays headless in useMirror)
   const dockOverrides = useLayoutStore((s) => s.dockOverrides)
@@ -580,6 +426,8 @@ export function StudioApp() {
         locale,
         engineConnected: connected,
         agentConnected,
+        bridgeConnected,
+        sseConnected,
         tree,
         candidateLabel: candLabel,
         candidateDigest: candDigest,
@@ -602,6 +450,8 @@ export function StudioApp() {
       locale,
       connected,
       agentConnected,
+      bridgeConnected,
+      sseConnected,
       tree,
       candLabel,
       candDigest,
@@ -660,8 +510,8 @@ export function StudioApp() {
       )}
       <StudioShell
         snapshot={snapshot}
+        dockedWindows={dockedWins}
         floatingWindows={floatingWins}
-        dockedWindowCount={dockedWins.length}
         mainWindow={mainWin}
         overflowMenu={
           <WorkspaceMenu
@@ -672,7 +522,7 @@ export function StudioApp() {
         historyControls={<HistoryControls />}
         outliner={<OutlinerPanel />}
         viewport={<StudioViewport snapshot={snapshot} />}
-        deck={<BottomEngineeringDeck snapshot={snapshot} />}
+        deck={<BottomEngineeringDeck />}
         copilot={<CopilotPanel snapshot={snapshot} />}
         inspector={<FltkInspectorHost windows={dockedWins} />}
         settingsModal={

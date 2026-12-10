@@ -20,7 +20,7 @@ Prefer `vk.configure_vspaero(mode='vlm')` for wing/body concepts: only WING (and
 ## Airfoils, Reynolds Number, and Drag Components
 
 - `Re = rho * V * c / mu` varies across root, tip, low-speed, and cruise conditions.
-- A section code or coordinate file provides geometry, not viscous `CLmax`, transition, or stall order; use NeuralFoil (`design_ledger(action="airfoil")`) or sourced polars when those drive the conclusion. Custom coordinates must be ordered, closed, normalized, and read back; reflex requires a compatible camber line.
+- A section code or coordinate file provides geometry, not viscous `CLmax`, transition, or stall order; use NeuralFoil via `run_python(runtime="engineering")` (`aerolib.airfoil(...)`) or sourced polars when those drive the conclusion. Custom coordinates must be ordered, closed, normalized, and read back; reflex requires a compatible camber line.
 - Keep drag components distinct and never double-count:
   - **Parasite drag**: wetted-area + form-factor buildup with explicit units (`LengthUnit=2, VelocityUnit=1, AltLengthUnit=1, FreestreamPropChoice=0` for SI).
   - **Induced drag**: from converged VSPAERO polar or declared lifting-line relation.

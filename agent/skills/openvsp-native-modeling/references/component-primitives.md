@@ -1,6 +1,27 @@
 # Aerospace Component Library & Native Primitives
 
-All builders live in `vspkit_assemblies.py`, `vspkit_geometry.py`, and `vspkit_components.py` and produce 100% native OpenVSP geometries editable in FLTK/WASM/VSPAERO. Compose any aircraft configuration from independent functional components instead of copying fixed whole-aircraft templates.
+All builders live in `vspkit_assemblies.py`, `vspkit_geometry.py`, `vspkit_components.py`, and `vspkit_catalog.py` and produce 100% native OpenVSP geometries editable in FLTK/WASM/VSPAERO. Compose any aircraft configuration from independent functional components instead of copying fixed whole-aircraft templates.
+
+## Catalog Discovery and Reuse
+
+Call `fs_read(path="/docs/api/components", pattern=...)` before a build. The result contains compact builtin component cards, matching builtin/UIUC airfoil names, and saved project/global component metadata. Pass `path="/docs/api/components/wing.transport"` (or another exact ID) for full `params`, `mount`, and an example beginning with `vk.insert_component(...)`.
+
+```python
+wing = vk.insert_component(
+    "wing.transport",
+    name="MainWing",
+    span=16.0,
+    area=28.0,
+    taper=0.45,
+    sweep_deg=20.0,
+)
+vk.apply_airfoil_preset(wing["geom_id"], "sc20410", stations="all")
+
+# Saved project/global components are staged read-only when insert_vsp3_component is used.
+reused = vk.insert_vsp3_component("project://my_component", name_prefix="Reuse")
+```
+
+`insert_component` validates catalog parameter bounds, parent types, and mount anchors before native construction. Its receipt includes `component_id`, `geom_id`, `geom_ids`, `params_applied`, `set_indices`, and native `bbox`. Use those IDs for `vk.set_mass_props`, controls, `geometry_set`, and `finalize_aircraft`; do not infer geometry from the display name. `vk.get_airfoil_preset(name)` returns the complete offline preset (including Kulfan coefficients) when custom station work is needed; `vk.apply_airfoil_preset(...)` is the normal verified write path. Saved `.vsp3` insertion returns `inserted_geom_ids` and `top_level_geom_ids`, which are the authoritative readback for subsequent edits.
 
 ## 1. High-Level Aerospace Component Assemblies (`vspkit_assemblies.py`)
 
@@ -87,7 +108,7 @@ print({'parents': [vsp.GetGeomParent(duct['geom_id']), vsp.GetGeomParent(rotor['
        'poses': poses, 'radial_tip_clearance': rotor['radial_tip_clearance']})
 ```
 
-Declare each native parent explicitly as above, and retain `HINGE → BOR → PROP`; never reparent the rotor directly to the hinge. Read `GetGeomParent`, absolute position/direction and BOR throat clearance at both poses. `add_prop` remains the open-rotor primitive. If CSP refuses Python, submit localized parameter changes through `vsp_edit` and report that native pose evidence was not collected.
+Declare each native parent explicitly as above, and retain `HINGE → BOR → PROP`; never reparent the rotor directly to the hinge. Read `GetGeomParent`, absolute position/direction and BOR throat clearance at both poses. `add_prop` remains the open-rotor primitive.
 
 ## Topology Patterns & Verification Checklist
 
@@ -95,4 +116,4 @@ Declare each native parent explicitly as above, and retain `HINGE → BOR → PR
 - **Flying Wing / BWB**: multi-panel wing with continuous station chords, reflex via CST/coordinates (never symmetric thickness), paired `elevon` groups with verified deflection limits.
 - **Canard / Twin Boom**: explicit canard/main-wing lift sharing; independent symmetric booms unless parenting is verified.
 - **eVTOL / Ducted**: native `PROP` geometry (`normal=(0,0,1)` for vertical rotors), `HINGE → BOR → PROP` kinematic chain for tilting ducts; prescribed `rpm/ct/cp` recorded as assumptions.
-- **Post-build readback check**: verify geometry count/types, parent hierarchy, planar/rotational symmetry, span/area/chord/length/location, airfoil stations, and control group gains (note `vsp_python` automatically returns `model_receipt` + `anomalies`).
+- **Post-build readback check**: verify geometry count/types, parent hierarchy, planar/rotational symmetry, span/area/chord/length/location, airfoil stations, and control group gains (note `run_python(runtime="vsp")` automatically returns `model_receipt` + `anomalies`).

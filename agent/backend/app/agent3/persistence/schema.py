@@ -34,6 +34,22 @@ CREATE TABLE IF NOT EXISTS a3_events (
     payload TEXT NOT NULL, run_id TEXT, created_at TEXT NOT NULL,
     PRIMARY KEY (thread_id, seq)
 );
+CREATE TABLE IF NOT EXISTS a3_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    thread_id TEXT NOT NULL,
+    run_id TEXT,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL DEFAULT '',
+    reasoning_content TEXT,
+    tool_calls_json TEXT,
+    tool_call_id TEXT,
+    tool_name TEXT,
+    artifact_ref TEXT,
+    ok INTEGER,
+    metadata_json TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS a3_messages_thread_id ON a3_messages(thread_id, id);
 CREATE INDEX IF NOT EXISTS a3_message_client_id
     ON a3_events (thread_id, json_extract(payload, '$.client_message_id'))
     WHERE type = 'user_message';

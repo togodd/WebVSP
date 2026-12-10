@@ -8,7 +8,7 @@ import hashlib
 import re
 from typing import Any
 
-from app.agent3.workspace_tools import write_workspace_bytes
+from app.agent3.fs_tools import write_workspace_bytes
 
 from .common import ScopeError
 from .limits import _MAX_BYTES, _SHA256
@@ -188,7 +188,7 @@ def _archive_candidate(
         ws_decision = policy.get("workspace_write", "ask")
         tid = getattr(runtime, "_thread_id", None)
         granted = store.granted_tools(pid, tid) if tid and hasattr(store, "granted_tools") else set()
-        if ws_decision != "allow" and "workspace_save_candidate" not in granted:
+        if ws_decision != "allow" and "fs_write:save_candidate" not in granted and "workspace_save_candidate" not in granted:
             return {}
     safe = re.sub(r"[^A-Za-z0-9._-]+", "_", label or "candidate").strip("._")[:60] or "candidate"
     path = f"candidates/{safe}-{item.id[:8]}.vsp3"
@@ -199,7 +199,7 @@ def _archive_candidate(
     except Exception as error:  # noqa: BLE001
         return {
             "archive_error": str(error)[:300],
-            "archive_hint": "Reload the project tab and check the workspace before saving with workspace(action='save_candidate').",
+            "archive_hint": "Reload the project tab and check the workspace before saving with fs_write(action='save_candidate', ...).",
         }
     if result.ok:
         return {
@@ -207,9 +207,9 @@ def _archive_candidate(
             "archive_note": "Archived in the workspace; mention this path in the final answer.",
         }
     if result.data.get("code") == "FILE_EXISTS":
-        hint = "This path is occupied; choose a different path with workspace(action='save_candidate')."
+        hint = "This path is occupied; choose a different path with fs_write(action='save_candidate', ...)."
     elif result.data.get("effect_state") == "no_change":
-        hint = "Save it with workspace(action='save_candidate')."
+        hint = "Save it with fs_write(action='save_candidate', ...)."
     else:
-        hint = "Reload the project tab and check the workspace before saving with workspace(action='save_candidate')."
+        hint = "Reload the project tab and check the workspace before saving with fs_write(action='save_candidate', ...)."
     return {"archive_error": str(result.error)[:300], "archive_hint": hint, "archive_failure": result.data}

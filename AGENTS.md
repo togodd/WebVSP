@@ -96,7 +96,7 @@ production build accepting a test macro. Run that check when its boundary change
 For Agent changes, exercise model decisions with a real provider when evaluating
 those decisions. A provider-free browser/WASM replay can verify the native path.
 For documentation-only edits, check the edited content and links. Treat shipped
-Skills and sourced prior cards as runtime inputs. The [Agent platform plan](docs/agent-v2/OPENVSP_AGENT_PLATFORM_PLAN_V3.md)
+Skills and sourced prior cards as runtime inputs. The [Agent platform plan](docs/agent-v2/OPENVSP_AGENT_NATIVE_V5_PLAN.md)
 records the current acceptance criteria.
 
 The commands below are available per task or for diagnosis.

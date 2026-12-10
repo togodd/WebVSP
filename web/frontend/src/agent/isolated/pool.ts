@@ -154,16 +154,21 @@ export class IsolatedEnginePool {
 
   private pump() {
     while (this.queue.length > 0) {
-      const next = this.queue[0]
+      const pythonBusy = this.slots.some(slot => slot.active?.request.kind === 'python')
       // Pyodide carries ~150 MiB per sandbox; keep python jobs serialized across slots
-      // so parallel solver slots never multiply Pyodide memory footprint.
-      if (next.request.kind === 'python' && this.slots.some(slot => slot.active?.request.kind === 'python')) {
+      // while allowing non-python inspect/render/analysis jobs behind them to proceed.
+      let dispatched = false
+      for (let i = 0; i < this.queue.length; i += 1) {
+        const candidate = this.queue[i]
+        if (candidate.request.kind === 'python' && pythonBusy) continue
+        const slot = this.pickSlot(candidate.policy?.lane)
+        if (!slot) continue
+        this.queue.splice(i, 1)
+        this.dispatch(slot, candidate)
+        dispatched = true
         break
       }
-      const slot = this.pickSlot(next.policy?.lane)
-      if (!slot) break
-      const lease = this.queue.shift()!
-      this.dispatch(slot, lease)
+      if (!dispatched) break
     }
     for (const slot of this.slots) {
       if (!slot.active && slot.worker && !slot.idle) {

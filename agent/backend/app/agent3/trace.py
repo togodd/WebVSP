@@ -2,11 +2,7 @@
 
 from __future__ import annotations
 
-import sqlite3
-import time
 from datetime import datetime
-
-from langchain.agents.middleware import AgentMiddleware
 
 _SOLVERS = {"vsp_analyze"}
 _TERMINAL = {"idle", "done", "completed", "failed", "paused", "cancelled", "stopped"}
@@ -14,43 +10,6 @@ _TERMINAL = {"idle", "done", "completed", "failed", "paused", "cancelled", "stop
 
 def _number(value):
     return max(0, int(value)) if isinstance(value, (float, int)) else 0
-
-
-def usage_for(message):
-    usage = getattr(message, "usage_metadata", None) or {}
-    response = getattr(message, "response_metadata", None) or {}
-    raw = response.get("token_usage") or response.get("usage") or {}
-    return {
-        "prompt_tokens": _number(usage.get("input_tokens") or raw.get("prompt_tokens")),
-        "completion_tokens": _number(usage.get("output_tokens") or raw.get("completion_tokens")),
-        "cached_tokens": _number((usage.get("input_token_details") or {}).get("cache_read")
-                                 or (raw.get("prompt_tokens_details") or {}).get("cached_tokens")
-                                 or raw.get("prompt_cache_hit_tokens")),
-        "reasoning_tokens": _number((usage.get("output_token_details") or {}).get("reasoning")
-                                    or (raw.get("completion_tokens_details") or {}).get("reasoning_tokens")),
-    }
-
-
-class TraceStepMiddleware(AgentMiddleware):
-    def __init__(self, store, thread_id, run_id):
-        self.store, self.thread_id, self.run_id = store, thread_id, run_id
-
-    def wrap_model_call(self, request, handler):
-        started = time.monotonic()
-        payload = {"title": getattr(request.model, "model_name", None) or "LLM", "status": "error"}
-        try:
-            response = handler(request)
-            payload["status"] = "ok"
-            for message in getattr(response, "result", ()) or ():
-                for key, value in usage_for(message).items():
-                    payload[key] = payload.get(key, 0) + value
-            return response
-        finally:
-            payload["duration_ms"] = round((time.monotonic() - started) * 1000)
-            try:
-                self.store.append_event(self.thread_id, "model_step", payload, self.run_id)
-            except (OSError, ValueError, KeyError, sqlite3.Error):
-                pass
 
 
 def _elapsed(started: datetime, finished: datetime) -> int:
@@ -117,16 +76,17 @@ def build_thread_trace(store, thread_id: str) -> dict:
                "prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0, "cache_hit_rate": 0.0}
     for turn in turns:
         summary["total_duration_ms"] += turn["duration_ms"]
-        summary["step_count"] += len(turn["steps"])
         for step in turn["steps"]:
-            kind = step["kind"]
-            turn["llm_calls"] += kind == "llm"
-            turn["tool_calls"] += kind in {"tool", "solver"}
-            turn["solver_calls"] += kind == "solver"
-            if kind == "llm":
+            summary["step_count"] += 1
+            if step["kind"] == "llm":
+                turn["llm_calls"] += 1
                 summary["prompt_tokens"] += _number(step["context"].get("prompt_tokens"))
                 summary["completion_tokens"] += _number(step["context"].get("completion_tokens"))
-                summary["cached_tokens"] += step["cached_tokens"]
-    if summary["prompt_tokens"]:
-        summary["cache_hit_rate"] = min(1, summary["cached_tokens"] / summary["prompt_tokens"])
-    return {"thread_id": thread_id, "last_seq": cursor, "turns": turns, "summary": summary}
+                summary["cached_tokens"] += _number(step["context"].get("cached_tokens"))
+            elif step["kind"] == "solver":
+                turn["solver_calls"] += 1
+            elif step["kind"] == "tool":
+                turn["tool_calls"] += 1
+    if summary["prompt_tokens"] > 0:
+        summary["cache_hit_rate"] = round(summary["cached_tokens"] / summary["prompt_tokens"], 3)
+    return {"thread_id": thread_id, "summary": summary, "turns": turns}

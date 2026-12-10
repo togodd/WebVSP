@@ -17,7 +17,7 @@ import { Button } from '../../design-system/primitives'
 import { useAgentStore } from '../../domain/agent/agentStore'
 import { useUnitStore, type UnitSystem } from '../../domain/units/unitSystem'
 import { pickLocale, useLocale, useT, type I18nKey, type Locale } from '../../i18n'
-import { useLayoutStore, type KeymapScheme, type ViewportBg } from '../../shell/layoutStore'
+import { useLayoutStore, type KeymapScheme } from '../../shell/layoutStore'
 import './menu.css'
 
 type SettingsTab = 'local' | 'provider' | 'permissions' | 'knowledge' | 'skills_memory'
@@ -49,8 +49,6 @@ export function SettingsModal() {
   const setOpen = useLayoutStore((s) => s.setSettingsOpen)
   const keymap = useLayoutStore((s) => s.keymap)
   const setKeymap = useLayoutStore((s) => s.setKeymap)
-  const viewportBg = useLayoutStore((s) => s.viewportBg)
-  const setViewportBg = useLayoutStore((s) => s.setViewportBg)
   const resetLayout = useLayoutStore((s) => s.resetLayout)
   const tokenPriceInputPerM = useLayoutStore((s) => s.tokenPriceInputPerM)
   const tokenPriceOutputPerM = useLayoutStore((s) => s.tokenPriceOutputPerM)
@@ -363,23 +361,6 @@ export function SettingsModal() {
                   <option value="studio">{t('studio.keymap.studio')}</option>
                   <option value="openvsp">{t('studio.keymap.openvsp')}</option>
                   <option value="blender">{t('studio.keymap.blender')}</option>
-                </select>
-              </div>
-
-              <div className="settings-row">
-                <div className="settings-row-info">
-                  <span className="settings-row-title">{t('settings.backdrop.title')}</span>
-                  <span className="settings-row-sub">{t('settings.backdrop.sub')}</span>
-                </div>
-                <select
-                  className="settings-select"
-                  data-testid="settings-backdrop-select"
-                  value={viewportBg}
-                  onChange={(e) => setViewportBg(e.target.value as ViewportBg)}
-                >
-                  <option value="dark">{t('settings.backdrop.dark')}</option>
-                  <option value="studio">{t('settings.backdrop.studio')}</option>
-                  <option value="paper">{t('settings.backdrop.paper')}</option>
                 </select>
               </div>
 

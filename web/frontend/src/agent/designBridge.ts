@@ -187,8 +187,18 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
       }
       if (api === 'engineering_design_python' || api === 'engineering_design_study') {
         const inputSha = typeof args.snapshot_sha256 === 'string' ? args.snapshot_sha256 : undefined
+        const components = Array.isArray(args.components)
+          ? (args.components as import('./isolated/types').StagedComponentFile[])
+          : undefined
         const result = await runIsolatedPython({ bytes, name }, args.code as string,
-          `${target.project_id}:${target.run_id}`, { signal, onProgress, solver: Number(args.max_solver_launches) > 0, max_solver_launches: Number(args.max_solver_launches ?? 0), timeoutMs: api === 'engineering_design_study' ? 290_000 : 120_000 })
+          `${target.project_id}:${target.run_id}`, {
+            signal,
+            onProgress,
+            solver: Number(args.max_solver_launches) > 0,
+            max_solver_launches: Number(args.max_solver_launches ?? 0),
+            components,
+            timeoutMs: api === 'engineering_design_study' ? 290_000 : 120_000,
+          })
         return { ...await encode(result.bytes, inputSha), geometry_count: result.geometry_count, geometry_types: result.geometry_types,
           geometries: result.geometries, stdout: result.stdout, value: result.value, profile: result.profile,
           model_summary: result.model_summary, summary_error: result.summary_error, solver_launches: result.solver_launches }

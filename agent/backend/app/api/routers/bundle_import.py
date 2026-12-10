@@ -14,7 +14,6 @@ from fastapi import HTTPException
 
 from app.agent3.persistence.schema import vision_round_scope
 from app.bootstrap import AppState
-from app.store.connection import connect as connect_sqlite
 from app.tasks.runner import new_id
 
 from .bundle_codec import (
@@ -234,7 +233,7 @@ def import_backend_state(
                         insert_row(conn, table, row, cols)
 
                 ordered_a3 = (
-                    "a3_threads", "a3_runs", "a3_run_audit", "a3_events", "a3_approvals",
+                    "a3_threads", "a3_runs", "a3_run_audit", "a3_events", "a3_messages", "a3_approvals",
                     "a3_grants", "a3_memory", "a3_assets", "a3_skills",
                     "a3_knowledge_sources", "a3_knowledge_chunks", "a3_permission_policy",
                     "a3_thread_attachments", "a3_engineering_tasks", "a3_task_usage",
@@ -245,11 +244,15 @@ def import_backend_state(
                     rows = a3_tables.get(table)
                     if not rows or not table_exists(conn, table):
                         continue
+                    if table == "a3_messages":
+                        rows = sorted(rows, key=lambda r: int(r.get("id") or 0))
                     cols = set(table_columns(conn, table))
                     for orig in rows:
                         row = dict(orig)
                         if table in autoincrement_seq_tables:
                             row.pop("seq", None)
+                        if table == "a3_messages":
+                            row.pop("id", None)
                         if table == "a3_vision_rounds":
                             raw_scope = row.get("scope")
                             if not isinstance(raw_scope, str) or raw_scope not in vision_scope_map:
@@ -280,9 +283,24 @@ def import_backend_state(
                                 row["artifact_id"] = rewrite_upload_path(aid, strict=True)
                             else:
                                 row["artifact_id"] = remap_str(aid, id_map)
-                        if table in {"a3_engineering_tasks", "a3_events", "a3_approvals", "a3_task_questions", "a3_run_audit"}:
-                            for jcol in ("data", "payload", "metadata"):
+                        if table in {"a3_engineering_tasks", "a3_events", "a3_messages", "a3_approvals", "a3_task_questions", "a3_run_audit"}:
+                            for jcol in ("data", "payload", "metadata", "metadata_json", "tool_calls_json"):
                                 _remap_json_column(row, table, jcol, id_map, rewrite_upload_path)
+                        if table == "a3_messages":
+                            if "artifact_ref" in row and isinstance(row["artifact_ref"], str):
+                                row["artifact_ref"] = remap_str(row["artifact_ref"], id_map)
+                            if row.get("role") == "tool" and isinstance(row.get("content"), str) and row["content"].strip():
+                                _remap_json_column(row, table, "content", id_map, rewrite_upload_path)
+                            if isinstance(row.get("tool_calls_json"), str) and row["tool_calls_json"].strip():
+                                try:
+                                    tcs = json.loads(row["tool_calls_json"])
+                                    if isinstance(tcs, list):
+                                        for tc in tcs:
+                                            if isinstance(tc, dict) and not tc.get("parse_error") and isinstance(tc.get("arguments"), dict):
+                                                tc["raw_arguments"] = json.dumps(tc["arguments"], ensure_ascii=False)
+                                        row["tool_calls_json"] = json.dumps(tcs, ensure_ascii=False)
+                                except ValueError:
+                                    pass
                         insert_row(conn, table, row, cols)
 
                 if a3_tables.get("a3_knowledge_chunks") and table_exists(conn, "a3_knowledge_fts"):
@@ -307,40 +325,9 @@ def import_backend_state(
         _cleanup_files()
         raise
 
-    if checkpoints_data.get("checkpoints") or checkpoints_data.get("writes"):
-        from langgraph.checkpoint.sqlite import SqliteSaver
-
-        from app.agent3.persistence.checkpoints import get_checkpointer
-
-        saver = get_checkpointer(state, state.settings.home)
-        if isinstance(saver, SqliteSaver):
-            with saver.lock:
-                saver.setup()
-                with saver.conn:
-                    for table in ("checkpoints", "writes"):
-                        rows = checkpoints_data.get(table)
-                        if not rows or not table_exists(saver.conn, table):
-                            continue
-                        cols = set(table_columns(saver.conn, table))
-                        for orig in rows:
-                            row = dict(orig)
-                            if "thread_id" in row:
-                                row["thread_id"] = remap_str(row["thread_id"], id_map)
-                            insert_row(saver.conn, table, row, cols)
-        else:
-            cp_path = state.settings.home / "checkpoints.db"
-            if cp_path.is_file():
-                with connect_sqlite(cp_path) as cp_conn:
-                    for table in ("checkpoints", "writes"):
-                        rows = checkpoints_data.get(table)
-                        if not rows or not table_exists(cp_conn, table):
-                            continue
-                        cols = set(table_columns(cp_conn, table))
-                        for orig in rows:
-                            row = dict(orig)
-                            if "thread_id" in row:
-                                row["thread_id"] = remap_str(row["thread_id"], id_map)
-                            insert_row(cp_conn, table, row, cols)
+    # Legacy LangGraph checkpoints in older bundles are intentionally ignored;
+    # native v5 threads hydrate from `a3_messages` (or automatically from `a3_events`).
+    _ = checkpoints_data
 
     project = state.database.get_project(new_project_id)
     if project is None:

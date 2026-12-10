@@ -18,8 +18,10 @@ FORBIDDEN_SUFFIXES = {
     ".rb", ".go", ".rs", ".c", ".cc", ".cpp", ".jar", ".exe", ".bat",
 }
 KNOWN_PERMISSIONS = {
-    "vsp_inspect", "vsp_edit", "vsp_compare", "vsp_python", "vsp_analyze", "vsp_render",
-    "workspace", "knowledge", "design_ledger", "ask_user",
+    "run_python", "vsp_analyze", "vsp_render", "fs_read", "fs_write", "ask_user",
+    # Legacy names retained for backwards-compatible custom skills
+    "vsp_inspect", "vsp_edit", "vsp_compare", "vsp_python",
+    "workspace", "knowledge", "design_ledger",
 }
 
 _ATX_HEADING = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*)|$)")

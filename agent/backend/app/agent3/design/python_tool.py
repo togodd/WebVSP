@@ -10,7 +10,6 @@ from pydantic import Field, model_validator
 
 from .common import Identifier, ScopeError, Strict, _descriptor, _result
 from .limits import _BASE_TYPE, _CANDIDATE_TYPE
-from .python_preflight import preflight_python_code
 from .receipt_schemas import CatalogGeometry
 
 _SCRIPT_DRAFT_TYPE = "python_script_draft"
@@ -521,8 +520,8 @@ def compact_python_data(data: dict[str, Any]) -> dict[str, Any]:
     result["profile"] = None
     result["summary_error"] = (data.get("summary_error") or "")[:300] or None
     result["details_scope"] = (
-        "Use script_ref + edits to patch this script incrementally; "
-        "use vsp_inspect(action='artifact', artifact_ref=python_evidence.artifact_ref, query=stdout|value|model_summary) for full details."
+        "Edit `/work/build.py` via fs_write(action='edit', old_text=..., text=...) and re-run run_python(runtime='vsp'); "
+        "read saved evidence JSON inside run_python(runtime='engineering') via aerolib.artifacts.read_json(ref)."
     )
     result["stdout_chars"] = len(data["stdout"])
     result["stdout_truncated"] = len(result["stdout"]) < len(data["stdout"])
@@ -565,8 +564,8 @@ def compact_python_data(data: dict[str, Any]) -> dict[str, Any]:
     if result["stdout_truncated"]:
         result["next_action"] = (
             "stdout was truncated; do NOT re-run the same script to see more output. "
-            'Read full stdout via vsp_inspect(action="artifact", artifact_ref=python_evidence.artifact_ref, query="stdout") '
-            'or use vsp_inspect(action="python_api") for signatures.'
+            "Read full saved stdout via aerolib.artifacts.read_json(python_evidence.artifact_ref) "
+            "or inspect `/docs/api/vspkit` via fs_read."
         )
     return result
 
@@ -585,17 +584,13 @@ def _resolve_source_snapshot(tools, snapshot_ref: str):
     if ref == "live":
         from .operation_schemas import Snapshot
 
-        registry = getattr(tools, "registry", None)
         runtime = getattr(tools, "runtime", None)
         has_live = (
-            (registry is None or registry.get("design_snapshot") is not None)
-            and (
-                runtime is None
-                or (
-                    runtime.has_live_browser()
-                    if hasattr(runtime, "has_live_browser")
-                    else bool(getattr(runtime, "_browser_session", None))
-                )
+            runtime is None
+            or (
+                runtime.has_live_browser()
+                if hasattr(runtime, "has_live_browser")
+                else bool(getattr(runtime, "_browser_session", None))
             )
         )
         if not has_live:
@@ -676,31 +671,42 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
         source.id,
     )
 
-    preflight_errors = preflight_python_code(effective_code)
-    if preflight_errors:
-        first = preflight_errors[0]
-        summary_msg = (
-            f"Static preflight caught {len(preflight_errors)} issue(s) before execution "
-            f"(line {first['line']}: {first['message']})."
-        )
+    # Fast syntax check only — real OpenVSP / vspkit runtime diagnostics replace brittle static AST guesses.
+    import ast
+
+    try:
+        ast.parse(effective_code, filename="<vsp_python>")
+    except SyntaxError as syn_err:
+        line_no = int(syn_err.lineno or 1)
         raise ScopeError(
-            "PYTHON_PREFLIGHT_ERROR",
-            summary_msg,
-            (
-                f"Fix all {len(preflight_errors)} issue(s) in one shot using "
-                f"vsp_python(snapshot_ref='{source.id}', script_ref='{draft.id}', edits=[...]) "
-                "without resending the full script."
-            ),
+            "PYTHON_SYNTAX_ERROR",
+            f"Python SyntaxError at line {line_no}: {syn_err.msg}",
+            "Fix the syntax error and retry.",
             stage="preflight",
             script_ref=draft.id,
             **({"base_ref": auto_base_ref} if auto_base_ref else {}),
-            errors=preflight_errors,
-            error_count=len(preflight_errors),
+            errors=[{"line": line_no, "message": str(syn_err.msg)}],
+            error_count=1,
             python_executions=0,
             python_usage_verified=True,
-        )
+        ) from syn_err
 
     try:
+        from app.agent3.component_library import (
+            ComponentLibraryError,
+            saved_component_payload,
+        )
+
+        try:
+            components = saved_component_payload(tools.state, tools.project_id, effective_code)
+        except ComponentLibraryError as error:
+            raise ScopeError(
+                error.code,
+                str(error),
+                "Reduce the saved component library to at most 20 files and 50 MB, or remove invalid component files before retrying.",
+                python_executions=0,
+                python_usage_verified=True,
+            ) from error
         receipt = tools.browser(
             api,
             {
@@ -708,6 +714,7 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
                 "code": effective_code,
                 "model_name": tools.snapshot_label(source),
                 "max_solver_launches": args.max_solver_launches,
+                **({"components": components} if components else {}),
             },
             PythonReceipt,
         )
@@ -718,8 +725,8 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
         if error.code in {"PYTHON_EXEC_ERROR", "ISOLATED_OPERATION_FAILED"}:
             message = str(error)
             patch_hint = (
-                f" Patch with vsp_python(snapshot_ref='{source.id}', "
-                f"script_ref='{draft.id}', edits=[...]) without resending the full script."
+                " Edit the failing line in `/work/build.py` with fs_write(action='edit', old_text=..., text=...) "
+                "and re-run run_python(runtime='vsp') without resending the full script."
             )
             if "SetBasisUnits" in message and "AttributeError" in message:
                 error.next_action = (
@@ -806,8 +813,9 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
         **(
             {
                 "patch_tip": (
-                    f"For subsequent parameter/geometry tweaks, patch via vsp_python(snapshot_ref='{source.id}', "
-                    f"script_ref='{draft.id}', edits=[{{'old': '...', 'new': '...'}}]) instead of resending full code."
+                    "For subsequent parameter/geometry tweaks, edit `/work/build.py` via "
+                    "fs_write(action='edit', path='/work/build.py', old_text='...', text='...') "
+                    "and re-run run_python(runtime='vsp', script_path='/work/build.py', snapshot_ref='blank')."
                 )
             }
             if (not unchanged and args.code is not None and len(effective_code) >= 2500)

@@ -5,6 +5,36 @@ import type { ChildKind } from './childWorkers'
 import type { IsolatedPythonResult, WorkerRequest } from './types'
 import { createModelQueries } from './model'
 
+const SAFE_COMPONENT_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/
+
+function decodeBase64Bytes(encoded: string): Uint8Array {
+  const binary = atob(encoded)
+  const out = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i)
+  return out
+}
+
+function stageComponentsInFs(
+  fs: IsolatedEngine['fs'],
+  components: NonNullable<(WorkerRequest & { kind: 'python' })['components']>,
+): string[] {
+  const written: string[] = []
+  const ensureDir = (dir: string) => {
+    try { fs.mkdirTree(dir) } catch { /* already exists */ }
+  }
+  ensureDir('/work/components')
+  for (const item of components.slice(0, 20)) {
+    if (!item || (item.scope !== 'project' && item.scope !== 'global')) continue
+    if (!SAFE_COMPONENT_ID.test(item.component_id) || !item.content_base64) continue
+    const scopeDir = `/work/components/${item.scope}`
+    ensureDir(scopeDir)
+    const filePath = `${scopeDir}/${item.component_id}.vsp3`
+    fs.writeFile(filePath, decodeBase64Bytes(item.content_base64))
+    written.push(filePath)
+  }
+  return written
+}
+
 /** The interpreter is warm only within one owning Agent run. Each execution has
  * fresh Python globals and a freshly loaded native snapshot. Imported package
  * state persists within that run; it is not an independent interpreter per call.
@@ -28,11 +58,16 @@ export function createIsolatedPython(engine: IsolatedEngine, create: (kind: Chil
         begin: () => () => {}, persist: async () => {},
         createWorker: () => create('python'), assets: new URL('pyodide/', request.assets).href, sandbox: true,
       }, 'console') as ConsoleSession
+      const stagedPaths = request.components?.length ? stageComponentsInFs(engine.fs, request.components) : []
       let result
       try { result = await session.run(request.code, true) }
       catch (error) {
         if (session.isClosed()) { session.close(); session = undefined }
         throw error
+      } finally {
+        for (const p of stagedPaths) {
+          try { engine.fs.unlink(p) } catch { /* ignore */ }
+        }
       }
       if (!result.ok) throw new Error(`${result.error ?? 'Python failed'}${result.stdout ? `\n${result.stdout}` : ''}`)
       await engine.call('liveUpdate')
