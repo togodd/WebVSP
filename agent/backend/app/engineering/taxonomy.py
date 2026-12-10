@@ -49,6 +49,119 @@ VTOL_MODES: tuple[str, ...] = get_args(VtolMode)
 PROPULSION_ARCHITECTURES: tuple[str, ...] = get_args(PropulsionArchitecture)
 SPEED_REGIMES: tuple[str, ...] = get_args(SpeedRegime)
 
+_AIRFRAME_TOPOLOGY_ALIASES: dict[str, str] = {
+    "conventional_tail": "conventional",
+    "tube_and_wing": "conventional",
+    "flying_wing": "tailless_flying_wing",
+    "tailless": "tailless_flying_wing",
+    "blended_wing_body": "bwb",
+    "blended_wing": "bwb",
+    "vtail": "vtail_ucav",
+    "v_tail": "vtail_ucav",
+    "tailsitter": "tailsitter_wing",
+    "rotorcraft": "rotary_wing",
+    "helicopter": "rotary_wing",
+    "multicopter": "rotary_wing",
+}
+_VTOL_MODE_ALIASES: dict[str, str] = {
+    "ctol": "none_ctol",
+    "none": "none_ctol",
+    "conventional": "none_ctol",
+    "fixed_wing": "none_ctol",
+    "runway": "none_ctol",
+    "lift_and_cruise": "lift_cruise",
+    "lift_plus_cruise": "lift_cruise",
+    "tiltrotor": "tiltrotor_tiltwing",
+    "tiltwing": "tiltrotor_tiltwing",
+    "tilt_rotor": "tiltrotor_tiltwing",
+    "tilt_wing": "tiltrotor_tiltwing",
+    "multirotor": "multicopter",
+    "quadcopter": "multicopter",
+    "tailsitter": "tailsitter_ducted",
+    "ducted_tailsitter": "tailsitter_ducted",
+    "jet_vtol": "jet_vtol_vectored",
+    "vectored_thrust": "jet_vtol_vectored",
+}
+_PROPULSION_ARCH_ALIASES: dict[str, str] = {
+    "electric": "electric_prop",
+    "battery_electric": "electric_prop",
+    "electric_propeller": "electric_prop",
+    "electric_propulsion": "electric_prop",
+    "piston": "piston_prop",
+    "piston_propeller": "piston_prop",
+    "hybrid": "hybrid_parallel",
+    "hybrid_electric": "hybrid_parallel",
+    "series_hybrid": "hybrid_series",
+    "parallel_hybrid": "hybrid_parallel",
+    "jet": "turbojet",
+    "afterburning_turbojet": "turbojet_afterburner",
+    "glider": "unpowered",
+    "sailplane": "unpowered",
+    "none": "unpowered",
+}
+_SPEED_REGIME_ALIASES: dict[str, str] = {
+    "subsonic": "low_subsonic",
+    "low_speed": "low_subsonic",
+    "transonic": "high_subsonic_transonic",
+    "high_subsonic": "high_subsonic_transonic",
+    "mach_transonic": "high_subsonic_transonic",
+}
+_AIRCRAFT_CLASS_ALIASES: dict[str, str] = {
+    "drone": "uav",
+    "cargo_uav": "uav",
+    "uas": "uav",
+    "sailplane": "glider",
+    "airliner": "transport",
+    "cargo": "transport",
+    "vtol": "evtol",
+    "rotorcraft": "helicopter",
+    "general_aviation": "ga",
+}
+_PROPULSION_TYPE_ALIASES: dict[str, str] = {
+    "battery_electric": "electric",
+    "electric_prop": "electric",
+    "piston": "fuel",
+    "turboprop": "fuel",
+    "turbofan": "fuel",
+    "turbojet": "fuel",
+    "jet": "fuel",
+    "jet_fuel": "fuel",
+    "turbine": "fuel",
+    "hybrid_electric": "hybrid",
+    "glider": "unpowered",
+}
+
+_TAXONOMY_ALIAS_TABLES: dict[str, dict[str, str]] = {
+    "airframe_topology": _AIRFRAME_TOPOLOGY_ALIASES,
+    "vtol_mode": _VTOL_MODE_ALIASES,
+    "propulsion_architecture": _PROPULSION_ARCH_ALIASES,
+    "speed_regime": _SPEED_REGIME_ALIASES,
+    "aircraft_class": _AIRCRAFT_CLASS_ALIASES,
+    "propulsion_type": _PROPULSION_TYPE_ALIASES,
+}
+
+
+def _canonical_token(raw: str) -> str:
+    return raw.strip().lower().replace("-", "_").replace(" ", "_").replace("/", "_")
+
+
+def normalize_taxonomy_fields(data: Any) -> Any:
+    """Normalize case, punctuation, and unambiguous aerospace synonyms into canonical taxonomy tokens."""
+    if not isinstance(data, dict):
+        return data
+    out: dict[str, Any] | None = None
+    for field, aliases in _TAXONOMY_ALIAS_TABLES.items():
+        val = data.get(field)
+        if not isinstance(val, str):
+            continue
+        tok = _canonical_token(val)
+        mapped = aliases.get(tok, tok)
+        if mapped != val:
+            if out is None:
+                out = dict(data)
+            out[field] = mapped
+    return out if out is not None else data
+
 _NO_HTAIL_TOPOLOGIES = frozenset({"tailless_flying_wing", "bwb", "vtail_ucav", "rotary_wing"})
 _NO_VTAIL_TOPOLOGIES = frozenset({"tailless_flying_wing", "bwb", "rotary_wing"})
 
@@ -134,8 +247,8 @@ def resolve_vehicle_taxonomy(
     cruise_mach: float | None = None,
 ) -> dict[str, Any]:
     """Resolve explicit or legacy-inferred 4D vehicle taxonomy without breaking legacy callers."""
-    src = spec or {}
-    fb = fallback_profile or {}
+    src = normalize_taxonomy_fields(spec) if isinstance(spec, dict) else {}
+    fb = normalize_taxonomy_fields(fallback_profile) if isinstance(fallback_profile, dict) else {}
 
     def _pick(key: str, default: Any = None) -> Any:
         val = src.get(key)

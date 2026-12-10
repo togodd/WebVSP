@@ -90,7 +90,9 @@ DESCRIPTIONS = {
     ),
     'design_ledger': (
         'Project engineering ledger (version optional). Actions: '
-        'get(), update(baseline_ref?, length_unit?, specs?, mission?, load_cases?, vehicle_profile?), '
+        'get(), update(baseline_ref?, length_unit?, specs?=[{id,name,quantity,unit,lower/upper}] '
+        '[geometry_id/condition optional in Stage 0], mission?={name,propulsion_type,segments:[{name,kind,altitude_m,speed_m_s,duration_s|range_km}]}, '
+        'load_cases?=[{name,items:[{mass_kg,position_m}]}], vehicle_profile?={aircraft_class,propulsion_type,cruise_mach,airframe_topology?,vtol_mode?,propulsion_architecture?,speed_regime?}), '
         'buildup(snapshot_ref?|evidence, alpha_deg|required_cl, include_dynamics?, loads?), '
         'screen(...), tradeoff(...), sweep(sweep), airfoil(airfoil), loads_weight(loads), '
         'dynamics(dynamics?), performance(performance), bind(spec_id, evidence_ref?), import_csv(...), rollback(baseline_ref).'
@@ -733,6 +735,61 @@ def _coerce_wire_arguments(schema, arguments):
     return _coerce_wire_value(arguments, schema, definitions)
 
 
+def _json_size(obj) -> int:
+    return len(json.dumps(obj, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
+
+
+def _strip_schema_meta(node):
+    if isinstance(node, list):
+        return [_strip_schema_meta(v) for v in node]
+    if not isinstance(node, dict):
+        return node
+    return {k: _strip_schema_meta(v) for k, v in node.items() if k not in {'description', 'default'}}
+
+
+def _summarize_object_schema(obj: dict) -> dict:
+    props = obj.get('properties') or {}
+    summary: dict = {}
+    if obj.get('required'):
+        summary['required'] = obj['required']
+    summary['fields'] = list(props)
+    enums = {k: v['enum'] for k, v in props.items() if isinstance(v, dict) and isinstance(v.get('enum'), list)}
+    if enums:
+        summary['enums'] = enums
+    return summary
+
+
+def _inline_error_schema(raw_schema: dict, failing_fields: set[str] | None = None) -> dict:
+    """Return compact action schema for INVALID_ARGUMENT, sliced to failing nested fields when large."""
+    compact_action = compact_schema(raw_schema, outline=True)
+    if _json_size(compact_action) <= 2800:
+        return compact_action
+    props = compact_action.get('properties') or {}
+    defs = compact_action.get('$defs') or {}
+    req = set(compact_action.get('required') or [])
+    failing = set(failing_fields or ())
+    selected = [k for k in props if k in failing or k in req]
+    if not selected:
+        selected = list(props)
+    sliced: dict = {'type': 'object', 'properties': {k: props[k] for k in selected}}
+    if compact_action.get('required'):
+        sliced['required'] = compact_action['required']
+    reachable = _reachable_definitions(sliced, defs)
+    if reachable:
+        sliced['$defs'] = reachable
+    sliced = _inline_single_use_definitions(sliced)
+    if _json_size(sliced) <= 4400:
+        return sliced
+    stripped = _strip_schema_meta(sliced)
+    if _json_size(stripped) <= 4400:
+        return stripped
+    # Final compact summary preserving all field names, required lists, and nested enums
+    out: dict = {'required': list(compact_action.get('required') or []), 'fields': list(props)}
+    if reachable:
+        out['nested'] = {name: _summarize_object_schema(defn) for name, defn in reachable.items() if isinstance(defn, dict)}
+    return out
+
+
 def resolve_call(registry, call: ToolCall) -> ToolCall:
     choices = ACTIONS.get(call.name)
     contract = f'vsp_inspect(action="contract", tool_name="{call.name}"'
@@ -863,47 +920,47 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
         guidance = f'Did you mean: {dym_str}. {guidance}'
     if sibling_fields:
         guidance = f"Fields for other actions: {'; '.join(sibling_fields)}. {guidance}"
-    compact_action_schema = compact_schema(spec.parameters, outline=True)
-    inline_schema = (
-        compact_action_schema
-        if len(json.dumps(compact_action_schema, ensure_ascii=False, separators=(',', ':')).encode('utf-8')) <= 1800
-        else None
-    )
-    invalid_argument = dict(
-        code='INVALID_ARGUMENT',
-        solver_launches=0,
-        solver_usage_verified=True,
-        effect_state='no_change',
-        next_action=guidance,
-        required=required,
-        allowed_fields=allowed,
-        **({'did_you_mean': did_you_mean} if did_you_mean else {}),
-        **({'action_schema': inline_schema} if inline_schema is not None else {}),
-    )
+    def _invalid_arg_kwargs(failing_fields: set[str] | None = None) -> dict:
+        inline_schema = _inline_error_schema(spec.parameters, (failing_fields or set()) | set(extra))
+        return dict(
+            code='INVALID_ARGUMENT',
+            solver_launches=0,
+            solver_usage_verified=True,
+            effect_state='no_change',
+            next_action=guidance,
+            required=required,
+            allowed_fields=allowed,
+            **({'did_you_mean': did_you_mean} if did_you_mean else {}),
+            action_schema=inline_schema,
+        )
+
     query = arguments.get('parameter_query')
     if target in {'geometry_inspect', 'design_candidate_inspect'} and isinstance(query, str) and (
         len(query) > 48 or '|' in query
     ):
-        invalid_argument['next_action'] = 'Use semantic_summary already returned or pass parameter_names=[...] to vsp_inspect.'
-        raise ToolError('parameter_query is a single short substring (up to 48 characters), not a regex.',
-                        **invalid_argument)
+        err_kw = _invalid_arg_kwargs({'parameter_query'})
+        err_kw['next_action'] = 'Use semantic_summary already returned or pass parameter_names=[...] to vsp_inspect.'
+        raise ToolError('parameter_query is a single short substring (up to 48 characters), not a regex.', **err_kw)
     if registry.has_validator(target):
         try:
             registry.validate(target, arguments)
         except ValidationError as error:
+            items = error.errors(include_input=False, include_url=False)
+            failing = {str(item['loc'][0]) for item in items if item.get('loc')}
             detail = '; '.join(
                 f"{'.'.join(map(str, item['loc'])) or 'arguments'}: {item['msg']}"
-                for item in error.errors(include_input=False, include_url=False)[:5]
+                for item in items[:8]
             )
-            raise ToolError(detail[:1200], **invalid_argument) from error
+            raise ToolError(detail[:1400], **_invalid_arg_kwargs(failing)) from error
         except ValueError as error:
-            raise ToolError(str(error)[:1200], **invalid_argument) from error
+            raise ToolError(str(error)[:1400], **_invalid_arg_kwargs(set(arguments))) from error
     else:
         errors = sorted(Draft202012Validator(spec.parameters).iter_errors(arguments),
                         key=lambda error: str(list(error.path)))
         if errors:
-            detail = '; '.join(f"{'.'.join(map(str, error.path)) or 'arguments'}: {error.message}" for error in errors[:3])
-            raise ToolError(detail[:1200], **invalid_argument)
+            failing = {str(err.path[0]) for err in errors if err.path}
+            detail = '; '.join(f"{'.'.join(map(str, error.path)) or 'arguments'}: {error.message}" for error in errors[:5])
+            raise ToolError(detail[:1400], **_invalid_arg_kwargs(failing))
     return call.model_copy(update={'name': target, 'arguments': deepcopy(arguments)})
 
 

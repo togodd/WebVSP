@@ -51,16 +51,17 @@ def bind_geometry(
 ) -> dict:
     parm_name = "TotalSpan" if spec["quantity"] == "span" else "TotalArea"
     src_unit = baseline["length_unit"] if spec["quantity"] == "span" else f"{baseline['length_unit']}**2"
+    geom_id = spec.get("geometry_id")
     measured = None
     source = None
     executor = getattr(runtime, "engine_executor", None) if runtime else None
-    if executor is not None or (runtime and getattr(runtime, "_browser_session", None) and getattr(runtime, "_browser_run", None)):
+    if geom_id and (executor is not None or (runtime and getattr(runtime, "_browser_session", None) and getattr(runtime, "_browser_run", None))):
         snap_item, _ = owned_artifact(state, project_id, baseline["snapshot_ref"], SNAPSHOT_TYPES)
         inspect_args = {
             "snapshot_sha256": snap_item.content_hash,
             "snapshot_artifact": snap_item.id,
             "model_name": snap_item.metadata.get("model_name") or snap_item.id,
-            "query": {"geometry_id": spec["geometry_id"], "parameter_names": [parm_name, "TotalProjectedSpan"]},
+            "query": {"geometry_id": geom_id, "parameter_names": [parm_name, "TotalProjectedSpan"]},
         }
         if executor is not None:
             reply = executor.inspect("candidate_inspect", inspect_args)
@@ -81,20 +82,27 @@ def bind_geometry(
         ref_data = (rec.get("data") or {}).get("reference") or {}
         sweep_in = (rec.get("data") or {}).get("sweepInputs") or (rec.get("effective_inputs") or {}).get("sweep") or {}
         wing_id = sweep_in.get("WingID")
-        if wing_id and wing_id != spec["geometry_id"]:
+        if geom_id and wing_id and wing_id != geom_id:
             raise ValueError("Reference wing ID does not match constraint geometry_id")
         key = "bref" if spec["quantity"] == "span" else "sref"
         if isinstance(ref_data.get(key), (int, float)):
             measured = float(ref_data[key])
             source = f"artifact:{evidence_ref}:{key}"
+            if not geom_id and wing_id:
+                geom_id = wing_id
     if measured is None and buildup and buildup.get("snapshot_sha256") == baseline["snapshot_sha256"] and buildup.get("reference"):
         key = "bref" if spec["quantity"] == "span" else "sref"
         if isinstance(buildup["reference"].get(key), (int, float)):
             measured = float(buildup["reference"][key])
             source = f"buildup:{key}"
     if measured is None:
-        raise ValueError(f"Could not read native {parm_name} for geometry {spec['geometry_id']}")
-    return evaluate(spec, measured, src_unit, **base_prov, geometry_id=spec["geometry_id"], source=source)
+        if not geom_id:
+            raise ValueError(
+                f"Geometry constraint {spec['id']!r} has no geometry_id yet; update the spec with the wing's "
+                "geometry_id or run buildup / pass evidence_ref on the baseline snapshot."
+            )
+        raise ValueError(f"Could not read native {parm_name} for geometry {geom_id}")
+    return evaluate(spec, measured, src_unit, **base_prov, geometry_id=geom_id, source=source)
 
 
 def evaluate_spec(
@@ -126,6 +134,16 @@ def evaluate_spec(
         if not condition_matches(spec["condition"], buildup.get("condition")):
             raise ValueError("Buildup flight condition does not match the drag constraint")
         return evaluate(spec, total, "1", **base_prov, sources=buildup.get("sources"), condition=buildup.get("condition"))
+    if qty == "l_d":
+        if not buildup or buildup.get("status") == "stale" or buildup.get("snapshot_sha256") != baseline["snapshot_sha256"]:
+            raise ValueError("Current multi-analysis buildup is missing or stale")
+        total = (buildup.get("drag") or {}).get("total")
+        lift = buildup.get("lift")
+        if not isinstance(lift, (int, float)) or not isinstance(total, (int, float)) or total <= 0:
+            raise ValueError("Complete lift and drag buildup (ParasiteDrag + VSPAERO sweep) is required for L/D")
+        if not condition_matches(spec.get("condition") or {}, buildup.get("condition")):
+            raise ValueError("Buildup flight condition does not match the L/D constraint")
+        return evaluate(spec, float(lift) / float(total), "1", **base_prov, sources=buildup.get("sources"), condition=buildup.get("condition"))
     if qty in {"mass", "xcg", "ycg", "zcg"}:
         if not wb or wb.get("status") == "stale" or not wb.get("cases") or wb.get("snapshot_sha256") != baseline["snapshot_sha256"]:
             raise ValueError("Current weight-and-balance envelope is missing or stale")

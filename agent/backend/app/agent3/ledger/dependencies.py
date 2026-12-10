@@ -8,7 +8,7 @@ from app.engineering.units import convert
 from .contracts import METRIC_UNITS
 
 DEPENDENCIES = {
-    "span": {"geometry"}, "area": {"geometry"}, "drag": {"geometry"},
+    "span": {"geometry"}, "area": {"geometry"}, "drag": {"geometry"}, "l_d": {"geometry"},
     "mass": {"geometry", "loading"}, "xcg": {"geometry", "loading"},
     "ycg": {"geometry", "loading"}, "zcg": {"geometry", "loading"},
     "static_margin": {"geometry", "loading"},

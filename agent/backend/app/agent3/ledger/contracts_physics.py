@@ -11,6 +11,7 @@ from app.engineering.taxonomy import (
     SpeedRegime,
     VtolMode,
     is_wingless,
+    normalize_taxonomy_fields,
 )
 
 from .contracts import Strict, VehicleClass, VehiclePropulsion
@@ -90,6 +91,7 @@ class LoadsWeightSpec(Strict):
     @classmethod
     def reject_bool_overrides(cls, data: Any):
         if isinstance(data, dict):
+            data = normalize_taxonomy_fields(data)
             raw = data.get("component_overrides_kg")
             if isinstance(raw, dict):
                 for key, val in raw.items():
@@ -296,6 +298,11 @@ class PerformanceSpec(Strict):
     t_c_ratio: float | None = Field(default=None, gt=0.02, le=0.35)
     sweep_c4_deg: float | None = Field(default=None, ge=-30.0, le=65.0)
     korn_kappa_a: float | None = Field(default=None, ge=0.84, le=0.96)
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_enums(cls, data: Any):
+        return normalize_taxonomy_fields(data)
 
 
 class PerformanceActionInput(Strict):

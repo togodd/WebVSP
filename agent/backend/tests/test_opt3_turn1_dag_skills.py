@@ -637,3 +637,112 @@ def test_opt3_review_fixes_p0_and_p1():
     assert resolved_render.arguments["tile"] == 768
 
 
+def test_design_ledger_stage0_ergonomics_and_sliced_error_schema():
+    from app.agent3.ledger.contracts import LedgerUpdate
+    from app.agent3.ledger.spec_evaluator import evaluate_spec
+
+    # 1) Stage-0 conceptual BWB update succeeds on call #1 without geometry_id, without Reynolds,
+    #    with range_km/delta_altitude_m segments, L/D spec, and aerospace taxonomy synonyms!
+    upd = LedgerUpdate.model_validate({
+        "vehicle_profile": {
+            "aircraft_class": "cargo_uav",
+            "propulsion_type": "hybrid_electric",
+            "cruise_mach": 0.20,
+            "airframe_topology": "blended_wing_body",
+            "vtol_mode": "ctol",
+            "propulsion_architecture": "hybrid",
+            "speed_regime": "subsonic",
+        },
+        "specs": [
+            {"id": "req_span", "name": "Wingspan", "quantity": "wingspan", "upper": 12.0},
+            {"id": "req_area", "name": "Wing area", "quantity": "area", "lower": 16.0, "upper": 26.0},
+            {"id": "req_mtow", "name": "MTOW", "quantity": "mtow", "upper": 650.0},
+            {"id": "req_sm", "name": "Static margin", "quantity": "static_margin", "unit": "1", "lower": 0.05},
+            {"id": "req_ld", "name": "Cruise L/D", "quantity": "L/D", "lower": 18.0},
+            {"id": "req_range", "name": "Cruise range", "quantity": "range", "lower": 1200.0},
+        ],
+        "mission": {
+            "name": "BWB Cargo 1200km",
+            "propulsion_type": "hybrid",
+            "segments": [
+                {"name": "Climb", "kind": "Climb", "altitude_m": 1500, "speed_m_s": 50, "climb_m_s": 5, "delta_altitude_m": 3000},
+                {"name": "Cruise", "kind": "cruise", "altitude_m": 3000, "speed_m_s": 65, "range_km": 1200},
+                {"name": "Loiter", "kind": "loiter", "altitude_m": 1500, "speed_m_s": 45, "duration_min": 30},
+            ],
+            "reserve_fraction": 0.15,
+        },
+        "load_cases": [
+            {"name": "MTOW Cargo", "items": [{"mass_kg": 150.0, "position_m": [2.8, 0.0, 0.0]}]},
+        ],
+    })
+    assert upd.vehicle_profile is not None
+    assert upd.vehicle_profile.aircraft_class == "uav"
+    assert upd.vehicle_profile.propulsion_type == "hybrid"
+    assert upd.vehicle_profile.airframe_topology == "bwb"
+    assert upd.vehicle_profile.vtol_mode == "none_ctol"
+    assert upd.vehicle_profile.propulsion_architecture == "hybrid_parallel"
+    assert upd.vehicle_profile.speed_regime == "low_subsonic"
+    assert [s.quantity for s in upd.specs] == ["span", "area", "mass", "static_margin", "l_d", "range"]
+    assert upd.specs[0].geometry_id is None and upd.specs[0].unit == "m"
+    assert upd.specs[4].unit == "1"
+    assert upd.mission.segments[0].duration_s == pytest.approx(600.0)
+    assert upd.mission.segments[1].duration_s == pytest.approx(1200_000.0 / 65.0)
+    assert upd.mission.segments[2].duration_s == pytest.approx(1800.0)
+
+    # 2) Spec evaluation still enforces native evidence rigorously:
+    #    - L/D evaluates CL / CD_total from verified buildup
+    #    - Geometry spec without geometry_id can bind via buildup.reference.bref, or raises clear error if absent
+    ledger_stub = {
+        "baseline": {"snapshot_ref": "c1", "snapshot_sha256": "abc123", "length_unit": "m"},
+        "buildup": {
+            "status": "pass",
+            "snapshot_sha256": "abc123",
+            "condition": {"mach": 0.20, "reynolds": 4.2e6, "alpha_deg": 2.5, "beta_deg": 0.0},
+            "reference": {"bref": 11.8, "sref": 20.5},
+            "lift": 0.48,
+            "drag": {"parasite": 0.014, "induced": 0.010, "total": 0.024},
+            "sources": {"parasite_drag": "ev1", "vspaero_sweep": "ev2"},
+        },
+    }
+    ld_res = evaluate_spec(None, None, None, ledger_stub, upd.specs[4].model_dump(mode="json"), None)
+    assert ld_res["status"] == "pass" and ld_res["value"] == pytest.approx(20.0)
+    span_res = evaluate_spec(None, None, None, ledger_stub, upd.specs[0].model_dump(mode="json"), None)
+    assert span_res["status"] == "pass" and span_res["value"] == pytest.approx(11.8)
+    with pytest.raises(ValueError, match="no geometry_id yet"):
+        evaluate_spec(None, None, None, {"baseline": ledger_stub["baseline"]}, upd.specs[0].model_dump(mode="json"), None)
+
+    # 3) Large action schema (LedgerUpdate ~5.3 KB) slices to failing nested $defs on INVALID_ARGUMENT
+    #    instead of dropping action_schema to None!
+    reg = Registry()
+    reg.register(
+        ToolSpec(
+            name="ledger_update", family="ledger", description="Update ledger",
+            parameters=LedgerUpdate.model_json_schema(),
+            effect="artifact", approval="auto",
+        ),
+        lambda args: ToolResult(call_id="", ok=True, summary="ok", data={}),
+        validator=LedgerUpdate.model_validate,
+    )
+    with pytest.raises(ToolError) as exc_info:
+        resolve_call(
+            reg,
+            ToolCall(
+                name="design_ledger",
+                arguments={
+                    "action": "update",
+                    "vehicle_profile": {"speed_regime": "warp_factor_9"},
+                    "mission": {"name": "Bad", "mtow_kg": 600, "segments": []},
+                },
+            ),
+        )
+    err = exc_info.value
+    assert err.data["code"] == "INVALID_ARGUMENT"
+    assert "mtow_kg" in str(err) and "load_cases" in str(err)
+    inlined = err.data.get("action_schema")
+    assert isinstance(inlined, dict), "action_schema must NEVER be dropped on large nested actions"
+    raw_inlined = json.dumps(inlined)
+    assert "low_subsonic" in raw_inlined and "high_subsonic_transonic" in raw_inlined
+    assert "duration_s" in raw_inlined
+
+
+

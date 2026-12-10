@@ -1,5 +1,6 @@
 """Project requirements, loading cases, and inputs to frozen-model screening."""
-from typing import Literal
+from math import sqrt
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -8,10 +9,11 @@ from app.engineering.taxonomy import (
     PropulsionArchitecture,
     SpeedRegime,
     VtolMode,
+    normalize_taxonomy_fields,
 )
 
 Metric = Literal[
-    "span", "area", "mass", "xcg", "ycg", "zcg", "drag", "static_margin",
+    "span", "area", "mass", "xcg", "ycg", "zcg", "drag", "l_d", "static_margin",
     "mission_energy", "mission_fuel", "range",
 ]
 ProvenanceTag = Literal["native_evidence", "verified_prior", "user_input", "explicit_assumption"]
@@ -20,7 +22,42 @@ VehiclePropulsion = Literal["electric", "fuel", "evtol", "unpowered", "hybrid", 
 SizingPropulsion = Literal["electric", "fuel", "evtol", "hybrid", "unpowered"]
 METRIC_UNITS = {
     "span": "m", "area": "m²", "mass": "kg", "xcg": "m", "ycg": "m", "zcg": "m",
-    "drag": "1", "static_margin": "1", "mission_energy": "Wh", "mission_fuel": "kg", "range": "km",
+    "drag": "1", "l_d": "1", "static_margin": "1", "mission_energy": "Wh", "mission_fuel": "kg", "range": "km",
+}
+
+_METRIC_ALIASES: dict[str, str] = {
+    "wingspan": "span",
+    "wing_span": "span",
+    "bref": "span",
+    "wing_area": "area",
+    "sref": "area",
+    "ref_area": "area",
+    "mtow": "mass",
+    "mass_kg": "mass",
+    "takeoff_mass": "mass",
+    "weight": "mass",
+    "cd": "drag",
+    "cd_total": "drag",
+    "drag_coeff": "drag",
+    "ld": "l_d",
+    "l/d": "l_d",
+    "lift_to_drag": "l_d",
+    "cruise_ld": "l_d",
+    "cruise_l_d": "l_d",
+    "sm": "static_margin",
+    "energy": "mission_energy",
+    "battery_energy": "mission_energy",
+    "fuel": "mission_fuel",
+    "fuel_mass": "mission_fuel",
+    "cruise_range": "range",
+    "mission_range": "range",
+}
+_UNIT_ALIASES: dict[str, str] = {
+    "-": "1",
+    "ratio": "1",
+    "unitless": "1",
+    "none": "1",
+    "m2": "m²",
 }
 
 
@@ -38,6 +75,11 @@ class VehicleProfile(Strict):
     speed_regime: SpeedRegime | None = None
     notes: str | None = Field(default=None, max_length=240)
 
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_enums(cls, data: Any):
+        return normalize_taxonomy_fields(data)
+
 
 class DesignSpec(Strict):
     id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,48}$")
@@ -53,17 +95,32 @@ class DesignSpec(Strict):
     )
     geometry_id: str | None = Field(default=None, max_length=80)
 
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_spec_inputs(cls, data: Any):
+        if not isinstance(data, dict):
+            return data
+        out = dict(data)
+        qty_raw = out.get("quantity")
+        if isinstance(qty_raw, str):
+            tok = qty_raw.strip().lower().replace("-", "_").replace(" ", "_")
+            out["quantity"] = _METRIC_ALIASES.get(tok, tok)
+        unit_raw = out.get("unit")
+        if unit_raw is None or (isinstance(unit_raw, str) and not unit_raw.strip()):
+            default_unit = METRIC_UNITS.get(out.get("quantity", ""))
+            if default_unit is not None:
+                out["unit"] = default_unit
+        elif isinstance(unit_raw, str):
+            u_clean = unit_raw.strip()
+            out["unit"] = _UNIT_ALIASES.get(u_clean.lower(), u_clean)
+        return out
+
     @model_validator(mode="after")
     def bounds(self):
         if self.lower is None and self.upper is None:
             raise ValueError("At least one bound is required")
         if self.lower is not None and self.upper is not None and self.lower > self.upper:
             raise ValueError("Lower bound exceeds upper bound")
-        if self.quantity in {"span", "area"} and not self.geometry_id:
-            raise ValueError("Geometry constraints require geometry_id")
-        if self.quantity in {"drag", "static_margin"}:
-            if not {"mach", "reynolds", "beta_deg"} <= self.condition.keys() or not {"alpha_deg", "cl"} & self.condition.keys():
-                raise ValueError("Aerodynamic constraints require Mach, Reynolds, beta and alpha or CL")
         return self
 
 
@@ -101,6 +158,54 @@ class Segment(Strict):
     afterburner: bool = False
     payload_drop_kg: float = Field(default=0.0, ge=0, le=1e5)
     counts_toward_range: bool | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def derive_duration(cls, data: Any):
+        if not isinstance(data, dict):
+            return data
+        out = dict(data)
+        if isinstance(out.get("kind"), str):
+            out["kind"] = out["kind"].strip().lower().replace("-", "_").replace(" ", "_")
+        if out.get("duration_s") is not None:
+            return out
+
+        def _num(val: Any) -> float | None:
+            if isinstance(val, bool) or val is None:
+                return None
+            if isinstance(val, (int, float)):
+                return float(val)
+            if isinstance(val, str):
+                try:
+                    return float(val.strip())
+                except ValueError:
+                    return None
+            return None
+
+        speed = _num(out.get("speed_m_s"))
+        climb = _num(out.get("climb_m_s")) or 0.0
+        horiz_v = None
+        if speed is not None and speed > 0:
+            v2 = speed ** 2 - climb ** 2
+            horiz_v = sqrt(v2) if v2 > 0 else speed
+        for key, scale in (("range_km", 1000.0), ("distance_km", 1000.0), ("range_m", 1.0), ("distance_m", 1.0)):
+            val = _num(out.get(key))
+            if val is not None and val > 0 and horiz_v and horiz_v > 0:
+                out["duration_s"] = (val * scale) / horiz_v
+                out.pop(key)
+                return out
+        for key, mult in (("duration_min", 60.0), ("duration_minutes", 60.0), ("duration_hr", 3600.0), ("duration_hours", 3600.0), ("duration_h", 3600.0)):
+            val = _num(out.get(key))
+            if val is not None and val > 0:
+                out["duration_s"] = val * mult
+                out.pop(key)
+                return out
+        dalt = _num(out.get("delta_altitude_m"))
+        if dalt is not None and dalt != 0 and abs(climb) > 0:
+            out["duration_s"] = abs(dalt / climb)
+            out.pop("delta_altitude_m")
+            return out
+        return out
 
     @model_validator(mode="after")
     def validate_segment(self):
@@ -140,6 +245,19 @@ class MissionSpec(Strict):
     mode_binding: dict[str, str] | None = None
     cl_max: float | None = Field(default=None, gt=0, le=6)
     assumption_source: str | None = Field(default=None, min_length=1, max_length=240)
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_mission_inputs(cls, data: Any):
+        if not isinstance(data, dict):
+            return data
+        misplaced = [k for k in ("mtow_kg", "payload_kg", "payload_mass_kg", "oew_kg") if k in data]
+        if misplaced:
+            raise ValueError(
+                f"Do not place {', '.join(misplaced)} inside mission; record MTOW/mass limits in specs "
+                "(quantity='mass') and payloads in load_cases=[{name, items:[{mass_kg, position_m}]}]."
+            )
+        return normalize_taxonomy_fields(data)
 
 
 class ModelBaseline(Strict):
