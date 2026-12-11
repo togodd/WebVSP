@@ -1267,7 +1267,7 @@ def planar_slices(geom_ids, count=9, axis=(1,0,0), measure_duct=False):
             if vsp.GetSetFlag(geom,index) != (geom in before): raise ValueError('Slice set restoration differs')
 
 
-def add_flow_duct(name, diameter=None, *, kind='BODYOFREVOLUTION', chord=1., thickness_ratio=.08,
+def add_flow_duct(name, diameter=None, *, kind='BODYOFREVOLUTION', chord=None, thickness_ratio=.08,
                   angle_deg=0., camber=0.0, camber_loc=0.4, airfoil=None, sections=None, length=None,
                   loop=False, engine=None, engine_xsecs=None, chevron=None,
                   order_policy=None, cap_min=None, cap_max=None, cap_tess=None, tess_w=None,
@@ -1279,7 +1279,7 @@ def add_flow_duct(name, diameter=None, *, kind='BODYOFREVOLUTION', chord=1., thi
     (optional `length` inferred from sections), `loop=True` for closed annular nacelles, `engine_xsecs={inlet_face|inlet_lip|outlet_face|outlet_lip: idx}`,
     and optional `chevron={"number": 8, "amplitude": 0.08, "peak_radius": 0.02, "valley_radius": 0.02}` for serrated stealth/acoustic nozzles.
     Accepts `position=(x,y,z)` or `x/y/z`, and `rotation=(rx,ry,rz)` or `rotate_x/y/z`.
-    For kind='BODYOFREVOLUTION', pass `diameter`, `chord`, `thickness_ratio`, and optional NACA/CST `airfoil`.
+    For kind='BODYOFREVOLUTION', pass `diameter`, `chord` (default 1.0, or alias `length`), `thickness_ratio`, and optional NACA/CST `airfoil`.
     """
     pos, rot = _resolve_pose(x, y, z, rotate_x, rotate_y, rotate_z, position=position, rotation=rotation)
     rot_eff = rot if any(rot) else None
@@ -1334,6 +1334,10 @@ def add_flow_duct(name, diameter=None, *, kind='BODYOFREVOLUTION', chord=1., thi
         result['area_scope'] = 'No native A0/Amin/Ae on STACK; only explicit PlanarSlice estimates.'
         return result
     if kind not in {'BOR','BODYOFREVOLUTION'}: raise ValueError('Duct kind must be BOR or STACK')
+    if length is not None and chord is not None:
+        raise ValueError('Pass either chord or length for BODYOFREVOLUTION, not both')
+    if chord is None:
+        chord = length if length is not None else 1.0
     diameter = _finite(diameter,'diameter',True)
     _finite(chord,'chord',True); _finite(thickness_ratio,'thickness_ratio',True)
     geom = _new('BODYOFREVOLUTION',name,parent,sym)

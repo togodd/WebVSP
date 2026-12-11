@@ -58,20 +58,20 @@ print(fin)
 ```
 
 - **Visual-refinement discipline (Dual-Track)**:
-  - **Fast Conceptual Mode**: pass `render="detail_4view"` on `run_python`, inspect the PNG + `geometry_audit`/`anomalies`, patch `PARAMS` via `fs_write(action="edit", ...)`, then run 1-call `vsp_analyze`.
+  - **Fast Conceptual Mode**: pass `render="detail_4view"` on `run_python`, visually inspect the returned PNG + `geometry_audit`/`anomalies` — explicitly verify that internal `Packaging` bays do NOT protrude through tapered nose/tail fuselage walls, that propulsion `kind` (`tractor` at nose vs `pusher` at tail) matches its X position and name, and that wings/tails/booms join cleanly with zero floating parts — then patch `PARAMS` via `fs_write(action="edit", old_text=..., text=...)` and run 1-call `vsp_analyze`.
   - **Professional Detailed OML Mode** (Inside-Out Packaging OR Calibrated 3-View Blueprint Alignment): read `/skills/openvsp-native-modeling/references/detailed-oml-modeling.md` (and `blueprint-alignment.md` for calibrated blueprints) via `fs_read`. Inspect `xray` (`highlight_geoms=["Packaging"]`), `section_sheet` (`area_ruling_ref="sears_haack"`, `exclude_geoms=["Packaging"]`), and `detail_4view` (`style="shaded_wireframe"`, `audit_level="detailed"`).
 
 ## Existing complex `.vsp3` retrofit (fast path)
 
-1. Run a read-only inspection script via `run_python(snapshot_ref="live", code=...)` using `vk.model_summary()` / `vsp.FindGeoms()` / `vsp.GetSetName(...)` to discover existing geometry IDs, sets, AdvLinks, and VarPresets.
-2. Perform targeted parameter updates or add sets/modes/controls/parts in ONE `run_python(snapshot_ref="live", ...)` script inside `with vk.batch():`. Respect any `<pinned_parms>` and `<manual_model_edits>` in `<workspace_state>`.
-3. Save with `fs_write(action="save_candidate", candidate_ref=..., path="/work/<name>.vsp3")`, and run ONE batched DAG `vsp_analyze(...)` call.
+1. Run ONE read-only inspection script via `run_python(snapshot_ref="/work/..." or "live", code=...)` using `vk.model_summary()` + `vsp.FindGeoms()` to get exact geometry IDs, sets, and key parameters (do not waste extra calls probing `artifacts.read_json` — print concise structured lines directly).
+2. Perform targeted in-place parameter updates in ONE `run_python(snapshot_ref=..., ...)` script inside `with vk.batch():` using existing geom IDs (`vsp.SetParmValUpdate` / `vk.set_airfoil(gid, ...)` / `vk.set_mass_props(gid, ...)`). If you must replace a component with `vk.add_wing`/`vk.add_tail_assembly`, ALWAYS call `vsp.DeleteGeom(old_gid)` first — NEVER add a new `MainWing`/`HTail`/`VTail` on top of existing ones! Respect any `<pinned_parms>` and `<manual_model_edits>` in `<workspace_state>`.
+3. Save with `fs_write(action="save_candidate", candidate_ref=..., path="/work/<name>.vsp3")`, visually verify with `vsp_render`, and run ONE batched DAG `vsp_analyze(...)` call.
 
 ## Native readback, CST airfoils, and candidate comparisons
 
 - Thin-only VLM uses `GeomSet=-1`, `ThinGeomSet=<lifting-only set>`, `RefFlag=0` with explicit positive `Sref/bref/cref`; omit `AlphaStart` from `vk.configure_vspaero` (pass alpha in `vsp_analyze`).
 - `vk.set_mass_props(geom_id, mass_kg=..., cg=[dx_local, dy_local, dz_local])`: `cg` is **component-local** offset from `X_Rel_Location/Y/Z` (`mass_kg` auto-divides across symmetry copies). Never put `PointMass` on a `PROP` or call `vsp.ExecAnalysis("MassProp")` in build scripts.
-- Pass `kulfan_parameters` from `aero.airfoil(...)` directly to `vk.set_airfoil(geom, kulfan_parameters)`. For thin/supersonic wings, use native NACA 4-series (e.g. `'naca0004'`, `'naca0003'`) or NACA 6-series rather than non-existent `'biconvex_04'`; never call nonexistent `vsp.SetVSPAERODefaults` or `vsp.SetLengthUnit`. With low-level `vsp` CST edits, set `ContLERad=0` before `SetUpperCST`/`SetLowerCST`.
+- Pass `kulfan_parameters` dict from `al.airfoil(...)` directly as a Python dict literal inside `/work/build.py` to `vk.add_wing(..., airfoil=kulfan_dict)` or `vk.set_airfoil(geom, kulfan_dict)` — NEVER `open('/work/...')` inside a `vsp` script (the OpenVSP worker sandbox does not mount `/work`), and NEVER pass UIUC names like `'e214'`, `'sd7062'`, `'biconvex_04'` as bare strings! For native strings, use NACA 4-series (`'2412'`, `'0004'`, `'0003'`) or NACA 6-series; never call nonexistent `vsp.SetVSPAERODefaults`, `vsp.SetLengthUnit`, or `vsp.SET_THIN` (use `vk.finalize_aircraft` integer set indices `oml_set=4, lifting_set=5, mass_set=0`). With low-level `vsp` CST edits, set `ContLERad=0` before `SetUpperCST`/`SetLowerCST`.
 - Structural wing parameters (`Sym_Planar_Flag` before `SetDriverGroup`) require `vsp.SetParmValUpdate`; `SYM_XZ=2` (left-right), never `Sym_Planar_Flag=1`.
 - For fair A/B comparison, build A and B independently on `"blank"`, save distinct paths, run `vsp_analyze` with identical `flow` & `reference`, and compare their `aero.artifacts.read_json(ref)` metrics directly in `run_python`.
 

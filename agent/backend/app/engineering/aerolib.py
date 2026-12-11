@@ -640,45 +640,60 @@ def make_sandbox_module() -> types.ModuleType:
 
 _HELP_RECIPES: dict[str, str] = {
     "atmosphere": (
-        "Fields: altitude_m, speed_m_s=None, chord_m=None -> T_k, p_pa, rho_kg_m3, a_m_s, mu_pa_s, mach, q_pa, re_per_m, re_chord\n"
+        "Fields: altitude_m, speed_m_s=None, chord_m=None\n"
+        "Returns: {T_k, p_pa, rho_kg_m3, a_m_s, mu_pa_s, mach, q_pa, re_per_m, re_chord}\n"
         "Example: atm = al.atmosphere(1500.0, 28.0, chord_m=0.35)"
     ),
     "airfoil": (
         "Fields: name='naca2412', reynolds=5e5, mach=0.08, alpha_min_deg=-6, alpha_max_deg=18, alpha_points=25, n_weights_per_side=6, sweep_c4_deg=0.0, save=True\n"
-        "Returns: summary (cl_max, cd_min, cm0, mach_dd, cl_max_3d_est) + kulfan_parameters (upper_weights, lower_weights, TE_thickness, leading_edge_weight)\n"
+        "Returns: {summary: {cl_max, cd_min, cm0, mach_dd, cl_max_3d_est, ld_max}, kulfan_parameters: {upper_weights, lower_weights, TE_thickness, leading_edge_weight}}\n"
         "Example: af = al.airfoil('sd7062', reynolds=5e5, mach=0.08)"
     ),
     "tradeoff": (
         "Pre-3D continuous Pareto sizing optimizer (IPOPT + Reverse-Mode AD). Pass kwargs directly:\n"
         "Required: propulsion_type ('electric'|'fuel'|'hybrid'|'unpowered'), altitude_m, speed_m_s, duration_s, payload_mass_kg, ar_bounds=[lo,hi], ws_bounds=[lo,hi], cl_max, thrust_weight_available, oswald_e, empty_weight_fraction, propulsive_efficiency, reserve_fraction, cd0, assumption_source.\n"
         "Propulsion-specific: electric -> battery_specific_energy_wh_kg; fuel -> engine_type ('piston'|'turboprop'|'jet') + bsfc_kg_kw_hr or tsfc_kg_n_hr.\n"
+        "Returns: {pareto_front: [...], sensitivity: {design_point: {mtow_kg, sref_m2, span_m, aspect_ratio, wing_loading_pa, ld_cruise, energy_mass_kg, ...}, ranked_sensitivities: [{variable, elasticity_mtow, ...}]}, status}\n"
         "Example: tr = al.tradeoff(propulsion_type='electric', altitude_m=1500, speed_m_s=28, duration_s=7200, payload_mass_kg=2.0, ar_bounds=[8,16], ws_bounds=[80,250], cl_max=1.4, thrust_weight_available=0.35, oswald_e=0.82, empty_weight_fraction=0.45, propulsive_efficiency=0.75, reserve_fraction=0.15, battery_specific_energy_wh_kg=260, cd0=0.028, assumption_source='user_input + prior')"
     ),
     "screen": (
         "Constraint envelope screening over wing_loadings_pa:\n"
-        "Required: conditions=[{'name':'cruise','altitude_m':1500,'speed_m_s':28,'climb_m_s':0}], wing_loadings_pa=[80,120,160,200], cl_max, induced_factor, thrust_weight_available, assumption_source, options={'propulsion_type':'electric','cd0':0.028}.\n"
+        "Required: conditions=[{'name':'cruise','altitude_m':1500,'speed_m_s':28,'climb_m_s':0}], wing_loadings_pa=[80,120,160,200], cl_max, induced_factor (or aspect_ratio + oswald_e), thrust_weight_available, assumption_source, options={'propulsion_type':'electric','cd0':0.028}.\n"
+        "Returns: {status, wing_loading_pa: [...], curves: [...], required_thrust_weight: [...], feasible: [bool,...], cd0, hover}\n"
         "Note: Before 3D ParasiteDrag exists, pass options={'propulsion_type':..., 'cd0': <est>}."
     ),
     "buildup": (
-        "Post-vsp_analyze multi-physics buildup (aero polar + mass + stability + mission closure + optional dynamics & Class II loads).\n"
-        "First call al.ledger.update(baseline_ref=cand_ref, length_unit='m', mission={...}, load_cases=[...]), then:\n"
-        "Example: bu = al.buildup(evidence=analyze_res['evidence_map'], alpha_deg=2.0, include_dynamics=True, loads={...})"
+        "1-call post-vsp_analyze multi-physics closure (aero polar + mass + stability + mission closure + optional 4-DOF dynamics & Class II loads).\n"
+        "First call al.ledger.update(baseline_ref=cand_ref, length_unit='m', specs=[...], mission={...}, load_cases=[...]), then:\n"
+        "Example: bu = al.buildup(snapshot_ref=cand_ref, alpha_deg=2.0, include_dynamics=True, loads={'aircraft_class':'uav','category':'normal','mtow_kg':28.0,'sref_m2':1.6,'aspect_ratio':16.0,'taper_ratio':0.55,'t_c_ratio':0.15,'sweep_c4_deg':0.0,'fuselage_length_m':3.6,'fuselage_diameter_m':0.36,'htail_area_m2':0.32,'vtail_area_m2':0.22,'altitude_m':3000,'v_cruise_m_s':25,'cl_max':1.4,'payload_mass_kg':5.0,'battery_mass_kg':9.0})\n"
+        "Returns: {status, drag: {parasite, induced, wave, total}, lift, ld, mass: {mass_kg, cg}, stability: {static_margin, x_np, x_cg, cl_alpha, cm_alpha, ...}, dynamics: {longitudinal, lateral, trim}, mission_closure: {status, endurance_hr, range_km, ...}, loads_weight: {empty_mass_kg, vn_envelope, ...}}"
+    ),
+    "loads_weight": (
+        "Class II component weight buildup + FAR-23/25 V-n structural flight envelope.\n"
+        "Key fields: aircraft_class ('uav'|'ga'|'transport'|'evtol'|'fighter'|'glider'), category ('normal'|'utility'|'aerobatic'|'transport'), mtow_kg, sref_m2, aspect_ratio, taper_ratio, t_c_ratio, sweep_c4_deg, fuselage_length_m, fuselage_diameter_m, htail_area_m2, vtail_area_m2, altitude_m, v_cruise_m_s, cl_max, payload_mass_kg, fuel_mass_kg or battery_mass_kg.\n"
+        "Returns: {status, class2_weights: {breakdown_kg, empty_weight_fraction, mtow_target_kg, n_limit, n_ultimate}, cg_potato: {status, points}, vn_envelope: {speeds_m_s, load_factors, wing_root_bending}, warnings}"
+    ),
+    "dynamics": (
+        "4-DOF longitudinal/lateral dynamic modes (SciPy eig), MIL-F-8785C ratings & full-envelope trim.\n"
+        "Usually run automatically via `al.buildup(..., include_dynamics=True)`.\n"
+        "Standalone: dyn = al.dynamics(buildup=bu) -> {longitudinal: {short_period, phugoid}, lateral: {dutch_roll, roll_subsidence, spiral}, trim, mil_f_8785c_ratings}"
     ),
     "performance": (
         "Cross-configuration performance (Payload-Range, Field/VTOL, Climb/Ceiling, V-h envelope, eVTOL transition, Korn M_dd, DAPCA-IV cost).\n"
-        "Key fields: aircraft_class ('uav'|'ga'|'transport'|'evtol'|'fighter'|'glider'|'helicopter'), propulsion_type, engine_type, mtow_kg, sref_m2, aspect_ratio, cd0, oswald_e, cl_max, cruise_altitude_m, v_cruise_m_s (plus optional 4D taxonomy: airframe_topology, vtol_mode, propulsion_architecture, speed_regime).\n"
+        "Key fields: aircraft_class ('uav'|'ga'|'transport'|'evtol'|'fighter'|'glider'|'helicopter'), propulsion_type, engine_type, mtow_kg, sref_m2, aspect_ratio, cd0, oswald_e, cl_max, cruise_altitude_m, v_cruise_m_s (plus optional battery_energy_wh or fuel_mass_kg, max_power_kw or max_thrust_n, 4D taxonomy).\n"
+        "Returns: {payload_range, climb_ceiling, field_performance, flight_envelope, summary}\n"
         "Example: pf = al.performance(aircraft_class='uav', propulsion_type='electric', mtow_kg=12.0, sref_m2=1.0, aspect_ratio=12.0, cd0=0.028, oswald_e=0.82, cl_max=1.4, cruise_altitude_m=1500, v_cruise_m_s=28.0, battery_energy_wh=900)"
-    ),
-    "loads_weight": (
-        "Class II component weight buildup + V-n structural flight envelope.\n"
-        "Key fields: aircraft_class, category ('normal'|'utility'|'aerobatic'|'transport'), mtow_kg, sref_m2, aspect_ratio, taper_ratio, t_c_ratio, sweep_c4_deg, fuselage_length_m, fuselage_diameter_m, htail_area_m2, vtail_area_m2, altitude_m, v_cruise_m_s, cl_max, payload_mass_kg, fuel_mass_kg or battery_mass_kg."
     ),
     "ledger": (
         "Methods:\n"
         "  al.ledger.get() -> current project design ledger\n"
-        "  al.ledger.update(baseline_ref=cand_ref, length_unit='m', decision_note='...', specs=[{'id':'mtow','name':'Max MTOW','quantity':'mass','upper':12.0,'unit':'kg'}], mission={...}, load_cases=[...])\n"
-        "  al.ledger.rollback(candidate_ref, decision_note='...')\n"
-        "  al.ledger.compare(candidate_a, candidate_b)"
+        "  al.ledger.update(baseline_ref=cand_ref, length_unit='m', decision_note='...',\n"
+        "    specs=[{'id':'mtow','name':'Max MTOW','quantity':'mass','upper':60.0,'unit':'kg'}],\n"
+        "    mission={'name':'cruise','propulsion_type':'electric','energy_available_wh':2500,'propulsive_efficiency':0.75,'reserve_fraction':0.15,'assumption_source':'user_input','segments':[{'name':'cruise','kind':'cruise','altitude_m':3000,'speed_m_s':25,'duration_s':21600}]},\n"
+        "    load_cases=[{'name':'mtow','items':[]}])\n"
+        "  Allowed spec quantities: 'span','area','mass','xcg','ycg','zcg','drag','l_d','static_margin','mission_energy','mission_fuel','range' (no extra keys like 'source').\n"
+        "  IMPORTANT: Never put payload_kg/range_km inside `mission`. When payload/fuel/battery are ALREADY modeled inside OpenVSP CompMass (`add_packaging_bay`/`set_mass_props`), pass `load_cases=[{'name':'mtow','items':[]}]` so `al.buildup` does NOT double-count mass or shift Xcg away from `vspaero_stability`!\n"
+        "  al.ledger.rollback(candidate_ref, decision_note='...') / al.ledger.compare(candidate_a, candidate_b)"
     ),
     "artifacts": (
         "Methods:\n"
@@ -701,6 +716,15 @@ def help(topic: str | None = None) -> str:
         if not clean or clean.startswith("_"):
             names = ", ".join(sorted(_PUBLIC_EXPORTS))
             return f"Unknown aerolib topic {topic!r}. Available: {names}"
+        if "." in clean:
+            parent_name, method_name = clean.split(".", 1)
+            parent_obj = _PUBLIC_EXPORTS.get(parent_name)
+            if parent_obj is not None and not method_name.startswith("_") and hasattr(parent_obj, method_name):
+                sub = getattr(parent_obj, method_name)
+                if callable(sub):
+                    recipe = _HELP_RECIPES.get(parent_name)
+                    body = f"{parent_name}.{method_name}{inspect.signature(sub)}\n{(inspect.getdoc(sub) or '').strip()}"
+                    return f"{body}\n\n{recipe}" if recipe else body
         target = _PUBLIC_EXPORTS.get(clean)
         if target is None and hasattr(ledger, clean):
             target = getattr(ledger, clean)
@@ -724,7 +748,7 @@ def help(topic: str | None = None) -> str:
     lines = [
         "aerolib (SI units; import aerolib as al):",
         "Typical pre-3D workflow: al.atmosphere -> al.airfoil -> al.tradeoff (or al.screen)",
-        "Typical post-vsp_analyze workflow: al.ledger.update -> al.buildup(evidence=...) -> al.performance",
+        "Typical post-vsp_analyze workflow: al.ledger.update -> al.buildup(snapshot_ref=..., include_dynamics=True, loads=...) -> al.performance",
         "",
     ]
     for name, obj in _PUBLIC_EXPORTS.items():
@@ -735,8 +759,8 @@ def help(topic: str | None = None) -> str:
             mnames = [m for m in dir(obj) if not m.startswith("_") and callable(getattr(obj, m))]
             lines.append(f"- al.{name}: {', '.join(mnames)}")
     lines.append("")
-    lines.append("Quick Examples:")
-    for key in ("atmosphere", "airfoil", "tradeoff", "screen", "buildup", "performance"):
+    lines.append("Quick Reference & Return Keys (no need to call al.help() repeatedly):")
+    for key in ("atmosphere", "airfoil", "tradeoff", "screen", "buildup", "loads_weight", "dynamics", "performance", "ledger", "artifacts"):
         lines.append(f"\n[{key}]\n{_HELP_RECIPES[key]}")
     return "\n".join(lines)
 

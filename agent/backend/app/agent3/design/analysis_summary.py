@@ -534,6 +534,35 @@ def summarize_parasite_drag(evidence: dict[str, Any], products: list[dict[str, A
         "total_f": pd_fields.get("Total_f_Total"),
         "excres_cd": pd_fields.get("Excres_CD_Total"),
     }
+    if pd_obj:
+        raw_map = {f.get("name"): f.get("value") for f in pd_obj.get("fields", []) if isinstance(f, dict)}
+        labels = raw_map.get("Comp_Label") if isinstance(raw_map.get("Comp_Label"), list) else []
+        cds = raw_map.get("Comp_CD") if isinstance(raw_map.get("Comp_CD"), list) else []
+        ffs = raw_map.get("Comp_FFOut") if isinstance(raw_map.get("Comp_FFOut"), list) else []
+        swets = raw_map.get("Comp_Swet") if isinstance(raw_map.get("Comp_Swet"), list) else []
+        if labels and cds:
+            def _finite_float(raw: Any) -> float | None:
+                val = _compact_scalar(raw)
+                if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val)):
+                    return float(val)
+                return None
+
+            comp_rows = []
+            for idx, lab in enumerate(labels):
+                cd_v = _finite_float(cds[idx]) if idx < len(cds) else None
+                if cd_v is None:
+                    continue
+                row: dict[str, Any] = {"name": str(lab)[:64], "cd0": round(cd_v, 6)}
+                ff_v = _finite_float(ffs[idx]) if idx < len(ffs) else None
+                if ff_v is not None:
+                    row["ff"] = round(ff_v, 3)
+                sw_v = _finite_float(swets[idx]) if idx < len(swets) else None
+                if sw_v is not None:
+                    row["swet"] = round(sw_v, 4)
+                comp_rows.append(row)
+            comp_rows.sort(key=lambda r: float(r.get("cd0") or 0.0), reverse=True)
+            if comp_rows:
+                digest["components"] = comp_rows[:12]
     digest["units"] = {
         "LengthUnit": _compact_scalar(eff.get("LengthUnit")),
         "VelocityUnit": _compact_scalar(eff.get("VelocityUnit")),

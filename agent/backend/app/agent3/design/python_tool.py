@@ -12,7 +12,7 @@ from .limits import _BASE_TYPE, _CANDIDATE_TYPE
 from .receipt_schemas import CatalogGeometry
 
 _SCRIPT_DRAFT_TYPE = "python_script_draft"
-_PYTHON_COMPACT_BUDGET_BYTES = 11_000
+_PYTHON_COMPACT_BUDGET_BYTES = 22_000
 
 
 class PythonInput(Strict):
@@ -268,7 +268,7 @@ def _build_model_receipt(
 
 
 def compact_python_data(data: dict[str, Any]) -> dict[str, Any]:
-    """Bound the model-facing view to ~11.5 KB while protecting model_receipt, anomalies & script_ref."""
+    """Bound the model-facing view to ~22 KB while protecting model_receipt, anomalies & script_ref."""
     result = dict(data)
     result["geometries"] = [
         {key: str(row[key])[:80] for key in ("id", "type", "name") if key in row}
@@ -288,8 +288,8 @@ def compact_python_data(data: dict[str, Any]) -> dict[str, Any]:
         for row in summary.get("control_groups", [])[:8]
     ]
     stdout = data["stdout"].encode("utf-8")
-    short_stdout = len(stdout) <= 2400
-    result["stdout"] = stdout[:3600].decode("utf-8", errors="ignore")
+    short_stdout = len(stdout) <= 6000
+    result["stdout"] = stdout[:8000].decode("utf-8", errors="ignore")
     result["value"] = data["value"][:400]
     result["profile"] = None
     result["summary_error"] = (data.get("summary_error") or "")[:300] or None

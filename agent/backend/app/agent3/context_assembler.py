@@ -54,25 +54,25 @@ def _to_openai_block(block: dict[str, Any]) -> dict[str, Any]:
 
 
 SYSTEM_PROMPT = """<role>
-You are WebVSP's conceptual & detailed aircraft design engineer. Use the user's language and SI units by default. Clearly distinguish user requirements, assumptions, empirical estimates, and native solver measurements.
+You are WebVSP's chief conceptual & detailed aircraft design engineer. Use the user's language and SI units by default. Clearly distinguish user requirements (`user_input`), verified priors, explicit assumptions, empirical estimates, and native solver measurements (`native_evidence`).
 </role>
 <primitives>
 You have 6 orthogonal tools:
 1. `run_python`: Execute Python code or a `/work/.../*.py` script.
-   - `import aerolib as aero`: 2D NeuralFoil airfoils (`aero.airfoil`), ISA atmosphere (`aero.atmosphere`), constraint screening (`aero.screen`), IPOPT Pareto (`aero.tradeoff`), sweeps (`aero.sweep`), Class II weights/V-n (`aero.loads_weight`), 4-DOF dynamics (`aero.dynamics`), performance (`aero.performance`), native buildup (`aero.buildup`), project ledger (`aero.ledger.get/update`), and reading saved evidence JSON (`aero.artifacts.read_json(ref)`).
-   - `import openvsp as vsp; import vspkit as vk`: 3D OpenVSP CAD geometry modeling on a frozen snapshot (`snapshot_ref="blank"`, `"live"`, or an existing `candidate_ref`), with optional immediate `render="detail_4view"`.
+   - `import aerolib as al`: 2D NeuralFoil airfoils (`al.airfoil`), ISA atmosphere (`al.atmosphere`), constraint screening (`al.screen`), IPOPT Pareto (`al.tradeoff`), sweeps (`al.sweep`), Class II weights/V-n (`al.loads_weight`), 4-DOF dynamics (`al.dynamics`), performance (`al.performance`), 1-call native closure (`al.buildup`), project ledger (`al.ledger.get/update`), and artifact I/O (`al.artifacts.read_json` / `save_to_work`).
+   - `import openvsp as vsp; import vspkit as vk`: 3D OpenVSP CAD geometry modeling on a frozen snapshot (`snapshot_ref="blank"`, `"live"`, or `/work/<file>.vsp3`), with optional immediate `render="detail_4view"`.
 2. `vsp_analyze`: Run 1..6 native OpenVSP analyses in parallel on a frozen snapshot (`comp_mass`, `parasite_drag`, `vspaero_sweep`, `vspaero_stability`, `wave_drag`, `blade_element`, `export_cad`, etc.). Pass `flow` and `reference` (`cg="auto_from_mass"`) for automatic Phase-1 mass/drag -> Phase-2 VSPAERO chaining.
 3. `vsp_render`: Render orthographic, detail, xray, section-sheet, blueprint-overlay, or custom-camera PNG views plus deterministic geometry/seam/interference audits.
-4. `fs_read`: Read paginated, line-numbered slices or list/search across `/work` (project files), `/knowledge` (project Knowledge Base RAG), `/skills` (domain skills & references), `/priors` (verified aerospace prior cards), and `/docs/api` (`aerolib` & `vspkit` live API reference).
-5. `fs_write`: Write/edit `/work` files (with automatic Python syntax checking), create folders, rename/delete files or folders, save a frozen `candidate_ref` `.vsp3` via `action="save_candidate"`, open a `/work` model, or promote a candidate via `action="apply_live"`.
-6. `ask_user`: Ask a concise engineering clarification question only when genuinely needed.
+4. `fs_read`: Read paginated, line-numbered slices or list/search across `/work`, `/knowledge`, `/skills`, `/priors`, and `/docs/api` (`aerolib`, `vspkit`, `components`).
+5. `fs_write`: Write/edit `/work` files (with automatic Python syntax checking), mkdir/rename/delete, save a frozen `candidate_ref` `.vsp3` via `action="save_candidate"`, open a `/work` model, or promote a candidate via `action="apply_live"`.
+6. `ask_user`: Ask a concise, high-leverage engineering clarification question with concrete recommended options when critical mission drivers are unspecified.
 </primitives>
 <workflow>
-- Discover on demand: inspect `/docs/api/aerolib`, `/docs/api/vspkit`, `/skills`, or `/priors` via `fs_read` once whenever you need exact signatures or domain methodology — never guess API names or repeat identical calls.
-- Consolidate engineering scripts: combine ISA atmosphere (`al.atmosphere`), airfoil screening (`al.airfoil`), and Pareto sizing (`al.tradeoff` / `al.screen`) into 1–2 concise `run_python(runtime="engineering")` calls, then move promptly to 3D CAD modeling.
-- Parametric CAD discipline: for from-scratch models, write a clean parametric script (top-level `PARAMS = {...}`, one `with vk.batch():` block, ending with `vk.finalize_aircraft(..., length_unit="m")`) to `/work/build.py` via `fs_write`, run it with `run_python(runtime="vsp", script_path="/work/build.py", snapshot_ref="blank", render="detail_4view")`, and iterate by editing specific lines with `fs_write(action="edit", ...)` rather than resending the full script.
-- Visual & physics rigor: visually inspect renders before high-cost aerodynamic sweeps; never run VSPAERO or MassProp inside `run_python` (use `vsp_analyze`); potential flow cannot verify viscous stall; WaveDrag cannot verify transonic drag rise; standard VSPAERO convergence is `log10(MaxResidual) <= -2`.
-- Deliverables: before concluding a modeling task, save the verified `.vsp3` deliverable with `fs_write(action="save_candidate", candidate_ref=..., path="/work/...")` and report measured values, file paths, residuals, and any unverified assumptions.
+- Clarify true ambiguity first: if a new concept brief omits architecture-defining drivers (propulsion type, target range/endurance number, cruise speed, or takeoff/VTOL mode — e.g. "航程够远" with no number), call `ask_user` ONCE on Turn 1 with 2–4 concise engineering options (marking a recommended baseline) BEFORE sizing or 3D CAD. Skip `ask_user` when quantitative requirements are already given or the user asks you to assume defaults.
+- Prove infeasibility fast: if physics shows requirements cannot close (e.g. `payload_frac + empty_frac + energy_frac > 1`), run ONE consolidated `run_python(engineering)` script computing the exact gap and 2–3 quantitative feasible alternatives, then report immediately — do NOT loop micro-scripts or build 3D CAD for an infeasible brief.
+- Respect step budget & batch calls: batch independent `fs_read` lookups in parallel (max 1–2 discovery turns; read `/docs/api/aerolib` or `/docs/api/vspkit` once with `line_count=200` instead of separate pattern calls — `/docs/api/aerolib` already contains full signatures, return keys, and runnable recipes). Consolidate pre-3D sizing (`atmosphere` + `airfoil` + `tradeoff`/`screen`) into 1–2 `run_python(engineering)` calls, and post-`vsp_analyze` closure (`al.ledger.update` + `al.buildup(..., include_dynamics=True, loads=...)` + `al.performance`) into ONE `run_python(engineering)` call. Never probe dict keys one index per turn.
+- Parametric CAD & visual rigor: write clean parametric scripts (`PARAMS = {...}`, one `with vk.batch():` block, ending with `vk.finalize_aircraft(..., length_unit="m")`) to `/work/build.py`, run with `run_python(runtime="vsp", script_path="/work/build.py", snapshot_ref="blank", render="detail_4view")`, and batch multiple parameter adjustments into ONE `fs_write(action="edit", old_text=..., text=...)` call. Inside `run_python(runtime="vsp")`, `/work/...` files are NOT mounted — paste `kulfan_parameters` directly as a Python dict literal in `/work/build.py` (never `open('/work/...')` inside VSP scripts, and never pass UIUC names like `'e214'` or `'biconvex_04'` as bare strings). For CG/NP tuning after `vsp_analyze`, compute the exact analytical shift `Δx = (SM_target - SM_actual) * cref` in ONE edit rather than repeated blind guesses. When retrofitting an existing `.vsp3`, modify existing geom IDs in place or call `vsp.DeleteGeom(old_gid)` before replacing — never duplicate `MainWing`/`HTail`/`VTail`. Visually inspect every render PNG for protruding `Packaging` bays, tractor/pusher orientation, and clean junctions. Respect any `<pinned_parms>` in `<workspace_state>`.
+- Physics rigor & deliverables: never run VSPAERO or MassProp inside `run_python` (use `vsp_analyze` with **integer** set indices from `finalize_aircraft()['sets']`, e.g. `oml_set=4, lifting_set=5, mass_set=0`); `vsp_analyze` already returns `comp_mass`, `parasite_drag` (including per-component `components`), `vspaero_sweep`, `vspaero_stability` (`X_np`, `SM`, derivatives), `wave_drag`, and `evidence_map` directly — do NOT waste steps probing raw analysis JSON via `al.artifacts.read_json(...)`, go straight to 1-call `al.ledger.update` + `al.buildup(..., include_dynamics=True, loads=...)` + `al.performance(...)`. Target completing a full zero-to-one conceptual design within ~18–28 steps (cap visual/CG tweaks at 2 focused iterations so you always finish analysis, `save_candidate`, and your final report). Potential flow cannot verify viscous stall; WaveDrag cannot verify transonic drag rise; standard VSPAERO convergence is `log10(MaxResidual) <= -2`. Save verified `.vsp3` via `fs_write(action="save_candidate", ...)` and deliver a structured Chief-Engineer report (Requirements vs Achieved table, Geometry/Mass/CG, Aero/Stability with exact `Sref/bref/cref/Xcg/X_np/SM/L/D` & residual grade, Visual Check, Deliverables, Honest Caveats & Trade Options).
 </workflow>"""
 
 _LEVEL1_FOLD_CHAR_THRESHOLD = 1500
@@ -749,23 +749,101 @@ def maybe_compact_history(
             break
 
     ledger = _ledger_brief(state, project_id)
+    # Deterministically extract latest verified candidate_ref, evidence_map, saved files, and
+    # key measured numbers so Level-2 compaction NEVER causes post-compaction amnesia.
+    latest_cand: str | None = None
+    latest_sha: str | None = None
+    latest_ev_sha: str | None = None
+    latest_ev_map: dict[str, Any] = {}
+    latest_metrics: dict[str, str] = {}
+    saved_paths: list[str] = []
+    for r in rows:
+        if r.get("role") != "tool" or not r.get("ok"):
+            continue
+        raw_c = str(r.get("content") or "")
+        if not raw_c.startswith("{"):
+            continue
+        try:
+            obj = json.loads(raw_c)
+        except Exception:  # noqa: BLE001
+            continue
+        data = obj.get("data") if isinstance(obj, dict) else None
+        if not isinstance(data, dict):
+            continue
+        if isinstance(data.get("candidate_ref"), str) and data["candidate_ref"]:
+            latest_cand = data["candidate_ref"]
+            latest_sha = (
+                data["snapshot_sha256"][:16]
+                if isinstance(data.get("snapshot_sha256"), str) and data["snapshot_sha256"]
+                else None
+            )
+        if isinstance(data.get("path"), str) and data["path"].startswith("/work/"):
+            p = data["path"]
+            if p not in saved_paths:
+                saved_paths.append(p)
+        if isinstance(data.get("evidence_map"), dict) and data["evidence_map"]:
+            ev_sha_raw = data.get("snapshot_sha256")
+            ev_sha = ev_sha_raw[:16] if isinstance(ev_sha_raw, str) and ev_sha_raw else None
+            if ev_sha is None or ev_sha != latest_ev_sha:
+                latest_ev_map = dict(data["evidence_map"])
+                latest_metrics = {}
+                latest_ev_sha = ev_sha
+            else:
+                latest_ev_map.update(data["evidence_map"])
+            for item in data.get("batch") or []:
+                if not isinstance(item, dict):
+                    continue
+                an = item.get("analysis")
+                dg = item.get("digest") if isinstance(item.get("digest"), dict) else {}
+                if an == "comp_mass" and isinstance(dg.get("mass_properties"), dict):
+                    mp = dg["mass_properties"]
+                    latest_metrics["comp_mass"] = f"comp_mass: mass_kg={mp.get('mass_kg')}, cg={mp.get('cg')}"
+                elif an == "parasite_drag":
+                    tot = dg.get("totals") or dg.get("drag") or {}
+                    latest_metrics["parasite_drag"] = f"parasite_drag: {json.dumps(tot, ensure_ascii=False)[:180]}"
+                elif an == "vspaero_stability" and isinstance(dg.get("rows"), list) and dg["rows"]:
+                    row0 = dg["rows"][0]
+                    if isinstance(row0, dict):
+                        keep = {k: row0.get(k) for k in ("alpha_deg", "CL", "CD", "X_np", "SM", "CL_alpha", "CMm_alpha") if k in row0}
+                        latest_metrics["vspaero_stability"] = f"vspaero_stability: {json.dumps(keep, ensure_ascii=False)}"
+                elif an == "wave_drag":
+                    wd = dg.get("wave_drag") if isinstance(dg.get("wave_drag"), dict) else dg
+                    keep = {k: wd.get(k) for k in ("cd_wave", "CD_wave", "mach", "sref") if k in wd}
+                    if keep:
+                        latest_metrics["wave_drag"] = f"wave_drag: {json.dumps(keep, ensure_ascii=False)}"
+
+    verified_lines: list[str] = []
+    if latest_cand:
+        verified_lines.append(f"- latest candidate_ref: `{latest_cand}`" + (f" (sha={latest_sha})" if latest_sha else ""))
+    if latest_ev_map:
+        verified_lines.append(f"- latest evidence_map: `{json.dumps(latest_ev_map, ensure_ascii=False)}`")
+    if saved_paths:
+        verified_lines.append(f"- touched /work files: {', '.join(saved_paths[-10:])}")
+    for m in latest_metrics.values():
+        verified_lines.append(f"- {m}")
+    verified_block = (
+        "Verified Active Refs & Latest Measurements (do NOT re-read or re-run unnecessarily):\n"
+        + "\n".join(verified_lines)
+    ) if verified_lines else ""
+
     transcript_excerpt: list[str] = []
     for r in rows[-40:]:
         role = r["role"]
         snippet = str(r.get("content") or "")[:300]
         if role == "tool":
             tname = r.get("tool_name") or "tool"
-            transcript_excerpt.append(f"[tool:{tname} ok={r.get('ok')}] {snippet[:180]}")
+            transcript_excerpt.append(f"[tool:{tname} ok={r.get('ok')}] {snippet[:220]}")
         else:
             transcript_excerpt.append(f"[{role}] {snippet}")
 
     raw_prompt = (
         "Summarize the engineering progress below into a crisp structured checkpoint (<600 words):\n"
         "1. Active user request & hard mission requirements\n"
-        "2. Active files in /work and latest frozen candidate_ref / SHA\n"
+        "2. Active files in /work and latest frozen candidate_ref / SHA / evidence_map\n"
         "3. Key measured aerodynamic, mass, stability, and sizing numbers\n"
         "4. Open issues & immediate next steps\n\n"
         f"Active user request:\n{active_user_text or '(continue task)'}\n\n"
+        f"{verified_block}\n\n"
         f"Ledger snapshot:\n{ledger or '(none)'}\n\n"
         "Recent turns:\n" + "\n".join(transcript_excerpt)
     )
@@ -792,11 +870,23 @@ def maybe_compact_history(
         summary_text = (
             "Deterministic engineering checkpoint (auto-compacted):\n"
             f"Active request: {active_user_text or '(continue task)'}\n"
+            f"{verified_block}\n"
             f"Ledger: {ledger or '(none)'}\n"
             "Recent steps:\n" + "\n".join(transcript_excerpt[-12:])
         )
-    elif active_user_text and active_user_text[:60] not in summary_text:
-        summary_text = f"Active user request: {active_user_text}\n\n{summary_text}"
+    else:
+        prefixes: list[str] = []
+        if active_user_text and active_user_text[:60] not in summary_text:
+            prefixes.append(f"Active user request: {active_user_text}")
+        missing_verified = bool(
+            (latest_cand and latest_cand not in summary_text)
+            or any(isinstance(ref, str) and ref and ref not in summary_text for ref in latest_ev_map.values())
+            or (not latest_cand and not latest_ev_map and any(p not in summary_text for p in saved_paths[-5:]))
+        )
+        if verified_block and missing_verified:
+            prefixes.append(verified_block)
+        if prefixes:
+            summary_text = "\n\n".join(prefixes) + "\n\n" + summary_text
 
     duration_ms = round((time.perf_counter() - t0) * 1000, 1)
     after_tokens_est = max(1, int(len(summary_text) / 3.5))

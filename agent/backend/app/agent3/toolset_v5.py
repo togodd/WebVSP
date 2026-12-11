@@ -126,6 +126,14 @@ class AnalyzeV5Input(BaseModel):
 
     @model_validator(mode="after")
     def _has_work(self) -> AnalyzeV5Input:
+        if isinstance(self.reference, dict):
+            for set_key in ("oml_set", "lifting_set", "mass_set"):
+                val = self.reference.get(set_key)
+                if isinstance(val, str):
+                    raise ValueError(
+                        f"{set_key}={val!r} must be an integer set index from vk.finalize_aircraft()['sets'] "
+                        "(typically oml_set=4, lifting_set=5, mass_set=0), not a set name string."
+                    )
         opt_analysis = (self.options or {}).get("analysis") if isinstance(self.options, dict) else None
         if self.export_format:
             if not self.analyses and not opt_analysis:

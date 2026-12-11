@@ -190,6 +190,8 @@ def _smart_error_hint(exc: BaseException | None, exc_type: str, msg: str, sandbo
                     sigs.append(m)
                 return f"Did you mean: {', '.join(sigs)}?"
     if exc_type == "AttributeError":
+        if "has no attribute 'trapz'" in msg and "numpy" in msg:
+            return "NumPy 2.x removed `np.trapz`; use `np.trapezoid(y, x)` instead."
         m_attr = re.search(r"has no attribute '([A-Za-z0-9_]+)'", msg)
         if m_attr and ("module 'aerolib'" in msg or "aerolib" in msg):
             candidates = [n for n in dir(sandbox_aero) if not n.startswith("_")]
@@ -369,6 +371,30 @@ def run_engineering_python(
         outcome: dict[str, Any] | None = None
         timed_out = False
         try:
+            aero_docs: dict[str, str] = {}
+            for fn_name in dir(sandbox_aero):
+                if fn_name.startswith("_"):
+                    continue
+                member = getattr(sandbox_aero, fn_name, None)
+                if callable(member):
+                    try:
+                        sig = str(inspect.signature(member))
+                    except (TypeError, ValueError):
+                        sig = "(...)"
+                    aero_docs[fn_name] = f"{fn_name}{sig}\n{(inspect.getdoc(member) or '').strip()}"
+                elif fn_name in {"ledger", "artifacts"}:
+                    for sub_name in dir(member):
+                        if sub_name.startswith("_"):
+                            continue
+                        sub_fn = getattr(member, sub_name, None)
+                        if callable(sub_fn):
+                            try:
+                                sig = str(inspect.signature(sub_fn))
+                            except (TypeError, ValueError):
+                                sig = "(...)"
+                            aero_docs[f"{fn_name}.{sub_name}"] = (
+                                f"{fn_name}.{sub_name}{sig}\n{(inspect.getdoc(sub_fn) or '').strip()}"
+                            )
             init_payload = {
                 "code": code,
                 "work_dir": str(work_dir) if work_dir is not None else None,
@@ -376,6 +402,7 @@ def run_engineering_python(
                 "timeout_s": limit_s,
                 "allow_work_write": bool(allow_work_write),
                 "workspace_write_mode": workspace_write_mode,
+                "aero_docs": aero_docs,
             }
             proc.stdin.write((json.dumps(init_payload, ensure_ascii=False) + "\n").encode("utf-8"))
             proc.stdin.flush()

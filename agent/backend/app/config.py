@@ -226,7 +226,7 @@ def context_window_limit() -> int:
 
 
 def agent_max_steps() -> int:
-    raw = os.environ.get("WEBVSP_AGENT_MAX_STEPS", "40").strip()
+    raw = os.environ.get("WEBVSP_AGENT_MAX_STEPS", "50").strip()
     if raw.isdigit() and 1 <= int(raw) <= 200:
         return int(raw)
-    return 40
+    return 50

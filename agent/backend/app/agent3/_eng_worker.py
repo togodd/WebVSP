@@ -286,33 +286,37 @@ class _RpcClient:
 
 
 class _RemoteSubClient:
-    def __init__(self, rpc: _RpcClient, target: str, methods: frozenset[str]):
+    def __init__(self, rpc: _RpcClient, target: str, methods: frozenset[str], docs: dict[str, str] | None = None):
         self._rpc = rpc
         self._target = target
         self._methods = methods
+        doc_map = docs or {}
         for name in methods:
-            setattr(self, name, self._make_method(name))
+            setattr(self, name, self._make_method(name, doc_map.get(f"{target}.{name}", "")))
 
-    def _make_method(self, name: str):
+    def _make_method(self, name: str, doc: str):
         def _fn(*args: Any, **kwargs: Any) -> Any:
             return self._rpc.call(self._target, name, args, kwargs)
 
         _fn.__name__ = name
+        _fn.__doc__ = doc or f"aerolib.{self._target}.{name}(...)"
         return _fn
 
 
-def _make_proxy_aerolib(rpc: _RpcClient) -> types.ModuleType:
+def _make_proxy_aerolib(rpc: _RpcClient, docs: dict[str, str] | None = None) -> types.ModuleType:
     mod = types.ModuleType("aerolib")
     mod.__doc__ = "Sandboxed aerolib RPC facade."
+    doc_map = docs or {}
     for fn_name in _AEROLIB_FUNCTIONS:
-        def _make(name: str):
+        def _make(name: str, doc: str):
             def _wrapper(*args: Any, **kwargs: Any) -> Any:
                 return rpc.call("aerolib", name, args, kwargs)
             _wrapper.__name__ = name
+            _wrapper.__doc__ = doc or f"aerolib.{name}(...)"
             return _wrapper
-        setattr(mod, fn_name, _make(fn_name))
-    mod.ledger = _RemoteSubClient(rpc, "ledger", _LEDGER_METHODS)  # type: ignore[attr-defined]
-    mod.artifacts = _RemoteSubClient(rpc, "artifacts", _ARTIFACT_METHODS)  # type: ignore[attr-defined]
+        setattr(mod, fn_name, _make(fn_name, doc_map.get(fn_name, "")))
+    mod.ledger = _RemoteSubClient(rpc, "ledger", _LEDGER_METHODS, doc_map)  # type: ignore[attr-defined]
+    mod.artifacts = _RemoteSubClient(rpc, "artifacts", _ARTIFACT_METHODS, doc_map)  # type: ignore[attr-defined]
     return mod
 
 
@@ -655,7 +659,8 @@ def main() -> None:
     sys.stderr = stdout_buf  # type: ignore[assignment]
 
     rpc = _RpcClient(proto_in, proto_out)
-    sandbox_aero = _make_proxy_aerolib(rpc)
+    aero_docs = req.get("aero_docs") if isinstance(req.get("aero_docs"), dict) else {}
+    sandbox_aero = _make_proxy_aerolib(rpc, aero_docs)
     written_paths: list[str] = []
     ns: dict[str, Any] = {
         "__builtins__": _make_safe_builtins(

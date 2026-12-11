@@ -560,22 +560,30 @@ def add_s_duct_inlet(name, *, kind="chin", length=2.6, inlet_width=0.65, inlet_h
         sym = "xz"
         y = max(abs(float(y)), inlet_width * .8)
     offset = float(vertical_offset) * (1 if kind == "dorsal" else -1)
-    # Centerline offset is carried by STACK station deltas; annular return closes
-    # the actual flow passage rather than filling it with a solid POD.
-    fractions = (0, .12, .30, .50, .72, .90, 1.0)
-    offsets = (0, .10, .38, .78, 1.0, .88, .45)
+    # Centerline offset is carried by incremental STACK ZDelta steps (OpenVSP STACK
+    # accumulates XDelta/YDelta/ZDelta station-by-station); outbound rises/drops to
+    # `offset * o` and the annular return retraces back to z=0 cleanly.
+    fractions = (0.0, .12, .30, .50, .72, .90, 1.0)
+    offsets = (0.0, .10, .38, .78, 1.0, .88, .45)
     sections = []
-    for index, (f, o) in enumerate(zip(fractions, offsets, strict=True)):
+    prev_z = 0.0
+    for f, o in zip(fractions, offsets, strict=True):
         w = inlet_width * (1 - f) + exit_diameter * f
         h = inlet_height * (1 - f) + exit_diameter * f
+        cur_z = offset * o
         sections.append({"x": length * f, "width": w, "height": h, "shape": "ellipse",
-                         "z_delta": offset * o if index else 0.0})
+                         "z_delta": cur_z - prev_z})
+        prev_z = cur_z
     for f, o in zip(reversed(fractions), reversed(offsets), strict=True):
         w = (inlet_width * (1 - f) + exit_diameter * f) * .82
         h = (inlet_height * (1 - f) + exit_diameter * f) * .82
+        cur_z = offset * o
         sections.append({"x": length * f, "width": w, "height": h, "shape": "ellipse",
-                         "z_delta": offset * o})
-    sections.append(dict(sections[0]))
+                         "z_delta": cur_z - prev_z})
+        prev_z = cur_z
+    close_sec = dict(sections[0])
+    close_sec["z_delta"] = 0.0 - prev_z
+    sections.append(close_sec)
     result = add_flow_duct(name, kind="STACK", sections=sections, length=length, loop=True,
                            x=x, y=y, z=z, sym=sym, cap_min="none", cap_max="none",
                            engine_xsecs={"inlet_face": 0, "inlet_lip": 1, "outlet_face": 6, "outlet_lip": 7})

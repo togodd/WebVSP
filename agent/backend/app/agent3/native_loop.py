@@ -7,13 +7,17 @@ loop persisted directly in `agent.db` (`a3_messages` + `a3_events` + `a3_approva
 """
 from __future__ import annotations
 
+import difflib
 import json
+import re
 import time
+from collections import deque
 from contextlib import contextmanager
 from typing import Any
 
 from app.agent3.context_assembler import assemble_messages, maybe_compact_history
 from app.agent3.engine_executor import EngineExecutor, build_engine_executor
+from app.agent3.engineering_python import detect_python_runtime
 from app.agent3.governance import (
     check_pinned_parms_drift,
     consecutive_error_hint,
@@ -180,15 +184,148 @@ def _slim_value(val: Any, budget: int) -> Any:
     return _truncate_json_str(str(val), budget)
 
 
-def _compact_tool_payload(result: ToolResult, *, reflection_hint: str | None = None) -> str:
+_COSMETIC_ARG_KEYS = frozenset({"label", "decision_note"})
+_BOILERPLATE_WARNING_PREFIX = "Raw native results in the configured model and analysis units."
+
+
+def _canonical_tool_sig(tc_name: str, tc_args: dict[str, Any]) -> tuple[str, str]:
+    """Canonicalize tool arguments by stripping cosmetic labels and collapsing whitespace in inline code."""
+    cleaned: dict[str, Any] = {}
+    for k, v in tc_args.items():
+        if k in _COSMETIC_ARG_KEYS:
+            continue
+        if k == "code" and isinstance(v, str):
+            cleaned[k] = re.sub(r"\s+", " ", v).strip()
+        else:
+            cleaned[k] = v
+    return (tc_name, json.dumps(cleaned, sort_keys=True, ensure_ascii=False))
+
+
+def _is_inline_engineering_call(tc_name: str, tc_args: dict[str, Any]) -> bool:
+    if tc_name != "run_python":
+        return False
+    if tc_args.get("script_path"):
+        return False
+    code = tc_args.get("code")
+    if not isinstance(code, str) or not code.strip():
+        return False
+    runtime = str(tc_args.get("runtime") or "auto").strip().lower()
+    if runtime == "vsp":
+        return False
+    if runtime == "engineering":
+        return True
+    snap = str(tc_args.get("snapshot_ref") or "blank").strip().lower()
+    try:
+        return detect_python_runtime(code, has_explicit_snapshot=(snap != "blank")) == "engineering"
+    except ValueError:
+        return False
+
+
+def _slim_vsp_analyze_data(data: dict[str, Any]) -> dict[str, Any]:
+    """Strip redundant raw-product/setup bloat from `vsp_analyze` batches while keeping 100% of engineering numbers."""
+    batch = data.get("batch")
+    if not isinstance(batch, list):
+        return data
+    out = dict(data)
+    seen_boilerplate = False
+    slim_batch: list[Any] = []
+    for item in batch:
+        if not isinstance(item, dict):
+            slim_batch.append(item)
+            continue
+        item_copy = dict(item)
+        analysis_name = str(item_copy.get("analysis") or "")
+        digest = item_copy.get("digest")
+        if isinstance(digest, dict):
+            d = dict(digest)
+            # Merge any non-overlapping setup fields into `reference` so nothing is lost when dropping `effective_setup`
+            eff_setup = d.get("effective_setup")
+            ref_obj = d.get("reference")
+            if isinstance(eff_setup, dict) and isinstance(ref_obj, dict):
+                merged_ref = dict(ref_obj)
+                for k, v in eff_setup.items():
+                    if k not in merged_ref:
+                        merged_ref[k] = v
+                d["reference"] = merged_ref
+                d.pop("effective_setup", None)
+            # Raw intermediate solver blobs (.lod/.adb/.history) are stored in artifacts; keep products for CAD export only
+            if analysis_name != "export_cad":
+                d.pop("products", None)
+            # Redundant with itemized `components`
+            mp = d.get("mass_properties")
+            if isinstance(mp, dict) and "component_masses_kg" in mp and "components" in mp:
+                mp_copy = dict(mp)
+                mp_copy.pop("component_masses_kg", None)
+                d["mass_properties"] = mp_copy
+            # Deduplicate repeated boilerplate disclaimer across parallel items
+            warnings = d.get("warnings")
+            if isinstance(warnings, list):
+                filtered_w: list[Any] = []
+                for w in warnings:
+                    if isinstance(w, str) and w.startswith(_BOILERPLATE_WARNING_PREFIX):
+                        if seen_boilerplate:
+                            continue
+                        seen_boilerplate = True
+                    filtered_w.append(w)
+                if filtered_w:
+                    d["warnings"] = filtered_w
+                else:
+                    d.pop("warnings", None)
+            item_copy["digest"] = d
+        slim_batch.append(item_copy)
+    out["batch"] = slim_batch
+    return out
+
+
+def _step_pacing_note(cur_step: int, max_steps: int) -> str | None:
+    """Non-destructive, KV-cache-safe step-budget awareness appended only to the newest tool result."""
+    if max_steps < 10 or cur_step <= 0:
+        return None
+    urgent_at = max(1, max_steps - 4)
+    warn_at = min(urgent_at - 1, int(max_steps * 0.76))
+    if cur_step >= urgent_at:
+        return (
+            f"URGENT FINAL PACING (step {cur_step}/{max_steps}): Almost out of steps! "
+            "Stop all further exploration/edits. If a verified candidate is not yet saved to /work, "
+            "call fs_write(action='save_candidate', ...) NOW, and immediately deliver your complete "
+            "Chief-Engineer final report with all measured results, file paths, and caveats."
+        )
+    if cur_step >= warn_at:
+        return (
+            f"PACING WARNING (step {cur_step}/{max_steps}): Approaching step limit. "
+            "Do NOT start new geometry redesigns or raw artifact probing. Finish any remaining "
+            "verification/CAD export + fs_write(action='save_candidate') in the next 1–3 calls, "
+            "then deliver your complete Chief-Engineer final report."
+        )
+    mid_steps = {s for s in (int(max_steps * 0.50), int(max_steps * 0.65)) if s < warn_at}
+    if cur_step in mid_steps:
+        return (
+            f"PACING (step {cur_step}/{max_steps}): Past halfway in step budget. "
+            "Wrap up minor geometry/micro-tweaks and transition promptly to native vsp_analyze, "
+            "al.buildup/ledger closure, fs_write(action='save_candidate'), and your final report."
+        )
+    return None
+
+
+def _compact_tool_payload(
+    result: ToolResult,
+    *,
+    reflection_hint: str | None = None,
+    pacing_note: str | None = None,
+) -> str:
     """Serialize a ToolResult to guaranteed-valid JSON within `_MAX_TOOL_RESULT_CHARS`."""
     payload: dict[str, Any] = {"ok": result.ok, "summary": result.summary}
     if result.error:
         payload["error"] = result.error
-    if result.data is not None:
-        payload["data"] = result.data
+    data_obj = result.data
+    if isinstance(data_obj, dict) and isinstance(data_obj.get("batch"), list):
+        data_obj = _slim_vsp_analyze_data(data_obj)
+    if data_obj is not None:
+        payload["data"] = data_obj
     if reflection_hint:
         payload["reflection_hint"] = reflection_hint
+    if pacing_note:
+        payload["pacing_note"] = pacing_note
 
     text = json.dumps(payload, ensure_ascii=False, default=str)
     if len(text) <= _MAX_TOOL_RESULT_CHARS:
@@ -200,17 +337,19 @@ def _compact_tool_payload(result: ToolResult, *, reflection_hint: str | None = N
         slim["error"] = result.error[:1600]
     if reflection_hint:
         slim["reflection_hint"] = reflection_hint[:500]
+    if pacing_note:
+        slim["pacing_note"] = pacing_note[:500]
 
-    if isinstance(result.data, dict):
+    if isinstance(data_obj, dict):
         slim_data: dict[str, Any] = {}
         remaining = _MAX_TOOL_RESULT_CHARS - len(json.dumps(slim, ensure_ascii=False, default=str)) - 512
-        ordered_keys = [k for k in _PRIORITY_DATA_KEYS if k in result.data] + [
-            k for k in result.data if k not in _PRIORITY_DATA_KEYS
+        ordered_keys = [k for k in _PRIORITY_DATA_KEYS if k in data_obj] + [
+            k for k in data_obj if k not in _PRIORITY_DATA_KEYS
         ]
         for key in ordered_keys:
             if remaining <= 160:
                 break
-            val = result.data[key]
+            val = data_obj[key]
             key_cap = 14_000 if key in {"batch", "digest", "stdout", "evidence_map"} else 6_000
             budget = min(remaining - 64, key_cap)
             encoded = json.dumps({key: val}, ensure_ascii=False, default=str)
@@ -829,7 +968,9 @@ class NativeRuntime(Runtime):
         self.registry = registry
         tool_schemas = openai_tool_schemas(registry)
         recent_errors: list[tuple[str, str]] = []
-        prev_turn_sigs: set[tuple[str, str]] = set()
+        recent_turn_sigs: deque[set[tuple[str, str]]] = deque(maxlen=8)
+        recent_eng_codes: deque[str] = deque(maxlen=6)
+        eng_spin_streak: list[int] = [0]
         dup_streak: list[int] = [0]
         last_prompt_tokens = 0
 
@@ -852,7 +993,9 @@ class NativeRuntime(Runtime):
                     token,
                     ui_context=ui_context,
                     recent_errors=recent_errors,
-                    prev_turn_sigs=prev_turn_sigs,
+                    recent_turn_sigs=recent_turn_sigs,
+                    recent_eng_codes=recent_eng_codes,
+                    eng_spin_streak=eng_spin_streak,
                     dup_streak=dup_streak,
                 )
                 if paused:
@@ -888,18 +1031,22 @@ class NativeRuntime(Runtime):
                     last_prompt_tokens=last_prompt_tokens,
                 )
 
-                # If the model hit consecutive duplicate-call turns or 3 consecutive identical
-                # errors (greedy attention copy attractor), temporarily raise sampling temperature
-                # while keeping role alternation 100% strict (no synthetic user/assistant turns).
+                # Progressive anti-attractor sampling diversity for low-entropy / non-thinking models
+                # (never sets tool_choice="none", which leaks raw DSML tags on DeepSeek models).
                 error_streak_stuck = (
                     len(recent_errors) >= 3
                     and len(set(recent_errors[-3:])) == 1
                 )
                 temp_override: float | None = None
+                freq_penalty: float | None = None
+                pres_penalty: float | None = None
                 if dup_streak[0] >= 2:
-                    temp_override = 0.9
+                    temp_override = 0.95
+                    freq_penalty = 0.75
+                    pres_penalty = 0.5
                 elif dup_streak[0] == 1 or error_streak_stuck:
-                    temp_override = 0.65
+                    temp_override = 0.7
+                    freq_penalty = 0.4
                 if error_streak_stuck:
                     recent_errors.clear()
 
@@ -918,6 +1065,8 @@ class NativeRuntime(Runtime):
                         project_id=thread.project_id,
                         reasoning_effort=reasoning_effort,
                         temperature_override=temp_override,
+                        frequency_penalty=freq_penalty,
+                        presence_penalty=pres_penalty,
                         on_delta=deltas.on_delta,
                     )
                 except Cancelled:
@@ -1029,8 +1178,12 @@ class NativeRuntime(Runtime):
                     token,
                     ui_context=ui_context,
                     recent_errors=recent_errors,
-                    prev_turn_sigs=prev_turn_sigs,
+                    recent_turn_sigs=recent_turn_sigs,
+                    recent_eng_codes=recent_eng_codes,
+                    eng_spin_streak=eng_spin_streak,
                     dup_streak=dup_streak,
+                    cur_step=cur_step,
+                    max_steps=max_steps,
                 )
                 if paused:
                     return
@@ -1060,15 +1213,22 @@ class NativeRuntime(Runtime):
         *,
         ui_context: dict[str, Any] | None,
         recent_errors: list[tuple[str, str]],
-        prev_turn_sigs: set[tuple[str, str]] | None = None,
+        recent_turn_sigs: deque[set[tuple[str, str]]] | None = None,
+        recent_eng_codes: deque[str] | None = None,
+        eng_spin_streak: list[int] | None = None,
         dup_streak: list[int] | None = None,
+        cur_step: int = 0,
+        max_steps: int = 50,
     ) -> bool:
         """Execute remaining unanswered tool calls from the latest assistant turn. Returns True if paused."""
         pending = self.store.dangling_tool_calls(thread.id)
         cur_turn_sigs: set[tuple[str, str]] = set()
         turn_had_dup = False
         turn_executed_non_dup = False
-        for tc in pending:
+        turn_pacing = _step_pacing_note(cur_step, max_steps)
+        last_pending_idx = len(pending) - 1
+        for tc_idx, tc in enumerate(pending):
+            step_pacing = turn_pacing if tc_idx == last_pending_idx else None
             if token.is_set() or not self.store.can_dispatch(thread.id, run.id):
                 raise Cancelled("cancelled before tool call")
 
@@ -1086,7 +1246,7 @@ class NativeRuntime(Runtime):
 
             if parse_error:
                 err_res = ToolResult(call_id=tc_id, ok=False, error=str(parse_error), summary=str(parse_error)[:240])
-                self._record_tool_result(thread, run, tc_name, err_res)
+                self._record_tool_result(thread, run, tc_name, err_res, pacing_note=step_pacing)
                 continue
 
             # Interactive human clarification (`ask_user`)
@@ -1100,7 +1260,7 @@ class NativeRuntime(Runtime):
                         error=f"Invalid ask_user arguments: {exc}",
                         summary="Invalid ask_user arguments",
                     )
-                    self._record_tool_result(thread, run, tc_name, err_res)
+                    self._record_tool_result(thread, run, tc_name, err_res, pacing_note=step_pacing)
                     continue
                 task = self.tasks.ensure_task(thread.id, thread.project_id, getattr(self, "_request_text", thread.title))
                 if task["status"] != "waiting_question":
@@ -1129,7 +1289,7 @@ class NativeRuntime(Runtime):
                     summary=reason or "Denied by project permission policy.",
                     data={"code": "POLICY_DENIED"},
                 )
-                self._record_tool_result(thread, run, tc_name, denied_res)
+                self._record_tool_result(thread, run, tc_name, denied_res, pacing_note=step_pacing)
                 continue
             if decision == "ask":
                 approval = approval_for(
@@ -1145,26 +1305,72 @@ class NativeRuntime(Runtime):
                 self.store.append_event(thread.id, "run_state", {"status": "waiting_approval"}, run.id)
                 return True
 
-            # Break byte-for-byte identical duplicate calls across consecutive turns (or within the
-            # same parallel batch) without ever hiding tools or blocking modified retries.
-            if prev_turn_sigs is not None:
-                cur_sig = (tc_name, json.dumps(tc_args, sort_keys=True, ensure_ascii=False))
-                if cur_sig in prev_turn_sigs or cur_sig in cur_turn_sigs:
+            # Break canonical duplicate calls across a rolling 8-turn window (stripping cosmetic
+            # `label`/`decision_note`) AND break near-duplicate inline engineering Python spinning
+            # (e.g. incrementing a single bound or probing one dict index per turn) without ever
+            # hiding tools or blocking legitimate file-edited VSP iterations.
+            is_eng_inline = False
+            norm_eng_code: str | None = None
+            if recent_turn_sigs is not None:
+                cur_sig = _canonical_tool_sig(tc_name, tc_args)
+                seen_recent = cur_sig in cur_turn_sigs or any(cur_sig in s for s in recent_turn_sigs)
+                if seen_recent:
                     turn_had_dup = True
                     dup_res = ToolResult(
                         call_id=tc_id,
                         ok=False,
                         error=(
-                            f"DUPLICATE_CALL: You just executed `{tc_name}` with byte-identical arguments "
-                            "and already have its result above. Do NOT repeat the same call — move forward "
-                            "to the next step (e.g., build the 3D OpenVSP model with `run_python(runtime='vsp')`, "
-                            "run `vsp_render`/`vsp_analyze`, run `al.buildup`, or save the `.vsp3` deliverable)."
+                            f"DUPLICATE_CALL: You recently executed `{tc_name}` with equivalent arguments "
+                            "(changing only `label` or cycling prior indices does not produce new information) "
+                            "and already have its result above. Move forward immediately to the next engineering "
+                            "phase (consolidate remaining math into one script, build 3D CAD via `fs_write('/work/build.py')` "
+                            "+ `run_python(runtime='vsp')`, run `vsp_analyze`, save `.vsp3`, or present your final answer)."
                         ),
-                        summary=f"Skipped byte-identical duplicate `{tc_name}` call.",
+                        summary=f"Skipped duplicate `{tc_name}` call.",
                         data={"code": "DUPLICATE_CALL"},
                     )
-                    self._record_tool_result(thread, run, tc_name, dup_res)
+                    self._record_tool_result(thread, run, tc_name, dup_res, pacing_note=step_pacing)
                     continue
+
+                is_eng_inline = (
+                    recent_eng_codes is not None
+                    and eng_spin_streak is not None
+                    and _is_inline_engineering_call(tc_name, tc_args)
+                )
+                if is_eng_inline:
+                    norm_eng_code = re.sub(r"\s+", " ", str(tc_args.get("code") or "")).strip()
+                    # Never flag error-recovery retries (e.g. widening IPOPT bounds after ValueError) as spinning.
+                    if not recent_errors:
+                        max_sim = max(
+                            (difflib.SequenceMatcher(None, prev_c, norm_eng_code).ratio() for prev_c in list(recent_eng_codes)[-4:]),
+                            default=0.0,
+                        )
+                        if max_sim >= 0.86:
+                            eng_spin_streak[0] += 1
+                            if eng_spin_streak[0] >= 3:
+                                turn_had_dup = True
+                                spin_res = ToolResult(
+                                    call_id=tc_id,
+                                    ok=False,
+                                    error=(
+                                        "SPIN_DETECTED: You have run multiple nearly identical inline engineering Python "
+                                        "snippets in a row without advancing the workflow. Stop micro-probing individual "
+                                        "indices or incrementing bounds — you ALREADY have the quantitative sizing/feasibility "
+                                        "data above. Either run ONE genuinely new consolidated script for all remaining math, "
+                                        "OR move immediately to the next phase (`fs_write('/work/build.py')` + "
+                                        "`run_python(runtime='vsp')`, `vsp_analyze`, `fs_write(action='save_candidate')`, "
+                                        "or write your final engineering report to the user)."
+                                    ),
+                                    summary="Blocked near-duplicate inline engineering Python spin.",
+                                    data={"code": "SPIN_DETECTED"},
+                                )
+                                self._record_tool_result(thread, run, tc_name, spin_res, pacing_note=step_pacing)
+                                continue
+                        elif max_sim < 0.75:
+                            eng_spin_streak[0] = 0
+                elif eng_spin_streak is not None:
+                    eng_spin_streak[0] = 0
+
                 cur_turn_sigs.add(cur_sig)
                 turn_executed_non_dup = True
 
@@ -1177,16 +1383,19 @@ class NativeRuntime(Runtime):
             if token.is_set() or not self.store.can_dispatch(thread.id, run.id):
                 raise Cancelled("cancelled during tool execution")
 
-            # Any successful state mutation invalidates prior-turn duplicate signatures so parallel
-            # `[fs_write(edit, "/work/build.py"), run_python(script_path="/work/build.py")]` iterations
-            # never falsely trigger DUPLICATE_CALL.
-            if prev_turn_sigs is not None and result.ok:
-                mutated = tc_name == "fs_write" or (
-                    isinstance(result.data, dict)
-                    and (bool(result.data.get("files_written")) or bool(result.data.get("ledger_updated")))
+            if is_eng_inline and norm_eng_code and recent_eng_codes is not None and result.ok:
+                recent_eng_codes.append(norm_eng_code)
+
+            # Workspace file mutations (`fs_write` or explicit file writes) invalidate prior-turn
+            # duplicate signatures so `[fs_write(edit, "/work/build.py"), run_python(script_path="/work/build.py")]`
+            # iterations work cleanly. Pure ledger updates from repeated inline `al.screen(save=True)` do NOT
+            # clear duplicate detection.
+            if recent_turn_sigs is not None and result.ok:
+                mutated_fs = tc_name == "fs_write" or (
+                    isinstance(result.data, dict) and bool(result.data.get("files_written"))
                 )
-                if mutated:
-                    prev_turn_sigs.clear()
+                if mutated_fs:
+                    recent_turn_sigs.clear()
 
             # Check pinned OpenVSP parameter drift after 3D CAD modeling
             if self._maybe_pause_for_pinned_drift(
@@ -1205,14 +1414,19 @@ class NativeRuntime(Runtime):
             else:
                 recent_errors.clear()
 
-            self._record_tool_result(thread, run, tc_name, result, reflection_hint=hint)
+            self._record_tool_result(
+                thread,
+                run,
+                tc_name,
+                result,
+                reflection_hint=hint,
+                pacing_note=step_pacing,
+            )
             if self._check_browser_disconnect(thread, run, result):
                 return True
 
-        if prev_turn_sigs is not None:
-            if cur_turn_sigs:
-                prev_turn_sigs.clear()
-                prev_turn_sigs.update(cur_turn_sigs)
+        if recent_turn_sigs is not None and cur_turn_sigs:
+            recent_turn_sigs.append(cur_turn_sigs)
         if dup_streak is not None:
             if turn_had_dup and not turn_executed_non_dup:
                 dup_streak[0] += 1
@@ -1229,9 +1443,14 @@ class NativeRuntime(Runtime):
         result: ToolResult,
         *,
         reflection_hint: str | None = None,
+        pacing_note: str | None = None,
         orphan_as_user: bool = False,
     ) -> None:
-        compact_text = _compact_tool_payload(result, reflection_hint=reflection_hint)
+        compact_text = _compact_tool_payload(
+            result,
+            reflection_hint=reflection_hint,
+            pacing_note=pacing_note,
+        )
         art_ref = _extract_artifact_ref(result.data)
         if orphan_as_user:
             # Legacy pre-v5 paused approval: no matching assistant.tool_calls exists in a3_messages.

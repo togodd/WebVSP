@@ -101,6 +101,22 @@ def _unwrap_geom_id(item):
             k in item for k in ('subsurface_id', 'group_id', 'disk_id', 'xsec_id', 'result_id')
         ):
             return item['id']
+    if isinstance(item, str) and item:
+        # OpenVSP native IDs are 10-char uppercase ASCII strings; skip lookup on that hot path.
+        if not (len(item) == 10 and item.isascii() and item.isalpha() and item.isupper()):
+            find_by_name = getattr(vsp, "FindGeomsWithName", None)
+            if callable(find_by_name):
+                try:
+                    matches = find_by_name(item)
+                    if (
+                        isinstance(matches, (list, tuple))
+                        and len(matches) == 1
+                        and isinstance(matches[0], str)
+                        and matches[0]
+                    ):
+                        return matches[0]
+                except Exception:
+                    pass
     return item
 
 

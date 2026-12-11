@@ -18,6 +18,7 @@ import httpx
 from openai import (
     APIConnectionError,
     APITimeoutError,
+    BadRequestError,
     InternalServerError,
     OpenAI,
     RateLimitError,
@@ -271,6 +272,8 @@ def stream_chat_completion(
     project_id: str | None = None,
     reasoning_effort: str | None = None,
     temperature_override: float | None = None,
+    frequency_penalty: float | None = None,
+    presence_penalty: float | None = None,
     tool_choice: str = "auto",
     on_delta: Callable[[str, str], None] | None = None,
     max_retries: int | None = None,
@@ -300,6 +303,7 @@ def stream_chat_completion(
     retries = _effective_max_retries(state, max_retries)
 
     attempt = 0
+    allow_penalties = True
     while True:
         if token is not None and token.is_set():
             raise Cancelled("cancelled before model attempt")
@@ -312,6 +316,10 @@ def stream_chat_completion(
             omit_temp = (
                 model_leaf.startswith(("o1", "o3", "o4"))
                 or (model_leaf.startswith("gpt-5") and effort != "none")
+            )
+            supports_penalties = allow_penalties and not (
+                omit_temp
+                or model_leaf.startswith(("claude", "gpt-5", "o1", "o3", "o4", "gemini"))
             )
             kwargs: dict[str, Any] = {
                 "model": config.model,
@@ -328,6 +336,11 @@ def stream_chat_completion(
                 kwargs["temperature"] = (
                     float(temperature_override) if temperature_override is not None else DEFAULT_TEMPERATURE
                 )
+            if supports_penalties:
+                if frequency_penalty is not None:
+                    kwargs["frequency_penalty"] = float(frequency_penalty)
+                if presence_penalty is not None:
+                    kwargs["presence_penalty"] = float(presence_penalty)
             if effort is not None:
                 kwargs["reasoning_effort"] = effort
             if tools:
@@ -429,6 +442,15 @@ def stream_chat_completion(
         except Exception as exc:  # noqa: BLE001
             if token is not None and token.is_set():
                 raise Cancelled("cancelled during model call") from exc
+            if (
+                not yielded_any
+                and allow_penalties
+                and (frequency_penalty is not None or presence_penalty is not None)
+                and isinstance(exc, BadRequestError)
+                and any(k in str(exc).lower() for k in ("frequency_penalty", "presence_penalty"))
+            ):
+                allow_penalties = False
+                continue
             if not yielded_any and attempt < retries and _retryable_error(exc, token):
                 attempt += 1
                 backoff = min(4.0, 0.8 * (2 ** (attempt - 1)))
