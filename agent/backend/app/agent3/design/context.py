@@ -44,7 +44,7 @@ class ContextTools:
             raise ScopeError(
                 "BROWSER_UNAVAILABLE",
                 "No live WebVSP browser tab is bound to this headless run.",
-                "Use isolated native tools (vsp_python, vsp_edit, vsp_render, vsp_analyze, workspace save_candidate).",
+                "Use isolated native tools (run_python, vsp_render, vsp_analyze, fs_write).",
             )
         effect = "unknown" if mutates else "no_change"
         try:
@@ -195,12 +195,12 @@ class ContextTools:
                     raise ScopeError(
                         "AMBIGUOUS_REFERENCE",
                         f"Several candidates are labelled {ref}.",
-                        "Pass the exact candidate_ref from <working_set> or vsp_inspect(action='candidates'), not the label.",
+                        "Pass the exact candidate_ref returned by run_python or list artifacts via al.artifacts.list(), not the label.",
                     )
             raise ScopeError(
                 "DESIGN_NOT_FOUND",
                 "That snapshot or candidate is not in this project.",
-                "Use the candidate_ref from <working_set>, base_ref from workspace(action='freeze_live'), or build from snapshot_ref='blank'.",
+                "Pass a candidate_ref from run_python, '/work/<file>.vsp3', 'live', or 'blank'.",
             )
         return item
 
@@ -221,7 +221,7 @@ class ContextTools:
             raise ScopeError(
                 "DESIGN_NOT_FOUND",
                 "That snapshot or candidate is not in this project.",
-                "Use the base_ref from workspace(action='freeze_live') or a candidate_ref from vsp_inspect(action='candidates').",
+                "Pass a valid candidate_ref from run_python, '/work/<file>.vsp3', 'live', or 'blank'.",
             ) from error
 
     def snapshot_label(self, item: Artifact) -> str:
@@ -314,7 +314,7 @@ class ContextTools:
             raise ScopeError(
                 "BROWSER_UNAVAILABLE",
                 "No live WebVSP browser tab is bound to this headless run.",
-                "Use isolated candidate tools (workspace freeze_blank, vsp_python, vsp_inspect candidate).",
+                "Use isolated candidate tools (run_python, vsp_render, vsp_analyze, fs_write).",
             )
         result = self.runtime.browser_call("engineering_model_inspect", {})
         try:

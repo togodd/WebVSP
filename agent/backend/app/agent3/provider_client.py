@@ -217,6 +217,50 @@ def _retryable_error(error: BaseException, token: threading.Event | None) -> boo
     return isinstance(status, int) and status in {408, 429, 500, 502, 503, 504}
 
 
+def _effective_max_retries(state: Any, explicit: int | None) -> int:
+    if explicit is not None:
+        return max(0, int(explicit))
+    policy = str(getattr(state, "a3retry", "default") or "default").strip().lower()
+    if policy == "never":
+        return 0
+    if policy == "always":
+        return 3
+    return 2
+
+
+def _record_usage_call(
+    state: Any,
+    *,
+    project_id: str | None,
+    kind: str,
+    model: str,
+    latency_ms: float,
+    ok: bool,
+    usage: dict[str, int] | None = None,
+    error: str | None = None,
+) -> None:
+    db = getattr(state, "database", None)
+    if db is None or not hasattr(db, "save_model_call"):
+        return
+    u = usage or {}
+    try:
+        db.save_model_call(
+            project_id,
+            {
+                "kind": kind,
+                "model": model,
+                "prompt_tokens": int(u.get("input_tokens") or 0),
+                "completion_tokens": int(u.get("output_tokens") or 0),
+                "cost_usd": 0.0,
+                "latency_ms": round(latency_ms, 1),
+                "ok": ok,
+                "error": error[:400] if error else None,
+            },
+        )
+    except Exception:  # noqa: BLE001 - telemetry must never break agent turns
+        pass
+
+
 def stream_chat_completion(
     state: Any,
     messages: list[dict[str, Any]],
@@ -224,11 +268,12 @@ def stream_chat_completion(
     *,
     token: threading.Event | None = None,
     run_id: str | None = None,
+    project_id: str | None = None,
     reasoning_effort: str | None = None,
     temperature_override: float | None = None,
     tool_choice: str = "auto",
     on_delta: Callable[[str, str], None] | None = None,
-    max_retries: int = 2,
+    max_retries: int | None = None,
 ) -> ModelResponse:
     """Execute one streaming chat completion turn with cancellation & retry safety."""
     if token is not None and token.is_set():
@@ -237,10 +282,22 @@ def stream_chat_completion(
     # Test hook for deterministic provider-free replay/E2E tests.
     override = getattr(state, "a3native_client_override", None)
     if callable(override):
-        return override(messages=messages, tools=tools, on_delta=on_delta, token=token)
+        t0 = time.perf_counter()
+        res = override(messages=messages, tools=tools, on_delta=on_delta, token=token)
+        _record_usage_call(
+            state,
+            project_id=project_id,
+            kind="agent_v5",
+            model=str(getattr(res, "model", "") or "mock"),
+            latency_ms=(time.perf_counter() - t0) * 1000,
+            ok=True,
+            usage=getattr(res, "usage", None),
+        )
+        return res
 
     output_limit, output_field = configured_output_token_limit()
     effort = reasoning_effort if reasoning_effort is not None else configured_reasoning_effort()
+    retries = _effective_max_retries(state, max_retries)
 
     attempt = 0
     while True:
@@ -249,6 +306,7 @@ def stream_chat_completion(
 
         client, http_client, config = _build_openai_client(state, token, run_id)
         yielded_any = False
+        t0 = time.perf_counter()
         try:
             model_leaf = str(config.model or "").strip().lower().rsplit("/", 1)[-1]
             omit_temp = (
@@ -338,6 +396,15 @@ def stream_chat_completion(
                         if fn_args:
                             bucket["args_parts"].append(str(fn_args))
 
+            _record_usage_call(
+                state,
+                project_id=project_id,
+                kind="agent_v5",
+                model=model_name,
+                latency_ms=(time.perf_counter() - t0) * 1000,
+                ok=True,
+                usage=usage,
+            )
             return ModelResponse(
                 content="".join(content_parts),
                 reasoning_content="".join(reasoning_parts),
@@ -349,11 +416,20 @@ def stream_chat_completion(
         except RuntimeError as exc:
             if "client has been closed" in str(exc) and token is not None and token.is_set():
                 raise Cancelled("cancelled mid-stream") from exc
+            _record_usage_call(
+                state,
+                project_id=project_id,
+                kind="agent_v5",
+                model=config.model,
+                latency_ms=(time.perf_counter() - t0) * 1000,
+                ok=False,
+                error=str(exc),
+            )
             raise
         except Exception as exc:  # noqa: BLE001
             if token is not None and token.is_set():
                 raise Cancelled("cancelled during model call") from exc
-            if not yielded_any and attempt < max_retries and _retryable_error(exc, token):
+            if not yielded_any and attempt < retries and _retryable_error(exc, token):
                 attempt += 1
                 backoff = min(4.0, 0.8 * (2 ** (attempt - 1)))
                 if token is not None:
@@ -362,6 +438,15 @@ def stream_chat_completion(
                 else:
                     time.sleep(backoff)
                 continue
+            _record_usage_call(
+                state,
+                project_id=project_id,
+                kind="agent_v5",
+                model=config.model,
+                latency_ms=(time.perf_counter() - t0) * 1000,
+                ok=False,
+                error=str(exc),
+            )
             raise
         finally:
             _unregister_client(state, http_client, run_id)
@@ -374,6 +459,7 @@ def complete_text(
     *,
     token: threading.Event | None = None,
     run_id: str | None = None,
+    project_id: str | None = None,
     max_tokens: int = 1200,
 ) -> str:
     """Bounded non-tool completion for Level-2 history compaction summaries."""
@@ -392,30 +478,83 @@ def complete_text(
         )
         return res.content
 
-    client, http_client, config = _build_openai_client(state, token, run_id)
-    try:
-        _, output_field = configured_output_token_limit()
-        kwargs: dict[str, Any] = {
-            "model": config.model,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            "stream": False,
-        }
-        if output_field == "max_tokens":
-            kwargs["max_tokens"] = max_tokens
-        else:
-            kwargs["max_completion_tokens"] = max_tokens
-        resp = client.chat.completions.create(**kwargs)
-        choices = getattr(resp, "choices", None) or []
-        if not choices:
-            return ""
-        msg = getattr(choices[0], "message", None)
-        return str(getattr(msg, "content", "") or "")
-    except RuntimeError as exc:
-        if "client has been closed" in str(exc) and token is not None and token.is_set():
-            raise Cancelled("cancelled during compaction") from exc
-        raise
-    finally:
-        _unregister_client(state, http_client, run_id)
+    effort = configured_reasoning_effort()
+    retries = min(1, _effective_max_retries(state, None))
+    attempt = 0
+    while True:
+        if token is not None and token.is_set():
+            raise Cancelled("cancelled before compaction attempt")
+        client, http_client, config = _build_openai_client(state, token, run_id)
+        t0 = time.perf_counter()
+        try:
+            _, output_field = configured_output_token_limit()
+            model_leaf = str(config.model or "").strip().lower().rsplit("/", 1)[-1]
+            omit_temp = model_leaf.startswith(("o1", "o3", "o4", "gpt-5"))
+            kwargs: dict[str, Any] = {
+                "model": config.model,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                "stream": False,
+            }
+            if not omit_temp:
+                kwargs["temperature"] = 0.0
+            # Minimize/disable reasoning on compaction summaries so reasoning models don't exhaust max_tokens before emitting text.
+            if effort is not None:
+                kwargs["reasoning_effort"] = (
+                    "low" if model_leaf.startswith(("o1", "o3", "o4")) else "none"
+                )
+            if output_field == "max_tokens":
+                kwargs["max_tokens"] = max_tokens
+            else:
+                kwargs["max_completion_tokens"] = max_tokens
+            resp = client.chat.completions.create(**kwargs)
+            usage = _extract_usage(getattr(resp, "usage", None))
+            _record_usage_call(
+                state,
+                project_id=project_id,
+                kind="compaction",
+                model=str(getattr(resp, "model", None) or config.model),
+                latency_ms=(time.perf_counter() - t0) * 1000,
+                ok=True,
+                usage=usage,
+            )
+            choices = getattr(resp, "choices", None) or []
+            if not choices:
+                return ""
+            msg = getattr(choices[0], "message", None)
+            return str(getattr(msg, "content", "") or "")
+        except RuntimeError as exc:
+            if "client has been closed" in str(exc) and token is not None and token.is_set():
+                raise Cancelled("cancelled during compaction") from exc
+            _record_usage_call(
+                state,
+                project_id=project_id,
+                kind="compaction",
+                model=config.model,
+                latency_ms=(time.perf_counter() - t0) * 1000,
+                ok=False,
+                error=str(exc),
+            )
+            raise
+        except Exception as exc:  # noqa: BLE001
+            if token is not None and token.is_set():
+                raise Cancelled("cancelled during compaction") from exc
+            if attempt < retries and _retryable_error(exc, token):
+                attempt += 1
+                if token is not None and token.wait(1.0):
+                    raise Cancelled("cancelled during compaction backoff") from exc
+                continue
+            _record_usage_call(
+                state,
+                project_id=project_id,
+                kind="compaction",
+                model=config.model,
+                latency_ms=(time.perf_counter() - t0) * 1000,
+                ok=False,
+                error=str(exc),
+            )
+            raise
+        finally:
+            _unregister_client(state, http_client, run_id)

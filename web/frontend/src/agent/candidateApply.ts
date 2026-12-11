@@ -1,9 +1,11 @@
 import { create } from 'zustand'
+import type { ModelTree } from '../api/types'
 import { applyAgentDesignSnapshot, captureAgentDesignSnapshot, saveWorkspaceCopy } from '../api/wasmEngine'
 import {
   rebindPinnedEpoch,
   restoreManualBaseline,
   snapshotManualBaseline,
+  syncManualBaseline,
   type ManualBaselineSnapshot,
 } from '../domain/relay/relayStore'
 import { classifyRuntimeErrorCode } from '../kernel/transport/contractAdapter'
@@ -13,6 +15,20 @@ import { useStore } from '../store'
 import { associateWorkspaceModel, useModelAssociation } from '../workspace/modelAssociation'
 import { useCandidateView, type CandidateSnapshot } from './candidateView'
 import { useAgent } from './store'
+
+export interface ApplyHistorySyncHook {
+  setAiSyncing: (active: boolean) => void
+  acknowledgeAiSync: (tree: ModelTree | null) => void
+}
+
+let historySyncHook: ApplyHistorySyncHook | null = null
+
+export function registerApplyHistorySyncHook(hook: ApplyHistorySyncHook | null): () => void {
+  historySyncHook = hook
+  return () => {
+    if (historySyncHook === hook) historySyncHook = null
+  }
+}
 
 export type ApplyMode = 'patch_edit' | 'full_model'
 export type ApplyBase = {
@@ -80,6 +96,7 @@ async function refreshLiveModel(path: string | null, epoch: string) {
   // The engine receipt already confirmed the write. A view refresh can fail independently.
   await useStore.getState().loadTree().catch(() => {})
   const tree = useStore.getState().tree
+  historySyncHook?.acknowledgeAiSync(tree)
   if (path && tree?.modelEpoch === epoch) associateWorkspaceModel(path, tree)
   useStore.getState().refitAll()
 }
@@ -103,6 +120,7 @@ export async function applyGuardedCandidate(
 ) {
   return transact(async () => {
     const service = createBrowserModelingService()
+    historySyncHook?.setAiSyncing(true)
     try {
       const live = await service.model.getInfo(base.identity)
       if (live.context.engineRevision !== base.revision) throw new CandidateConflict('patch', 'The live model changed after this base was frozen.')
@@ -117,9 +135,13 @@ export async function applyGuardedCandidate(
       useCandidateView.getState().clear()
       if (candidate.applyMode === 'patch_edit') rebindPinnedEpoch(result.epoch)
       await refreshLiveModel(candidate.applyMode === 'patch_edit' ? path : null, result.epoch)
+      await syncManualBaseline().catch(() => {})
       return { identity: after.identity, context: { ...live.context, engineRevision: result.revision },
         geometry_count: result.geometryCount, replaced_live_model: candidate.applyMode !== 'patch_edit' }
-    } finally { service.close() }
+    } finally {
+      historySyncHook?.setAiSyncing(false)
+      service.close()
+    }
   })
 }
 
@@ -156,6 +178,7 @@ export async function undoCandidateApply(forceBase?: Capture) {
       throw new Error('A different model is open. Reopen a saved copy to recover the previous design.')
     }
     const base = forceBase ?? undo.after
+    historySyncHook?.setAiSyncing(true)
     try {
       const { result } = await applyNative(base, undo.before.bytes, undo.previousName)
       useCandidateApply.getState().clearUndo()
@@ -165,6 +188,8 @@ export async function undoCandidateApply(forceBase?: Capture) {
     } catch (error) {
       if (conflict(error)) throw new CandidateConflict('undo', 'The live model has edits made after applying. Save a copy or explicitly restore the previous snapshot.')
       throw error
+    } finally {
+      historySyncHook?.setAiSyncing(false)
     }
   })
 }

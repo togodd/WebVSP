@@ -214,7 +214,7 @@ def build(
                 f"OpenVSP WaveDrag is Eminton-Lord supersonic-only (M > 1.0) and requires matching Mach "
                 f"(got wave_drag Mach={wave_mach!r} vs sweep Mach={flow['mach']!r}). "
                 + (
-                    "For transonic Mach in [0.7, 1.0], omit wave_drag from evidence and pass cd_wave on buildup/mission or run design_ledger(action='airfoil')."
+                    "For transonic Mach in [0.7, 1.0], omit wave_drag from evidence and pass cd_wave on al.buildup(...) or run al.airfoil(...) first."
                     if flow["mach"] <= 1.0
                     else f"Re-run vsp_analyze(wave_drag) with inputs.Mach={{'type':'double','values':[{flow['mach']:.6f}]}}."
                 )
@@ -267,7 +267,7 @@ def build(
             else:
                 gaps["wave_drag"] = (
                     f"Transonic Mach={flow['mach']:.3f} in [0.7, 1.0] cannot use supersonic-only OpenVSP WaveDrag; "
-                    "run design_ledger(action='airfoil') for NeuralFoil/Lock transonic wave drag or supply cd_wave."
+                    "run al.airfoil(...) inside run_python(runtime='engineering') for NeuralFoil/Lock transonic wave drag or supply cd_wave."
                 )
     elif flow["mach"] > 1.0:
         gaps["wave_drag"] = "Supersonic Mach > 1.0 requires matching native OpenVSP WaveDrag in evidence."

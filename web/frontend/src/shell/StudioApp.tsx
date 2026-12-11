@@ -290,7 +290,15 @@ export function StudioApp() {
   useEffect(() => {
     if (!agentConnected || !projectId) return
     let cancelled = false
+    const LAST_SYNCED_PROJECT_KEY = 'webvsp.lastSyncedWorkspaceProjectId'
+    let lastSyncedProjectId: string | null = null
+    try {
+      lastSyncedProjectId = window.localStorage.getItem(LAST_SYNCED_PROJECT_KEY)
+    } catch {
+      lastSyncedProjectId = null
+    }
     const switched = prevProjectIdRef.current !== null && prevProjectIdRef.current !== projectId
+    const crossProjectLoad = Boolean(lastSyncedProjectId && lastSyncedProjectId !== projectId)
     prevProjectIdRef.current = projectId
     const importedLiveModel = useLiveSyncStore.getState().consumeImportedProject(projectId)
     const runSwitch = async () => {
@@ -315,7 +323,17 @@ export function StudioApp() {
       if (cancelled || useAgent.getState().projectId !== projectId) return
       void useAgentStore.getState().loadThreads(projectId)
       void useLedgerStore.getState().refresh(projectId)
-      void syncServerWorkspaceToBrowser(projectId)
+      void syncServerWorkspaceToBrowser(projectId, {
+        pruneStale: switched || crossProjectLoad,
+      }).then(() => {
+        if (!cancelled && useAgent.getState().projectId === projectId) {
+          try {
+            window.localStorage.setItem(LAST_SYNCED_PROJECT_KEY, projectId)
+          } catch {
+            /* ignore storage quota/privacy mode */
+          }
+        }
+      })
     }
     void runSwitch()
     return () => {

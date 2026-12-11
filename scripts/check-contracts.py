@@ -354,51 +354,6 @@ def check_skills_and_tier0_ssot(errors: list[str]) -> None:
         elif actual_refs:
             errors.append(f"[skills] {sdir.name}/SKILL.md missing `References:` line for {sorted(actual_refs)}")
 
-    # Verify _TIER0_GROUPS / _TIER0_HELPERS in python_api.py are all re-exported by vspkit.py
-    py_api_tree = ast.parse((REPO_ROOT / "agent/backend/app/agent3/design/python_api.py").read_text(encoding="utf-8"))
-    tier0: list[str] = []
-    for node in py_api_tree.body:
-        targets = (
-            [node.target]
-            if isinstance(node, ast.AnnAssign)
-            else (list(node.targets) if isinstance(node, ast.Assign) else [])
-        )
-        t_names = {t.id for t in targets if isinstance(t, ast.Name)}
-        if "_TIER0_GROUPS" in t_names and node.value is not None:
-            groups = ast.literal_eval(node.value)
-            if isinstance(groups, (list, tuple)):
-                for _, names in groups:
-                    tier0.extend(str(x) for x in names)
-        elif "_TIER0_HELPERS" in t_names and not tier0 and node.value is not None:
-            try:
-                val = ast.literal_eval(node.value)
-                if isinstance(val, (list, tuple)):
-                    tier0 = [str(x) for x in val]
-            except Exception:
-                pass
-    if not tier0:
-        errors.append("[skills] Could not parse _TIER0_GROUPS / _TIER0_HELPERS in python_api.py")
-        return
-
-    py_dir = REPO_ROOT / "web/frontend/src/python/python"
-    vspkit_tree = ast.parse((py_dir / "vspkit.py").read_text(encoding="utf-8"), filename="vspkit.py")
-    reexported_fns: set[str] = set()
-    for node in vspkit_tree.body:
-        if isinstance(node, ast.FunctionDef) and not node.name.startswith("_"):
-            reexported_fns.add(node.name)
-        elif isinstance(node, ast.ImportFrom):
-            for alias in node.names:
-                name = alias.asname or alias.name
-                if not name.startswith("_"):
-                    reexported_fns.add(name)
-        elif isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Name) and not target.id.startswith("_"):
-                    reexported_fns.add(target.id)
-    missing_helpers = [h for h in tier0 if h not in reexported_fns]
-    if missing_helpers:
-        errors.append(f"[skills] _TIER0_HELPERS contains symbols not re-exported by vspkit.py: {missing_helpers}")
-
 
 def main() -> int:
     errors: list[str] = []

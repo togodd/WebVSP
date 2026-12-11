@@ -637,7 +637,7 @@ def execute(tools, args: AnalyzeInput):
         if (lu_val is not None and lu_val != 2) or (vu_val is not None and vu_val != 1):
             cg_notes.append(
                 f"SI unit check: parasite_drag ran with LengthUnit={lu_val}, VelocityUnit={vu_val}. "
-                "For SI meter design_ledger buildup, re-run parasite_drag with LengthUnit=2 (m), VelocityUnit=1 (m/s), "
+                "For SI meter al.buildup(...), re-run parasite_drag with LengthUnit=2 (m), VelocityUnit=1 (m/s), "
                 "AltLengthUnit=1 (m), FreestreamPropChoice=0 (ISA), and match vspaero_sweep Vinf, MachStart, Rho, ReCref=Re_L*cref to it."
             )
     if sweep_item and mass_cg is not None:

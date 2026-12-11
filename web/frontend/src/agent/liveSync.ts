@@ -14,10 +14,15 @@ import {
   applyAgentDesignSnapshot,
   engineDeletePath,
   engineListEntries,
+  engineListFiles,
   engineMakeDir,
+  engineRenamePath,
+  engineStatFile,
   engineWriteFile,
+  readEngineFile,
   registerWorkspaceMutationHook,
   runWithoutWorkspaceSyncHook,
+  setEngineModelFileName,
   type WorkspaceMutationEvent,
 } from '../api/wasmEngine'
 import { WORKSPACE_ROOT, workspacePath } from '../api/workspacePath'
@@ -34,7 +39,13 @@ import {
   type PreviewCandidateHints,
 } from '../kernel/transport/candidateArtifacts'
 import { useStore } from '../store'
-import { associateWorkspaceModel, useModelAssociation } from '../workspace/modelAssociation'
+import {
+  associateWorkspaceModel,
+  computeRenamedAssociationPath,
+  markWorkspaceModelDeleted,
+  renameWorkspaceModelAssociation,
+  useModelAssociation,
+} from '../workspace/modelAssociation'
 import { useWorkspaceFiles } from '../workspace/store'
 import { captureLiveBase, runWithApplyTransaction, useCandidateApply } from './candidateApply'
 import { useCandidateView } from './candidateView'
@@ -91,12 +102,14 @@ let wsSyncGen = 0
 let inFlight = false
 let pendingJob: PendingSyncJob | null = null
 let wsSyncChain: Promise<void> = Promise.resolve()
+const syncedFileFingerprints = new Map<string, string>()
 
 /** Cancel any queued live-sync & workspace-sync jobs (e.g., on project/thread switch). */
 export function cancelPendingLiveSync(): void {
   syncGen++
   wsSyncGen++
   pendingJob = null
+  syncedFileFingerprints.clear()
   useLiveSyncStore.getState().clearSync()
 }
 
@@ -316,6 +329,75 @@ function isWorkspaceSyncCurrent(projectId: string, expectedGen: number): boolean
   return wsSyncGen === expectedGen && useAgent.getState().projectId === projectId
 }
 
+function isInternalWorkspacePath(normalizedWorkPath: string): boolean {
+  const rel = relWorkspacePath(normalizedWorkPath)
+  return !rel || rel === '.blueprints' || rel.startsWith('.blueprints/')
+}
+
+function deleteFingerprintPrefix(normalizedPath: string): void {
+  syncedFileFingerprints.delete(normalizedPath)
+  const prefix = `${normalizedPath}/`
+  for (const key of Array.from(syncedFileFingerprints.keys())) {
+    if (key.startsWith(prefix)) syncedFileFingerprints.delete(key)
+  }
+}
+
+function renameFingerprintPrefix(fromPath: string, toPath: string): void {
+  const exact = syncedFileFingerprints.get(fromPath)
+  if (exact !== undefined) {
+    syncedFileFingerprints.delete(fromPath)
+    syncedFileFingerprints.set(toPath, exact)
+  }
+  const prefix = `${fromPath}/`
+  for (const [key, val] of Array.from(syncedFileFingerprints.entries())) {
+    if (key.startsWith(prefix)) {
+      syncedFileFingerprints.delete(key)
+      syncedFileFingerprints.set(`${toPath}${key.slice(fromPath.length)}`, val)
+    }
+  }
+}
+
+async function recordSyncedFingerprint(normalizedWorkPath: string): Promise<void> {
+  const st = await engineStatFile(normalizedWorkPath).catch(() => null)
+  if (st) {
+    syncedFileFingerprints.set(normalizedWorkPath, `${st.size}:${st.mtime}`)
+  }
+}
+
+async function pushBrowserFileBytes(
+  projectId: string,
+  normalizedWorkPath: string,
+  bytes: Uint8Array,
+  opts?: { fingerprint?: string; signal?: AbortSignal },
+): Promise<boolean> {
+  if (bytes.byteLength > 32 * 1024 * 1024 || isInternalWorkspacePath(normalizedWorkPath)) {
+    return false
+  }
+  // Capture pre-PUT stat if caller did not already capture it, so concurrent MEMFS writes
+  // occurring while PUT is in flight are NOT falsely stamped as synced.
+  const preFp =
+    opts?.fingerprint ??
+    (await engineStatFile(normalizedWorkPath)
+      .then((st) => (st ? `${st.size}:${st.mtime}` : undefined))
+      .catch(() => undefined))
+  const payload = new Uint8Array(bytes.byteLength)
+  payload.set(bytes)
+  const resp = await agentFetch(workspaceFileUrl(projectId, normalizedWorkPath), {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/octet-stream' },
+    body: payload,
+    signal: opts?.signal,
+  })
+  if (!resp.ok) {
+    console.warn('[WebVSP] workspace file push failed:', resp.status, normalizedWorkPath)
+    return false
+  }
+  if (preFp) {
+    syncedFileFingerprints.set(normalizedWorkPath, preFp)
+  }
+  return true
+}
+
 /**
  * Push user-initiated browser `/work` mutations (uploads, Python saves, Outliner mkdir/rename/delete,
  * FLTK Save/Save As) to the authoritative server `/work` directory when connected to the Agent backend.
@@ -330,36 +412,82 @@ export function installWorkspaceServerPush(): () => void {
       if (!isWorkspaceSyncCurrent(projectId, expectedGen)) return
       try {
         if (event.kind === 'write') {
-          if (event.bytes.byteLength > 32 * 1024 * 1024) return
-          const payload = new Uint8Array(event.bytes.byteLength)
-          payload.set(event.bytes)
-          await agentFetch(workspaceFileUrl(projectId, event.path), {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/octet-stream' },
-            body: payload,
-          })
+          await pushBrowserFileBytes(projectId, event.path, event.bytes)
         } else if (event.kind === 'delete') {
-          await agentFetch(workspaceFileUrl(projectId, event.path), { method: 'DELETE' })
+          deleteFingerprintPrefix(event.path)
+          const resp = await agentFetch(workspaceFileUrl(projectId, event.path), { method: 'DELETE' })
+          if (!resp.ok && resp.status !== 404) {
+            console.warn('[WebVSP] workspace delete push failed:', resp.status, event.path)
+          }
         } else if (event.kind === 'mkdir') {
           const rel = relWorkspacePath(event.path)
-          await agentFetch(
+          const resp = await agentFetch(
             `/api/projects/${encodeURIComponent(projectId)}/workspace/mkdir?path=${encodeURIComponent(rel)}`,
             { method: 'POST' },
           )
+          if (!resp.ok) {
+            console.warn('[WebVSP] workspace mkdir push failed:', resp.status, event.path)
+          }
         } else if (event.kind === 'rename') {
+          renameFingerprintPrefix(event.from, event.to)
           const fromRel = relWorkspacePath(event.from)
           const toRel = relWorkspacePath(event.to)
-          await agentFetch(
+          const resp = await agentFetch(
             `/api/projects/${encodeURIComponent(projectId)}/workspace/rename?from_path=${encodeURIComponent(fromRel)}&to_path=${encodeURIComponent(toRel)}`,
             { method: 'POST' },
           )
+          if (!resp.ok) {
+            console.warn('[WebVSP] workspace rename push failed:', resp.status, event.from, '->', event.to)
+          }
         }
-      } catch {
-        /* best-effort push when Agent backend is temporarily offline */
+      } catch (err) {
+        console.warn('[WebVSP] workspace server push error:', err)
       }
     })
     wsSyncChain = job.catch(() => {})
   })
+}
+
+/**
+ * Flush any pending browser->server `/work` writes (including files created directly in MEMFS
+ * by FLTK Save As, browser Pyodide scripts, or browser VSPAERO runs) before an Agent turn starts.
+ * Chained onto `wsSyncChain` and aborted on timeout so it can never race with server tool syncs.
+ */
+export async function flushWorkspaceSync(projectId?: string | null, timeoutMs = 3500): Promise<void> {
+  const pid = projectId ?? useAgent.getState().projectId
+  if (!pid || !useAgent.getState().connected) return
+  const expectedGen = wsSyncGen
+  const controller = new AbortController()
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs)
+  const job = wsSyncChain.then(async () => {
+    if (controller.signal.aborted || !isWorkspaceSyncCurrent(pid, expectedGen)) return
+    const localFiles = await engineListFiles(WORKSPACE_ROOT).catch(() => [])
+    if (controller.signal.aborted || !isWorkspaceSyncCurrent(pid, expectedGen)) return
+    for (const file of localFiles) {
+      if (controller.signal.aborted || !isWorkspaceSyncCurrent(pid, expectedGen)) return
+      if (isInternalWorkspacePath(file.path) || file.size > 32 * 1024 * 1024) continue
+      const fp = `${file.size}:${file.mtime}`
+      if (syncedFileFingerprints.get(file.path) === fp) continue
+      const bytes = await readEngineFile(file.path).catch(() => null)
+      if (!bytes || controller.signal.aborted || !isWorkspaceSyncCurrent(pid, expectedGen)) continue
+      await pushBrowserFileBytes(pid, file.path, bytes, {
+        fingerprint: fp,
+        signal: controller.signal,
+      }).catch(() => {})
+    }
+  })
+  wsSyncChain = job.catch(() => {})
+  try {
+    await Promise.race([
+      job.catch(() => {}),
+      new Promise<void>((resolve) => {
+        if (controller.signal.aborted) resolve()
+        else controller.signal.addEventListener('abort', () => resolve(), { once: true })
+      }),
+    ])
+  } finally {
+    window.clearTimeout(timer)
+  }
 }
 
 async function ensureBrowserParentDirs(
@@ -396,6 +524,7 @@ async function pullServerFileToBrowser(
   if (!isWorkspaceSyncCurrent(projectId, expectedGen)) return
   await runWithoutWorkspaceSyncHook(() => engineWriteFile(normalized, bytes))
   if (!isWorkspaceSyncCurrent(projectId, expectedGen)) return
+  await recordSyncedFingerprint(normalized)
   const tree = useStore.getState().tree
   if (
     normalized.toLowerCase().endsWith('.vsp3') &&
@@ -407,10 +536,17 @@ async function pullServerFileToBrowser(
 }
 
 /**
- * Hydrate the authoritative server `/work` into browser `/work` on project load/switch.
- * Prunes stale browser files/folders belonging to a previous project or deleted on the server.
+ * Hydrate server `/work` into browser `/work` on project load/switch.
+ * - On genuine project switch (`pruneStale: true`): prune stale files/folders from the previous project.
+ * - On page reload / reconnect on the same project (`pruneStale: false`, default): NEVER delete local
+ *   browser `/work` files; push any local-only files/dirs up to the server so FLTK Save As, Pyodide,
+ *   browser VSPAERO outputs, and offline work survive reload and become visible to the Agent.
  */
-export function syncServerWorkspaceToBrowser(projectId: string): Promise<void> {
+export function syncServerWorkspaceToBrowser(
+  projectId: string,
+  opts?: { pruneStale?: boolean },
+): Promise<void> {
+  const pruneStale = Boolean(opts?.pruneStale)
   const expectedGen = ++wsSyncGen
   const job = wsSyncChain.then(async () => {
     if (!isWorkspaceSyncCurrent(projectId, expectedGen)) return
@@ -432,17 +568,46 @@ export function syncServerWorkspaceToBrowser(projectId: string): Promise<void> {
         if (normalized) serverKinds.set(normalized, entry.kind)
       }
 
-      // Prune stale browser `/work` entries not present on the authoritative server project
-      // (including file<->dir kind collisions).
-      if (listing.truncated !== true) {
-        const localEntries = await engineListEntries(WORKSPACE_ROOT).catch(() => [])
-        if (!isWorkspaceSyncCurrent(projectId, expectedGen)) return
+      const localEntries = await engineListEntries(WORKSPACE_ROOT).catch(() => [])
+      if (!isWorkspaceSyncCurrent(projectId, expectedGen)) return
+
+      if (pruneStale && listing.truncated !== true) {
+        // Genuine project switch: prune stale browser `/work` entries from previous project.
         const stale = localEntries
           .filter((item) => serverKinds.get(item.path) !== (item.isDir ? 'dir' : 'file'))
           .sort((a, b) => b.path.length - a.path.length)
         for (const item of stale) {
           if (!isWorkspaceSyncCurrent(projectId, expectedGen)) return
+          deleteFingerprintPrefix(item.path)
           await runWithoutWorkspaceSyncHook(() => engineDeletePath(item.path)).catch(() => {})
+        }
+      } else if (!pruneStale) {
+        // Same-project reload/reconnect: preserve local-only browser files and push them up to server.
+        const localOnlyDirs = localEntries
+          .filter((item) => item.isDir && !serverKinds.has(item.path) && !isInternalWorkspacePath(item.path))
+          .sort((a, b) => a.path.length - b.path.length)
+        for (const dir of localOnlyDirs) {
+          if (!isWorkspaceSyncCurrent(projectId, expectedGen)) return
+          const rel = relWorkspacePath(dir.path)
+          await agentFetch(
+            `/api/projects/${encodeURIComponent(projectId)}/workspace/mkdir?path=${encodeURIComponent(rel)}`,
+            { method: 'POST' },
+          ).catch(() => {})
+        }
+        const localOnlyFiles = localEntries.filter(
+          (item) =>
+            !item.isDir &&
+            !serverKinds.has(item.path) &&
+            !isInternalWorkspacePath(item.path) &&
+            item.size <= 32 * 1024 * 1024,
+        )
+        for (const file of localOnlyFiles) {
+          if (!isWorkspaceSyncCurrent(projectId, expectedGen)) return
+          const bytes = await readEngineFile(file.path).catch(() => null)
+          if (!bytes || !isWorkspaceSyncCurrent(projectId, expectedGen)) continue
+          await pushBrowserFileBytes(projectId, file.path, bytes, {
+            fingerprint: `${file.size}:${file.mtime}`,
+          }).catch(() => {})
         }
       }
 
@@ -492,9 +657,45 @@ export function syncWorkspaceFileFromToolResult(
       if (!(await ensureBrowserParentDirs(projectId, expectedGen, `${normalized}/placeholder`))) return
       if (!isWorkspaceSyncCurrent(projectId, expectedGen)) return
       await runWithoutWorkspaceSyncHook(() => engineMakeDir(normalized)).catch(() => {})
+    } else if (tool === 'fs_write' && action === 'rename' && normalized) {
+      const rawNew = typeof data.new_path === 'string' ? data.new_path.trim() : ''
+      const nextNormalized = rawNew ? canonicalWorkspaceTarget(rawNew) : null
+      if (nextNormalized && isWorkspaceSyncCurrent(projectId, expectedGen)) {
+        if (await ensureBrowserParentDirs(projectId, expectedGen, nextNormalized)) {
+          renameFingerprintPrefix(normalized, nextNormalized)
+          const renamedAssocPath = computeRenamedAssociationPath(normalized, nextNormalized)
+          let renamedOk = false
+          try {
+            await runWithoutWorkspaceSyncHook(() => engineRenamePath(normalized, nextNormalized))
+            renamedOk = true
+          } catch {
+            // Destination may already exist (overwrite=true) or source may not yet exist in MEMFS.
+            await runWithoutWorkspaceSyncHook(() => engineDeletePath(nextNormalized)).catch(() => {})
+            try {
+              await runWithoutWorkspaceSyncHook(() => engineRenamePath(normalized, nextNormalized))
+              renamedOk = true
+            } catch {
+              if (data.is_dir === true) {
+                // Directory rename fallback: refresh from authoritative server workspace without destroying sibling files.
+                void syncServerWorkspaceToBrowser(projectId, { pruneStale: false })
+              } else {
+                await pullServerFileToBrowser(projectId, expectedGen, nextNormalized).catch(() => {})
+                await runWithoutWorkspaceSyncHook(() => engineDeletePath(normalized)).catch(() => {})
+                renamedOk = true
+              }
+            }
+          }
+          if (renamedOk && renamedAssocPath) {
+            await setEngineModelFileName(renamedAssocPath).catch(() => {})
+            renameWorkspaceModelAssociation(normalized, nextNormalized)
+          }
+        }
+      }
     } else if (data.deleted === true && normalized) {
       if (!isWorkspaceSyncCurrent(projectId, expectedGen)) return
+      deleteFingerprintPrefix(normalized)
       await runWithoutWorkspaceSyncHook(() => engineDeletePath(normalized)).catch(() => {})
+      markWorkspaceModelDeleted(normalized)
     } else if (writtenList.length > 0) {
       for (const wPath of writtenList) {
         if (!isWorkspaceSyncCurrent(projectId, expectedGen)) return
@@ -519,6 +720,7 @@ export function syncWorkspaceFileFromToolResult(
         if (!(await ensureBrowserParentDirs(projectId, expectedGen, normalized))) return
         if (!isWorkspaceSyncCurrent(projectId, expectedGen)) return
         await runWithoutWorkspaceSyncHook(() => engineWriteFile(normalized, bytes))
+        await recordSyncedFingerprint(normalized)
       })
     }
 

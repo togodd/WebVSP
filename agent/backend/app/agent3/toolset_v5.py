@@ -12,12 +12,14 @@ from __future__ import annotations
 
 import copy
 from typing import Any, Literal
+from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from app.agent3.design.analysis_options import AnalyzeInput
 from app.agent3.design.analysis_tool import execute as run_native_analysis
 from app.agent3.design.common import Number, ScopeError, _failure
+from app.agent3.design.limits import _BASE_TYPE
 from app.agent3.design.operation_schemas import Snapshot
 from app.agent3.design.python_tool import PythonInput
 from app.agent3.design.python_tool import execute as run_vsp_python
@@ -29,6 +31,7 @@ from app.agent3.fs_tools import (
     FsReadInput,
     FsWriteInput,
     _normalize_rel_work,
+    _resolve_server_path,
     execute_fs_read,
     execute_fs_write,
     read_work_text,
@@ -51,19 +54,23 @@ class RunPythonInput(BaseModel):
     runtime: Literal["auto", "vsp", "engineering"] = Field(
         default="auto",
         description=(
-            "'auto' routes `aerolib`/`aerosandbox`/`neuralfoil` scripts to backend engineering Python "
-            "and `openvsp`/`vspkit` scripts to Native/WASM OpenVSP."
+            "'auto' routes `openvsp`/`vspkit` scripts (or explicit non-blank `snapshot_ref`) to Native/WASM OpenVSP, "
+            "and `aerolib`/numpy/scipy/pure-Python scripts to fast backend engineering Python."
         ),
     )
     snapshot_ref: str = Field(
         default="blank",
         min_length=1,
-        max_length=160,
-        description="For vsp runtime: 'blank', 'live', or existing snapshot/candidate ref.",
+        max_length=4096,
+        description="For vsp runtime: 'blank', 'live', '/work/<file>.vsp3', or an existing snapshot/candidate ref.",
     )
     render: Literal["ortho_4view", "detail_4view", "xray", "section_sheet", "blueprint_overlay"] | None = Field(
         default=None,
         description="Optional immediate post-build render preset (vsp runtime only).",
+    )
+    render_options: dict[str, Any] | None = Field(
+        default=None,
+        description="Optional extra vsp_render options (style, exclude_geoms, highlight_geoms, area_ruling_ref, audit_level, show_xsecs, show_feature_lines, tile).",
     )
     label: str | None = Field(default=None, min_length=1, max_length=120)
     decision_note: str | None = Field(default=None, max_length=400)
@@ -80,7 +87,11 @@ class RunPythonInput(BaseModel):
 
 class AnalyzeV5Input(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    snapshot_ref: str = Field(min_length=1, max_length=160, description="Frozen snapshot/candidate ref (or 'live' to freeze current model).")
+    snapshot_ref: str = Field(
+        min_length=1,
+        max_length=4096,
+        description="Frozen snapshot/candidate ref, '/work/<file>.vsp3', or 'live' to freeze current model.",
+    )
     analyses: list[NativeAnalysisName] | None = Field(
         default=None,
         min_length=1,
@@ -89,7 +100,10 @@ class AnalyzeV5Input(BaseModel):
     )
     flow: dict[str, Any] | None = Field(
         default=None,
-        description="Flight condition (altitude_m, mach, vinf_m_s, re_cref, alpha_deg or alpha_start_deg/alpha_end_deg/alpha_points, stability_alpha_deg, beta_deg, wake_iter).",
+        description=(
+            "Flight condition (altitude_m, mach, vinf_m_s, re_cref, alpha_deg [single number or uniformly spaced list] "
+            "or alpha_start_deg/alpha_end_deg/alpha_points, stability_alpha_deg, beta_deg, wake_iter)."
+        ),
     )
     reference: dict[str, Any] | None = Field(
         default=None,
@@ -104,19 +118,34 @@ class AnalyzeV5Input(BaseModel):
         max_length=6,
         description="Optional per-analysis NativeOptions overrides keyed by analysis name.",
     )
-    export_format: CadExportFormat | None = Field(default=None, description="CAD format shortcut when analyses includes 'export_cad'.")
+    export_format: CadExportFormat | None = Field(
+        default=None,
+        description="CAD export format (e.g. 'step', 'stl', 'iges'); automatically implies analyses=['export_cad'] if omitted.",
+    )
     polar_path: str | None = Field(default=None, max_length=1024, description="Optional '/work/.../*.polar' file to import.")
 
     @model_validator(mode="after")
     def _has_work(self) -> AnalyzeV5Input:
+        opt_analysis = (self.options or {}).get("analysis") if isinstance(self.options, dict) else None
+        if self.export_format:
+            if not self.analyses and not opt_analysis:
+                self.analyses = ["export_cad"]
+            elif self.analyses and "export_cad" not in self.analyses:
+                if len(self.analyses) >= 6:
+                    raise ValueError("Cannot add 'export_cad' for export_format when 6 analyses are already specified.")
+                self.analyses = [*self.analyses, "export_cad"]
         if not self.analyses and not self.options and not self.polar_path:
-            raise ValueError("Provide at least one of `analyses`, `options`, or `polar_path`.")
+            raise ValueError("Provide at least one of `analyses`, `export_format`, `options`, or `polar_path`.")
         return self
 
 
 class RenderV5Input(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    snapshot_ref: str = Field(min_length=1, max_length=160, description="Frozen snapshot/candidate ref.")
+    snapshot_ref: str = Field(
+        min_length=1,
+        max_length=4096,
+        description="Frozen snapshot/candidate ref, '/work/<file>.vsp3', or 'live' to freeze current model.",
+    )
     view_preset: Literal["ortho_4view", "detail_4view", "xray", "section_sheet", "blueprint_overlay"] = Field(
         default="ortho_4view",
     )
@@ -210,6 +239,65 @@ def _attach_vision_warnings(result: ToolResult, warnings: list[dict[str, str]]) 
     return result
 
 
+def _resolve_snapshot_ref(
+    design_ctx: DesignTools,
+    runtime: Any,
+    project_id: str,
+    raw_ref: str,
+    *,
+    allow_blank: bool = False,
+) -> str:
+    """Resolve `'live'` or `'/work/<file>.vsp3'` into a frozen project snapshot artifact_ref."""
+    ref = str(raw_ref or "").strip()
+    if allow_blank and ref == "blank":
+        return "blank"
+    if ref == "live":
+        has_live = runtime.has_live_browser() if hasattr(runtime, "has_live_browser") else False
+        if not has_live:
+            raise ScopeError(
+                "BROWSER_UNAVAILABLE",
+                "No live WebVSP browser tab is bound for snapshot_ref='live'.",
+                "Pass an existing frozen snapshot/candidate ref or a '/work/<file>.vsp3' path.",
+            )
+        snap_res = design_ctx.snapshot(Snapshot(name="live-freeze"))
+        base_id = (snap_res.data or {}).get("base_ref") if getattr(snap_res, "data", None) else None
+        if not base_id:
+            raise ScopeError(
+                "BROWSER_UNAVAILABLE",
+                getattr(snap_res, "error", None) or "Could not freeze live tab.",
+                "Retry with a frozen candidate_ref or '/work/<file>.vsp3'.",
+            )
+        return str(base_id)
+    if ref.lower().endswith(".vsp3") and (ref.startswith("/work/") or ref.startswith("work/")):
+        rel = _normalize_rel_work(ref, allow_root=False)
+        root = server_work_root(runtime.state, project_id)
+        target = _resolve_server_path(root, rel)
+        if not target.is_file():
+            raise ScopeError(
+                "NOT_FOUND",
+                f"Workspace model not found: /work/{rel}",
+                "List '/work' with fs_read to check existing .vsp3 files.",
+            )
+        raw_bytes = target.read_bytes()
+        if len(raw_bytes) > 32 * 1024 * 1024:
+            raise ScopeError("MODEL_TOO_LARGE", f"/work/{rel} exceeds 32 MiB snapshot limit.", "Use a smaller .vsp3 model.")
+        art = runtime.state.artifacts.create(
+            artifact_id="wsnap_" + uuid4().hex,
+            project_id=project_id,
+            artifact_type=_BASE_TYPE,
+            data=raw_bytes,
+            metadata={
+                "model_name": target.name,
+                "workspace_path": f"/work/{rel}",
+                "label": target.name,
+                "source": "workspace_vsp3",
+            },
+        )
+        runtime.state.database.save_artifact(art)
+        return art.id
+    return ref
+
+
 def build_v5_registry(runtime: Any, project_id: str) -> Registry:
     """Register the 6 clean single-layer atomic primitives directly onto Registry."""
     registry = Registry()
@@ -233,7 +321,15 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
         if len(code) > 64_000:
             raise ToolError(f"Script exceeds 64,000 char limit ({len(code)} chars).", code="INVALID_ARGUMENT")
 
-        target_rt = detect_python_runtime(code) if args.runtime == "auto" else args.runtime
+        try:
+            target_rt = (
+                detect_python_runtime(code, has_explicit_snapshot=(args.snapshot_ref != "blank"))
+                if args.runtime == "auto"
+                else args.runtime
+            )
+        except ValueError as err:
+            raise ToolError(str(err), code="MIXED_RUNTIME_IMPORTS") from err
+
         if target_rt == "engineering":
             work_dir = server_work_root(runtime.state, project_id)
             out = run_engineering_python(code, runtime=runtime, project_id=project_id, work_dir=work_dir)
@@ -254,10 +350,12 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
         if not derived_label and rel_script:
             derived_label = rel_script.rsplit("/", 1)[-1][:120] or "script.py"
         try:
+            resolved_snap = _resolve_snapshot_ref(design_ctx, runtime, project_id, args.snapshot_ref, allow_blank=True)
             vsp_args = PythonInput(
-                snapshot_ref=args.snapshot_ref,
+                snapshot_ref=resolved_snap,
                 code=code,
                 render=args.render,
+                render_options=args.render_options,
                 label=derived_label,
                 decision_note=args.decision_note,
                 max_solver_launches=args.max_solver_launches,
@@ -281,25 +379,12 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
             return _format_validation_error(err)
 
         payload = args.model_dump(exclude_none=True)
-        # Support snapshot_ref='live' by freezing the connected browser tab cleanly.
-        if payload.get("snapshot_ref") == "live":
-            has_live = runtime.has_live_browser() if hasattr(runtime, "has_live_browser") else False
-            if not has_live:
-                return _failure(
-                    ScopeError(
-                        "BROWSER_UNAVAILABLE",
-                        "No live WebVSP browser tab is bound for snapshot_ref='live'.",
-                        "Pass an existing frozen snapshot/candidate ref.",
-                    )
-                )
-            try:
-                snap_res = design_ctx.snapshot(Snapshot())
-                base_id = (snap_res.data or {}).get("base_ref") if getattr(snap_res, "data", None) else None
-                if not base_id:
-                    return _failure(ScopeError("BROWSER_UNAVAILABLE", "Could not freeze live tab.", "Retry with a frozen candidate_ref."))
-                payload["snapshot_ref"] = str(base_id)
-            except ScopeError as err:
-                return _failure(err)
+        try:
+            payload["snapshot_ref"] = _resolve_snapshot_ref(
+                design_ctx, runtime, project_id, str(payload.get("snapshot_ref") or ""), allow_blank=False
+            )
+        except ScopeError as err:
+            return _failure(err)
 
         export_fmt = payload.pop("export_format", None)
         if export_fmt:
@@ -335,7 +420,8 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
         try:
             args = RenderV5Input.model_validate(raw_args)
             payload = args.model_dump(exclude_none=True)
-            snap = payload.pop("snapshot_ref")
+            raw_snap = str(payload.pop("snapshot_ref"))
+            snap = _resolve_snapshot_ref(design_ctx, runtime, project_id, raw_snap, allow_blank=False)
             parsed = RenderInput.model_validate({"snapshot_ref": snap, "annotations": payload})
             return run_vsp_render(design_ctx, parsed)
         except ValidationError as err:
@@ -410,7 +496,8 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
                 name="fs_read",
                 family="workspace",
                 description=(
-                    "Read line-numbered paginated slices or list directories across '/work' (project files), "
+                    "Read line-numbered paginated slices or list/search across '/work' (project files & content grep), "
+                    "'/knowledge' (project Knowledge Base documents & hybrid RAG search), "
                     "'/skills' (domain skills & references), '/priors' (aerospace prior cards), and '/docs/api' (aerolib & vspkit signatures)."
                 ),
                 parameters=_clean_json_schema(FsReadInput),
@@ -425,8 +512,8 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
                 name="fs_write",
                 family="workspace",
                 description=(
-                    "Create/overwrite or line-range edit '/work' files (auto-checks Python syntax), create folders, "
-                    "save frozen candidate_ref '.vsp3' files, open a '/work' model, or apply a candidate to the live viewport."
+                    "Create/overwrite or line-range/exact-substring edit '/work' files (auto-checks Python syntax), create folders, "
+                    "rename or delete files/folders, save frozen candidate_ref '.vsp3' files, open a '/work' model, or apply a candidate to the live viewport."
                 ),
                 parameters=_clean_json_schema(FsWriteInput),
                 effect="write",

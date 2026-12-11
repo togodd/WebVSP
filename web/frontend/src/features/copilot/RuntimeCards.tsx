@@ -13,8 +13,9 @@ import { reconnectAgentBridge } from '../../agent/bridge'
 import { useAgent } from '../../agent/store'
 import { Button } from '../../design-system/primitives'
 import { useAgentStore } from '../../domain/agent/agentStore'
+import { describeTool } from '../../domain/projection/projectConversationTurns'
 import type { StudioSnapshot } from '../../domain/projection/selectStudioState'
-import { useT, type I18nKey } from '../../i18n'
+import { useLocale, useT, type I18nKey } from '../../i18n'
 import { useLayoutStore } from '../../shell/layoutStore'
 import { useStore } from '../../store'
 
@@ -27,6 +28,7 @@ const CONVERGENCE_KEYS: Record<string, I18nKey> = {
 
 export function RuntimeCards({ snapshot }: { snapshot: StudioSnapshot }) {
   const t = useT()
+  const locale = useLocale((s) => s.locale)
   const pendingApprovals = useAgentStore((s) => s.pendingApprovals)
   const pendingQuestions = useAgentStore((s) => s.pendingQuestions)
   const decideApproval = useAgentStore((s) => s.decideApproval)
@@ -160,10 +162,28 @@ export function RuntimeCards({ snapshot }: { snapshot: StudioSnapshot }) {
           ? (approval.args.pinned_conflicts as Record<string, unknown>[])
           : []
         const isPinned = rawConflicts.length > 0
+        const toolMetaLabel = describeTool(approval.tool, locale, approval.args).title
         const argsPreview = !isPinned && approval.args && Object.keys(approval.args).length > 0
           ? (() => {
+              const a = approval.args
+              if (approval.tool === 'fs_write') {
+                const lines: string[] = []
+                if (typeof a.action === 'string') lines.push(`action: ${a.action}`)
+                if (typeof a.path === 'string') lines.push(`path: ${a.path}`)
+                if (typeof a.new_path === 'string') lines.push(`new_path: ${a.new_path}`)
+                if (typeof a.candidate_ref === 'string') lines.push(`candidate_ref: ${a.candidate_ref}`)
+                if (typeof a.overwrite === 'boolean') lines.push(`overwrite: ${String(a.overwrite)}`)
+                if (typeof a.line_start === 'number' && typeof a.line_end === 'number') {
+                  lines.push(`lines: L${a.line_start}–L${a.line_end}`)
+                }
+                if (typeof a.text === 'string') {
+                  const preview = a.text.length > 260 ? `${a.text.slice(0, 260)}…` : a.text
+                  lines.push(`text (${a.text.length} chars):\n${preview}`)
+                }
+                if (lines.length) return lines.join('\n')
+              }
               try {
-                const raw = JSON.stringify(approval.args, null, 2)
+                const raw = JSON.stringify(a, null, 2)
                 return raw.length > 600 ? `${raw.slice(0, 600)}…` : raw
               } catch {
                 return ''
@@ -176,7 +196,7 @@ export function RuntimeCards({ snapshot }: { snapshot: StudioSnapshot }) {
               <span className="rt-card-title">
                 {isPinned ? t('card.approval.pinnedTitle') : t('card.approval.title')}
               </span>
-              <span className="rt-card-meta">{approval.tool}</span>
+              <span className="rt-card-meta">{toolMetaLabel}</span>
             </div>
             {approval.reason && <div className="rt-card-body">{approval.reason}</div>}
             {argsPreview && (

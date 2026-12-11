@@ -487,7 +487,10 @@ class ThreadsRepo:
                 not row
                 or row["active_run_id"] not in (None, run_id)
                 or row["status"] != "running"
-                or row["phase"] != "running"
+                or (
+                    row["phase"] != "running"
+                    and not (run_status in {"failed", "cancelled"} and row["phase"] in {"waiting_approval", "waiting_question"})
+                )
             ):
                 return False
             if expected_activity is not None:
@@ -831,6 +834,26 @@ class ThreadsRepo:
             for tc in tool_calls
             if isinstance(tc, dict) and str(tc.get("id") or "call_0") not in answered
         ]
+
+    def update_message_metadata(self, message_id: int, metadata: dict[str, Any]) -> None:
+        """Persist frozen per-message metadata (e.g., turn-scoped `<workspace_state>` for KV-cache immutability)."""
+        with self._write_transaction() as connection:
+            connection.execute(
+                "UPDATE a3_messages SET metadata_json = ? WHERE id = ?",
+                (_json(metadata), int(message_id)),
+            )
+
+    def iter_hydration_events(self, thread_id: str, limit: int = 250) -> list[Event]:
+        """Fetch substantive historical events (excluding progress/delta spam) for pre-v5 thread hydration."""
+        with closing(self._connect(load_vec=False)) as connection:
+            rows = connection.execute(
+                "SELECT * FROM a3_events "
+                "WHERE thread_id = ? AND type IN "
+                "('user_message', 'assistant_message', 'tool_result', 'approval_decided', 'question_answered') "
+                "ORDER BY seq DESC LIMIT ?",
+                (thread_id, max(1, int(limit))),
+            ).fetchall()
+        return [self._event(r) for r in reversed(rows)]
 
     def run_user_payload(self, thread_id: str, run_id: str) -> dict[str, Any] | None:
         """Fetch the exact `user_message` event payload for a run without any tail limit."""

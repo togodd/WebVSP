@@ -1,12 +1,11 @@
 """Isolated Python produces a candidate, never edits the bound page model."""
 from __future__ import annotations
 
-import difflib
 import json
 import math
 from typing import Any, Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field
 
 from .common import Identifier, ScopeError, Strict, _descriptor, _result
 from .limits import _BASE_TYPE, _CANDIDATE_TYPE
@@ -16,28 +15,12 @@ _SCRIPT_DRAFT_TYPE = "python_script_draft"
 _PYTHON_COMPACT_BUDGET_BYTES = 11_000
 
 
-class ScriptEdit(Strict):
-    old: str = Field(min_length=1, max_length=16_000, description="Exact substring in script_ref to replace.")
-    new: str = Field(max_length=16_000, description="Replacement text (may be empty to delete).")
-    replace_all: bool = Field(default=False, description="Replace all occurrences instead of requiring a unique match.")
-
-
 class PythonInput(Strict):
     snapshot_ref: Identifier = Field(
         default="blank",
         description="Frozen snapshot ref, 'blank' (auto-create blank base), or 'live' (freeze live browser tab).",
     )
-    code: str | None = Field(default=None, min_length=1, max_length=64_000)
-    script_ref: Identifier | None = Field(
-        default=None,
-        description="Artifact ref of a prior vsp_python script draft to patch via edits without resending full code.",
-    )
-    edits: list[ScriptEdit] | None = Field(
-        default=None,
-        min_length=1,
-        max_length=32,
-        description="Ordered exact-substring edits applied to script_ref before preflight and execution.",
-    )
+    code: str = Field(min_length=1, max_length=64_000)
     render: Literal["ortho_4view", "detail_4view", "xray", "section_sheet", "blueprint_overlay"] | None = Field(
         default=None,
         description="Optional immediate post-build native render preset (saves a round-trip).",
@@ -55,22 +38,6 @@ class PythonInput(Strict):
         description="Explicit upper bound for native solver launches. Reads/modeling need zero.",
     )
 
-    @model_validator(mode="after")
-    def _validate_source(self) -> PythonInput:
-        has_code = self.code is not None
-        has_ref = self.script_ref is not None
-        if has_code and has_ref:
-            if self.edits is not None:
-                raise ValueError("Provide either full code OR script_ref + edits, not both.")
-            # Full code provided alongside stale script_ref without edits: prefer explicit code.
-            self.script_ref = None
-            has_ref = False
-        if not has_code and not has_ref:
-            raise ValueError("Provide either code or script_ref.")
-        if self.edits is not None and not has_ref:
-            raise ValueError("edits requires script_ref from a prior vsp_python call.")
-        return self
-
 
 class PythonReceipt(Strict):
     solver_launches: int | None = Field(default=None, ge=0, le=40)
@@ -85,199 +52,6 @@ class PythonReceipt(Strict):
     profile: dict | None = None
     model_summary: dict[str, Any] | None = None
     summary_error: str | None = Field(default=None, max_length=4000)
-
-
-def _load_script_from_ref(tools, script_ref: str) -> tuple[str, str | None]:
-    artifact = tools.state.database.get_artifact(script_ref)
-    if artifact is None or artifact.project_id != tools.project_id:
-        raise ScopeError(
-            "SCRIPT_REF_NOT_FOUND",
-            f"script_ref '{script_ref}' was not found in this project.",
-            "Pass the script_ref returned by a prior vsp_python call in this project, or supply full code.",
-            python_executions=0,
-            python_usage_verified=True,
-        )
-    meta = artifact.metadata or {}
-    source_ref = str(meta.get("source_ref") or meta.get("derived_from") or "") or None
-    if artifact.type == _SCRIPT_DRAFT_TYPE:
-        try:
-            return tools.state.artifacts.read_bytes(artifact.content_hash).decode("utf-8"), source_ref
-        except (OSError, UnicodeDecodeError) as exc:
-            raise ScopeError(
-                "SCRIPT_REF_UNAVAILABLE",
-                f"Failed to read script_ref '{script_ref}': {exc}",
-                "Supply full code or use another script_ref.",
-                python_executions=0,
-                python_usage_verified=True,
-            ) from exc
-    if artifact.type == _CANDIDATE_TYPE and isinstance(meta.get("code"), str):
-        return meta["code"], source_ref
-    if artifact.type == "native_python_json":
-        try:
-            payload = json.loads(tools.state.artifacts.read_bytes(artifact.content_hash).decode("utf-8"))
-            if isinstance(payload, dict) and isinstance(payload.get("code"), str):
-                return payload["code"], source_ref
-        except (OSError, ValueError):
-            pass
-    raise ScopeError(
-        "SCRIPT_REF_NOT_FOUND",
-        f"Artifact '{script_ref}' (type={artifact.type}) does not contain a vsp_python script.",
-        "Pass a script_ref returned by vsp_python, or supply full code.",
-        python_executions=0,
-        python_usage_verified=True,
-    )
-
-
-def _norm_ws_line(line: str) -> str:
-    return " ".join(line.strip().split())
-
-
-def _apply_unique_ws_fallback(patched: str, old: str, new: str) -> str | None:
-    """When exact substring fails due to horizontal alignment spaces (e.g. `HT_Z = 0.62` vs `HT_Z    = 0.62`),
-    match a single unique contiguous line span by normalized whitespace."""
-    old_lines = old.splitlines()
-    if not old_lines:
-        return None
-    norm_old = [_norm_ws_line(line) for line in old_lines]
-    if not any(norm_old):
-        return None
-    src_lines = patched.splitlines(keepends=True)
-    norm_src = [_norm_ws_line(line) for line in src_lines]
-    n = len(norm_old)
-    matches = [i for i in range(0, len(norm_src) - n + 1) if norm_src[i : i + n] == norm_old]
-    if len(matches) != 1:
-        return None
-    idx0 = matches[0]
-    tail_nl = "\n" if src_lines[idx0 + n - 1].endswith("\n") and not new.endswith("\n") else ""
-    return "".join(src_lines[:idx0]) + new + tail_nl + "".join(src_lines[idx0 + n :])
-
-
-_MAX_SCRIPT_CHARS = 64_000
-
-
-def _apply_script_edits(base_code: str, edits: list[ScriptEdit], script_ref: str) -> str:
-    if edits and all(edit.new == edit.old for edit in edits):
-        raise ScopeError(
-            "SCRIPT_PATCH_FAILED",
-            f"All {len(edits)} edit(s) are no-ops (old and new text are identical) in script_ref='{script_ref}'.",
-            "Provide at least one real modification where new differs from old.",
-            script_ref=script_ref,
-            edit_index=0,
-            python_executions=0,
-            python_usage_verified=True,
-        )
-    patched = base_code
-    seen_replace_all: set[tuple[str, str]] = set()
-    for idx, edit in enumerate(edits):
-        if edit.new == edit.old:
-            continue
-        if len(edit.old.strip()) >= 8 and edit.new.count(edit.old) >= 2:
-            raise ScopeError(
-                "SCRIPT_PATCH_FAILED",
-                f"Edit #{idx + 1} duplicates existing text verbatim inside new in script_ref='{script_ref}'.",
-                "Modify the target parameter value or statement directly instead of repeating the same line.",
-                script_ref=script_ref,
-                edit_index=idx,
-                python_executions=0,
-                python_usage_verified=True,
-            )
-        if edit.replace_all:
-            pair = (edit.old, edit.new)
-            if pair in seen_replace_all:
-                raise ScopeError(
-                    "SCRIPT_PATCH_FAILED",
-                    f"Edit #{idx + 1} repeats an identical replace_all edit in the same batch for script_ref='{script_ref}'.",
-                    "Do not repeat identical replace_all edits in one call; send each distinct replacement once.",
-                    script_ref=script_ref,
-                    edit_index=idx,
-                    python_executions=0,
-                    python_usage_verified=True,
-                )
-            seen_replace_all.add(pair)
-        hits = patched.count(edit.old)
-        if hits == 0:
-            ws_patched = None if edit.replace_all else _apply_unique_ws_fallback(patched, edit.old, edit.new)
-            if ws_patched is not None:
-                if len(ws_patched) > _MAX_SCRIPT_CHARS:
-                    raise ScopeError(
-                        "SCRIPT_PATCH_FAILED",
-                        f"Applying edit #{idx + 1} would exceed {_MAX_SCRIPT_CHARS:,} characters ({len(ws_patched)} chars).",
-                        f"Keep the build script concise under {_MAX_SCRIPT_CHARS:,} characters.",
-                        script_ref=script_ref,
-                        edit_index=idx,
-                        python_executions=0,
-                        python_usage_verified=True,
-                    )
-                patched = ws_patched
-                continue
-            needle_first = edit.old.splitlines()[0].strip() if edit.old.splitlines() else edit.old.strip()
-            lines = patched.splitlines()
-            candidates = difflib.get_close_matches(needle_first, lines, n=3, cutoff=0.45) if needle_first else []
-            context_snippets: list[str] = []
-            lo_hint = 1
-            if candidates:
-                best = candidates[0]
-                for ln_idx, ln_txt in enumerate(lines):
-                    if ln_txt == best:
-                        lo = max(0, ln_idx - 3)
-                        hi = min(len(lines), ln_idx + 12)
-                        lo_hint = lo + 1
-                        context_snippets = [f"L{i + 1}: {lines[i]}" for i in range(lo, hi)]
-                        break
-            hint = f" Closest snippet: {context_snippets}" if context_snippets else (f" Closest lines: {candidates}" if candidates else "")
-            raise ScopeError(
-                "SCRIPT_PATCH_FAILED",
-                f"Edit #{idx + 1} did not match any exact substring in script_ref='{script_ref}'.{hint}",
-                f"Copy the exact lines from Closest snippet above, or read lines via vsp_inspect(action='artifact', artifact_ref='{script_ref}', range={{'line_start': {lo_hint}, 'line_count': 40}}).",
-                script_ref=script_ref,
-                edit_index=idx,
-                closest_lines=context_snippets or candidates,
-                python_executions=0,
-                python_usage_verified=True,
-            )
-        if hits > 1 and not edit.replace_all:
-            raise ScopeError(
-                "SCRIPT_PATCH_FAILED",
-                f"Edit #{idx + 1} matched {hits} locations in script_ref='{script_ref}'.",
-                "Include more surrounding context in old to make the match unique, or set replace_all=True.",
-                script_ref=script_ref,
-                edit_index=idx,
-                match_count=hits,
-                python_executions=0,
-                python_usage_verified=True,
-            )
-        eff_hits = hits if edit.replace_all else 1
-        projected_len = len(patched) + eff_hits * (len(edit.new) - len(edit.old))
-        if projected_len > _MAX_SCRIPT_CHARS:
-            raise ScopeError(
-                "SCRIPT_PATCH_FAILED",
-                f"Applying edit #{idx + 1} would exceed {_MAX_SCRIPT_CHARS:,} characters (projected {projected_len:,} chars).",
-                f"Keep the build script concise under {_MAX_SCRIPT_CHARS:,} characters and avoid self-expanding replace_all edits.",
-                script_ref=script_ref,
-                edit_index=idx,
-                python_executions=0,
-                python_usage_verified=True,
-            )
-        patched = patched.replace(edit.old, edit.new) if edit.replace_all else patched.replace(edit.old, edit.new, 1)
-    if not patched.strip():
-        raise ScopeError(
-            "SCRIPT_PATCH_FAILED",
-            "Applying edits produced an empty Python script.",
-            "Keep executable Python code in the script.",
-            script_ref=script_ref,
-            python_executions=0,
-            python_usage_verified=True,
-        )
-    if len(patched) > _MAX_SCRIPT_CHARS:
-        raise ScopeError(
-            "SCRIPT_PATCH_FAILED",
-            f"Patched script exceeds {_MAX_SCRIPT_CHARS:,} characters ({len(patched)} chars).",
-            f"Keep the build script concise under {_MAX_SCRIPT_CHARS:,} characters.",
-            script_ref=script_ref,
-            python_executions=0,
-            python_usage_verified=True,
-        )
-    return patched
 
 
 def _extract_bbox(raw: Any) -> tuple[list[float], list[float]] | None:
@@ -579,7 +353,7 @@ def _resolve_source_snapshot(tools, snapshot_ref: str):
         res = tools.new_base(NewBase())
         base_id = (res.data or {}).get("base_ref") if getattr(res, "data", None) else None
         if not base_id:
-            raise ScopeError("BASE_CREATE_FAILED", "Could not create blank base snapshot.", "Retry workspace(action='freeze_blank').")
+            raise ScopeError("BASE_CREATE_FAILED", "Could not create blank base snapshot.", "Retry run_python(snapshot_ref='blank', ...).")
         return tools.project_snapshot(str(base_id)), str(base_id)
     if ref == "live":
         from .operation_schemas import Snapshot
@@ -612,60 +386,19 @@ def _resolve_source_snapshot(tools, snapshot_ref: str):
 
 
 def execute(tools, args: PythonInput, *, api: str = "python"):
-    replayed_on_base: str | None = None
-    requested_snapshot_ref = args.snapshot_ref
-    if args.script_ref is not None:
-        base_code, script_source_ref = _load_script_from_ref(tools, args.script_ref)
-        effective_code = (
-            _apply_script_edits(base_code, args.edits, args.script_ref)
-            if args.edits
-            else base_code
-        )
-        # Prevent duplicating geometry when patching a build script: if the caller passed the
-        # output candidate produced by that very script_ref (instead of its original base),
-        # automatically replay the patched script cleanly on the script's original source_ref.
-        # If the snapshot was mutated by vsp_edit since script_ref, fail fast instead of duplicating.
-        if script_source_ref and requested_snapshot_ref not in {"blank", "live", script_source_ref}:
-            snap_art = tools.state.database.get_artifact(requested_snapshot_ref)
-            snap_meta = (snap_art.metadata or {}) if (snap_art is not None and snap_art.project_id == tools.project_id) else {}
-            if snap_meta.get("script_diverged_from") == args.script_ref:
-                raise ScopeError(
-                    "SCRIPT_DIVERGED",
-                    (
-                        f"Snapshot '{requested_snapshot_ref}' was modified by vsp_edit after script_ref '{args.script_ref}'; "
-                        "replaying the build script on it would duplicate geometry."
-                    ),
-                    (
-                        f"Either pass snapshot_ref='{script_source_ref}' with script_ref='{args.script_ref}' and edits=[...] "
-                        "to rebuild cleanly from the original base, or continue editing via vsp_edit."
-                    ),
-                    python_executions=0,
-                    python_usage_verified=True,
-                )
-            if snap_meta.get("script_ref") == args.script_ref or (
-                snap_meta.get("derived_from") == script_source_ref and snap_meta.get("source") == "isolated_python"
-            ):
-                requested_snapshot_ref = script_source_ref
-                replayed_on_base = script_source_ref
-    else:
-        assert args.code is not None
-        effective_code = args.code
-
-    source, auto_base_ref = _resolve_source_snapshot(tools, requested_snapshot_ref)
+    effective_code = args.code
+    source, auto_base_ref = _resolve_source_snapshot(tools, args.snapshot_ref)
     vision_warnings: list[dict[str, str]] = []
     if auto_base_ref is not None and args.max_solver_launches > 0 and getattr(tools, "runtime", None) is not None:
         from app.agent3.vision_gate import require_visual_ready
 
         vision_warnings = require_visual_ready(tools.runtime, tools.project_id, source.content_hash) or []
 
-    # Persist every script draft before preflight & execution so both errors and successes
-    # return a reusable script_ref for tiny incremental edits without resending full code.
     draft = tools.save(
         _SCRIPT_DRAFT_TYPE,
         effective_code.encode("utf-8"),
         {
             "source_ref": source.id,
-            "parent_script_ref": args.script_ref,
             "label": args.label or "Python script draft",
         },
         source.id,
@@ -755,7 +488,7 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
                     "Use documented vk build helpers or valid OpenVSP 3.55.0 symbols; "
                     "check diagnostic.api_hint / context_lines above." + patch_hint
                 )
-            elif draft.id not in (error.next_action or ""):
+            elif "fs_write(" not in (error.next_action or ""):
                 error.next_action = (error.next_action or "Fix the failing line in the script.") + patch_hint
         raise
 
@@ -807,7 +540,6 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
     result_data: dict[str, Any] = {
         "candidate_ref": candidate.id,
         **({"base_ref": auto_base_ref} if auto_base_ref else {}),
-        **({"replayed_on_base_snapshot_ref": replayed_on_base} if replayed_on_base else {}),
         "script_ref": draft.id,
         "script_base_ref": source.id,
         **(

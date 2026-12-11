@@ -194,7 +194,7 @@ export function createParameterSelector(
         `${askedName} does not exist on ${where}. ` +
           (closest ? `Closest available name: ${closest.name}. ` : '') +
           (sample.length ? `Available here: ${sample.join(', ')}. ` : '') +
-          'Read the catalogue with vsp_inspect(action=candidate, parameter_names=...) instead of guessing names.',
+          'Inspect valid parameter names on the snapshot via run_python(runtime="vsp", snapshot_ref=...) instead of guessing names.',
       )
     }
     return { id, paramIds }

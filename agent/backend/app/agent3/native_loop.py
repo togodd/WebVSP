@@ -22,7 +22,7 @@ from app.agent3.governance import (
 )
 from app.agent3.models import Run, ToolCall, ToolResult
 from app.agent3.provider_client import cancel_run, stream_chat_completion
-from app.agent3.run_audit import active_tool_call
+from app.agent3.run_audit import active_audit_sink, active_tool_call
 from app.agent3.runtime import Runtime
 from app.agent3.task_state import EngineeringTaskStore, QuestionArgs
 from app.agent3.tools import approval_for
@@ -30,7 +30,7 @@ from app.agent3.toolset_v5 import build_v5_registry, openai_tool_schemas
 from app.compute.host import Cancelled
 from app.config import agent_max_steps
 
-_MAX_TOOL_RESULT_CHARS = 16_000
+_MAX_TOOL_RESULT_CHARS = 32_000
 _PRIORITY_DATA_KEYS = (
     "candidate_ref",
     "snapshot_ref",
@@ -39,8 +39,21 @@ _PRIORITY_DATA_KEYS = (
     "snapshot_sha256",
     "artifact_ref",
     "artifact_id",
+    "evidence_map",
+    "batch",
+    "digest",
     "view_image",
+    "model_receipt",
     "model_identity",
+    "geometry_audit",
+    "seam_audit",
+    "slice_audit",
+    "blueprint_diff",
+    "anomalies",
+    "products",
+    "files_written",
+    "stdout",
+    "errors",
     "code",
     "error",
     "next_action",
@@ -50,6 +63,121 @@ _PRIORITY_DATA_KEYS = (
     "ledger_updated",
     "ledger_version",
 )
+
+
+def _truncate_json_str(val: str, max_json_len: int) -> str:
+    """Truncate a string so its JSON-encoded length is strictly <= `max_json_len`."""
+    suffix = "…[truncated]"
+    if len(json.dumps(val, ensure_ascii=False)) <= max_json_len:
+        return val
+    budget = max(24, max_json_len - len(json.dumps(suffix, ensure_ascii=False)))
+    lo, hi = 0, min(len(val), budget)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if len(json.dumps(val[:mid] + suffix, ensure_ascii=False)) <= max_json_len:
+            lo = mid
+        else:
+            hi = mid - 1
+    return val[:lo] + suffix
+
+
+def _slim_value(val: Any, budget: int) -> Any:
+    """Proportionally slim nested lists/dicts (especially `vsp_analyze` batch results) strictly within `budget`."""
+    budget = max(48, budget)
+    raw = json.dumps(val, ensure_ascii=False, default=str)
+    if len(raw) <= budget:
+        return val
+    if isinstance(val, str):
+        return _truncate_json_str(val, budget)
+    if isinstance(val, list):
+        if not val:
+            return val
+        max_items = min(len(val), 12)
+        per_item = max(120, (budget - 48) // max(1, max_items))
+        kept: list[Any] = []
+        used = 2
+        for item in val[:max_items]:
+            avail = budget - used - 36
+            if avail < 64 and kept:
+                break
+            item_cap = max(64, min(per_item, avail))
+            if isinstance(item, dict):
+                compact_item: dict[str, Any] = {}
+                item_used = 2
+                priority_item_keys = [
+                    ik
+                    for ik in (
+                        "analysis",
+                        "name",
+                        "status",
+                        "ok",
+                        "artifact_ref",
+                        "artifact_id",
+                        "evidence",
+                        "convergence",
+                        "next_action",
+                        "path",
+                        "summary",
+                        "error",
+                        "warnings",
+                        "digest",
+                        "metrics",
+                        "products",
+                    )
+                    if ik in item
+                ]
+                if not priority_item_keys:
+                    priority_item_keys = list(item.keys())[:8]
+                n_keys = len(priority_item_keys)
+                for idx_k, ik in enumerate(priority_item_keys):
+                    rem_k = item_cap - item_used - 20
+                    if rem_k < 48 and compact_item:
+                        break
+                    share = max(48, rem_k // max(1, n_keys - idx_k))
+                    # Reserve extra room for digest/next_action/metrics within the item budget.
+                    if ik in {"digest", "metrics", "next_action", "error"}:
+                        share = max(share, int(rem_k * 0.55))
+                    val_budget = max(32, min(share, rem_k) - len(json.dumps(ik, ensure_ascii=False)) - 4)
+                    sub = _slim_value(item[ik], val_budget)
+                    sub_len = len(json.dumps({ik: sub}, ensure_ascii=False, default=str))
+                    if item_used + sub_len > item_cap and compact_item:
+                        continue
+                    compact_item[ik] = sub
+                    item_used += sub_len
+                piece: Any = compact_item
+            else:
+                piece = _slim_value(item, item_cap)
+            piece_len = len(json.dumps(piece, ensure_ascii=False, default=str)) + 2
+            if used + piece_len > budget and kept:
+                break
+            kept.append(piece)
+            used += piece_len
+        if len(val) > len(kept):
+            marker = f"...(+{len(val) - len(kept)} more items)"
+            if used + len(marker) + 6 <= budget:
+                kept.append(marker)
+        return kept
+    if isinstance(val, dict):
+        out: dict[str, Any] = {}
+        used = 2
+        keys = list(val.keys())
+        max_keys = min(len(keys), 16)
+        for idx_k, k in enumerate(keys[:max_keys]):
+            rem = budget - used - 36
+            if rem < 48 and out:
+                break
+            share = max(48, rem // max(1, max_keys - idx_k))
+            val_budget = max(32, min(share, rem) - len(json.dumps(str(k), ensure_ascii=False)) - 4)
+            piece = _slim_value(val[k], val_budget)
+            piece_len = len(json.dumps({k: piece}, ensure_ascii=False, default=str))
+            if used + piece_len > budget and out:
+                break
+            out[k] = piece
+            used += piece_len
+        if len(keys) > len(out):
+            out["_truncated_keys"] = len(keys) - len(out)
+        return out
+    return _truncate_json_str(str(val), budget)
 
 
 def _compact_tool_payload(result: ToolResult, *, reflection_hint: str | None = None) -> str:
@@ -66,12 +194,12 @@ def _compact_tool_payload(result: ToolResult, *, reflection_hint: str | None = N
     if len(text) <= _MAX_TOOL_RESULT_CHARS:
         return text
 
-    # Build a trimmed, strictly valid JSON object prioritizing render & reference metadata.
-    slim: dict[str, Any] = {"ok": result.ok, "summary": result.summary[:600]}
+    # Build a trimmed, strictly valid JSON object prioritizing render, batch & reference metadata.
+    slim: dict[str, Any] = {"ok": result.ok, "summary": result.summary[:800]}
     if result.error:
-        slim["error"] = result.error[:1200]
+        slim["error"] = result.error[:1600]
     if reflection_hint:
-        slim["reflection_hint"] = reflection_hint[:400]
+        slim["reflection_hint"] = reflection_hint[:500]
 
     if isinstance(result.data, dict):
         slim_data: dict[str, Any] = {}
@@ -80,29 +208,34 @@ def _compact_tool_payload(result: ToolResult, *, reflection_hint: str | None = N
             k for k in result.data if k not in _PRIORITY_DATA_KEYS
         ]
         for key in ordered_keys:
-            if remaining <= 128:
+            if remaining <= 160:
                 break
             val = result.data[key]
+            key_cap = 14_000 if key in {"batch", "digest", "stdout", "evidence_map"} else 6_000
+            budget = min(remaining - 64, key_cap)
             encoded = json.dumps({key: val}, ensure_ascii=False, default=str)
-            if len(encoded) <= min(remaining, 3600):
+            if len(encoded) <= budget:
                 slim_data[key] = val
                 remaining -= len(encoded)
-            elif isinstance(val, str):
-                cap = max(80, min(remaining - 64, 1200))
-                piece = val[:cap] + "…[truncated]"
-                slim_data[key] = piece
-                remaining -= len(json.dumps({key: piece}, ensure_ascii=False))
-            elif isinstance(val, list):
-                tag = f"[{len(val)} items truncated]"
-                slim_data[key] = tag
-                remaining -= len(json.dumps({key: tag}, ensure_ascii=False))
-            elif isinstance(val, dict):
-                tag = f"{{dict with {len(val)} keys truncated}}"
-                slim_data[key] = tag
-                remaining -= len(json.dumps({key: tag}, ensure_ascii=False))
             else:
-                slim_data[key] = val
-                remaining -= len(encoded)
+                val_budget = max(64, budget - len(json.dumps(key, ensure_ascii=False)) - 8)
+                piece = _slim_value(val, val_budget)
+                piece_enc = json.dumps({key: piece}, ensure_ascii=False, default=str)
+                if len(piece_enc) <= remaining:
+                    slim_data[key] = piece
+                    remaining -= len(piece_enc)
+                elif isinstance(val, str):
+                    fallback_str = _truncate_json_str(val, max(48, remaining - len(key) - 16))
+                    slim_data[key] = fallback_str
+                    remaining -= len(json.dumps({key: fallback_str}, ensure_ascii=False))
+                elif isinstance(val, list):
+                    tag = f"[{len(val)} items truncated]"
+                    slim_data[key] = tag
+                    remaining -= len(json.dumps({key: tag}, ensure_ascii=False))
+                elif isinstance(val, dict):
+                    tag = f"{{dict with {len(val)} keys truncated}}"
+                    slim_data[key] = tag
+                    remaining -= len(json.dumps({key: tag}, ensure_ascii=False))
         slim["data"] = slim_data
 
     out = json.dumps(slim, ensure_ascii=False, default=str)
@@ -235,7 +368,7 @@ class NativeRuntime(Runtime):
 
     def _stash_pending_pinned_result(self, thread_id: str, project_id: str, tc_id: str, result: ToolResult) -> None:
         task = self.tasks.ensure_task(thread_id, project_id, getattr(self, "_request_text", "design"))
-        self.tasks.save_receipt(
+        self.tasks.save_kv_receipt(
             task["id"],
             f"pinned_pending:{tc_id}",
             {
@@ -252,7 +385,7 @@ class NativeRuntime(Runtime):
         task = self.tasks.current(thread_id)
         if not task:
             return None
-        saved = self.tasks.get_receipt(task["id"], f"pinned_pending:{tc_id}")
+        saved = self.tasks.pop_kv_receipt(task["id"], f"pinned_pending:{tc_id}")
         if not isinstance(saved, dict):
             return None
         return ToolResult(
@@ -263,6 +396,9 @@ class NativeRuntime(Runtime):
             error=saved.get("error"),
             duration_ms=saved.get("duration_ms"),
         )
+
+    def _has_dangling_tool_call(self, thread_id: str, tc_id: str) -> bool:
+        return any(str(tc.get("id") or "") == tc_id for tc in self.store.dangling_tool_calls(thread_id))
 
     def _settle_dangling_tool_calls(self, thread_id: str, run_id: str, reason: str) -> None:
         """Close any unanswered tool_call_ids from an earlier interrupted turn before appending a new user turn."""
@@ -282,27 +418,55 @@ class NativeRuntime(Runtime):
                 metadata={"summary": reason, "settled_dangling": True},
             )
 
-    def _hydrate_legacy_history_if_needed(self, thread_id: str, run_id: str) -> None:
+    def _hydrate_legacy_history_if_needed(
+        self,
+        thread_id: str,
+        run_id: str,
+        *,
+        exclude_run_id: str | None = None,
+    ) -> None:
         """If a pre-v5 thread has `a3_events` but zero `a3_messages`, seed a concise summary once."""
         if self.store.list_all_messages(thread_id):
             return
-        events = self.store.tail_events(thread_id, 120)
+        events = self.store.iter_hydration_events(thread_id, 250)
         lines: list[str] = []
         for ev in events:
-            if ev.run_id == run_id:
+            if exclude_run_id and ev.run_id == exclude_run_id:
                 continue
             p = ev.payload or {}
             if ev.type == "user_message" and p.get("text"):
-                lines.append(f"[user] {str(p['text'])[:400]}")
+                lines.append(f"[user] {str(p['text'])[:500]}")
             elif ev.type == "assistant_message" and p.get("content"):
-                lines.append(f"[assistant] {str(p['content'])[:400]}")
+                lines.append(f"[assistant] {str(p['content'])[:500]}")
             elif ev.type == "tool_result":
-                lines.append(f"[tool:{p.get('tool')} ok={p.get('ok')}] {str(p.get('summary') or p.get('error') or '')[:200]}")
+                refs: list[str] = []
+                data = p.get("data") if isinstance(p.get("data"), dict) else {}
+                for k in ("candidate_ref", "snapshot_ref", "artifact_ref", "path"):
+                    v = data.get(k)
+                    if isinstance(v, str) and v.strip():
+                        refs.append(f"{k}={v.strip()}")
+                ev_map = data.get("evidence_map")
+                if isinstance(ev_map, dict) and ev_map:
+                    refs.append(
+                        "evidence=" + ",".join(f"{ak}:{av}" for ak, av in list(ev_map.items())[:6])
+                    )
+                ref_suffix = f" ({'; '.join(refs)})" if refs else ""
+                lines.append(
+                    f"[tool:{p.get('tool')} ok={p.get('ok')}] "
+                    f"{str(p.get('summary') or p.get('error') or '')[:240]}{ref_suffix}"
+                )
+            elif ev.type == "approval_decided":
+                lines.append(
+                    f"[approval] approved={p.get('approved')} "
+                    f"{str(p.get('reason') or '')[:160]}".strip()
+                )
+            elif ev.type == "question_answered":
+                lines.append(f"[question_answered] {str(p.get('answer') or '')[:240]}")
         if lines:
             self.store.append_message(
                 thread_id,
                 "summary",
-                "Prior conversation history before native runtime upgrade:\n" + "\n".join(lines[-40:]),
+                "Prior conversation history before native runtime upgrade:\n" + "\n".join(lines[-50:]),
                 run_id=run_id,
                 metadata={"hydrated_from_events": True},
             )
@@ -323,9 +487,14 @@ class NativeRuntime(Runtime):
             self._finish_cancelled(thread, run)
             return
 
-        self.store.append_event(thread.id, "run_state", {"engine": "native_v5"}, run.id)
         if not self.store.mark_execution_phase(thread.id, run.id, "running"):
             return
+        self.store.append_event(
+            thread.id,
+            "run_state",
+            {"status": "running", "engine": "native_v5"},
+            run.id,
+        )
 
         self._project_id = thread.project_id
         self._thread_id = thread.id
@@ -339,12 +508,13 @@ class NativeRuntime(Runtime):
             text = "继续上一轮未完成的任务。先核对已有的文件和状态。"
         self._request_text = text
 
-        previous = self.tasks.current(thread.id)
-        if previous and previous["status"] in {"paused", "waiting_browser", "blocked"}:
-            self.tasks.update(previous["id"], status="active")
+        task = self.tasks.ensure_task(thread.id, thread.project_id, text)
+        if task["status"] in {"paused", "waiting_browser", "blocked", "completed"}:
+            task = self.tasks.update(task["id"], status="active")
+        self.store.append_event(thread.id, "task_progress", {"task": task}, run.id)
 
         self.bind_browser(thread, run.id)
-        self._hydrate_legacy_history_if_needed(thread.id, run.id)
+        self._hydrate_legacy_history_if_needed(thread.id, run.id, exclude_run_id=run.id)
         self._settle_dangling_tool_calls(
             thread.id,
             run.id,
@@ -392,6 +562,7 @@ class NativeRuntime(Runtime):
                 self._project_id = thread.project_id
                 self._request_text = self.store.run_user_message(thread.id, run.id) or thread.title
                 self.bind_browser(thread, run.id)
+                self._hydrate_legacy_history_if_needed(thread.id, run.id)
                 if not self.store.mark_execution_phase(thread.id, run.id, "running", renew=True):
                     return
                 if first.get("task_id"):
@@ -404,16 +575,27 @@ class NativeRuntime(Runtime):
                         {"ok": True, "summary": "User answered", "data": item.get("answer")},
                         ensure_ascii=False,
                     )
-                    self.store.append_message(
-                        thread.id,
-                        "tool",
-                        ans_json,
-                        run_id=run.id,
-                        tool_call_id=tc_id,
-                        tool_name="ask_user",
-                        ok=True,
-                        metadata={"summary": "User answered", "data": item.get("answer")},
-                    )
+                    if self._has_dangling_tool_call(thread.id, tc_id):
+                        self.store.append_message(
+                            thread.id,
+                            "tool",
+                            ans_json,
+                            run_id=run.id,
+                            tool_call_id=tc_id,
+                            tool_name="ask_user",
+                            ok=True,
+                            metadata={"summary": "User answered", "data": item.get("answer")},
+                        )
+                    else:
+                        # Legacy pre-v5 paused question with no matching assistant.tool_calls in a3_messages.
+                        q_text = str(item.get("question") or "question")
+                        self.store.append_message(
+                            thread.id,
+                            "user",
+                            f"User answered earlier question ({q_text}): {json.dumps(item.get('answer'), ensure_ascii=False)}",
+                            run_id=run.id,
+                            metadata={"legacy_question_resume": True, "question_id": item.get("id")},
+                        )
                     self.store.append_event(
                         thread.id,
                         "tool_result",
@@ -473,12 +655,16 @@ class NativeRuntime(Runtime):
             if token.is_set() or not self.store.can_dispatch(thread.id, approval.run_id):
                 return False
 
+            audit_tok = active_audit_sink.set(
+                lambda kind, payload: self.store.append_audit(thread.id, run.id, kind, payload)
+            )
             try:
                 self._thread_id, self._run_id, self._active_run = thread.id, run.id, run
                 self._project_id = thread.project_id
                 self._request_text = self.store.run_user_message(thread.id, run.id) or thread.title
                 self.tasks = EngineeringTaskStore(self.store)
                 self.bind_browser(thread, run.id)
+                self._hydrate_legacy_history_if_needed(thread.id, run.id)
                 if not self.store.mark_execution_phase(thread.id, run.id, "running", renew=True):
                     return False
                 self.store.append_event(thread.id, "run_state", {"status": "resumed"}, run.id)
@@ -512,6 +698,7 @@ class NativeRuntime(Runtime):
                             active_tool_call.reset(tool_ctx_tok)
                 else:
                     if is_pinned_override:
+                        self._pop_pending_pinned_result(thread.id, call.id)
                         deny_msg = reason or "User rejected modification of pinned parameter(s). Keep locked parameters intact."
                         result = ToolResult(
                             call_id=call.id,
@@ -536,7 +723,14 @@ class NativeRuntime(Runtime):
                 if token.is_set() or not self.store.can_dispatch(thread.id, run.id):
                     raise Cancelled("cancelled during approval execution")
 
-                self._record_tool_result(thread, run, call.name, result)
+                orphan_as_user = not self._has_dangling_tool_call(thread.id, call.id)
+                self._record_tool_result(
+                    thread,
+                    run,
+                    call.name,
+                    result,
+                    orphan_as_user=orphan_as_user,
+                )
                 if self._check_browser_disconnect(thread, run, result):
                     return True
             except Cancelled:
@@ -545,6 +739,8 @@ class NativeRuntime(Runtime):
             except Exception as error:  # noqa: BLE001
                 self._fail_run(thread, run, error)
                 return True
+            finally:
+                active_audit_sink.reset(audit_tok)
 
             self._drive_turn(
                 thread,
@@ -576,8 +772,19 @@ class NativeRuntime(Runtime):
         recent_errors: list[tuple[str, str]] = []
         prev_turn_sigs: set[tuple[str, str]] = set()
         dup_streak: list[int] = [0]
+        last_prompt_tokens = 0
 
+        audit_tok = active_audit_sink.set(
+            lambda kind, payload: self.store.append_audit(thread.id, run.id, kind, payload)
+        )
         try:
+            for row in reversed(self.store.list_messages_since_summary(thread.id)):
+                if row.get("role") == "assistant":
+                    meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+                    usage_meta = meta.get("usage") if isinstance(meta.get("usage"), dict) else {}
+                    last_prompt_tokens = int(usage_meta.get("input_tokens") or 0)
+                    if last_prompt_tokens:
+                        break
             if resume_pending_tools:
                 paused = self._execute_dangling_tools(
                     thread,
@@ -593,13 +800,23 @@ class NativeRuntime(Runtime):
                     return
 
             max_steps = agent_max_steps()
-            for _ in range(max_steps):
+            cur_run = self.store.get_run(run.id)
+            cur_step = cur_run.step if cur_run else 0
+            while cur_step < max_steps:
                 if token.is_set() or not self.store.can_dispatch(thread.id, run.id):
                     raise Cancelled("run cancelled")
 
-                maybe_compact_history(
-                    self.state, self.store, thread.id, thread.project_id, run.id, token=token
+                compacted = maybe_compact_history(
+                    self.state,
+                    self.store,
+                    thread.id,
+                    thread.project_id,
+                    run.id,
+                    token=token,
+                    last_prompt_tokens=last_prompt_tokens,
                 )
+                if compacted:
+                    last_prompt_tokens = 0
 
                 wire_messages = assemble_messages(
                     self.state,
@@ -609,6 +826,7 @@ class NativeRuntime(Runtime):
                     ui_context=ui_context,
                     browser_context=browser_context,
                     has_live_browser=self.has_live_browser(),
+                    last_prompt_tokens=last_prompt_tokens,
                 )
 
                 # If the model hit consecutive duplicate-call turns or 3 consecutive identical
@@ -625,19 +843,41 @@ class NativeRuntime(Runtime):
                         recent_errors.clear()
 
                 step_num = self.store.increment_run_step(run.id)
+                cur_step = step_num
                 deltas = _DeltaBuffer(self.store, thread.id, run.id, token)
 
                 t0 = time.perf_counter()
-                response = stream_chat_completion(
-                    self.state,
-                    wire_messages,
-                    tool_schemas,
-                    token=token,
-                    run_id=run.id,
-                    reasoning_effort=reasoning_effort,
-                    temperature_override=0.6 if bump_temp else None,
-                    on_delta=deltas.on_delta,
-                )
+                try:
+                    response = stream_chat_completion(
+                        self.state,
+                        wire_messages,
+                        tool_schemas,
+                        token=token,
+                        run_id=run.id,
+                        project_id=thread.project_id,
+                        reasoning_effort=reasoning_effort,
+                        temperature_override=0.6 if bump_temp else None,
+                        on_delta=deltas.on_delta,
+                    )
+                except Cancelled:
+                    deltas.flush()
+                    raise
+                except Exception as llm_err:  # noqa: BLE001
+                    deltas.flush()
+                    err_ms = round((time.perf_counter() - t0) * 1000)
+                    self.store.append_event(
+                        thread.id,
+                        "model_step",
+                        {
+                            "step": step_num,
+                            "title": "LLM",
+                            "status": "error",
+                            "duration_ms": err_ms,
+                            "error": str(llm_err)[:400],
+                        },
+                        run.id,
+                    )
+                    raise
                 deltas.flush()
                 elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
 
@@ -649,11 +889,25 @@ class NativeRuntime(Runtime):
                 completion_tokens = int(usage.get("output_tokens") or 0)
                 cached_tokens = int(usage.get("cached_tokens") or 0)
                 reasoning_tokens = int(usage.get("reasoning_tokens") or 0)
+                if prompt_tokens > 0:
+                    last_prompt_tokens = prompt_tokens
+
+                content_out = response.content
+                if (
+                    not response.tool_calls
+                    and not (content_out or "").strip()
+                    and not (response.reasoning_content or "").strip()
+                ):
+                    fr = response.finish_reason or "unknown"
+                    content_out = (
+                        f"模型返回了空响应（finish_reason={fr}），未产生文本或工具调用。"
+                        "请重试或发送更具体的指令。"
+                    )
 
                 self.store.append_message(
                     thread.id,
                     "assistant",
-                    response.content,
+                    content_out,
                     run_id=run.id,
                     reasoning_content=response.reasoning_content or None,
                     tool_calls=response.tool_calls or None,
@@ -695,11 +949,11 @@ class NativeRuntime(Runtime):
                         {"content": response.reasoning_content},
                         run.id,
                     )
-                if response.content:
+                if content_out:
                     self.store.append_event(
                         thread.id,
                         "assistant_message",
-                        {"content": response.content},
+                        {"content": content_out},
                         run.id,
                     )
 
@@ -733,6 +987,8 @@ class NativeRuntime(Runtime):
             self._finish_cancelled(thread, run)
         except Exception as error:  # noqa: BLE001
             self._fail_run(thread, run, error)
+        finally:
+            active_audit_sink.reset(audit_tok)
 
     def _execute_dangling_tools(
         self,
@@ -785,12 +1041,12 @@ class NativeRuntime(Runtime):
                     )
                     self._record_tool_result(thread, run, tc_name, err_res)
                     continue
-                if not self.store.mark_execution_phase(thread.id, run.id, "waiting_question"):
-                    raise Cancelled("run stopped before question pause")
                 task = self.tasks.ensure_task(thread.id, thread.project_id, getattr(self, "_request_text", thread.title))
                 if task["status"] != "waiting_question":
                     task = self.tasks.update(task["id"], status="waiting_question")
                 question = self.tasks.create_question(thread.id, run.id, tc_id, parsed_q)
+                if not self.store.mark_execution_phase(thread.id, run.id, "waiting_question"):
+                    raise Cancelled("run stopped before question pause")
                 self.store.append_event(thread.id, "question_requested", {**question, "question_id": question["id"]}, run.id)
                 self.store.append_event(thread.id, "task_progress", {"task": task}, run.id)
                 self.store.append_event(thread.id, "run_state", {"status": "waiting_question"}, run.id)
@@ -799,6 +1055,12 @@ class NativeRuntime(Runtime):
             # Permission policy (`allow` / `ask` / `deny`)
             decision, reason = evaluate_policy(self.store, thread.project_id, thread.id, tc_name, tc_args)
             if decision == "deny":
+                self.store.append_audit(
+                    thread.id,
+                    run.id,
+                    "permission_denied",
+                    {"tool": tc_name, "call_id": tc_id, "reason": reason},
+                )
                 denied_res = ToolResult(
                     call_id=tc_id,
                     ok=False,
@@ -918,20 +1180,33 @@ class NativeRuntime(Runtime):
         result: ToolResult,
         *,
         reflection_hint: str | None = None,
+        orphan_as_user: bool = False,
     ) -> None:
         compact_text = _compact_tool_payload(result, reflection_hint=reflection_hint)
         art_ref = _extract_artifact_ref(result.data)
-        self.store.append_message(
-            thread.id,
-            "tool",
-            compact_text,
-            run_id=run.id,
-            tool_call_id=result.call_id,
-            tool_name=tool_name,
-            artifact_ref=art_ref,
-            ok=result.ok,
-            metadata={"summary": result.summary[:300], "duration_ms": result.duration_ms},
-        )
+        if orphan_as_user:
+            # Legacy pre-v5 paused approval: no matching assistant.tool_calls exists in a3_messages.
+            self.store.append_message(
+                thread.id,
+                "user",
+                f"Earlier pending tool `{tool_name}` completed after user decision:\n{compact_text}",
+                run_id=run.id,
+                artifact_ref=art_ref,
+                ok=result.ok,
+                metadata={"legacy_approval_resume": True, "tool_name": tool_name, "summary": result.summary[:300]},
+            )
+        else:
+            self.store.append_message(
+                thread.id,
+                "tool",
+                compact_text,
+                run_id=run.id,
+                tool_call_id=result.call_id,
+                tool_name=tool_name,
+                artifact_ref=art_ref,
+                ok=result.ok,
+                metadata={"summary": result.summary[:300], "duration_ms": result.duration_ms},
+            )
         self.store.append_event(
             thread.id,
             "tool_result",
@@ -990,7 +1265,8 @@ class NativeRuntime(Runtime):
 
     def _finish_completed(self, thread: Any, run: Any, status: str) -> None:
         self._reset_draft(thread, run, "finished")
-        if self.store.finish_execution(thread.id, run.id, "done", status):
+        task_status = "completed" if status == "idle" else None
+        if self.store.finish_execution(thread.id, run.id, "done", status, task_status=task_status):
             if status == "idle":
                 from app.agent3.memory_extractor import schedule_auto_extract
 

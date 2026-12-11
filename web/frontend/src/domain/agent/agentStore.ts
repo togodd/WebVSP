@@ -26,7 +26,7 @@ import {
 import type { StreamingDraft } from '../../agent/workbench/streaming'
 import { t } from '../../i18n'
 import { asRecord } from '../../lib/records'
-import { cancelPendingLiveSync } from '../../agent/liveSync'
+import { cancelPendingLiveSync, flushWorkspaceSync } from '../../agent/liveSync'
 import { cancelPendingCandidatePreview } from '../../kernel/transport/candidateArtifacts'
 import {
   classifyRuntimeErrorCode,
@@ -500,7 +500,10 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
         stream.clearStopReconcile()
         set({ runActive: true, stopping: false, lastError: null, optimisticUserText: trimmed })
         try {
-          const uiContext = await captureBrowserContext(projectId).catch(() => undefined)
+          const [uiContext] = await Promise.all([
+            captureBrowserContext(projectId).catch(() => undefined),
+            flushWorkspaceSync(projectId, 3500).catch(() => {}),
+          ])
           if (sendTurnToken !== myToken || get().activeThreadId !== threadId) return false
           const res = await agent3.turn(
             threadId,

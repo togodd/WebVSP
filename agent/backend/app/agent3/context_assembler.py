@@ -14,12 +14,35 @@ Design principles:
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
-from app.agent3.media import build_attachment_content_blocks, engineering_image_block
+from app.agent3.media import (
+    AttachmentError,
+    build_attachment_content_blocks,
+    engineering_image_block,
+)
 from app.agent3.provider_client import complete_text
 from app.compute.host import Cancelled
 from app.config import context_window_limit, render_context_keep_images
+from app.models.capabilities import capabilities
+
+
+def _vision_enabled(state: Any) -> bool:
+    """Respect `WEBVSP_AGENT_VISION=0/1` and active LLM model capabilities so text-only models never receive `image_url`."""
+    try:
+        llm = getattr(state, "llm", None)
+        cfg = getattr(llm, "config", None) if llm is not None else None
+        if cfg is None:
+            return False
+        return bool(
+            capabilities(
+                str(getattr(cfg, "model", "") or ""),
+                str(getattr(cfg, "base_url", "") or ""),
+            ).get("vision")
+        )
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _to_openai_block(block: dict[str, Any]) -> dict[str, Any]:
@@ -40,8 +63,8 @@ You have 6 orthogonal tools:
    - `import openvsp as vsp; import vspkit as vk`: 3D OpenVSP CAD geometry modeling on a frozen snapshot (`snapshot_ref="blank"`, `"live"`, or an existing `candidate_ref`), with optional immediate `render="detail_4view"`.
 2. `vsp_analyze`: Run 1..6 native OpenVSP analyses in parallel on a frozen snapshot (`comp_mass`, `parasite_drag`, `vspaero_sweep`, `vspaero_stability`, `wave_drag`, `blade_element`, `export_cad`, etc.). Pass `flow` and `reference` (`cg="auto_from_mass"`) for automatic Phase-1 mass/drag -> Phase-2 VSPAERO chaining.
 3. `vsp_render`: Render orthographic, detail, xray, section-sheet, blueprint-overlay, or custom-camera PNG views plus deterministic geometry/seam/interference audits.
-4. `fs_read`: Read paginated, line-numbered slices or list directories across `/work` (project files), `/skills` (domain skills & references), `/priors` (verified aerospace prior cards), and `/docs/api` (`aerolib` & `vspkit` live API reference).
-5. `fs_write`: Write/edit `/work` files (with automatic Python syntax checking), create folders, delete files, save a frozen `candidate_ref` `.vsp3` via `action="save_candidate"`, open a `/work` model, or promote a candidate via `action="apply_live"`.
+4. `fs_read`: Read paginated, line-numbered slices or list/search across `/work` (project files), `/knowledge` (project Knowledge Base RAG), `/skills` (domain skills & references), `/priors` (verified aerospace prior cards), and `/docs/api` (`aerolib` & `vspkit` live API reference).
+5. `fs_write`: Write/edit `/work` files (with automatic Python syntax checking), create folders, rename/delete files or folders, save a frozen `candidate_ref` `.vsp3` via `action="save_candidate"`, open a `/work` model, or promote a candidate via `action="apply_live"`.
 6. `ask_user`: Ask a concise engineering clarification question only when genuinely needed.
 </primitives>
 <workflow>
@@ -54,28 +77,49 @@ You have 6 orthogonal tools:
 
 _LEVEL1_FOLD_CHAR_THRESHOLD = 1500
 _LEVEL1_KEEP_RECENT_ASSISTANT_TURNS = 2
+_LEVEL1_BLOCK_STRIDE = 8
+_BASE_OVERHEAD_TOKENS = 3400  # SYSTEM_PROMPT + 6 compact tool schemas
 
 
-def estimate_tokens(messages: list[dict[str, Any]]) -> int:
-    """Fast conservative token estimate (~3.5 chars/token + 1,000 tokens per image block)."""
-    chars = 0
+def estimate_tokens(messages: list[dict[str, Any]], *, last_prompt_tokens: int = 0) -> int:
+    """CJK-aware conservative token estimate including system/tool overhead and exact provider feedback."""
+    ascii_chars = 0
+    non_ascii_chars = 0
     images = 0
+
+    def _count_text(text: str) -> None:
+        nonlocal ascii_chars, non_ascii_chars
+        if not text:
+            return
+        total = len(text)
+        enc = len(text.encode("utf-8", errors="ignore"))
+        non_ascii = max(0, (enc - total) // 2)
+        non_ascii_chars += non_ascii
+        ascii_chars += max(0, total - non_ascii)
+
     for msg in messages:
         content = msg.get("content")
         if isinstance(content, str):
-            chars += len(content)
+            _count_text(content)
+            if '"view_image"' in content:
+                images += 1
         elif isinstance(content, list):
             for block in content:
                 if isinstance(block, dict):
                     if block.get("type") == "image_url":
                         images += 1
                     else:
-                        chars += len(str(block.get("text") or ""))
+                        _count_text(str(block.get("text") or ""))
         if msg.get("reasoning_content"):
-            chars += len(str(msg["reasoning_content"]))
+            _count_text(str(msg["reasoning_content"]))
         if msg.get("tool_calls"):
-            chars += len(json.dumps(msg["tool_calls"], ensure_ascii=False))
-    return int(chars / 3.5) + images * 1000
+            _count_text(json.dumps(msg["tool_calls"], ensure_ascii=False))
+        meta = msg.get("metadata")
+        if isinstance(meta, dict) and isinstance(meta.get("workspace_state"), str):
+            _count_text(meta["workspace_state"])
+
+    est = _BASE_OVERHEAD_TOKENS + int(ascii_chars / 3.5) + int(non_ascii_chars * 0.9) + min(images, 2) * 1000
+    return max(est, int(last_prompt_tokens or 0))
 
 
 def _fold_old_tool_result(row: dict[str, Any]) -> str:
@@ -214,11 +258,13 @@ def _latest_turn_render_blocks(
     def _ai_after(msg_idx: int) -> int:
         return sum(1 for later in turn_rows[msg_idx + 1 :] if later["role"] == "assistant")
 
+    # Attach render PNGs ONLY on the immediate step after a render (`_ai_after == 0`), never
+    # teleporting ephemeral images across 6 consecutive steps (which burns vision tokens and busts KV cache).
     post_edit = [
         e
         for e in entries
         if (e[0] > latest_mutation_idx or (e[0] == latest_mutation_idx and e[3]))
-        and _ai_after(e[0]) <= 5
+        and _ai_after(e[0]) == 0
     ]
     if not post_edit:
         return []
@@ -298,6 +344,7 @@ def _memory_index(store: Any, project_id: str) -> str:
 
 
 def _ledger_brief(state: Any, project_id: str) -> str:
+    """Extract real concise engineering metrics from the project's SQLite ledger schema."""
     try:
         from app.agent3.ledger.repo import SQLiteLedgerRepo
 
@@ -307,18 +354,75 @@ def _ledger_brief(state: Any, project_id: str) -> str:
     if not isinstance(ledger, dict) or not ledger.get("version"):
         return ""
     summary: dict[str, Any] = {"version": ledger.get("version")}
-    if ledger.get("requirements"):
-        summary["requirements"] = ledger["requirements"]
-    if ledger.get("design_point"):
-        summary["design_point"] = ledger["design_point"]
-    if isinstance(ledger.get("buildup"), dict):
-        b = ledger["buildup"]
-        summary["buildup"] = {
-            k: b[k]
-            for k in ("snapshot_ref", "mtow_kg", "cd0", "cl_cruise", "ld_cruise", "static_margin", "recommendation_blocked")
-            if k in b
+    baseline = ledger.get("baseline")
+    if isinstance(baseline, dict) and (baseline.get("snapshot_ref") or baseline.get("workspace_path")):
+        summary["baseline"] = {
+            k: baseline[k]
+            for k in ("snapshot_ref", "workspace_path", "length_unit")
+            if baseline.get(k) is not None
         }
-    return json.dumps(summary, ensure_ascii=False)[:1400]
+    mission = ledger.get("mission")
+    if isinstance(mission, dict) and mission:
+        summary["mission"] = {
+            k: mission[k]
+            for k in ("name", "propulsion_type", "engine_type", "fuel_available_kg", "energy_available_wh")
+            if mission.get(k) is not None
+        }
+    specs = ledger.get("specs")
+    if isinstance(specs, dict) and specs:
+        summary["specs"] = [
+            {
+                "id": sid,
+                **{
+                    k: s[k]
+                    for k in ("quantity", "unit", "lower", "upper", "hard")
+                    if isinstance(s, dict) and s.get(k) is not None
+                },
+            }
+            for sid, s in list(specs.items())[:10]
+            if isinstance(s, dict)
+        ]
+    elif isinstance(specs, list) and specs:
+        summary["specs"] = [
+            {
+                k: s[k]
+                for k in ("id", "quantity", "unit", "lower", "upper", "hard")
+                if isinstance(s, dict) and s.get(k) is not None
+            }
+            for s in specs[:10]
+            if isinstance(s, dict)
+        ]
+    ce = ledger.get("constraint_envelope")
+    if isinstance(ce, dict) and isinstance(ce.get("selected_design_point"), dict):
+        summary["selected_design_point"] = ce["selected_design_point"]
+    buildup = ledger.get("buildup")
+    if isinstance(buildup, dict) and buildup:
+        drag = buildup.get("drag") if isinstance(buildup.get("drag"), dict) else {}
+        mass = buildup.get("mass") if isinstance(buildup.get("mass"), dict) else {}
+        stab = buildup.get("stability") if isinstance(buildup.get("stability"), dict) else {}
+        bu_brief = {
+            "status": buildup.get("status"),
+            "snapshot_sha256": str(buildup["snapshot_sha256"])[:12] if buildup.get("snapshot_sha256") else None,
+            "mass_kg": mass.get("mass_kg"),
+            "cd0": drag.get("parasite"),
+            "cd_total": drag.get("total"),
+            "cl": buildup.get("lift"),
+            "static_margin_at_aft_cg": stab.get("static_margin_at_aft_cg"),
+            "neutral_point": stab.get("neutral_point"),
+        }
+        cleaned = {k: v for k, v in bu_brief.items() if v is not None}
+        if cleaned:
+            summary["buildup"] = cleaned
+    mc = ledger.get("mission_closure")
+    if isinstance(mc, dict) and mc:
+        mc_brief = {
+            k: mc[k]
+            for k in ("status", "range_km", "endurance_hr", "fuel_required_kg", "fuel_burn_kg", "energy_wh")
+            if mc.get(k) is not None
+        }
+        if mc_brief:
+            summary["mission_closure"] = mc_brief
+    return json.dumps(summary, ensure_ascii=False)[:1800]
 
 
 def _workspace_state_suffix(
@@ -392,6 +496,35 @@ def _workspace_state_suffix(
     return "<workspace_state>\n" + "\n\n".join(sections) + "\n</workspace_state>"
 
 
+def _safe_attachment_blocks(
+    store: Any,
+    thread_id: str,
+    att_ids: list[str],
+    *,
+    vision_ok: bool,
+) -> list[dict[str, Any]]:
+    """Build OpenAI content blocks per attachment, degrading image attachments cleanly on text-only models."""
+    blocks: list[dict[str, Any]] = []
+    for aid in att_ids:
+        if not isinstance(aid, str) or not aid.strip():
+            continue
+        try:
+            built = build_attachment_content_blocks(store, thread_id, [aid], supports_images=vision_ok)
+            blocks.extend(_to_openai_block(b) for b in built)
+        except AttachmentError as err:
+            if getattr(err, "code", None) == "VISION_UNSUPPORTED" or not vision_ok:
+                blocks.append({
+                    "type": "text",
+                    "text": f"[Image attachment {aid} omitted: active model does not support vision input.]",
+                })
+            else:
+                blocks.append({
+                    "type": "text",
+                    "text": f"[Attachment {aid} unavailable: {err}]",
+                })
+    return blocks
+
+
 def assemble_messages(
     state: Any,
     store: Any,
@@ -401,44 +534,78 @@ def assemble_messages(
     ui_context: dict[str, Any] | None = None,
     browser_context: dict[str, Any] | None = None,
     has_live_browser: bool = False,
+    last_prompt_tokens: int = 0,
 ) -> list[dict[str, Any]]:
-    """Build KV-cache-friendly OpenAI chat messages with strict role alternation hygiene."""
+    """Build KV-cache-friendly OpenAI chat messages with strict role alternation and frozen per-turn state."""
     rows = store.list_messages_since_summary(thread_id)
+    vision_ok = _vision_enabled(state)
     wire: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM_PROMPT}]
 
-    # Preserve KV-cache prefix immutability while comfortably below context pressure.
-    # Only activate Level-1 folding of old large tool outputs once context exceeds 55% of window.
-    est_tokens = estimate_tokens(rows)
+    # Quantized Level-1 folding: stay 100% immutable below 55% window; once >= 55%, fold in
+    # 8-turn blocks so KV cache stays valid for 8 consecutive steps instead of thrashing every step.
+    est_tokens = estimate_tokens(rows, last_prompt_tokens=last_prompt_tokens)
     level1_trigger = int(context_window_limit() * 0.55)
     assistant_indices = [idx for idx, r in enumerate(rows) if r["role"] == "assistant"]
-    cutoff_idx = (
-        assistant_indices[-_LEVEL1_KEEP_RECENT_ASSISTANT_TURNS]
-        if est_tokens >= level1_trigger and len(assistant_indices) > _LEVEL1_KEEP_RECENT_ASSISTANT_TURNS
-        else -1
-    )
+    cutoff_idx = -1
+    if est_tokens >= level1_trigger and len(assistant_indices) > _LEVEL1_KEEP_RECENT_ASSISTANT_TURNS:
+        foldable = len(assistant_indices) - _LEVEL1_KEEP_RECENT_ASSISTANT_TURNS
+        quantized = (foldable // _LEVEL1_BLOCK_STRIDE) * _LEVEL1_BLOCK_STRIDE
+        if quantized > 0:
+            cutoff_idx = assistant_indices[quantized]
 
-    last_user_wire_idx = -1
+    last_user_row_idx = -1
+    last_summary_row_idx = -1
+    for idx, r in enumerate(rows):
+        if r["role"] == "user":
+            last_user_row_idx = idx
+        elif r["role"] == "summary":
+            last_summary_row_idx = idx
+    state_host_idx = last_user_row_idx if last_user_row_idx >= 0 else last_summary_row_idx
+
     for idx, row in enumerate(rows):
         role = row["role"]
         content = row.get("content") or ""
-        meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+        meta = dict(row.get("metadata")) if isinstance(row.get("metadata"), dict) else {}
 
-        if role == "summary":
-            _append_or_merge_user(
-                wire,
-                f"<earlier_session_checkpoint>\n{content}\n</earlier_session_checkpoint>",
+        if role in {"summary", "user"}:
+            # Freeze `<workspace_state>` into the active host row's metadata on first assembly so:
+            # 1. Earlier turns remain 100% byte-identical across turns (cross-turn KV cache!)
+            # 2. Mid-turn ledger/file updates & post-compaction steps never rewrite wire[1] or append a
+            #    spurious `role='user'` after `role='tool'`.
+            frozen_state = meta.get("workspace_state")
+            if not isinstance(frozen_state, str) and idx == state_host_idx:
+                frozen_state = _workspace_state_suffix(
+                    state,
+                    store,
+                    project_id,
+                    ui_context=ui_context,
+                    browser_context=browser_context,
+                    has_live_browser=has_live_browser,
+                )
+                meta["workspace_state"] = frozen_state
+                if row.get("id") and hasattr(store, "update_message_metadata"):
+                    try:
+                        store.update_message_metadata(int(row["id"]), meta)
+                    except Exception:  # noqa: BLE001
+                        pass
+
+            base_text = (
+                f"<earlier_session_checkpoint>\n{content}\n</earlier_session_checkpoint>"
+                if role == "summary"
+                else content
             )
-            last_user_wire_idx = len(wire) - 1
-        elif role == "user":
+            user_text = (
+                f"{base_text}\n\n{frozen_state}"
+                if (isinstance(frozen_state, str) and frozen_state)
+                else base_text
+            )
             att_ids = meta.get("attachment_ids") if isinstance(meta.get("attachment_ids"), list) else []
             if att_ids:
-                blocks = [_to_openai_block(b) for b in build_attachment_content_blocks(store, thread_id, att_ids)]
+                blocks = _safe_attachment_blocks(store, thread_id, att_ids, vision_ok=vision_ok)
                 if blocks:
-                    _append_or_merge_user(wire, [{"type": "text", "text": content}, *blocks])
-                    last_user_wire_idx = len(wire) - 1
+                    _append_or_merge_user(wire, [{"type": "text", "text": user_text}, *blocks])
                     continue
-            _append_or_merge_user(wire, content)
-            last_user_wire_idx = len(wire) - 1
+            _append_or_merge_user(wire, user_text)
         elif role == "assistant":
             msg: dict[str, Any] = {"role": "assistant", "content": content}
             if row.get("tool_calls"):
@@ -458,36 +625,27 @@ def assemble_messages(
                 "content": wire_content,
             })
 
-    # Attach `<workspace_state>` directly into the active turn's `user` message:
-    # - Zero consecutive `user` messages (accepted by strict OpenAI/DeepSeek/Anthropic/Ollama templates)
-    # - Visible on EVERY model step of a multi-step turn (preserves pinned_parms & manual_model_edits)
-    # - Never appends a spurious `user` turn after `tool` (preserves DeepSeek Thinking Mode continuity)
-    # - Earlier turns before `last_user_wire_idx` remain 100% immutable for KV cache reuse.
-    state_text = _workspace_state_suffix(
-        state,
-        store,
-        project_id,
-        ui_context=ui_context,
-        browser_context=browser_context,
-        has_live_browser=has_live_browser,
-    )
-    if last_user_wire_idx >= 0:
-        target = wire[last_user_wire_idx]
-        existing = target["content"]
-        if isinstance(existing, str):
-            target["content"] = f"{existing}\n\n{state_text}" if existing else state_text
-        elif isinstance(existing, list):
-            target["content"] = [*existing, {"type": "text", "text": state_text}]
-    else:
-        wire.append({"role": "user", "content": state_text})
-
-    # Attach fresh post-edit render PNGs (up to render_context_keep_images(), default 2) only when present.
-    img_blocks = _latest_turn_render_blocks(state, project_id, rows, render_context_keep_images())
-    if img_blocks:
-        _append_or_merge_user(
-            wire,
-            [{"type": "text", "text": "Latest native geometry render(s) for visual inspection:"}, *img_blocks],
+    if state_host_idx < 0:
+        # Edge case: thread has neither a user nor a summary row yet.
+        state_text = _workspace_state_suffix(
+            state,
+            store,
+            project_id,
+            ui_context=ui_context,
+            browser_context=browser_context,
+            has_live_browser=has_live_browser,
         )
+        _append_or_merge_user(wire, state_text)
+
+    # Attach fresh post-edit render PNGs ONLY when the active provider supports vision AND a
+    # render just completed on the immediately preceding tool step (`_ai_after == 0`).
+    if vision_ok:
+        img_blocks = _latest_turn_render_blocks(state, project_id, rows, render_context_keep_images())
+        if img_blocks:
+            _append_or_merge_user(
+                wire,
+                [{"type": "text", "text": "Latest native geometry render(s) for visual inspection:"}, *img_blocks],
+            )
     return wire
 
 
@@ -499,6 +657,7 @@ def maybe_compact_history(
     run_id: str,
     *,
     token: Any = None,
+    last_prompt_tokens: int = 0,
 ) -> bool:
     """Level-2 Compaction: persist a deterministic engineering checkpoint + concise summary when context > 65%."""
     rows = store.list_messages_since_summary(thread_id)
@@ -507,10 +666,22 @@ def maybe_compact_history(
     if store.dangling_tool_calls(thread_id):
         return False
 
-    est_tokens = estimate_tokens(rows)
+    est_tokens = estimate_tokens(rows, last_prompt_tokens=last_prompt_tokens)
     trigger = int(context_window_limit() * 0.65)
     if est_tokens < trigger:
         return False
+
+    t0 = time.perf_counter()
+    # Preserve the active turn's user goal and attachments so mid-turn compaction never erases them.
+    active_user_text = ""
+    active_att_ids: list[str] = []
+    for r in reversed(rows):
+        if r["role"] == "user":
+            active_user_text = str(r.get("content") or "")[:1200]
+            rmeta = r.get("metadata") if isinstance(r.get("metadata"), dict) else {}
+            if isinstance(rmeta.get("attachment_ids"), list):
+                active_att_ids = [str(a) for a in rmeta["attachment_ids"] if isinstance(a, str)]
+            break
 
     ledger = _ledger_brief(state, project_id)
     transcript_excerpt: list[str] = []
@@ -525,10 +696,11 @@ def maybe_compact_history(
 
     raw_prompt = (
         "Summarize the engineering progress below into a crisp structured checkpoint (<600 words):\n"
-        "1. Mission requirements & constraints\n"
+        "1. Active user request & hard mission requirements\n"
         "2. Active files in /work and latest frozen candidate_ref / SHA\n"
         "3. Key measured aerodynamic, mass, stability, and sizing numbers\n"
         "4. Open issues & immediate next steps\n\n"
+        f"Active user request:\n{active_user_text or '(continue task)'}\n\n"
         f"Ledger snapshot:\n{ledger or '(none)'}\n\n"
         "Recent turns:\n" + "\n".join(transcript_excerpt)
     )
@@ -540,6 +712,7 @@ def maybe_compact_history(
             raw_prompt,
             token=token,
             run_id=run_id,
+            project_id=project_id,
             max_tokens=1000,
         ).strip()
     except Cancelled:
@@ -553,23 +726,32 @@ def maybe_compact_history(
     if not summary_text:
         summary_text = (
             "Deterministic engineering checkpoint (auto-compacted):\n"
+            f"Active request: {active_user_text or '(continue task)'}\n"
             f"Ledger: {ledger or '(none)'}\n"
             "Recent steps:\n" + "\n".join(transcript_excerpt[-12:])
         )
+    elif active_user_text and active_user_text[:60] not in summary_text:
+        summary_text = f"Active user request: {active_user_text}\n\n{summary_text}"
 
+    duration_ms = round((time.perf_counter() - t0) * 1000, 1)
     after_tokens_est = max(1, int(len(summary_text) / 3.5))
     store.append_message(
         thread_id,
         "summary",
         summary_text,
         run_id=run_id,
-        metadata={"compacted_messages": len(rows), "estimated_tokens_before": est_tokens},
+        metadata={
+            "compacted_messages": len(rows),
+            "estimated_tokens_before": est_tokens,
+            **({"attachment_ids": active_att_ids} if active_att_ids else {}),
+        },
     )
     store.append_event(
         thread_id,
         "checkpoint",
         {
             "kind": "context_compacted",
+            "duration_ms": duration_ms,
             "before_messages": len(rows),
             "before_tokens_est": est_tokens,
             "after_tokens_est": after_tokens_est,

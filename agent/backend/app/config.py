@@ -115,22 +115,6 @@ def task_prompt_token_limit() -> int:
     return _int_env("WEBVSP_TASK_PROMPT_TOKEN_LIMIT", 8_000_000, minimum=10_000)
 
 
-def context_keep_messages() -> int:
-    return _int_env("WEBVSP_CONTEXT_KEEP", 10, minimum=1)
-
-
-def context_keep_tokens() -> int:
-    default_keep = min(16000, max(4000, context_tokens() // 5))
-    return _int_env("WEBVSP_CONTEXT_KEEP_TOKENS", default_keep, minimum=1000)
-
-
-def context_keep_policy() -> tuple[str, int]:
-    """Return ('messages', n) when WEBVSP_CONTEXT_KEEP is explicitly set, else token-bounded tail retention."""
-    if os.environ.get("WEBVSP_CONTEXT_KEEP"):
-        return ("messages", context_keep_messages())
-    return ("tokens", context_keep_tokens())
-
-
 def trace_audit_enabled() -> bool:
     return os.environ.get("WEBVSP_AGENT_TRACE_AUDIT") == "1"
 
@@ -156,15 +140,6 @@ def embed_config() -> tuple[str, str, str]:
 
 def embed_provider_label(default: str = "configured") -> str:
     return os.environ.get("WEBVSP_EMBED_PROVIDER", default)
-
-
-def langsmith_tracing_enabled() -> bool:
-    value = os.environ.get("LANGSMITH_TRACING", os.environ.get("LANGCHAIN_TRACING_V2", "false"))
-    return value.strip().lower() in {"true", "1"}
-
-
-def agent_variant() -> str:
-    return os.environ.get("WEBVSP_AGENT_VARIANT", "platform-v4")
 
 
 def eval_case_id() -> str:
@@ -244,6 +219,9 @@ def context_window_limit() -> int:
     raw = os.environ.get("WEBVSP_CONTEXT_LIMIT", "").strip()
     if raw.isdigit() and int(raw) >= 16_000:
         return int(raw)
+    legacy = os.environ.get("WEBVSP_CONTEXT_TOKENS", "").strip()
+    if legacy.isdigit() and int(legacy) >= 16_000:
+        return int(legacy)
     return 128_000
 
 

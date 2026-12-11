@@ -107,6 +107,11 @@ def probe_native_worker(*, force: bool = False, base_url: str | None = None) -> 
                     "cache_max_bytes": payload.get("cache_max_bytes"),
                     "step_export": bool(payload.get("step_export", False)),
                     "render_views": bool(payload.get("render_views", False)),
+                    "warm_pool_enabled": bool(payload.get("warm_pool_enabled", False)),
+                    "warm_workers_idle": payload.get("warm_workers_idle"),
+                    "warm_workers_busy": payload.get("warm_workers_busy"),
+                    "warm_jobs_served": payload.get("warm_jobs_served"),
+                    "recycles": payload.get("recycles"),
                 }
     except Exception as exc:  # noqa: BLE001 - unreachable sidecar degrades gracefully to browser
         logger.debug("Native worker probe failed for %s: %s", url, exc)

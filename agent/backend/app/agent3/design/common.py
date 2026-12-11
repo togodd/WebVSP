@@ -20,15 +20,15 @@ GeometryField = Literal["dimensions", "sections", "parameters", "constraints"]
 _MAX_TEXT_BYTES = 2 * 1024 * 1024
 
 _ROUTE_ERRORS = {
-    "STALE_MODEL": "Call vsp_inspect(action=live) again and rediscover the geometry IDs.",
+    "STALE_MODEL": "Retry with snapshot_ref='live' to recapture the current browser model and geometry IDs.",
     "STALE_BASE": "Read the current model again and resubmit against the new snapshot.",
     "AVAILABLE_INPUT_REQUIRED": "Make sure the browser model has geometry before submitting analysis.",
-    "GEOMETRY_NOT_FOUND": "Call vsp_inspect(action=live) again and select an existing geometry ID.",
-    "CROSS_SECTION_NOT_FOUND": "Use section coordinates or copy the actual section_id from vsp_inspect(action=geometry, include=['sections']), not the surface id. Do not repeat the same arguments.",
+    "GEOMETRY_NOT_FOUND": "Inspect the snapshot geometries via run_python(runtime='vsp', snapshot_ref=...) and select an existing geometry ID.",
+    "CROSS_SECTION_NOT_FOUND": "Check the valid cross-section indices on the geometry via run_python(runtime='vsp', snapshot_ref=...). Do not repeat the same arguments.",
     "QUERY_LIMIT": "Use explicit station coordinates or a narrower read; the engine did not scan the entire requested scope.",
     "SESSION_CLOSED": "Reconnect the project's browser and read the model again.",
     "HOST_OFFLINE": "Reconnect the project's browser and read the model again.",
-    "BROWSER_UNAVAILABLE": "This run has no live browser tab; use isolated native tools (vsp_python/vsp_edit/vsp_render/vsp_analyze/workspace save_candidate).",
+    "BROWSER_UNAVAILABLE": "This run has no live browser tab; use isolated native tools (run_python, vsp_render, vsp_analyze, fs_write).",
     "NATIVE_WORKER_UNAVAILABLE": "The native OpenVSP sidecar is unreachable; check the sidecar service or reconnect a browser tab.",
     "INVALID_ARGUMENT": "Check the requested geometry and section IDs.",
     "INVALID_HOST_RESPONSE": "Read the target again and check the connected browser's engineering adapter version.",

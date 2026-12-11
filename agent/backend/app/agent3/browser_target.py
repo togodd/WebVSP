@@ -42,7 +42,7 @@ def call_browser(state: Any, session_id: str | None, project_id: str, run_id: st
             "No live WebVSP browser tab is bound to this headless run.",
             code="BROWSER_UNAVAILABLE",
             effect_state="no_change",
-            next_action="Use isolated native tools (vsp_python, vsp_edit, vsp_render, vsp_analyze, workspace save_candidate).",
+            next_action="Use isolated native tools (run_python, vsp_render, vsp_analyze, fs_write).",
         )
     connection = state.hosts.session(session_id)
     if connection is None:

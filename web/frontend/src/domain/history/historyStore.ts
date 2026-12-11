@@ -8,7 +8,7 @@
  *   restoreCheckpointModel while rebinding pinned parameters to the new epoch.
  */
 import { create } from 'zustand'
-import { undoCandidateApply, useCandidateApply } from '../../agent/candidateApply'
+import { registerApplyHistorySyncHook, undoCandidateApply, useCandidateApply } from '../../agent/candidateApply'
 import { api } from '../../api/client'
 import type { ModelTree, NativeUndoStep } from '../../api/types'
 import { restoreCheckpointModel, snapshotModel } from '../../api/wasmEngine'
@@ -368,3 +368,8 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
     })
   },
 }))
+
+registerApplyHistorySyncHook({
+  setAiSyncing: (active) => useHistoryStore.getState().setAiSyncing(active),
+  acknowledgeAiSync: (tree) => useHistoryStore.getState().acknowledgeAiSync(tree),
+})

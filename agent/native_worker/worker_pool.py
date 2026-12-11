@@ -13,8 +13,10 @@ import asyncio
 import contextlib
 import json
 import os
+import shutil
 import signal
 import sys
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -77,12 +79,14 @@ class WarmWorkerPool:
         self._idle: list[_WarmWorker] = []
         self._active: set[_WarmWorker] = set()
         self._busy = 0
+        self._spawning = 0
         self._warm_jobs_served = 0
         self._cold_spawns = 0
         self._recycles = 0
         self._closed = False
         self._lock = asyncio.Lock()
         self._bg_tasks: set[asyncio.Task[None]] = set()
+        self._replenish_task: asyncio.Task[None] | None = None
 
     def stats(self) -> dict[str, int]:
         return {
@@ -94,40 +98,57 @@ class WarmWorkerPool:
         }
 
     async def _spawn_worker(self) -> _WarmWorker:
-        proc = await asyncio.create_subprocess_exec(
-            sys.executable,
-            "-B",
-            "-m",
-            "native_worker.vsp_runner",
-            "--daemon",
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
-            env=_base_worker_env(),
-            start_new_session=True,
-        )
-        assert proc.stdout is not None
+        # Use a temporary file for startup stderr (never a 64 KiB pipe that could deadlock
+        # before the child redirects fd 2 to /dev/null).
+        stderr_tmp = tempfile.TemporaryFile(mode="w+b")
         try:
-            raw = await asyncio.wait_for(proc.stdout.readline(), timeout=_READY_TIMEOUT_S)
-            info = json.loads(raw.decode("utf-8", errors="replace")) if raw else {}
-            if not isinstance(info, dict) or not info.get("ready"):
-                raise RuntimeError(f"Warm worker failed ready handshake: {raw!r}")
-            self._cold_spawns += 1
-            return _WarmWorker(proc=proc, jobs_run=0, last_rss_bytes=int(info.get("rss_bytes") or 0))
-        except BaseException:
-            if proc.stdin is not None:
-                with contextlib.suppress(Exception):
-                    proc.stdin.close()
-            if proc.returncode is None:
-                kill_process_group_pid(proc.pid)
-                with contextlib.suppress(asyncio.TimeoutError, ProcessLookupError):
-                    await asyncio.wait_for(proc.wait(), timeout=3.0)
-            raise
+            proc = await asyncio.create_subprocess_exec(
+                sys.executable,
+                "-B",
+                "-m",
+                "native_worker.vsp_runner",
+                "--daemon",
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=stderr_tmp,
+                env=_base_worker_env(),
+                start_new_session=True,
+            )
+            assert proc.stdout is not None
+            try:
+                raw = await asyncio.wait_for(proc.stdout.readline(), timeout=_READY_TIMEOUT_S)
+                info = json.loads(raw.decode("utf-8", errors="replace")) if raw else {}
+                if not isinstance(info, dict) or not info.get("ready"):
+                    stderr_snippet = ""
+                    with contextlib.suppress(OSError):
+                        stderr_tmp.seek(0)
+                        stderr_snippet = stderr_tmp.read().decode("utf-8", errors="replace").strip()[-2048:]
+                    raise RuntimeError(
+                        f"Warm worker failed ready handshake: stdout={raw!r}"
+                        + (f" stderr={stderr_snippet!r}" if stderr_snippet else "")
+                    )
+                self._cold_spawns += 1
+                return _WarmWorker(proc=proc, jobs_run=0, last_rss_bytes=int(info.get("rss_bytes") or 0))
+            except BaseException:
+                if proc.stdin is not None:
+                    with contextlib.suppress(Exception):
+                        proc.stdin.close()
+                if proc.returncode is None:
+                    kill_process_group_pid(proc.pid)
+                    with contextlib.suppress(asyncio.TimeoutError, ProcessLookupError):
+                        await asyncio.wait_for(proc.wait(), timeout=3.0)
+                raise
+        finally:
+            with contextlib.suppress(OSError):
+                stderr_tmp.close()
 
     def _schedule_replenish(self) -> None:
         if self._closed:
             return
-        task = asyncio.create_task(self.prewarm(count=1))
+        if self._replenish_task is not None and not self._replenish_task.done():
+            return
+        task = asyncio.create_task(self.prewarm(count=min(2, self._max_size)))
+        self._replenish_task = task
         self._bg_tasks.add(task)
         task.add_done_callback(self._bg_tasks.discard)
 
@@ -135,24 +156,30 @@ class WarmWorkerPool:
         target = min(self._max_size, count if count is not None else min(2, self._max_size))
         for _ in range(target):
             async with self._lock:
-                if self._closed or len(self._idle) + self._busy >= target:
+                if self._closed or (len(self._idle) + self._busy + self._spawning) >= target:
                     break
+                self._spawning += 1
+            worker: _WarmWorker | None = None
             try:
-                worker = await self._spawn_worker()
-            except Exception:  # noqa: BLE001 - best-effort prewarm; execute will retry
-                break
-            to_kill: _WarmWorker | None = None
-            try:
+                try:
+                    worker = await self._spawn_worker()
+                except Exception:  # noqa: BLE001 - best-effort prewarm; execute will retry
+                    break
+                to_kill: _WarmWorker | None = None
+                try:
+                    async with self._lock:
+                        if not self._closed and (len(self._idle) + self._busy) < target:
+                            self._idle.append(worker)
+                        else:
+                            to_kill = worker
+                except BaseException:
+                    await worker.kill()
+                    raise
+                if to_kill is not None:
+                    await to_kill.kill()
+            finally:
                 async with self._lock:
-                    if not self._closed and len(self._idle) + self._busy < self._max_size:
-                        self._idle.append(worker)
-                    else:
-                        to_kill = worker
-            except BaseException:
-                await worker.kill()
-                raise
-            if to_kill is not None:
-                await to_kill.kill()
+                    self._spawning = max(0, self._spawning - 1)
 
     async def shutdown(self) -> None:
         async with self._lock:
@@ -223,7 +250,12 @@ class WarmWorkerPool:
                 if should_recycle:
                     self._recycles += 1
                 should_kill = True
-                should_replenish = replenish and not self._closed and (len(self._idle) + self._busy) < self._max_size
+                warm_target = min(2, self._max_size)
+                should_replenish = (
+                    (replenish or healthy)
+                    and not self._closed
+                    and (len(self._idle) + self._busy) < warm_target
+                )
         finally:
             if should_kill:
                 await worker.kill()
@@ -274,6 +306,7 @@ class WarmWorkerPool:
         healthy = False
         is_python_op = payload.get("operation") == "python"
         log_path = Path(str(payload.get("log_file") or ""))
+        output_path = Path(str(payload.get("output_file") or "")) if payload.get("output_file") else None
         deadline = time.monotonic() + timeout_s
         write_task: asyncio.Task[None] | None = None
         read_task: asyncio.Task[bytes] | None = None
@@ -316,6 +349,14 @@ class WarmWorkerPool:
                 with contextlib.suppress(asyncio.TimeoutError, ProcessLookupError):
                     await asyncio.wait_for(worker.proc.wait(), timeout=1.0)
                 rc = worker.proc.returncode if worker.proc.returncode is not None else -1
+                # Only retry fresh if the reused worker died BEFORE producing any job output/logs
+                # (stale idle worker), never after a real mid-solve crash/OOM.
+                produced_output = (
+                    (output_path is not None and output_path.is_file())
+                    or (log_path.is_file() and log_path.stat().st_size > 0)
+                )
+                if was_reused and not produced_output:
+                    return "RETRY_FRESH", _read_log_tail(log_path), rc, True
                 return "NATIVE_WORKER_FAILED", _read_log_tail(log_path), rc, False
             try:
                 reply = json.loads(raw_reply.decode("utf-8", errors="replace"))
@@ -351,14 +392,37 @@ class WarmWorkerPool:
 
         status_code_or_ok is one of: `"ok"`, `"HOST_TIMEOUT"`, `"CLIENT_DISCONNECTED"`, `"NATIVE_WORKER_FAILED"`.
         """
+        overall_deadline = time.monotonic() + max(1.0, float(timeout_s))
         for attempt in range(2):
+            remaining_s = overall_deadline - time.monotonic()
+            if remaining_s <= 1.0:
+                return "HOST_TIMEOUT", "", -9
+            if attempt > 0:
+                # Reset per-job artifacts/workdir cleanly before retrying on a fresh worker.
+                for key in ("output_file", "log_file"):
+                    p_str = payload.get(key)
+                    if p_str:
+                        with contextlib.suppress(OSError):
+                            Path(str(p_str)).unlink(missing_ok=True)
+                wd_str = payload.get("workdir")
+                if wd_str:
+                    wd = Path(str(wd_str)).resolve()
+                    runs_root = RUNS_DIR.resolve()
+                    if runs_root in wd.parents and wd.is_dir():
+                        with contextlib.suppress(OSError):
+                            shutil.rmtree(wd)
+                            wd.mkdir(parents=True, exist_ok=True)
             try:
                 worker, was_reused = await self._acquire_worker(force_fresh=attempt > 0)
             except (RuntimeError, TimeoutError, OSError) as exc:
                 return "NATIVE_WORKER_FAILED", f"Warm worker spawn failed: {exc}", -1
 
+            remaining_s = overall_deadline - time.monotonic()
+            if remaining_s <= 0.5:
+                await self._release_worker(worker, healthy=True, replenish=False)
+                return "HOST_TIMEOUT", "", -9
             status, log_tail, rc, retry_fresh = await self._execute_on_worker(
-                worker, payload, timeout_s=timeout_s, request=request, was_reused=was_reused,
+                worker, payload, timeout_s=remaining_s, request=request, was_reused=was_reused,
             )
             if retry_fresh:
                 continue

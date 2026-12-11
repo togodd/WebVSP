@@ -65,13 +65,6 @@ class Registry:
         return self._specs.get(name)
 
     def needs_approval(self, spec: ToolSpec, arguments: dict[str, Any] | None = None) -> bool:
-        # These policies depend only on arguments, so checkpoint replay makes
-        # exactly the same decision even when the filesystem has since changed.
-        if arguments is not None:
-            if spec.name == "workspace_save_candidate":
-                return arguments.get("overwrite", False) is not False
-            if spec.name == "workspace_write_text":
-                return arguments.get("mode", "create") != "create"
         if spec.approval != "default":
             return spec.approval == "once"
         return spec.requires_approval or EFFECT_POLICY.get(spec.effect, True)

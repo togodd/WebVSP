@@ -2,63 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
-
 from pydantic import Field, model_validator
 
-from .common import Identifier, Number, Strict
-from .limits import _MAX_OPERATIONS, _Name
-from .operation_schemas import AtomicOperation, Section
-
-
-class EditComponent(Strict):
-    """Batch atomic edits against an existing candidate, producing the next version."""
-
-    candidate_ref: Identifier = Field(
-        description="Frozen base_ref or candidate_ref to edit. Returns a derived candidate."
-    )
-    operations: list[AtomicOperation] = Field(
-        min_length=1,
-        max_length=_MAX_OPERATIONS,
-        description="Atomic edits against existing native geometry or parameter IDs.",
-    )
-    label: _Name | None = Field(default=None, description="Label for the new version.")
-    decision_note: str | None = Field(
-        default=None, max_length=400, description="Optional design rationale for lineage tracking."
-    )
-
-
-class ListCandidates(Strict):
-    limit: int = Field(default=8, ge=1, le=20)
-    offset: int = Field(default=0, ge=0, le=10_000)
-    scope: Literal["thread", "project"] = Field(
-        default="thread",
-        description="Default 'thread' lists only candidates created in the current conversation; pass 'project' for cross-thread history.",
-    )
-
-
-class CompareCandidates(Strict):
-    """Diff two stored candidates: geometry, headline dimensions, and recorded sweeps."""
-
-    candidate_a: Identifier = Field(description="Baseline candidate_ref.")
-    candidate_b: Identifier = Field(description="Candidate to compare against the baseline.")
-    parameter_names: list[Identifier] | None = Field(
-        default=None, min_length=1, max_length=12
-    )
-    evidence_a: Identifier | None = Field(default=None)
-    evidence_b: Identifier | None = Field(default=None)
-    alpha: Number | None = Field(default=None)
-    required_cl: Annotated[Number, Field(gt=0)] | None = Field(default=None)
-
-    @model_validator(mode="after")
-    def common_target(self):
-        if (self.evidence_a is None) != (self.evidence_b is None):
-            raise ValueError("Provide both evidence_a and evidence_b.")
-        if self.alpha is not None and self.required_cl is not None:
-            raise ValueError("Compare at either equal alpha or required CL, not both.")
-        if self.evidence_a is None and (self.alpha is not None or self.required_cl is not None):
-            raise ValueError("Provide both evidence refs to compare aerodynamics.")
-        return self
+from .common import Identifier, Strict
+from .limits import _Name
+from .operation_schemas import Section
 
 
 class CandidateRef(Strict):

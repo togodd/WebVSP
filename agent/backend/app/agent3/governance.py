@@ -5,7 +5,7 @@ Handles:
   1. Approval / Deny policy — respects project `a3_permission_policy` (`allow` / `ask` / `deny`)
      and action-scoped thread/project grants (`fs_write:<action>`).
   2. Pinned parameter drift check — inspects newly created frozen 3D candidates directly via
-     `DesignTools.inspect_candidate` against user-pinned `(geom_id, group, parm, parm_id, value)`.
+     `DesignTools.inspect` against user-pinned `(geom_id, group, parm, parm_id, value)`.
   3. Soft reflection hint — gentle guidance if the exact same tool error repeats 3+ times consecutively.
 """
 from __future__ import annotations
@@ -15,7 +15,7 @@ from typing import Any, Literal
 
 _LIVE_MUTATING_ACTIONS = frozenset({"apply_live", "open_model"})
 _DESTRUCTIVE_FS_ACTIONS = frozenset({"delete"})
-_WORKSPACE_FS_ACTIONS = frozenset({"write", "edit", "mkdir", "delete", "save_candidate"})
+_WORKSPACE_FS_ACTIONS = frozenset({"write", "edit", "mkdir", "rename", "delete", "save_candidate"})
 _SEC_SUFFIX_RE = re.compile(r"^(XSec|XSecCurve|WingSect|Section)_(\d+)$")
 
 PolicyDecision = Literal["allow", "ask", "deny"]
@@ -42,12 +42,13 @@ def evaluate_policy(
     granted = store.granted_tools(project_id, thread_id) if hasattr(store, "granted_tools") else set()
     gkey = grant_key_for_call(tool_name, args)
 
-    if tool_name == "run_python":
+    if tool_name in {"run_python", "vsp_analyze"}:
         mode = str(policy.get("isolated_modeling") or "allow")
         if mode == "deny":
-            return "deny", "项目权限策略禁止运行隔离 Python 脚本（isolated_modeling=deny）。"
+            return "deny", f"项目权限策略禁止运行隔离建模/仿真工具（isolated_modeling=deny）：{tool_name}"
         if mode == "ask" and gkey not in granted:
-            return "ask", "执行 Python 计算/建模脚本（isolated_modeling=ask）"
+            label = "执行 Python 计算/建模脚本" if tool_name == "run_python" else "运行原生 OpenVSP 仿真分析"
+            return "ask", f"{label}（isolated_modeling=ask）"
         return "allow", None
 
     if tool_name != "fs_write":
@@ -72,11 +73,18 @@ def evaluate_policy(
         target = str(args.get("path") or "")
         if mode == "deny":
             return "deny", f"项目权限策略禁止写入工作区（workspace_write=deny）：{target}"
-        is_overwrite = action in {"write", "save_candidate"} and bool(args.get("overwrite"))
+        is_overwrite = (
+            action == "edit"
+            or (action in {"write", "save_candidate", "rename"} and bool(args.get("overwrite")))
+        )
         if action in _DESTRUCTIVE_FS_ACTIONS or is_overwrite:
             if mode == "allow" or gkey in granted:
                 return "allow", None
-            verb = "删除文件" if action == "delete" else "覆盖已有文件"
+            verb = (
+                "删除路径"
+                if action == "delete"
+                else ("编辑已有文件" if action == "edit" else ("覆盖重命名" if action == "rename" else "覆盖已有文件"))
+            )
             return "ask", f"{verb}: {target}"
 
     return "allow", None
@@ -96,12 +104,17 @@ def _differs(locked: float, proposed: float) -> bool:
 
 
 def _conflict_entry(pin: dict[str, Any], proposed: float | str) -> dict[str, Any]:
+    raw_locked = pin.get("value")
+    try:
+        locked_val: float | str = float(raw_locked)
+    except (TypeError, ValueError):
+        locked_val = str(raw_locked)
     return {
         "geom_id": str(pin.get("geom_id") or ""),
         "geom_name": str(pin.get("geom_name") or pin.get("geom_id") or ""),
         "group": str(pin.get("group") or ""),
         "parm": str(pin.get("parm") or ""),
-        "locked_value": float(pin["value"]),
+        "locked_value": locked_val,
         "proposed_value": proposed,
         **({"unit": pin["unit"]} if pin.get("unit") else {}),
     }
@@ -142,7 +155,7 @@ def check_pinned_parms_drift(
         if not parm_names:
             continue
         try:
-            res = design_ctx.inspect_candidate(
+            res = design_ctx.inspect(
                 InspectCandidate(
                     candidate_ref=candidate_ref,
                     geometry_id=gid,
@@ -216,7 +229,9 @@ def format_pinned_conflicts_reason(conflicts: list[dict[str, Any]]) -> str:
         grp = f".{c['group']}" if c.get("group") else ""
         prop = c["proposed_value"]
         prop_str = f"{prop:g}{unit}" if isinstance(prop, (int, float)) else str(prop)
-        parts.append(f"{c['geom_name']}{grp}.{c['parm']} ({c['locked_value']:g}{unit} -> {prop_str})")
+        locked = c["locked_value"]
+        locked_str = f"{locked:g}{unit}" if isinstance(locked, (int, float)) else str(locked)
+        parts.append(f"{c['geom_name']}{grp}.{c['parm']} ({locked_str} -> {prop_str})")
     suffix = f" (+{len(conflicts) - 6} more)" if len(conflicts) > 6 else ""
     return f"候选模型修改了已锁定参数：{'; '.join(parts)}{suffix}"
 

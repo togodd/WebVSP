@@ -38,7 +38,7 @@ scr = al.screen(
     wing_loadings_pa=[600, 900, 1200, 1500, 1800],
     cl_max=1.5, induced_factor=0.045, thrust_weight_available=0.25,
     assumption_source="user_input + prior",
-    options={"propulsion_type": "fuel"},
+    options={"propulsion_type": "fuel", "cd0": 0.024},
 )
 ```
 

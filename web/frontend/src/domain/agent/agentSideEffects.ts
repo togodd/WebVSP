@@ -123,11 +123,19 @@ export function inspectEventSideEffects(ev: A3Event, projectId: string | null, r
     void syncWorkspaceFileFromToolResult(projectId, tool, data)
   }
 
-  if (
+  const shouldRefreshLedger =
     refreshLedger &&
-    projectId &&
-    /(ledger|candidate|vspaero|compgeom|massprop|spec|evaluat|polar|analysis|study|vsp_analyze|vsp_edit|vsp_python|run_python|fs_write)/i.test(tool)
-  ) {
+    p.ok !== false &&
+    Boolean(projectId) &&
+    (tool === 'run_python'
+      ? data.ledger_updated === true
+      : tool === 'fs_write'
+        ? data.action === 'apply_live' || data.action === 'open_model' || data.action === 'save_candidate'
+        : /(ledger|candidate|vspaero|compgeom|massprop|spec|evaluat|polar|analysis|study|vsp_analyze|vsp_edit|vsp_python)/i.test(
+            tool,
+          ))
+
+  if (shouldRefreshLedger && projectId) {
     if (ledgerRefreshTimer !== null) window.clearTimeout(ledgerRefreshTimer)
     ledgerRefreshTimer = window.setTimeout(() => {
       ledgerRefreshTimer = null

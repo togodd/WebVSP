@@ -12,7 +12,6 @@ from native_worker.render_raster import camera_basis, rasterize_tile
 from PIL import Image, ImageDraw
 
 from app.agent3.vision_gate import require_visual_ready
-from app.agent3.vision_tools import VisionTools
 from app.api.main import create_app
 from app.config import Settings, vision_max_rounds
 from app.engineering.blueprint import (
@@ -379,12 +378,37 @@ def test_vision_budget_ceiling_lifted_and_low_confidence_non_blocking(tmp_path) 
             },
         })
         runtime = SimpleNamespace(state=state, store=state.a3store, _thread_id="thr_gate")
-        vt = VisionTools(runtime, pid)
-        extracted = vt.extract({"blueprint_ref": "active"})
-        assert extracted.ok is True
-        assert extracted.data["spec"]["scale_status"] == "confirmed_metric"
-        spec_art = state.database.get_artifact(extracted.data["spec_ref"])
-        assert spec_art is not None
+        from app.engineering.domain.vision import ReferenceVisualSpec
+
+        spec_obj = ReferenceVisualSpec(
+            scale_status="confirmed_metric",
+            images=[
+                ReferenceImageObservation(
+                    attachment_id="blueprint:top_ortho",
+                    view_type="top_ortho",
+                    camera_assumptions="orthographic top blueprint",
+                    scale_anchors=[
+                        ScaleAnchor(
+                            point_a_uv=[0.25, 0.3],
+                            point_b_uv=[0.75, 0.3],
+                            axis="span",
+                            value_m=10.0,
+                            source="multi_view_calibrated",
+                            confirmed_by_human=True,
+                        )
+                    ],
+                )
+            ],
+        )
+        spec_bytes = json.dumps({"spec": spec_obj.model_dump(mode="json")}).encode("utf-8")
+        spec_art = state.artifacts.create(
+            artifact_id="spec_gate_1",
+            project_id=pid,
+            artifact_type="reference_visual_spec_json",
+            data=spec_bytes,
+            metadata={"thread_id": "thr_gate", "scale_status": "confirmed_metric"},
+        )
+        state.database.save_artifact(spec_art)
 
         # Seed round 1 with contour_confidence_low=True -> require_visual_ready must return cleanly without raising!
         from app.agent3.persistence.schema import vision_round_scope
@@ -639,31 +663,4 @@ def test_orientation_transforms_side_front_overlay_render_tool_and_vision_diff(t
         assert tools.last_req["frame_bounds"]["mode"] == "union"
         assert tools.last_req["annotations"]["style"] == "shaded_wireframe"
         assert res.data["blueprint_diff"]["views"]["side_ortho"]["datum_aligned_iou"] >= 0.96
-
-        # End-to-end VisionTools.extract + VisionTools.diff on blueprint:side_ortho!
-        sil_side = rasterize_tile([box], center, half, xa_s, ya_s, za_s, tile, True, style="silhouette")
-        sil_bytes = _png_bytes(sil_side)
-        sil_art = state.artifacts.create(
-            artifact_id="ren_side_1", project_id=pid, artifact_type="engineering_views_png",
-            data=sil_bytes,
-            metadata={
-                "snapshot_sha256": snap_art.content_hash,
-                "view_type": "side_ortho",
-                "bounds": {"min": [0.0, -4.0, -1.0], "max": [10.0, 4.0, 3.0]},
-                "length_unit": "m",
-            },
-        )
-        state.database.save_artifact(sil_art)
-        runtime = SimpleNamespace(state=state, store=state.a3store, _thread_id="thr_diff")
-        vt = VisionTools(runtime, pid)
-        ext_res = vt.extract({"blueprint_ref": "active"})
-        diff_res = vt.diff({
-            "spec_ref": ext_res.data["spec_ref"],
-            "snapshot_ref": "snap_1",
-            "render_refs": {"blueprint:side_ortho": "ren_side_1"},
-        })
-        assert diff_res.ok is True
-        assert diff_res.data["converged"] is True
-        assert diff_res.data["views"][0]["image_kind_used"] == "line_art"
-        assert diff_res.data["views"][0]["chamfer_p90_norm"] <= 0.025
 

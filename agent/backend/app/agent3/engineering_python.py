@@ -12,13 +12,18 @@ import builtins
 import contextvars
 import difflib
 import inspect
+import io
 import json
 import math
+import re
 import threading
 import time
 import traceback
+import types
 from pathlib import Path
 from typing import Any
+
+from pydantic import ValidationError
 
 from app.agent3.ledger.repo import SQLiteLedgerRepo
 from app.agent3.ledger.service import LedgerService
@@ -26,6 +31,10 @@ from app.engineering import aerolib
 
 _MAX_STDOUT_CHARS = 64_000
 _DEFAULT_TIMEOUT_S = 60.0
+
+_SAFE_IO_MODULE = types.ModuleType("io")
+_SAFE_IO_MODULE.StringIO = io.StringIO  # type: ignore[attr-defined]
+_SAFE_IO_MODULE.BytesIO = io.BytesIO  # type: ignore[attr-defined]
 
 _ALLOWED_IMPORTS = frozenset({
     "aerolib",
@@ -36,6 +45,7 @@ _ALLOWED_IMPORTS = frozenset({
     "pint",
     "ambiance",
     "casadi",
+    "io",
     "math",
     "cmath",
     "statistics",
@@ -71,7 +81,6 @@ _FORBIDDEN_ATTR_OR_IMPORT_NAMES = frozenset({
     "shutil",
     "pathlib",
     "socket",
-    "io",
     "inspect",
     "threading",
     "multiprocessing",
@@ -101,12 +110,17 @@ _VSP_IMPORTS = frozenset({"openvsp", "vspkit", "vsp"})
 _ENG_IMPORTS = frozenset({"aerolib", "aero", "aerosandbox", "neuralfoil", "casadi", "pint", "ambiance"})
 
 
-def detect_python_runtime(code: str) -> str:
-    """Choose 'engineering' vs 'vsp' from AST imports when runtime='auto'."""
+def detect_python_runtime(code: str, *, has_explicit_snapshot: bool = False) -> str:
+    """Choose 'engineering' vs 'vsp' from AST imports when runtime='auto'.
+
+    Routes to 'vsp' ONLY when OpenVSP/vspkit is imported or referenced (or an explicit
+    non-blank `snapshot_ref` was supplied); pure Python / numpy / scipy / json / csv /
+    `/work` scripts default to the fast backend 'engineering' runtime.
+    """
     try:
         tree = ast.parse(code)
     except SyntaxError:
-        return "vsp"
+        return "vsp" if has_explicit_snapshot else "engineering"
     imports: set[str] = set()
     used_names: set[str] = set()
     for node in ast.walk(tree):
@@ -117,16 +131,20 @@ def detect_python_runtime(code: str) -> str:
             imports.add(node.module.split(".")[0])
         elif isinstance(node, ast.Name):
             used_names.add(node.id)
-    # Explicit imports take precedence over local variable name heuristics.
-    if imports & _VSP_IMPORTS:
-        return "vsp"
-    if imports & _ENG_IMPORTS:
+
+    has_vsp = bool(imports & _VSP_IMPORTS) or "vk" in used_names or "vsp" in used_names
+    has_eng = bool(imports & _ENG_IMPORTS) or bool({"aero", "aerolib", "al"} & used_names)
+    if has_vsp and has_eng and (imports & _VSP_IMPORTS) and (imports & _ENG_IMPORTS):
+        raise ValueError(
+            "Mixed imports detected: `openvsp`/`vspkit` and `aerolib` run in separate runtimes. "
+            "Run conceptual sizing/analysis with `runtime='engineering'` (`import aerolib as al`) "
+            "and 3D OpenVSP CAD modeling in a separate `runtime='vsp'` (`import openvsp as vsp; import vspkit as vk`) call."
+        )
+    if has_eng and not has_vsp:
         return "engineering"
-    if "vk" in used_names or "vsp" in used_names:
+    if has_vsp or has_explicit_snapshot:
         return "vsp"
-    if "aero" in used_names or "aerolib" in used_names:
-        return "engineering"
-    return "vsp"
+    return "engineering"
 
 
 def check_engineering_script_safety(code: str) -> None:
@@ -138,6 +156,10 @@ def check_engineering_script_safety(code: str) -> None:
             for alias in node.names:
                 parts = alias.name.split(".")
                 root = parts[0]
+                if root == "io":
+                    if len(parts) > 1:
+                        raise ValueError("Only `import io` (with StringIO/BytesIO) is allowed.")
+                    continue
                 if root not in _ALLOWED_IMPORTS or any(p.startswith("_") or p in _FORBIDDEN_ATTR_OR_IMPORT_NAMES for p in parts):
                     raise ValueError(
                         f"Import of {alias.name!r} is not allowed in engineering Python scripts. "
@@ -148,6 +170,13 @@ def check_engineering_script_safety(code: str) -> None:
                 raise ValueError("Relative imports are not allowed in engineering Python scripts.")
             parts = node.module.split(".")
             root = parts[0]
+            if root == "io":
+                if len(parts) > 1:
+                    raise ValueError("Only `from io import StringIO, BytesIO` is allowed.")
+                for alias in node.names:
+                    if alias.name not in {"StringIO", "BytesIO"}:
+                        raise ValueError(f"Import of {alias.name!r} from 'io' is not allowed (only StringIO/BytesIO).")
+                continue
             if root not in _ALLOWED_IMPORTS or any(p.startswith("_") or p in _FORBIDDEN_ATTR_OR_IMPORT_NAMES for p in parts):
                 raise ValueError(
                     f"Import from {node.module!r} is not allowed in engineering Python scripts. "
@@ -161,7 +190,16 @@ def check_engineering_script_safety(code: str) -> None:
         elif isinstance(node, ast.Attribute):
             if node.attr in _FORBIDDEN_ATTR_OR_IMPORT_NAMES:
                 raise ValueError(f"Access to restricted attribute {node.attr!r} is not allowed.")
-            if node.attr.startswith("_") and node.attr not in {"__len__", "__iter__", "__str__", "__repr__", "__doc__", "__name__"}:
+            if node.attr.startswith("_") and node.attr not in {
+                "__len__",
+                "__iter__",
+                "__str__",
+                "__repr__",
+                "__doc__",
+                "__name__",
+                "_asdict",
+                "_fields",
+            }:
                 raise ValueError(f"Access to private/dunder attribute {node.attr!r} is not allowed.")
 
 
@@ -270,6 +308,14 @@ def _make_safe_builtins(
                     raise ImportError(f"Import of {s!r} from {name!r} is not allowed.")
         if root == "aerolib":
             return sandbox_aero
+        if root == "io":
+            if len(parts) > 1:
+                raise ImportError("Only `import io` (StringIO/BytesIO) is allowed.")
+            if fromlist:
+                for item in fromlist:
+                    if str(item) not in {"StringIO", "BytesIO"}:
+                        raise ImportError(f"Import of {item!r} from 'io' is not allowed.")
+            return _SAFE_IO_MODULE
         if root not in _ALLOWED_IMPORTS:
             raise ImportError(f"Import of {root!r} is not allowed in engineering Python scripts.")
         return real_import(name, globals_, locals_, fromlist, level)
@@ -375,6 +421,7 @@ def run_engineering_python(
         "__name__": "__main__",
         "aerolib": sandbox_aero,
         "aero": sandbox_aero,
+        "al": sandbox_aero,
         "np": np,
         "math": math,
         "json": json,
@@ -384,7 +431,13 @@ def run_engineering_python(
     outcome: dict[str, Any] = {}
 
     def _exec_body() -> None:
-        token = aerolib.bind_project_context(project_id, runtime.state, service, work_dir=work_dir)
+        token = aerolib.bind_project_context(
+            project_id,
+            runtime.state,
+            service,
+            work_dir=work_dir,
+            written_paths=written_paths,
+        )
         try:
             exec(compiled, ns, ns)  # noqa: S102 - bounded engineering sandbox
             outcome["ok"] = True
@@ -425,12 +478,27 @@ def run_engineering_python(
         code_snippet = ""
         if isinstance(line_no, int) and 1 <= line_no <= len(code_lines):
             code_snippet = f" (line {line_no}: {code_lines[line_no - 1].strip()})"
+        if isinstance(exc, ValidationError):
+            detail = "; ".join(
+                f"{'.'.join(map(str, item['loc'])) or 'arguments'}: {item['msg']}"
+                for item in exc.errors(include_input=False, include_url=False)[:5]
+            )
+            err_msg = f"ValidationError: {detail}{code_snippet}"
+            tb_clean = ""
+        else:
+            clean_exc = re.sub(r"\s*For further information visit https://errors\.pydantic\.dev/\S+", "", str(exc))
+            err_msg = f"{type(exc).__name__}: {clean_exc}{code_snippet}"
+            tb_clean = re.sub(
+                r"\s*For further information visit https://errors\.pydantic\.dev/\S+",
+                "",
+                outcome.get("tb", ""),
+            )
         return {
             "ok": False,
             "runtime": "engineering",
-            "error": f"{type(exc).__name__}: {exc}{code_snippet}",
+            "error": err_msg,
             "hint": hint,
-            "traceback": outcome.get("tb", ""),
+            "traceback": tb_clean,
             "stdout": stdout_buf.getvalue()[:12_000],
             "elapsed_ms": elapsed_ms,
         }

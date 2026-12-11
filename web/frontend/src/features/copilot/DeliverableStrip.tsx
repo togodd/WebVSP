@@ -8,6 +8,8 @@ import { useMemo, useState } from 'react'
 import { agentFetch } from '../../agent/httpClient'
 import { useAgent } from '../../agent/store'
 import type { A3Event } from '../../agent/workbench/api3'
+import { readEngineFile } from '../../api/wasmEngine'
+import { WORKSPACE_ROOT } from '../../api/workspacePath'
 import { useConsole } from '../../domain/console/consoleStore'
 import { useT } from '../../i18n'
 import {
@@ -20,6 +22,9 @@ import { asRecord } from '../../lib/records'
 import { useLayoutStore } from '../../shell/layoutStore'
 import { RenderImageLightbox } from './RenderImageLightbox'
 
+const DOWNLOADABLE_PRODUCT_RE = /\.(?:stp|step|igs|iges|stl|obj|svg|dxf|bem|tri|msh|p3d|csv|polar)$/i
+const ENGINEERING_CODE_RE = /(?:^|\n)\s*(?:import|from)\s+(?:aerolib|aerosandbox|neuralfoil|casadi)\b/
+
 interface DeliverableItem {
   key: string
   kind: 'candidate' | 'adb' | 'file' | 'script' | 'image'
@@ -29,6 +34,18 @@ interface DeliverableItem {
   polarRef?: string
   ownPolar?: boolean
   code?: string
+  scriptPath?: string
+}
+
+function canonicalWorkScriptPath(raw: string): string | null {
+  let clean = raw.trim().replace(/\\/g, '/')
+  while (clean.startsWith('./')) clean = clean.slice(2)
+  if (clean.startsWith(`${WORKSPACE_ROOT}/`)) clean = clean.slice(WORKSPACE_ROOT.length + 1)
+  else if (clean.startsWith('work/')) clean = clean.slice('work/'.length)
+  else if (clean.startsWith('/')) return null
+  const parts = clean.split('/').filter(Boolean)
+  if (!parts.length || parts.some((seg) => seg === '.' || seg === '..')) return null
+  return `${WORKSPACE_ROOT}/${parts.join('/')}`
 }
 
 export function DeliverableStrip({ events }: { events: A3Event[] }) {
@@ -48,6 +65,7 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
     }
 
     const failedCallIds = new Set<string>()
+    const engineeringCallIds = new Set<string>()
     const polarBySnapshot = new Map<string, string>()
     const recordPolar = (container: Record<string, unknown>, fallbackSnap: string) => {
       const snap = typeof container.snapshot_sha256 === 'string' && container.snapshot_sha256 ? container.snapshot_sha256 : fallbackSnap
@@ -65,10 +83,14 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
     for (const ev of events) {
       if (ev.type === 'tool_result') {
         const p = asRecord(ev.payload)
-        if (p.ok === false && typeof p.call_id === 'string' && p.call_id) {
-          failedCallIds.add(p.call_id)
+        const cid = typeof p.call_id === 'string' ? p.call_id : ''
+        if (p.ok === false && cid) {
+          failedCallIds.add(cid)
         } else if (p.ok !== false) {
           const d = asRecord(p.data)
+          if (cid && d.runtime === 'engineering') {
+            engineeringCallIds.add(cid)
+          }
           const topSnap = typeof d.snapshot_sha256 === 'string' ? d.snapshot_sha256 : ''
           recordPolar(d, topSnap)
           if (Array.isArray(d.batch)) {
@@ -136,6 +158,9 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
             if (/\.adb\.cases$/i.test(name)) casesRef = ref
             else if (/\.adb$/i.test(name)) foundAdb = { ref, name }
             else if (/\.polar$/i.test(name)) polarRef = ref
+            else if (DOWNLOADABLE_PRODUCT_RE.test(name)) {
+              push({ key: `file:${ref}`, kind: 'file', label: name.split('/').pop() || name, ref })
+            }
           }
           if (foundAdb) {
             const snapSha =
@@ -205,16 +230,31 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
       } else if (ev.type === 'tool_call') {
         const tool = String(p.tool ?? p.name ?? '')
         const callId = typeof p.call_id === 'string' ? p.call_id : ''
-        if (callId && failedCallIds.has(callId)) continue
+        if (callId && (failedCallIds.has(callId) || engineeringCallIds.has(callId))) continue
         const args = asRecord(p.args ?? p.input)
-        if ((tool === 'run_python' || tool === 'vsp_python' || tool === 'vsp_study') && typeof args.code === 'string' && args.code.trim() && scriptCount < 1) {
-          scriptCount++
-          push({
-            key: `script:${ev.seq}`,
-            kind: 'script',
-            label: typeof args.label === 'string' && args.label ? `${args.label}.py` : `${tool}.py`,
-            code: args.code,
-          })
+        if (args.runtime === 'engineering') continue
+        if ((tool === 'run_python' || tool === 'vsp_python' || tool === 'vsp_study') && scriptCount < 1) {
+          const scriptPath = typeof args.script_path === 'string' && args.script_path.trim() ? args.script_path.trim() : ''
+          const inlineCode = typeof args.code === 'string' && args.code.trim() ? args.code : ''
+          if (inlineCode && ENGINEERING_CODE_RE.test(inlineCode)) continue
+          if (scriptPath) {
+            scriptCount++
+            const baseName = scriptPath.split('/').pop() || scriptPath
+            push({
+              key: `script:${scriptPath}`,
+              kind: 'script',
+              label: baseName,
+              scriptPath,
+            })
+          } else if (inlineCode) {
+            scriptCount++
+            push({
+              key: `script:${ev.seq}`,
+              kind: 'script',
+              label: typeof args.label === 'string' && args.label ? `${args.label}.py` : `${tool}.py`,
+              code: inlineCode,
+            })
+          }
         }
       }
     }
@@ -239,10 +279,33 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
   const runItem = async (item: DeliverableItem) => {
     if (busyKey) return
     setErrorMsg(null)
-    if (item.kind === 'script' && item.code) {
-      useConsole.getState().requestScript(item.code)
-      useLayoutStore.getState().setDeckOpen(true, 'python')
-      return
+    if (item.kind === 'script') {
+      if (item.scriptPath) {
+        const canonical = canonicalWorkScriptPath(item.scriptPath)
+        if (!canonical) {
+          setErrorMsg(`Invalid workspace script path: ${item.scriptPath}`)
+          return
+        }
+        setBusyKey(item.key)
+        try {
+          const bytes = await readEngineFile(canonical)
+          const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes)
+          useConsole.getState().setActiveScriptPath(canonical)
+          useConsole.getState().requestScript(text)
+          useLayoutStore.getState().setDeckOpen(true, 'python')
+        } catch (err) {
+          setErrorMsg(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusyKey(null)
+        }
+        return
+      }
+      if (item.code) {
+        useConsole.getState().setActiveScriptPath(null)
+        useConsole.getState().requestScript(item.code)
+        useLayoutStore.getState().setDeckOpen(true, 'python')
+        return
+      }
     }
     if (item.kind === 'image' && item.ref) {
       setPreviewImg({ ref: item.ref, label: item.label })

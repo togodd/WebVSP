@@ -89,22 +89,78 @@ const ANALYSIS_KEYS: Record<string, I18nKey> = {
   vspaero_stability: 'turn.analysis.vspaero_stability',
   compgeom: 'turn.analysis.compgeom',
   massprop: 'turn.analysis.massprop',
+  comp_mass: 'turn.analysis.comp_mass',
   parasite_drag: 'turn.analysis.parasite_drag',
   wave_drag: 'turn.analysis.wave_drag',
+  blade_element: 'turn.analysis.blade_element',
+  geometry_check: 'turn.analysis.geometry_check',
+  surface_intersection: 'turn.analysis.surface_intersection',
+  fea_mesh: 'turn.analysis.fea_mesh',
+  export_cad: 'turn.analysis.export_cad',
+  planar_slice: 'turn.analysis.planar_slice',
+  projection: 'turn.analysis.projection',
+  degen_geom: 'turn.analysis.degen_geom',
+  surface_patches: 'turn.analysis.surface_patches',
+  degen_geom_mesh: 'turn.analysis.degen_geom_mesh',
+  eminton_lord: 'turn.analysis.eminton_lord',
   planform: 'turn.analysis.planform',
   propeller: 'turn.analysis.propeller',
   airfoil: 'turn.analysis.airfoil',
 }
 
-export function describeTool(tool: string, locale: Locale = 'en'): { title: string; category: string } {
+const FS_WRITE_ACTION_KEYS: Record<string, I18nKey> = {
+  write: 'turn.tool.fs_write.write',
+  edit: 'turn.tool.fs_write.edit',
+  mkdir: 'turn.tool.fs_write.mkdir',
+  rename: 'turn.tool.fs_write.rename',
+  delete: 'turn.tool.fs_write.delete',
+  save_candidate: 'turn.tool.fs_write.save_candidate',
+  open_model: 'turn.tool.fs_write.open_model',
+  apply_live: 'turn.tool.fs_write.apply_live',
+}
+
+export function describeTool(
+  tool: string,
+  locale: Locale = 'en',
+  args?: Record<string, unknown>,
+): { title: string; category: string } {
   const hit = TOOL_KEYS[tool]
-  if (hit) {
-    return {
-      title: translate(hit.titleKey, undefined, locale),
-      category: translate(hit.categoryKey, undefined, locale),
-    }
+  const baseTitle = hit ? translate(hit.titleKey, undefined, locale) : tool
+  const category = hit ? translate(hit.categoryKey, undefined, locale) : tool
+  if (!args || Object.keys(args).length === 0) {
+    return { title: baseTitle, category }
   }
-  return { title: tool, category: tool }
+  const shortPath = (raw: unknown): string => {
+    if (typeof raw !== 'string' || !raw.trim()) return ''
+    const trimmed = raw.trim()
+    return trimmed.length > 42 ? `…${trimmed.slice(-40)}` : trimmed
+  }
+  if (tool === 'fs_read') {
+    const p = shortPath(args.path)
+    const pat = typeof args.pattern === 'string' && args.pattern.trim() ? ` (${args.pattern.trim().slice(0, 20)})` : ''
+    return { title: p ? `${baseTitle} ${p}${pat}` : baseTitle, category }
+  }
+  if (tool === 'fs_write') {
+    const act = typeof args.action === 'string' ? args.action : ''
+    const p = shortPath(args.path || args.candidate_ref)
+    const actionKey = FS_WRITE_ACTION_KEYS[act]
+    const verb = actionKey ? translate(actionKey, undefined, locale) : baseTitle
+    return { title: p ? `${verb} ${p}` : verb, category }
+  }
+  if (tool === 'run_python') {
+    const scriptPath = shortPath(args.script_path)
+    const label = typeof args.label === 'string' && args.label.trim() ? args.label.trim().slice(0, 32) : ''
+    const rt = typeof args.runtime === 'string' ? args.runtime : ''
+    const rtPrefix =
+      rt === 'engineering'
+        ? translate('turn.tool.run_python.engineering', undefined, locale)
+        : rt === 'vsp'
+          ? translate('turn.tool.run_python.vsp', undefined, locale)
+          : baseTitle
+    const suffix = scriptPath || label
+    return { title: suffix ? `${rtPrefix} · ${suffix}` : rtPrefix, category }
+  }
+  return { title: baseTitle, category }
 }
 
 export function describeAnalyses(analyses: unknown, locale: Locale = 'en'): string[] {
@@ -316,7 +372,7 @@ export function projectConversationTurns(input: {
         if (!tool || tool === 'ask_user') continue
         const callId = typeof p.call_id === 'string' && p.call_id ? p.call_id : `seq:${ev.seq}`
         const args = asRecord(p.args ?? p.input)
-        const { title, category } = describeTool(tool, locale)
+        const { title, category } = describeTool(tool, locale, args)
         const code = typeof args.code === 'string' && args.code.trim() ? args.code : undefined
         const analyses = tool === 'vsp_analyze' ? describeAnalyses(args.analyses, locale) : []
         const step: Extract<ProcessStep, { kind: 'tool' }> = {

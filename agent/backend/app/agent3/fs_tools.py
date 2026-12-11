@@ -17,7 +17,9 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import tempfile
+from contextlib import closing
 from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
@@ -30,6 +32,9 @@ from app.agent3.models import ToolResult
 from app.agent3.tools import ToolError
 from app.engineering import aerolib
 
+_MAX_FS_READ_BYTES = 5 * 1024 * 1024
+_MAX_GREP_FILE_BYTES = 512 * 1024
+
 
 class FsReadInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -38,30 +43,33 @@ class FsReadInput(BaseModel):
         max_length=4096,
         description=(
             "Path to read or list: '/work' or '/work/...' (project files), "
+            "'/knowledge' or '/knowledge/<source_id>' (project Knowledge Base documents & hybrid search via pattern), "
             "'/skills' or '/skills/<name>/SKILL.md' or '/skills/<name>/references/<file>', "
             "'/priors' (aerospace prior cards), '/docs/api/aerolib', or '/docs/api/vspkit'."
         ),
     )
-    line_start: int = Field(default=1, ge=1, le=200_000, description="1-based start line for file reads.")
+    line_start: int = Field(default=1, ge=1, le=200_000, description="1-based start line (or 1-based match offset when pattern is set).")
     line_count: int = Field(default=200, ge=1, le=300, description="Max lines to return (1-300).")
-    pattern: str | None = Field(default=None, max_length=200, description="Optional case-insensitive filter/search substring.")
+    pattern: str | None = Field(default=None, max_length=200, description="Optional case-insensitive filter/search substring (also searches file contents on /work directories and runs hybrid RAG search on /knowledge).")
     recursive: bool = Field(default=False, description="List subdirectories recursively when reading a directory.")
 
 
 class FsWriteInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    action: Literal["write", "edit", "mkdir", "delete", "save_candidate", "open_model", "apply_live"] = Field(
+    action: Literal["write", "edit", "mkdir", "rename", "delete", "save_candidate", "open_model", "apply_live"] = Field(
         description=(
             "write: create/overwrite /work text file; "
             "edit: replace exact `old_text` substring (preferred) OR 1-based inclusive [line_start, line_end] lines in /work text file; "
             "mkdir: create folder under /work; "
-            "delete: delete a file under /work; "
+            "rename: move/rename a file or directory under /work (`path` -> `new_path`); "
+            "delete: delete a file or directory under /work; "
             "save_candidate: save frozen candidate_ref .vsp3 to /work path; "
             "open_model: load a /work .vsp3 into the live OpenVSP view; "
             "apply_live: promote a frozen candidate_ref to the live OpenVSP view."
         ),
     )
     path: str | None = Field(default=None, max_length=4096, description="Target '/work/...' path.")
+    new_path: str | None = Field(default=None, max_length=4096, description="Destination '/work/...' path (for action='rename').")
     old_text: str | None = Field(default=None, max_length=200_000, description="Exact substring to replace (preferred for action='edit').")
     text: str | None = Field(default=None, max_length=200_000, description="File text (for write) or replacement text (for edit).")
     line_start: int | None = Field(default=None, ge=1, le=200_000, description="1-based inclusive start line (for edit).")
@@ -72,7 +80,7 @@ class FsWriteInput(BaseModel):
         max_length=160,
         description="Optional frozen base_ref required when applying a full_model candidate on top of a non-blank live model.",
     )
-    overwrite: bool = Field(default=False, description="Allow overwriting an existing file on write/save_candidate.")
+    overwrite: bool = Field(default=False, description="Allow overwriting an existing file on write/save_candidate/rename.")
 
 
 def _normalize_rel_work(raw: str | None, *, allow_root: bool = True) -> str:
@@ -134,21 +142,40 @@ def _resolve_server_path(root: Path, rel: str) -> Path:
     return target
 
 
+def _is_binary_bytes(sample: bytes) -> bool:
+    if not sample:
+        return False
+    if b"\x00" in sample:
+        return True
+    try:
+        sample.decode("utf-8")
+        return False
+    except UnicodeDecodeError:
+        # Check whether the sample has high non-text control byte density.
+        ctrl = sum(1 for b in sample if b < 9 or (13 < b < 32))
+        return ctrl / max(1, len(sample)) > 0.1
+
+
 def _format_numbered_slice(text: str, line_start: int, line_count: int, pattern: str | None = None) -> dict[str, Any]:
     lines = text.splitlines()
     total = len(lines)
     if pattern:
         needle = pattern.lower()
         matched = [(idx + 1, ln) for idx, ln in enumerate(lines) if needle in ln.lower()]
-        sliced = matched[line_start - 1 : line_start - 1 + line_count]
+        match_offset = max(0, line_start - 1)
+        sliced = matched[match_offset : match_offset + line_count]
         rendered = "\n".join(f"L{ln_no}: {ln}" for ln_no, ln in sliced)
+        has_more = (match_offset + len(sliced)) < len(matched)
         return {
             "total_lines": total,
             "matched_lines": len(matched),
-            "line_start": line_start,
-            "line_end": sliced[-1][0] if sliced else line_start,
+            "match_start": match_offset + 1,
+            "match_end": match_offset + len(sliced),
+            "line_start": sliced[0][0] if sliced else 0,
+            "line_end": sliced[-1][0] if sliced else 0,
             "returned_lines": len(sliced),
-            "has_more": (line_start - 1 + len(sliced)) < len(matched),
+            "has_more": has_more,
+            **({"next_line_start": match_offset + len(sliced) + 1} if has_more else {}),
             "content": rendered,
         }
     start_idx = max(0, line_start - 1)
@@ -522,9 +549,96 @@ def _ensure_browser_parent_dirs(runtime: Any, rel: str) -> None:
             pass
 
 
+def _read_knowledge_virtual(runtime: Any, project_id: str, path: str, args: FsReadInput) -> ToolResult:
+    from app.agent3 import knowledge
+
+    rel = path[len("/knowledge"):].strip("/")
+    store = runtime.store
+    if not rel:
+        with closing(store._connect(load_vec=False)) as conn:
+            rows = conn.execute(
+                "SELECT id, collection, project_id, path, status, created_at "
+                "FROM a3_knowledge_sources "
+                "WHERE project_id IN (?, ?) AND status = 'active' "
+                "ORDER BY created_at DESC LIMIT 100",
+                (project_id, knowledge.REFERENCE_PROJECT),
+            ).fetchall()
+        entries = [
+            {
+                "path": f"/knowledge/{r['id']}",
+                "source_id": r["id"],
+                "name": Path(str(r["path"] or r["id"])).name,
+                "collection": r["collection"],
+                "scope": "reference" if r["project_id"] == knowledge.REFERENCE_PROJECT else "project",
+            }
+            for r in rows
+        ]
+        if args.pattern:
+            coll_by_id = {str(r["id"]): r["collection"] for r in rows}
+            chunks = knowledge.search(store, project_id, args.pattern, limit=8)
+            matches = [
+                {
+                    "source_id": c.source_id,
+                    "path": f"/knowledge/{c.source_id}",
+                    "name": Path(str(c.source_path or c.source_id)).name,
+                    "collection": coll_by_id.get(c.source_id),
+                    "page": c.page,
+                    "score": round(float(c.score), 4) if c.score is not None else None,
+                    "text": c.text[:600],
+                }
+                for c in chunks
+            ]
+            return ToolResult(
+                call_id="",
+                ok=True,
+                summary=f"Found {len(matches)} Knowledge Base chunk(s) for {args.pattern!r}",
+                data={"path": "/knowledge", "query": args.pattern, "matches": matches, "sources": entries[:30]},
+            )
+        return ToolResult(
+            call_id="",
+            ok=True,
+            summary=f"Listed {len(entries)} Knowledge Base source(s)",
+            data={"path": "/knowledge", "entries": entries},
+        )
+
+    source_id = rel.split("/", 1)[0]
+    with closing(store._connect(load_vec=False)) as conn:
+        src = conn.execute(
+            "SELECT id, collection, project_id, path FROM a3_knowledge_sources "
+            "WHERE id = ? AND project_id IN (?, ?) AND status = 'active'",
+            (source_id, project_id, knowledge.REFERENCE_PROJECT),
+        ).fetchone()
+        if src is None:
+            raise ToolError(f"Unknown Knowledge Base source {source_id!r}. List '/knowledge' first.", code="NOT_FOUND")
+        chunk_rows = conn.execute(
+            "SELECT page, ordinal, text FROM a3_knowledge_chunks "
+            "WHERE source_id = ? ORDER BY ordinal ASC LIMIT 400",
+            (source_id,),
+        ).fetchall()
+    sections: list[str] = []
+    for row in chunk_rows:
+        hdr = f"--- [page {row['page']} | chunk {row['ordinal']}] ---" if row["page"] else f"--- [chunk {row['ordinal']}] ---"
+        sections.append(f"{hdr}\n{row['text']}")
+    body = "\n\n".join(sections)
+    sliced = _format_numbered_slice(body, args.line_start, args.line_count, args.pattern)
+    return ToolResult(
+        call_id="",
+        ok=True,
+        summary=f"Read /knowledge/{source_id} ({Path(str(src['path'])).name})",
+        data={
+            "path": f"/knowledge/{source_id}",
+            "name": Path(str(src["path"])).name,
+            "collection": src["collection"],
+            **sliced,
+        },
+    )
+
+
 def execute_fs_read(runtime: Any, project_id: str, raw_args: dict[str, Any]) -> ToolResult:
     args = FsReadInput.model_validate(raw_args)
     path = args.path.strip()
+    if path == "/knowledge" or path.startswith("/knowledge/"):
+        return _read_knowledge_virtual(runtime, project_id, path, args)
     if path == "/skills" or path.startswith("/skills/"):
         return _read_skills_virtual(runtime, project_id, path, args)
     if path == "/priors" or path.startswith("/priors/"):
@@ -538,27 +652,72 @@ def execute_fs_read(runtime: Any, project_id: str, raw_args: dict[str, Any]) -> 
     if not target.exists():
         raise ToolError(f"Path not found: /work/{rel}".rstrip("/"), code="NOT_FOUND")
     if target.is_dir():
-        iterator = sorted(target.rglob("*") if args.recursive else target.iterdir())
+        use_recursive = args.recursive or bool(args.pattern)
+        iterator = sorted(target.rglob("*") if use_recursive else target.iterdir())
         entries = []
+        content_matches: list[dict[str, Any]] = []
         needle = args.pattern.lower() if args.pattern else None
         for entry in iterator:
             if entry.is_symlink() or entry.name.startswith(".webvsp_tmp_"):
                 continue
             entry_rel = entry.relative_to(root).as_posix()
-            if needle and needle not in entry_rel.lower():
+            if entry_rel == ".blueprints" or entry_rel.startswith(".blueprints/"):
                 continue
-            entries.append({
-                "path": f"/work/{entry_rel}",
-                "kind": "dir" if entry.is_dir() else "file",
-                **({"size_bytes": entry.stat().st_size} if entry.is_file() else {}),
-            })
-            if len(entries) >= 200:
-                break
+            path_matched = (needle is None) or (needle in entry_rel.lower())
+            if path_matched and len(entries) < 200:
+                entries.append({
+                    "path": f"/work/{entry_rel}",
+                    "kind": "dir" if entry.is_dir() else "file",
+                    **({"size_bytes": entry.stat().st_size} if entry.is_file() else {}),
+                })
+            if needle and entry.is_file() and not entry_rel.lower().endswith(".vsp3") and len(content_matches) < 60:
+                try:
+                    st_size = entry.stat().st_size
+                    if 0 < st_size <= _MAX_GREP_FILE_BYTES:
+                        raw = entry.read_bytes()
+                        if not _is_binary_bytes(raw[:4096]):
+                            for ln_no, ln in enumerate(raw.decode("utf-8", errors="replace").splitlines(), start=1):
+                                if needle in ln.lower():
+                                    content_matches.append({
+                                        "path": f"/work/{entry_rel}",
+                                        "line": ln_no,
+                                        "text": ln[:240],
+                                    })
+                                    if len(content_matches) >= 60:
+                                        break
+                except OSError:
+                    pass
+        data: dict[str, Any] = {"path": f"/work/{rel}".rstrip("/"), "entries": entries}
+        if needle:
+            data["content_matches"] = content_matches
         return ToolResult(
             call_id="",
             ok=True,
-            summary=f"Listed /work/{rel}".rstrip("/"),
-            data={"path": f"/work/{rel}".rstrip("/"), "entries": entries},
+            summary=f"Listed /work/{rel}".rstrip("/") + (f" ({len(entries)} entries, {len(content_matches)} content matches)" if needle else ""),
+            data=data,
+        )
+
+    size_bytes = target.stat().st_size
+    with target.open("rb") as fh:
+        head = fh.read(4096)
+    is_vsp3 = rel.lower().endswith(".vsp3")
+    if size_bytes > _MAX_FS_READ_BYTES or _is_binary_bytes(head) or is_vsp3:
+        hint = (
+            f"Pass snapshot_ref='/work/{rel}' directly to `vsp_render`, `vsp_analyze`, or `run_python(runtime='vsp')` "
+            "to inspect, render, edit, or analyze this OpenVSP model."
+            if is_vsp3
+            else "Binary or large (>5 MiB) file cannot be read as UTF-8 text. Inspect or process it with `run_python(runtime='engineering')`."
+        )
+        return ToolResult(
+            call_id="",
+            ok=True,
+            summary=f"Binary/large file /work/{rel} ({size_bytes} bytes)",
+            data={
+                "path": f"/work/{rel}",
+                "binary": True,
+                "size_bytes": size_bytes,
+                "hint": hint,
+            },
         )
 
     text = target.read_text(encoding="utf-8", errors="replace")
@@ -590,15 +749,30 @@ def execute_fs_write(runtime: Any, project_id: str, raw_args: dict[str, Any], *,
             raise ToolError("candidate_ref is required for action='apply_live'.", code="INVALID_ARGUMENT")
         if not has_live or design_tools is None:
             raise ToolError("No live browser tab is connected for apply_live.", code="BROWSER_UNAVAILABLE")
+        from app.agent3.design.operation_schemas import Snapshot
         from app.agent3.design.request_schemas import ApplyCandidate
 
         try:
-            return design_tools.apply(
+            repl_ref = args.replacement_base_ref
+            if not repl_ref:
+                cand = runtime.state.database.get_artifact(args.candidate_ref)
+                if cand is not None and cand.project_id == project_id:
+                    meta = cand.metadata if isinstance(cand.metadata, dict) else {}
+                    apply_mode = meta.get("apply_mode") or "full_model"
+                    if apply_mode == "full_model":
+                        snap_res = design_tools.snapshot(Snapshot(name="auto-live-base"))
+                        if not snap_res.ok or not isinstance(snap_res.data, dict) or not snap_res.data.get("base_ref"):
+                            return snap_res
+                        repl_ref = str(snap_res.data["base_ref"])
+            res = design_tools.apply(
                 ApplyCandidate(
                     candidate_ref=args.candidate_ref,
-                    replacement_base_ref=args.replacement_base_ref,
+                    replacement_base_ref=repl_ref,
                 )
             )
+            if isinstance(res.data, dict):
+                res.data = {**res.data, "action": "apply_live"}
+            return res
         except ScopeError as err:
             return _failure(err)
 
@@ -626,7 +800,10 @@ def execute_fs_write(runtime: Any, project_id: str, raw_args: dict[str, Any], *,
         from app.agent3.design.live_contracts import ModelOpen
 
         try:
-            return design_tools.open_model(ModelOpen(path=rel))
+            res = design_tools.open_model(ModelOpen(path=rel))
+            if isinstance(res.data, dict):
+                res.data = {**res.data, "action": "open_model"}
+            return res
         except ScopeError as err:
             return _failure(err)
 
@@ -674,6 +851,7 @@ def execute_fs_write(runtime: Any, project_id: str, raw_args: dict[str, Any], *,
         if isinstance(result.data, dict):
             result.data = {
                 **result.data,
+                "action": "save_candidate",
                 "path": f"/work/{rel}",
                 "candidate_ref": args.candidate_ref,
                 "storage_scope": "server_project",
@@ -698,12 +876,71 @@ def execute_fs_write(runtime: Any, project_id: str, raw_args: dict[str, Any], *,
             data={"path": f"/work/{rel}", "action": "mkdir", "storage_scope": "server_project"},
         )
 
+    if args.action == "rename":
+        if not args.new_path:
+            raise ToolError("new_path is required for action='rename'.", code="INVALID_ARGUMENT")
+        new_rel = _normalize_rel_work(args.new_path, allow_root=False)
+        root = server_work_root(runtime.state, project_id)
+        src = _resolve_server_path(root, rel)
+        dst = _resolve_server_path(root, new_rel)
+        if not src.exists():
+            raise ToolError(f"Path not found: /work/{rel}", code="NOT_FOUND")
+        if dst == src:
+            return ToolResult(
+                call_id="",
+                ok=True,
+                summary=f"No-op rename /work/{rel}",
+                data={"path": f"/work/{rel}", "new_path": f"/work/{new_rel}", "action": "rename", "storage_scope": "server_project"},
+            )
+        if src in dst.parents or dst in src.parents:
+            raise ToolError(
+                f"Cannot rename /work/{rel} to /work/{new_rel}: source and destination cannot be ancestor/descendant.",
+                code="INVALID_PATH",
+            )
+        try:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+        except (FileExistsError, NotADirectoryError) as exc:
+            raise ToolError(f"Cannot create parent directory for /work/{new_rel}: {exc}", code="CONFLICT") from exc
+        if dst.exists():
+            if not args.overwrite:
+                raise ToolError(f"Destination /work/{new_rel} already exists; pass overwrite=true to replace.", code="FILE_EXISTS")
+            if dst.is_dir() != src.is_dir():
+                raise ToolError(f"Cannot overwrite {'directory' if dst.is_dir() else 'file'} /work/{new_rel} with a different type.", code="CONFLICT")
+            if dst.is_dir():
+                for child in dst.rglob("*"):
+                    if child.is_symlink():
+                        raise ToolError("Refusing to overwrite directory containing symlinks.", code="INVALID_PATH")
+                shutil.rmtree(dst)
+                src.rename(dst)
+            else:
+                os.replace(src, dst)
+        else:
+            src.rename(dst)
+        return ToolResult(
+            call_id="",
+            ok=True,
+            summary=f"Renamed /work/{rel} -> /work/{new_rel}",
+            data={
+                "path": f"/work/{rel}",
+                "new_path": f"/work/{new_rel}",
+                "action": "rename",
+                "is_dir": dst.is_dir(),
+                "storage_scope": "server_project",
+            },
+        )
+
     if args.action == "delete":
         root = server_work_root(runtime.state, project_id)
         target = _resolve_server_path(root, rel)
-        if not target.is_file():
-            raise ToolError(f"File not found: /work/{rel}", code="NOT_FOUND")
-        target.unlink()
+        if not target.exists():
+            raise ToolError(f"Path not found: /work/{rel}", code="NOT_FOUND")
+        if target.is_dir():
+            for child in target.rglob("*"):
+                if child.is_symlink():
+                    raise ToolError("Refusing to delete directory containing symlinks.", code="INVALID_PATH")
+            shutil.rmtree(target)
+        else:
+            target.unlink()
         return ToolResult(
             call_id="",
             ok=True,

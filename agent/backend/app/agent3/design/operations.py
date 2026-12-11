@@ -1,4 +1,4 @@
-"""Operations operations for design tools."""
+"""Frozen design base & snapshot capture operations."""
 
 from __future__ import annotations
 
@@ -10,12 +10,12 @@ from typing import Any
 
 from app.agent3.models import ToolResult
 
-from .common import ScopeError, _bind_model, _descriptor, _result
-from .limits import _BASE_TYPE, _CANDIDATE_TYPE, _MAX_BYTES
+from .common import ScopeError, _bind_model, _result
+from .limits import _BASE_TYPE, _MAX_BYTES
 from .operation_schemas import Snapshot
-from .receipt_schemas import BuiltSnapshot, NativeSnapshot, SnapshotChunk
-from .request_schemas import BlankBase, EditComponent, NewBase
-from .validation import _archive_candidate, _decode, _invalid_host, _verify_readback
+from .receipt_schemas import NativeSnapshot, SnapshotChunk
+from .request_schemas import BlankBase, NewBase
+from .validation import _decode, _invalid_host
 
 _SNAPSHOT_CHUNK = 1024 * 1024
 
@@ -62,7 +62,6 @@ class OperationsTools:
             output.seek(0)
             return output.read()
 
-
     def snapshot(self, args: Snapshot) -> ToolResult:
         # The browser adapter captures the native file and checks identity + revision
         # before and after capture; the model_ref is validated before storing bytes.
@@ -77,7 +76,7 @@ class OperationsTools:
             raise ScopeError(
                 "STALE_MODEL",
                 "The model reference no longer identifies the bound tab's model.",
-                "Call vsp_inspect(action=live), then workspace(action=freeze_live) again.",
+                "Retry with snapshot_ref='live' to capture a fresh snapshot of the current model.",
             )
         result = {
             "base_revision": receipt.context.engineRevision,
@@ -148,161 +147,7 @@ class OperationsTools:
                 "snapshot_sha256": item.content_hash,
                 "geometry_count": 0,
                 "geometry_types": receipt.geometry_types,
-                "hint": "Build candidates from this base_ref; promote the chosen one with workspace(action='apply_live') to create the new model.",
-            },
-            effect="committed",
-        )
-
-    def edit(self, args: EditComponent) -> ToolResult:
-        """Apply an atomic patch with native previous and effective values."""
-        item = self.project_snapshot(args.candidate_ref)
-        is_base = item.type == _BASE_TYPE
-        base = item if is_base else self.project_artifact(item.metadata["base_ref"], _BASE_TYPE)
-        patch = bool(base.metadata.get("identity")) if is_base else item.metadata.get("apply_mode") == "patch_edit"
-        operations = [op.model_dump(exclude_none=True) for op in args.operations]
-        built: BuiltSnapshot = self.browser(
-            "candidate_create",
-            {
-                **self.payload(item),
-                "model_name": item.metadata.get("model_name") or "candidate",
-                "operations": operations,
-                "label": args.label or item.metadata.get("label"),
-            },
-            BuiltSnapshot,
-        )
-        _verify_readback(args.operations, built.readback)
-        if built.geometry_count != item.metadata["geometry_count"]:
-            raise _invalid_host()
-        data = self._snapshot_bytes(built)
-        if built.snapshot_sha256 == item.content_hash:
-            # Say what this means, not what was skipped: the candidate already IS the
-            # requested state, so the next step is analysis or saving, not another edit.
-            return _result(
-                f"Candidate {item.id[:8]} already had the requested values; no new version was created",
-                {
-                    "candidate_ref": item.id,
-                    "snapshot_sha256": item.content_hash,
-                    "artifact": _descriptor(item),
-                    "analysis_status": "not_run",
-                    "changed": False,
-                    "no_change": True,
-                    "no_new_version": True,
-                    "already_at_value": built.already_at_value or [],
-                    "hint": "Continue from this candidate with analysis, comparison, saving, or a genuinely different edit.",
-                },
-            )
-        adv_link_count = int((built.configuration_counts or {}).get("adv_links") or 0)
-        has_adv_links = bool(built.adv_link_readback) or adv_link_count > 0
-        # Carry forward geometries metadata (updating renamed parts) so working_set_brief
-        # never loses active_geometries after a vsp_edit turn.
-        prior_geoms = item.metadata.get("geometries")
-        carried_geoms = None
-        if isinstance(prior_geoms, list):
-            renames = {
-                str((op.get("target") or {}).get("geometry_id") or ""): str(op.get("name"))
-                for op in operations
-                if isinstance(op, dict) and op.get("kind") == "rename_geometry" and op.get("name")
-            }
-            carried_geoms = [
-                ({**g, "name": renames[g["id"]]} if isinstance(g, dict) and g.get("id") in renames else dict(g))
-                if isinstance(g, dict)
-                else g
-                for g in prior_geoms
-            ]
-        prior_script_ref = item.metadata.get("script_ref") or item.metadata.get("script_diverged_from")
-        description = {
-            "base_ref": base.id,
-            "parent_candidate_id": item.id,
-            **({"derived_from": item.id} if not is_base else {}),
-            **({"decision_note": args.decision_note} if args.decision_note else {}),
-            **self.apply_binding(base, "patch_edit" if patch else "full_model"),
-            "model_ref": item.metadata.get("model_ref"),
-            "label": args.label,
-            "geometry_count": built.geometry_count,
-            **({"geometries": carried_geoms} if carried_geoms is not None else {}),
-            **({"script_diverged_from": prior_script_ref} if prior_script_ref else {}),
-            "operations": operations,
-            **(
-                {"totals": [entry.model_dump() for entry in built.totals]}
-                if built.totals
-                else {}
-            ),
-            **(
-                {"planform": [entry.model_dump() for entry in built.planform]}
-                if built.planform
-                else {}
-            ),
-            **({"has_adv_links": True} if has_adv_links else {}),
-            **({"adv_link_readback": built.adv_link_readback} if built.adv_link_readback else {}),
-            **({"configuration_counts": built.configuration_counts} if built.configuration_counts else {}),
-            "readback": [
-                entry.model_dump(exclude_none=True) for entry in built.readback
-            ],
-        }
-        created = self.save(_CANDIDATE_TYPE, data, description, item.id)
-        archived = _archive_candidate(
-            self.runtime, created, data, args.label or item.metadata.get("label"), project_id=self.project_id
-        )
-        recomputed = [
-            {
-                "name": parameter.name,
-                "requested": parameter.requested,
-                "effective": parameter.actual,
-                "geometry_id": entry.geometry_id,
-            }
-            for entry in built.readback
-            for parameter in (entry.parameters or [])
-            if parameter.recomputed
-        ]
-        drifted = [item.model_dump() for item in built.changed_after_write]
-        return _result(
-            "Edited the candidate in an isolated engine; a new version was stored"
-            + (
-                f"; {len(drifted)} value(s) changed after being written"
-                if drifted
-                else ""
-            )
-,
-            {
-                **description,
-                "candidate_ref": created.id,
-                "snapshot_sha256": created.content_hash,
-                "artifact": _descriptor(created),
-                "analysis_status": "not_run",
-                "changed": True,
-                **archived,
-                **(
-                    {
-                        "script_divergence_note": (
-                            f"This vsp_edit candidate now diverges from earlier script_ref='{prior_script_ref}'; "
-                            "continue with vsp_edit or inspect before scripting so you do not overwrite these edits."
-                        )
-                    }
-                    if prior_script_ref
-                    else {}
-                ),
-                **({"warnings": built.warnings} if built.warnings else {}),
-                **(
-                    {"planform": [item.model_dump() for item in built.planform]}
-                    if built.planform
-                    else {}
-                ),
-                **(
-                    {"totals": [item.model_dump() for item in built.totals]}
-                    if built.totals
-                    else {}
-                ),
-                **({"adv_link_readback": built.adv_link_readback} if built.adv_link_readback else {}),
-                **({"configuration_counts": built.configuration_counts} if built.configuration_counts else {}),
-                **({"recomputed_parameters": recomputed} if recomputed else {}),
-                **(
-                    {
-                        "changed_after_write": drifted,
-                        "changed_hint": "A later operation or driver rewrote these after they were set; report the effective values.",
-                    }
-                    if drifted
-                    else {}
-                ),
+                "hint": "Build candidates from this base_ref; promote the chosen one with fs_write(action='apply_live', candidate_ref=...).",
             },
             effect="committed",
         )

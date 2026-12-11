@@ -141,7 +141,7 @@ class InspectionTools:
         if reply.semantic_summary is not None:
             result["next_action"] = (
                 "Use semantic_summary for verification. If the requested values match, "
-                "continue with the requested analysis or workspace(action='save_candidate')."
+                "continue with vsp_analyze or fs_write(action='save_candidate', ...)."
             )
         if reply.parameters is not None:
             result["parameters"] = [

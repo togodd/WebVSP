@@ -25,7 +25,7 @@ WARM_POOL_ENABLED = os.environ.get("WEBVSP_NATIVE_WARM_POOL", "1").strip().lower
 WORKER_MAX_JOBS = max(1, min(int(os.environ.get("WEBVSP_NATIVE_WORKER_MAX_JOBS", "50")), 500))
 WORKER_MAX_RSS_BYTES = max(
     256 * 1024 * 1024,
-    int(os.environ.get("WEBVSP_NATIVE_WORKER_MAX_RSS_MB", "1536")) * 1024 * 1024,
+    int(os.environ.get("WEBVSP_NATIVE_WORKER_MAX_RSS_MB", "1024")) * 1024 * 1024,
 )
 CACHE_MAX_BYTES = max(
     1024 * 1024,

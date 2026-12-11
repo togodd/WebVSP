@@ -144,11 +144,17 @@ def _run_one_request(req: dict[str, Any], *, proto_write: Any = None) -> bool:
             )
             _emit(out)
             return True
-        except Exception as exc:  # noqa: BLE001
+        except (Exception, SystemExit) as exc:  # noqa: BLE001 - prevent sys.exit() in user scripts from killing daemon
+            if isinstance(exc, SystemExit):
+                code = "SCRIPT_EXITED"
+                msg = f"Script called sys.exit({exc.code!r})."
+            else:
+                code = exc.code if isinstance(exc, WorkerDiagnosticError) else extract_error_code(exc)
+                msg = exc.raw_message if isinstance(exc, WorkerDiagnosticError) else str(exc)
             err_payload: dict[str, Any] = {
                 "ok": False,
-                "code": exc.code if isinstance(exc, WorkerDiagnosticError) else extract_error_code(exc),
-                "message": exc.raw_message if isinstance(exc, WorkerDiagnosticError) else str(exc),
+                "code": code,
+                "message": msg,
                 "effect_state": "no_change",
                 "trace": traceback.format_exc()[-800:],
             }

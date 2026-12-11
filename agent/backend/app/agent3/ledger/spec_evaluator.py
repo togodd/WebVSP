@@ -54,8 +54,13 @@ def bind_geometry(
     geom_id = spec.get("geometry_id")
     measured = None
     source = None
-    executor = getattr(runtime, "engine_executor", None) if runtime else None
-    if geom_id and (executor is not None or (runtime and getattr(runtime, "_browser_session", None) and getattr(runtime, "_browser_run", None))):
+    executor = getattr(runtime, "executor", None) or getattr(runtime, "engine_executor", None) if runtime else None
+    has_live_browser = bool(runtime and getattr(runtime, "_browser_session", None) and getattr(runtime, "_browser_run", None))
+    can_native_inspect = bool(
+        executor is not None
+        and (has_live_browser or (hasattr(executor, "handles_offline") and executor.handles_offline("candidate_inspect", {})))
+    )
+    if geom_id and (can_native_inspect or has_live_browser):
         snap_item, _ = owned_artifact(state, project_id, baseline["snapshot_ref"], SNAPSHOT_TYPES)
         inspect_args = {
             "snapshot_sha256": snap_item.content_hash,

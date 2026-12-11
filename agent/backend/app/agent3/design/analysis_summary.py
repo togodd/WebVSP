@@ -178,7 +178,7 @@ def _convergence_hint(analysis: str, data: dict[str, Any], reference: dict[str, 
     if not actions:
         if not negative_drag_cases and not nonfinite_cases and not missing and acceptable_convergence(max_residual):
             actions.append(
-                "Residual grade is 'coarse' (<= -0.05): already accepted by design_ledger buildup. "
+                "Residual grade is 'coarse' (<= -0.05): already accepted by al.buildup(...). "
                 "Disclose the coarse residual grade candidly and proceed without re-running or increasing WakeNumIter."
             )
         else:

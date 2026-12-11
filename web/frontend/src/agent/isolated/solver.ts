@@ -59,7 +59,7 @@ export async function validateGeometrySets(model: ModelQueries, geomSet: number,
     : empty.length ? `Requested native set(s) ${empty.join(', ')} contain no geometry. Nonempty sets on this snapshot: [${setSummary}].`
     : 'Both GeomSet and ThinGeomSet are -1 (disabled).'
   throw geometryFailure(code, 'preflight', message,
-    'User sets start at set_index >= 3 (0=All, 1=Shown, 2=NotShown are built-in read-only). For thin VLM, add ONLY lifting wings/tails (no Fuselage/Pod) to an unused user set index via vsp_edit({kind:"set_geom_set", target:{geometry_id:...}, set_index:<unused_idx>=3+, name:"LiftingThin", enabled:true}) or vk.geometry_set("LiftingThin", [wing_ids]), then run vsp_analyze on the NEW returned candidate_ref with settings.GeomSet=-1, settings.ThinGeomSet=<that_index>, RefFlag=0, Sref, bref, cref.',
+    'User sets start at set_index >= 3 (0=All, 1=Shown, 2=NotShown are built-in read-only). For thin VLM, add ONLY lifting wings/tails (no Fuselage/Pod) to a user set via vk.geometry_set("LiftingThin", [wing_ids]) inside run_python(runtime="vsp"), then run vsp_analyze on the NEW returned candidate_ref with settings.GeomSet=-1, settings.ThinGeomSet=<that_index>, RefFlag=0, Sref, bref, cref.',
     { ...diagnostic, nonempty_sets, overlap: describe(overlap), thin_body_warning })
 }
 
@@ -69,7 +69,7 @@ export async function computeVspGeometry(engine: Pick<IsolatedEngine, 'fs' | 'ca
   const thinWarn = diagnostic.thin_body_warning as { geometry?: Array<{ name?: string; type?: string }> } | undefined
   const thickInThinNames = (thinWarn?.geometry ?? []).map(g => `${g.name || g.type}`).filter(Boolean).join(', ')
   const action = thickInThinNames
-    ? `Thick body (${thickInThinNames}) is inside ThinGeomSet=${diagnostic.ThinGeomSet}; OpenVSP cannot panel thick fuselages as thin VLM surfaces. Create lifting-only user set 3 via vsp_edit({kind:"set_geom_set", target:{geometry_id:<wing_id>}, set_index:3, name:"LiftingThin", enabled:true}) on wings/tails ONLY, then run vsp_analyze on the NEW returned candidate_ref with GeomSet=-1, ThinGeomSet=3, RefFlag=0, Sref, bref, cref.`
+    ? `Thick body (${thickInThinNames}) is inside ThinGeomSet=${diagnostic.ThinGeomSet}; OpenVSP cannot panel thick fuselages as thin VLM surfaces. Create lifting-only user set via vk.geometry_set("LiftingThin", [wing_ids]) on wings/tails ONLY in run_python(runtime="vsp"), then run vsp_analyze on the NEW returned candidate_ref with GeomSet=-1, ThinGeomSet=<that_index>, RefFlag=0, Sref, bref, cref.`
     : 'Check the effective thick and thin sets for valid, nonintersecting OpenVSP surfaces, then edit the geometry before retrying.'
   const slash = path.lastIndexOf('/')
   try {

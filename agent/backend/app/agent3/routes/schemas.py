@@ -225,7 +225,7 @@ class TaskBudgetIn(BaseModel):
 
 
 class QuestionAnswerIn(BrowserTargetIn):
-    selected: list[str] = Field(default_factory=list, max_length=3)
+    selected: list[str] = Field(default_factory=list, max_length=8)
     custom: str | None = Field(default=None, max_length=4000)
 
 

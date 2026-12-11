@@ -3,7 +3,7 @@ import { useConsole } from '../../domain/console/consoleStore'
 import { PythonEditor, type PythonEditorHandle } from './PythonEditor'
 import { Button } from '../../design-system/primitives'
 import { useLocale, useT } from '../../i18n'
-import { engineListEntries, engineWriteFile, readEngineFile } from '../../api/wasmEngine'
+import { engineListEntries, engineStatFile, engineWriteFile, readEngineFile } from '../../api/wasmEngine'
 import { WORKSPACE_ROOT } from '../../api/workspacePath'
 import { useWorkspaceFiles } from '../../workspace/store'
 import './console.css'
@@ -38,6 +38,9 @@ export function PythonDeckPane() {
 
   const editorRef = useRef<PythonEditorHandle>(null)
   const logRef = useRef<HTMLDivElement>(null)
+  const lastDiskCodeRef = useRef<string | null>(null)
+  const lastDiskMtimeRef = useRef<number | null>(null)
+  const workspaceFiles = useWorkspaceFiles((s) => s.files)
   const [cursor, setCursor] = useState({ line: 1, col: 1 })
   const [popover, setPopover] = useState<ActivePopover>(null)
   const [pyFiles, setPyFiles] = useState<string[]>([])
@@ -49,10 +52,43 @@ export function PythonDeckPane() {
   useEffect(() => {
     if (incomingScript !== null) {
       setCode(incomingScript)
+      lastDiskCodeRef.current = incomingScript
       consumeScript()
       editorRef.current?.focus()
     }
   }, [incomingScript, setCode, consumeScript])
+
+  useEffect(() => {
+    lastDiskMtimeRef.current = null
+  }, [activeScriptPath])
+
+  // Auto-reload currently open `/work/.../*.py` file when Agent updates it on disk
+  // (works for nested subdirectories too by statting `activeScriptPath` directly;
+  // skips overwrite when the user has unsaved local edits).
+  useEffect(() => {
+    if (!activeScriptPath) return
+    let cancelled = false
+    void engineStatFile(activeScriptPath)
+      .then(async (st) => {
+        if (cancelled || !st) return
+        if (lastDiskMtimeRef.current !== null && st.mtime === lastDiskMtimeRef.current) return
+        lastDiskMtimeRef.current = st.mtime
+        const bytes = await readEngineFile(activeScriptPath)
+        if (cancelled) return
+        const diskText = new TextDecoder('utf-8', { fatal: false }).decode(bytes)
+        const curCode = useConsole.getState().code
+        const isClean = lastDiskCodeRef.current === null || curCode === lastDiskCodeRef.current
+        if (isClean && diskText !== curCode) {
+          lastDiskCodeRef.current = diskText
+          setCode(diskText)
+          setStatusNotice(t('console.openedFile', { path: activeScriptPath }))
+        }
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [activeScriptPath, workspaceFiles, setCode, t])
 
   useEffect(() => {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight
@@ -104,6 +140,9 @@ export function PythonDeckPane() {
     try {
       const bytes = await readEngineFile(path)
       const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes)
+      lastDiskCodeRef.current = text
+      const entry = useWorkspaceFiles.getState().files.find((f) => f.path === path)
+      lastDiskMtimeRef.current = entry?.mtime ?? null
       setCode(text)
       setActiveScriptPath(path)
       setPopover(null)
@@ -119,6 +158,7 @@ export function PythonDeckPane() {
     const target = normalizeScriptPath(savePathInput)
     try {
       await engineWriteFile(target, new TextEncoder().encode(code))
+      lastDiskCodeRef.current = code
       setActiveScriptPath(target)
       setPopover(null)
       setStatusNotice(t('console.savedFile', { path: target }))

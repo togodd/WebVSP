@@ -262,7 +262,7 @@ def run_python(snapshot_path: Path, args: dict[str, Any], workdir: Path) -> dict
         if str(analysis_name) == "VSPAEROSweep":
             if solver_launches >= max_launches:
                 raise RuntimeError(
-                    f"SOLVER_LAUNCH_LIMIT_EXCEEDED: max_solver_launches={max_launches} forbids running VSPAEROSweep inside vsp_python."
+                    f"SOLVER_LAUNCH_LIMIT_EXCEEDED: max_solver_launches={max_launches} forbids running VSPAEROSweep inside run_python (use vsp_analyze instead)."
                 )
             solver_launches += 1
         return raw_exec(analysis_name)
@@ -337,9 +337,9 @@ def run_python(snapshot_path: Path, args: dict[str, Any], workdir: Path) -> dict
                     "traceback": tb_short,
                 },
                 next_action=(
-                    f"Patch line {line_no} ({code_line}) using script_ref + edits to fix {type(exc).__name__}."
+                    f"Edit line {line_no} ({code_line}) with fs_write(action='edit', ...) and re-run run_python to fix {type(exc).__name__}."
                     if line_no
-                    else f"Fix {type(exc).__name__} in your vsp_python script using the diagnostic/traceback."
+                    else f"Fix {type(exc).__name__} in your OpenVSP Python script using the diagnostic/traceback."
                 ),
             ) from exc
     finally:

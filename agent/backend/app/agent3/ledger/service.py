@@ -243,8 +243,8 @@ class LedgerService:
                     f"Artifact {ref} ({kind}) belongs to snapshot {art_snap!r} "
                     f"(sha256={str(record.get('snapshot_sha256'))[:12]}), whereas ledger baseline_ref is "
                     f"{baseline.get('snapshot_ref')!r} (sha256={str(baseline.get('snapshot_sha256'))[:12]}). "
-                    f"Call design_ledger(action='update', version={current['version']}, "
-                    f"baseline_ref={art_snap!r}, length_unit={baseline['length_unit']!r}) first so the "
+                    f"Call al.ledger.update(baseline_ref={art_snap!r}, length_unit={baseline['length_unit']!r}) "
+                    "inside run_python(runtime='engineering') first so the "
                     "ledger baseline matches the analyzed candidate."
                 )
             records[kind] = record

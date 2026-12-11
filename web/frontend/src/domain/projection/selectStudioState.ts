@@ -9,6 +9,7 @@ import type { CandidateUndo } from '../../agent/candidateApply'
 import type { ProjectLedger } from '../../agent/transport/ledgerClient'
 import type { A3Question, A3Task } from '../../agent/workbench/api3'
 import { translate, type Locale } from '../../i18n'
+import { describeTool } from './projectConversationTurns'
 import {
   evaluateHashAlignedGate,
   type NormalizedGate,
@@ -302,10 +303,11 @@ function buildActionPill(args: {
         secondaryLabel: translate('studio.action.details', undefined, locale),
       }
     case 'running': {
-      const toolLabel = activeTool?.tool
-        ? activeTool.solver?.caseIndex
-          ? `${activeTool.tool} · ${activeTool.solver.caseIndex}/${activeTool.solver.caseCount ?? '?'}`
-          : activeTool.tool
+      const toolDisplay = activeTool?.tool ? describeTool(activeTool.tool, locale).title : ''
+      const toolLabel = toolDisplay
+        ? activeTool?.solver?.caseIndex
+          ? `${toolDisplay} · ${activeTool.solver.caseIndex}/${activeTool.solver.caseCount ?? '?'}`
+          : toolDisplay
         : translate('studio.action.agentRunning', undefined, locale)
       return {
         visible: true,

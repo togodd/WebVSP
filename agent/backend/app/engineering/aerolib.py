@@ -11,8 +11,12 @@ from __future__ import annotations
 import contextvars
 import inspect
 import json
+import math
+import os
+import tempfile
 import types
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from app.engineering.airfoil_2d import analyze_airfoil_2d
@@ -28,6 +32,7 @@ from app.engineering.taxonomy import resolve_vehicle_taxonomy
 from app.engineering.units import convert
 
 _MAX_ARTIFACT_TEXT_BYTES = 5 * 1024 * 1024
+_MAX_ARTIFACT_BINARY_BYTES = 32 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -36,6 +41,7 @@ class _ProjectContext:
     state: Any
     ledger_service: Any
     work_dir: Any = None
+    written_paths: list[str] | None = None
 
 
 _ACTIVE_CTX: contextvars.ContextVar[_ProjectContext | None] = contextvars.ContextVar(
@@ -50,6 +56,7 @@ def bind_project_context(
     ledger_service: Any,
     *,
     work_dir: Any = None,
+    written_paths: list[str] | None = None,
 ) -> contextvars.Token[_ProjectContext | None]:
     """Bind the active project context for the current execution."""
     return _ACTIVE_CTX.set(
@@ -58,6 +65,7 @@ def bind_project_context(
             state=state,
             ledger_service=ledger_service,
             work_dir=work_dir,
+            written_paths=written_paths,
         )
     )
 
@@ -219,12 +227,42 @@ def airfoil(
     return analyze_airfoil_2d(spec)
 
 
+def _apply_aliases(data: dict[str, Any], aliases: dict[str, str]) -> dict[str, Any]:
+    out = dict(data)
+    for alias_key, canonical_key in aliases.items():
+        if alias_key in out and canonical_key not in out:
+            out[canonical_key] = out.pop(alias_key)
+    return out
+
+
 def screen(spec: Any = None, *, save: bool = True, **kwargs: Any) -> dict[str, Any]:
     """Run Raymer multi-propulsion T/W-W/S constraint envelope screening (pure electric, fuel, hybrid, eVTOL)."""
     if spec is not None and not isinstance(spec, dict) and hasattr(spec, "model_dump"):
         payload = {**spec.model_dump(mode="json", exclude_none=True), **kwargs}
     else:
         payload = {**(spec or {}), **kwargs}
+    # Normalize common conceptual parameter aliases so LLMs don't trip on induced_factor / assumption_source.
+    ar_raw = payload.pop("aspect_ratio", None)
+    e_raw = payload.pop("oswald_e", None)
+    if "induced_factor" not in payload and ar_raw is not None:
+        ar = float(ar_raw)
+        e = float(e_raw) if e_raw is not None else 0.80
+        if ar > 0 and e > 0:
+            payload["induced_factor"] = 1.0 / (math.pi * e * ar)
+    payload.setdefault("assumption_source", "user_input")
+    if isinstance(payload.get("conditions"), list):
+        norm_conds = []
+        for cond in payload["conditions"]:
+            if isinstance(cond, dict):
+                norm_conds.append(
+                    _apply_aliases(
+                        cond,
+                        {"cruise_altitude_m": "altitude_m", "v_cruise_m_s": "speed_m_s"},
+                    )
+                )
+            else:
+                norm_conds.append(cond)
+        payload["conditions"] = norm_conds
     ctx = _ctx()
     if ctx is not None:
         if save:
@@ -252,6 +290,17 @@ def tradeoff(
 ) -> dict[str, Any]:
     """Run continuous AeroSandbox IPOPT sizing optimization & 2D Pareto front (optionally reconciling 3D candidates)."""
     study_dict = {**(study or {}), **kwargs} if (study or kwargs) else None
+    if study_dict is not None:
+        study_dict = _apply_aliases(
+            study_dict,
+            {
+                "cruise_altitude_m": "altitude_m",
+                "v_cruise_m_s": "speed_m_s",
+                "max_payload_kg": "payload_mass_kg",
+                "battery_wh_kg": "battery_specific_energy_wh_kg",
+            },
+        )
+        study_dict.setdefault("assumption_source", "user_input")
     ctx = _ctx()
     if save and ctx is not None:
         body: dict[str, Any] = {}
@@ -291,7 +340,14 @@ def loads_weight(
     **kwargs: Any,
 ) -> dict[str, Any]:
     """Compute Class II component weights, CG potato travel, FAR-23/25 V-n diagram & `vspkit_mass_plan`."""
-    payload = {**(spec or {}), **kwargs}
+    payload = _apply_aliases(
+        {**(spec or {}), **kwargs},
+        {
+            "cruise_altitude_m": "altitude_m",
+            "speed_m_s": "v_cruise_m_s",
+            "max_payload_kg": "payload_mass_kg",
+        },
+    )
     ctx = _ctx()
     if save and ctx is not None and buildup is None and wb is None:
         body: dict[str, Any] = {"loads": payload}
@@ -334,7 +390,15 @@ def performance(
     **kwargs: Any,
 ) -> dict[str, Any]:
     """Compute cross-configuration conceptual performance (flight envelope, payload-range, climb/ceiling, field, cost)."""
-    payload = {**(spec or {}), **kwargs}
+    payload = _apply_aliases(
+        {**(spec or {}), **kwargs},
+        {
+            "altitude_m": "cruise_altitude_m",
+            "speed_m_s": "v_cruise_m_s",
+            "payload_mass_kg": "max_payload_kg",
+            "battery_specific_energy_wh_kg": "battery_wh_kg",
+        },
+    )
     ctx = _ctx()
     if save and ctx is not None and buildup is None and wb is None and mission_closure_data is None:
         body: dict[str, Any] = {"performance": payload}
@@ -363,6 +427,11 @@ def buildup(
 ) -> dict[str, Any]:
     """Synthesize native MassProp, ParasiteDrag, WaveDrag & VSPAERO evidence into the project ledger buildup."""
     ctx = _require_ctx()
+    if alpha_deg is None and required_cl is None and isinstance(evidence, dict) and "vspaero_sweep" in evidence:
+        raise ValueError(
+            "buildup() with `vspaero_sweep` evidence requires `alpha_deg` (e.g. alpha_deg=2.0) "
+            "or `required_cl` (e.g. required_cl=0.55) to select the design operating point."
+        )
     body: dict[str, Any] = {"include_dynamics": include_dynamics}
     if snapshot_ref is not None:
         body["snapshot_ref"] = snapshot_ref
@@ -442,6 +511,19 @@ class _ArtifactClient:
                 break
         return out
 
+    def read_bytes(self, artifact_ref: str) -> bytes:
+        """Read raw bytes (up to 32 MiB) of a project artifact (e.g., STEP/STL/IGES/BEM/CSV/PNG)."""
+        ctx = _require_ctx()
+        artifacts_store = getattr(ctx.state, "artifacts", None)
+        if artifacts_store is None:
+            raise RuntimeError("Artifact storage is unavailable in this runtime.")
+        item = ctx.state.database.get_artifact(artifact_ref)
+        if item is None or item.project_id != ctx.project_id:
+            raise KeyError(f"Unknown project artifact_ref: {artifact_ref!r}")
+        if (item.size_bytes or 0) > _MAX_ARTIFACT_BINARY_BYTES:
+            raise ValueError(f"Artifact {artifact_ref!r} exceeds 32 MiB binary read limit ({item.size_bytes} B).")
+        return bytes(artifacts_store.read_bytes(item.content_hash))
+
     def read_text(self, artifact_ref: str) -> str:
         ctx = _require_ctx()
         artifacts_store = getattr(ctx.state, "artifacts", None)
@@ -457,6 +539,59 @@ class _ArtifactClient:
 
     def read_json(self, artifact_ref: str) -> Any:
         return json.loads(self.read_text(artifact_ref))
+
+    def save_to_work(self, artifact_ref: str, path: str, *, overwrite: bool = True) -> dict[str, Any]:
+        """Export any project artifact (CAD STEP/STL/IGES, solver CSV/polar, PNG) into `/work/...`."""
+        ctx = _require_ctx()
+        if ctx.work_dir is None:
+            raise PermissionError("No project /work directory is available for exporting artifacts.")
+        text = str(path or "").strip()
+        if not text or "\x00" in text or "\\" in text:
+            raise ValueError(f"Invalid workspace path: {path!r}")
+        if text.startswith("/work/"):
+            rel = text[len("/work/"):]
+        elif text.startswith("/"):
+            raise PermissionError(f"Path {path!r} is outside /work.")
+        else:
+            rel = text
+        parts = [p for p in rel.split("/") if p]
+        if not parts or any(p in {".", ".."} for p in parts):
+            raise ValueError(f"Invalid relative workspace path: {path!r}")
+        root = Path(ctx.work_dir).resolve()
+        cursor = root
+        for part in parts:
+            cursor = cursor / part
+            if cursor.is_symlink():
+                raise PermissionError("Symlinks are forbidden inside /work.")
+        target = cursor.resolve()
+        if target == root or root not in target.parents:
+            raise PermissionError(f"Path {path!r} escapes /work.")
+        if target.is_dir():
+            raise IsADirectoryError(f"/work/{'/'.join(parts)} is a directory.")
+        if target.exists() and not overwrite:
+            raise FileExistsError(f"/work/{'/'.join(parts)} already exists (pass overwrite=True).")
+        raw = self.read_bytes(artifact_ref)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path: Path | None = None
+        try:
+            fd, tmp_name = tempfile.mkstemp(prefix=".webvsp_tmp_", dir=str(target.parent))
+            tmp_path = Path(tmp_name)
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(raw)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp_path, target)
+            tmp_path = None
+        finally:
+            if tmp_path is not None:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        work_path = f"/work/{'/'.join(parts)}"
+        if ctx.written_paths is not None and work_path not in ctx.written_paths:
+            ctx.written_paths.append(work_path)
+        return {"ok": True, "path": work_path, "artifact_ref": artifact_ref, "byte_count": len(raw)}
 
 
 ledger = _LedgerClient()
@@ -541,7 +676,7 @@ _HELP_RECIPES: dict[str, str] = {
     ),
     "mission_closure": (
         "Usually run automatically inside `al.buildup(...)` after `vsp_analyze`. For standalone pre-3D sizing use `al.tradeoff(...)`.\n"
-        "Standalone call: al.mission_closure(mission={'propulsion_type':'electric','energy_available_wh':900,'propulsive_efficiency':0.78,'reserve_fraction':0.15,'assumption_source':'user_input','segments':[{'name':'cruise','kind':'cruise','altitude_m':1500,'speed_m_s':28,'duration_s':7200}]}, sref_m2=1.0, mass_kg=12.0, cd0=0.028, aspect_ratio=12.0, oswald_e=0.82, cl_max=1.4)"
+        "Standalone call: al.mission_closure(mission={'name':'cruise_mission','propulsion_type':'electric','energy_available_wh':900,'propulsive_efficiency':0.78,'reserve_fraction':0.15,'assumption_source':'user_input','segments':[{'name':'cruise','kind':'cruise','altitude_m':1500,'speed_m_s':28,'duration_s':7200}]}, sref_m2=1.0, mass_kg=12.0, cd0=0.028, aspect_ratio=12.0, oswald_e=0.82, cl_max=1.4)"
     ),
 }
 

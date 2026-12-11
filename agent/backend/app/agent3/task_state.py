@@ -338,6 +338,30 @@ class EngineeringTaskStore:
                                      (task_id, self.receipt_key(tool, args, model_ref))).fetchone()
             return json.loads(row["data"]) if row else None
 
+    def save_kv_receipt(self, task_id: str, receipt_key: str, data: dict[str, Any]) -> None:
+        """Persist an arbitrary keyed JSON receipt under `task_id` (used for pending pinned-parm approvals)."""
+        with self._connection(write=True) as connection:
+            self._task(connection, task_id)
+            connection.execute(
+                "INSERT OR REPLACE INTO a3_task_receipts (task_id, receipt_key, data) VALUES (?, ?, ?)",
+                (task_id, receipt_key, _json(data)),
+            )
+
+    def pop_kv_receipt(self, task_id: str, receipt_key: str) -> dict[str, Any] | None:
+        """Read and delete a keyed JSON receipt under `task_id`."""
+        with self._connection(write=True) as connection:
+            row = connection.execute(
+                "SELECT data FROM a3_task_receipts WHERE task_id = ? AND receipt_key = ?",
+                (task_id, receipt_key),
+            ).fetchone()
+            if row is None:
+                return None
+            connection.execute(
+                "DELETE FROM a3_task_receipts WHERE task_id = ? AND receipt_key = ?",
+                (task_id, receipt_key),
+            )
+            return json.loads(row["data"])
+
     @staticmethod
     def _question(connection, question_id):
         row = connection.execute("SELECT data FROM a3_task_questions WHERE id = ?", (question_id,)).fetchone()
