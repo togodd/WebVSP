@@ -33,6 +33,7 @@ import {
   decideApprovalWithReason,
 } from '../../kernel/transport/contractAdapter'
 import { syncManualBaseline } from '../relay/relayStore'
+import { useStore } from '../../store'
 import {
   buildDraftCapturePatch,
   fetchHydratedTelemetry,
@@ -489,7 +490,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
         }
         if (!threadId) return false
 
-        // Pinned parameters travel in structured `ui_context.pinned_parms` and are enforced by PinnedParamGuardMiddleware.
+        // Pinned parameters travel in structured `ui_context.pinned_parms` and are enforced by v5 governance.
         const finalText = trimmed
         const attachmentIds = get().attachments.map((a) => a.attachment_id)
         const clientMessageId =
@@ -500,6 +501,8 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
         stream.clearStopReconcile()
         set({ runActive: true, stopping: false, lastError: null, optimisticUserText: trimmed })
         try {
+          const preTreeRev = useStore.getState().tree?.rev
+          const preValuesRev = useStore.getState().valuesRev
           const [uiContext] = await Promise.all([
             captureBrowserContext(projectId).catch(() => undefined),
             flushWorkspaceSync(projectId, 3500).catch(() => {}),
@@ -513,7 +516,13 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
             uiContext,
             get().reasoningUserSelected ? get().reasoningEffort : undefined,
           )
-          if (uiContext) void syncManualBaseline().catch(() => {})
+          if (
+            uiContext &&
+            useStore.getState().tree?.rev === preTreeRev &&
+            useStore.getState().valuesRev === preValuesRev
+          ) {
+            await syncManualBaseline().catch(() => {})
+          }
           if (sendTurnToken !== myToken || get().activeThreadId !== threadId) return true
           set({ attachments: [] })
           if (res.message) appendEvents([res.message])
@@ -553,10 +562,24 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
     resumeRun: async () => {
       const threadId = get().activeThreadId
       if (!threadId) return
+      const { projectId } = useAgent.getState()
       stream.clearStopReconcile()
       set({ runActive: true, stopping: false, lastError: null })
       try {
-        await agent3.resume(threadId)
+        const preTreeRev = useStore.getState().tree?.rev
+        const preValuesRev = useStore.getState().valuesRev
+        const [uiContext] = await Promise.all([
+          captureBrowserContext(projectId).catch(() => undefined),
+          flushWorkspaceSync(projectId, 2000).catch(() => {}),
+        ])
+        await agent3.resume(threadId, uiContext)
+        if (
+          uiContext &&
+          useStore.getState().tree?.rev === preTreeRev &&
+          useStore.getState().valuesRev === preValuesRev
+        ) {
+          await syncManualBaseline().catch(() => {})
+        }
       } catch (err) {
         set({
           runActive: false,
@@ -567,6 +590,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
 
     decideApproval: async (approvalId, approved, scope = 'once', reason) => {
       const threadId = get().activeThreadId
+      const { projectId } = useAgent.getState()
       const target = get().pendingApprovals.find((a) => a.id === approvalId)
       set((s) => ({
         pendingApprovals: s.pendingApprovals.filter((a) => a.id !== approvalId),
@@ -574,7 +598,38 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
         lastError: null,
       }))
       try {
-        await decideApprovalWithReason(approvalId, approved, scope, reason)
+        const preTreeRev = useStore.getState().tree?.rev
+        const preValuesRev = useStore.getState().valuesRev
+        const [uiContext] = await Promise.all([
+          captureBrowserContext(projectId).catch(() => undefined),
+          flushWorkspaceSync(projectId, 2000).catch(() => {}),
+        ])
+        // For approved decisions, commit the manual baseline BEFORE awaiting the 2s approval response
+        // so SSE `tool_result` -> `enqueueCandidateLiveSync` arriving during that wait never sees a
+        // stale `previewDiff` (and post-approval user edits made during the wait are never swallowed).
+        if (
+          approved &&
+          uiContext?.manual_edit_diff &&
+          useStore.getState().tree?.rev === preTreeRev &&
+          useStore.getState().valuesRev === preValuesRev
+        ) {
+          await syncManualBaseline().catch(() => {})
+        }
+        await decideApprovalWithReason(
+          approvalId,
+          approved,
+          scope,
+          reason,
+          uiContext as Record<string, unknown> | undefined,
+        )
+        if (
+          !approved &&
+          uiContext &&
+          useStore.getState().tree?.rev === preTreeRev &&
+          useStore.getState().valuesRev === preValuesRev
+        ) {
+          await syncManualBaseline().catch(() => {})
+        }
       } catch (err) {
         if (get().activeThreadId !== threadId) return
         set((s) => ({
@@ -590,6 +645,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
 
     answerQuestion: async (questionId, answer) => {
       const threadId = get().activeThreadId
+      const { projectId } = useAgent.getState()
       const target = get().pendingQuestions.find((q) => q.question_id === questionId)
       set((s) => ({
         pendingQuestions: s.pendingQuestions.filter((q) => q.question_id !== questionId),
@@ -598,7 +654,20 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
         lastError: null,
       }))
       try {
-        await agent3.answerQuestion(questionId, answer)
+        const preTreeRev = useStore.getState().tree?.rev
+        const preValuesRev = useStore.getState().valuesRev
+        const [uiContext] = await Promise.all([
+          captureBrowserContext(projectId).catch(() => undefined),
+          flushWorkspaceSync(projectId, 2000).catch(() => {}),
+        ])
+        await agent3.answerQuestion(questionId, answer, uiContext)
+        if (
+          uiContext &&
+          useStore.getState().tree?.rev === preTreeRev &&
+          useStore.getState().valuesRev === preValuesRev
+        ) {
+          await syncManualBaseline().catch(() => {})
+        }
       } catch (err) {
         if (get().activeThreadId !== threadId) return
         set((s) => {

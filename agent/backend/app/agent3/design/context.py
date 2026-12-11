@@ -54,7 +54,7 @@ class ContextTools:
                 result = executor.run_analysis(args)
             elif api == "render_views":
                 result = executor.render_views(args)
-            elif api in {"candidate_create", "candidate_apply", "blank_base"}:
+            elif api in {"candidate_apply", "blank_base"}:
                 result = executor.apply_patch(api, args)
             else:
                 result = executor.inspect(api, args)

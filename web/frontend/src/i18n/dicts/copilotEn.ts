@@ -63,6 +63,7 @@ export const COPILOT_EN = {
   'copilot.deliverable.hintScript': 'Open in Python console',
   'copilot.deliverable.hintImage': 'Preview rendered view',
   'copilot.deliverable.hintFile': 'Download deliverable',
+  'copilot.deliverable.invalidScriptPath': 'Invalid workspace script path: {path}',
 
   // Inline context strip
   'copilot.ctx.addedComponent': 'Added component',
@@ -105,6 +106,7 @@ export const COPILOT_EN = {
   'bridge.durableMissing': 'Target file was not found during persistence verification; do not retry automatically.',
   'bridge.durableMismatch': 'Persisted file digest does not match candidate; do not retry automatically.',
   'bridge.wroteAndVerified': 'Wrote and verified {path}',
+  'bridge.readonlyConflict': 'Workspace storage is read-only because another tab modified it. Reload this tab to resume sync.',
 
   // Convergence grades
   'conv.standard': 'Standard',
@@ -141,6 +143,7 @@ export const COPILOT_EN = {
   'card.approval.pinnedColParm': 'Parameter',
   'card.approval.pinnedColLocked': 'Locked',
   'card.approval.pinnedColProposed': 'Proposed',
+  'card.approval.pinnedDeletedOrReplaced': 'Removed / replaced',
   'card.question.title': 'Clarification needed',
   'card.question.recommended': 'Recommended',
   'card.question.customPlaceholder': 'Or enter custom value…',

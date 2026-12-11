@@ -378,6 +378,12 @@ def build_router() -> APIRouter:
         # Identical, unclaimed retries may nudge the queue again (e.g. the first
         # process stopped just after commit). The worker claims at most once.
         if answered["status"] == "answered":
+            if body.ui_context is not None and question.get("run_id"):
+                store.save_run_ui_context(
+                    answered["thread_id"],
+                    str(question["run_id"]),
+                    body.ui_context.model_dump(mode="json", exclude_none=True),
+                )
             service(request).queue.submit(
                 answered["thread_id"], "question:" + question_id
             )
@@ -403,6 +409,12 @@ def build_router() -> APIRouter:
             raise HTTPException(
                 status_code=409, detail={"code": error.code, "message": str(error)}
             ) from error
+        if body and body.ui_context is not None:
+            store.save_run_ui_context(
+                thread_id,
+                run.id,
+                body.ui_context.model_dump(mode="json", exclude_none=True),
+            )
         service(request).submit(thread_id, run.id)
         return {
             "run": run.model_dump(mode="json"),
@@ -426,7 +438,7 @@ def build_router() -> APIRouter:
 
         cancelled = store.stop_runs(
             thread_id,
-            "用户停止",
+            "Stopped by user",
             task_status="paused" if mode == "pause" else "stopped",
         )
         runtime = Runtime(state, store)
@@ -445,8 +457,8 @@ def build_router() -> APIRouter:
         approval = store.get_approval(approval_id)
         if approval is None:
             raise HTTPException(status_code=404, detail="approval not found")
-        # Claim synchronously so a repeated POST can never dispatch twice. The graph
-        # turn itself may take minutes (solver, model), so do not hold this request
+        # Claim synchronously so a repeated POST can never dispatch twice. The turn
+        # itself may take minutes (solver, model), so do not hold this request
         # open for it; return as soon as the claim is durable.
         claimed = store.claim_approval(approval.id, body.approved)
         if claimed is None:
@@ -454,8 +466,14 @@ def build_router() -> APIRouter:
                 status_code=409,
                 detail={
                     "code": "APPROVAL_ALREADY_DECIDED",
-                    "message": "这个批准已经用过；不会再次执行工具",
+                    "message": "This approval was already decided; the tool will not execute again.",
                 },
+            )
+        if body.ui_context is not None:
+            store.save_run_ui_context(
+                claimed.thread_id,
+                claimed.run_id,
+                body.ui_context.model_dump(mode="json", exclude_none=True),
             )
         runs = service(request)
         reason = body.reason.strip() if isinstance(body.reason, str) and body.reason.strip() else None
@@ -492,7 +510,7 @@ def build_router() -> APIRouter:
                 status_code=409,
                 detail={
                     "code": "APPROVAL_NOT_RESUMABLE",
-                    "message": "这个批准已不可恢复；请检查运行状态。",
+                    "message": "This approval is no longer resumable; check the run status.",
                 },
             )
         decided_run = store.get_run(claimed.run_id)

@@ -56,7 +56,6 @@ DESIGN_TIMEOUTS: dict[str, int] = {
     "engineering_design_python": 300,
     "engineering_model_inspect": 120,
     "engineering_model_open": 120,
-    "engineering_design_candidate_create": 300,
     "engineering_design_candidate_inspect": 180,
     "engineering_design_candidate_apply": 180,
     "engineering_design_blank_base": 120,

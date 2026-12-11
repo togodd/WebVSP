@@ -65,6 +65,7 @@ export const COPILOT_ZH: Record<keyof typeof COPILOT_EN, string> = {
   'copilot.deliverable.hintScript': '送入 Python 控制台',
   'copilot.deliverable.hintImage': '预览工程四视图渲染',
   'copilot.deliverable.hintFile': '下载交付产物',
+  'copilot.deliverable.invalidScriptPath': '无效的工作区脚本路径：{path}',
 
   // Inline context strip
   'copilot.ctx.addedComponent': '手动新增部件',
@@ -106,6 +107,7 @@ export const COPILOT_ZH: Record<keyof typeof COPILOT_EN, string> = {
   'bridge.durableMissing': '持久化核验未找到目标文件；不要自动重试。',
   'bridge.durableMismatch': '持久化目标文件的摘要与候选不一致；不要自动重试。',
   'bridge.wroteAndVerified': '已写入并核验 {path}',
+  'bridge.readonlyConflict': '工作区存储因其他标签页修改而进入只读状态，请刷新本标签页以恢复同步。',
 
   // Convergence grades
   'conv.standard': '标准收敛',
@@ -141,6 +143,7 @@ export const COPILOT_ZH: Record<keyof typeof COPILOT_EN, string> = {
   'card.approval.pinnedColParm': '锁定参数',
   'card.approval.pinnedColLocked': '当前锁定值',
   'card.approval.pinnedColProposed': '提议新值',
+  'card.approval.pinnedDeletedOrReplaced': '已删除或重建替换',
   'card.question.title': '需确认设计边界',
   'card.question.recommended': '推荐',
   'card.question.customPlaceholder': '或输入自定义数值/要求…',

@@ -73,7 +73,7 @@ Agent 通过 uv.lock frozen 安装，依赖先于业务代码复制，默认以�
 ## 升级、备份和回滚
 
 先构建镜像，确认成功后停 Agent，确保 SQLite 无写入，再备份整个数据目录（包含
-`agent.db`、`checkpoints.db`、WAL、artifacts、knowledge、jobs、builtin-skills），最后启动新版本。
+`agent.db`、WAL、artifacts、knowledge、jobs、projects、builtin-skills），最后启动新版本。
 
 ```sh
 docker compose build
@@ -101,14 +101,12 @@ Nginx 在所有路径发送 COOP/COEP/CORP；哈希 assets 长期 immutable，WA
 
 ### Agent 观测与概念设计评估
 
-生产仅在 `LANGSMITH_TRACING=true` 时发送追踪，显式 `false` 优先于历史
-`LANGCHAIN_TRACING_V2`。密钥放在 `agent/.env`；不要放入镜像或 Git。
-`WEBVSP_AGENT_TRACE_AUDIT=1` 保留本地操作审计，独立于远端追踪。
+`WEBVSP_AGENT_TRACE_AUDIT=1` 保留本地操作审计与模型用量记账（`a3_run_audit` / `a3_model_calls`），不依赖外部追踪服务。
 追踪包含 thread/session、WebVSP run、模型/版本与批次元数据；客户端对大附件、二进制和
 凭据字段脱敏/限长。追踪故障不会重试原生写入。
 
-模型获得固定 **10 个正交公开工具**（总 Schema ≤ 10,500 B：`vsp_inspect`、`vsp_edit`、`vsp_python`、`vsp_analyze`、`vsp_compare`、`vsp_render`、`workspace`、`design_ledger`、`knowledge`、`ask_user`）：`vsp_analyze` 支持同快照单次并行多模态批处理，`vsp_render` 提供四视图视觉自检，`design_ledger` 统一承载约束包线、NeuralFoil 2D→CST、Class II 重量/$V-n$、4 阶动态模态、IPOPT Pareto 与设计树血缘，`vsp_python` 在隔离候选中运行。
-工程筛选或计算成功不自动证明任务可行、实际质量重心或动态稳定；缺失原生真值时严格阻断为 `unverified`。实时应用、覆盖/删除、实时 Python 与预算增加按动作审批；隔离 Python 不修改实时模型。
+模型获得固定 **6 个单层原子原语**（`run_python`、`vsp_analyze`、`vsp_render`、`fs_read`、`fs_write`、`ask_user`）：`run_python` 统一承载隔离 OpenVSP 3D 建模（`openvsp`/`vspkit`）与隔离工程物理计算（`aerolib`：约束包线、NeuralFoil 2D→CST、Class II 重量/$V-n$、4-DOF 动态模态、IPOPT Pareto、性能评估与台账）；`vsp_analyze` 支持同快照单次并行多模态批处理；`vsp_render` 提供四视图视觉自检；`fs_read`/`fs_write` 统一访问 `/work`、`/knowledge`、`/skills`、`/priors` 与 `/docs/api`。
+工程筛选或计算成功不自动证明任务可行、实际质量重心或动态稳定；缺失原生真值时严格阻断为 `unverified`。实时应用、打开模型与工作区写入按动作级权限策略审批；隔离 Python 不修改实时模型。
 
 端到端验证收口为 4 条零重叠黄金 E2E（`web/frontend/scripts/e2e/e2e-*.mjs`），测试必须使用临时数据目录与独立端口；参见
 [评估说明](../../agent/evals/README.md)、[当前平台规划](../../docs/agent-v2/OPENVSP_AGENT_NATIVE_V5_PLAN.md)。

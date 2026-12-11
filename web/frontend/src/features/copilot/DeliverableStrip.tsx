@@ -22,7 +22,7 @@ import { asRecord } from '../../lib/records'
 import { useLayoutStore } from '../../shell/layoutStore'
 import { RenderImageLightbox } from './RenderImageLightbox'
 
-const DOWNLOADABLE_PRODUCT_RE = /\.(?:stp|step|igs|iges|stl|obj|svg|dxf|bem|tri|msh|p3d|csv|polar)$/i
+const DOWNLOADABLE_PRODUCT_RE = /\.(?:stp|step|igs|iges|stl|obj|svg|dxf|bem|tri|msh|p3d|csv|dat|inp|bdf|nas)$/i
 const ENGINEERING_CODE_RE = /(?:^|\n)\s*(?:import|from)\s+(?:aerolib|aerosandbox|neuralfoil|casadi)\b/
 
 interface DeliverableItem {
@@ -65,6 +65,7 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
     }
 
     const failedCallIds = new Set<string>()
+    const completedCallIds = new Set<string>()
     const engineeringCallIds = new Set<string>()
     const polarBySnapshot = new Map<string, string>()
     const recordPolar = (container: Record<string, unknown>, fallbackSnap: string) => {
@@ -84,6 +85,7 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
       if (ev.type === 'tool_result') {
         const p = asRecord(ev.payload)
         const cid = typeof p.call_id === 'string' ? p.call_id : ''
+        if (cid) completedCallIds.add(cid)
         if (p.ok === false && cid) {
           failedCallIds.add(cid)
         } else if (p.ok !== false) {
@@ -237,6 +239,9 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
           const scriptPath = typeof args.script_path === 'string' && args.script_path.trim() ? args.script_path.trim() : ''
           const inlineCode = typeof args.code === 'string' && args.code.trim() ? args.code : ''
           if (inlineCode && ENGINEERING_CODE_RE.test(inlineCode)) continue
+          if (scriptPath && tool === 'run_python' && args.runtime !== 'vsp' && callId && !completedCallIds.has(callId)) {
+            continue
+          }
           if (scriptPath) {
             scriptCount++
             const baseName = scriptPath.split('/').pop() || scriptPath
@@ -283,12 +288,24 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
       if (item.scriptPath) {
         const canonical = canonicalWorkScriptPath(item.scriptPath)
         if (!canonical) {
-          setErrorMsg(`Invalid workspace script path: ${item.scriptPath}`)
+          setErrorMsg(t('copilot.deliverable.invalidScriptPath', { path: item.scriptPath }))
           return
         }
         setBusyKey(item.key)
         try {
-          const bytes = await readEngineFile(canonical)
+          let bytes: Uint8Array
+          try {
+            bytes = await readEngineFile(canonical)
+          } catch {
+            const rel = canonical.startsWith(`${WORKSPACE_ROOT}/`)
+              ? canonical.slice(WORKSPACE_ROOT.length + 1)
+              : canonical
+            const resp = await agentFetch(
+              `/api/projects/${encodeURIComponent(projectId)}/workspace/file?path=${encodeURIComponent(rel)}`,
+            )
+            if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+            bytes = new Uint8Array(await resp.arrayBuffer())
+          }
           const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes)
           useConsole.getState().setActiveScriptPath(canonical)
           useConsole.getState().requestScript(text)

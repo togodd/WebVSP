@@ -87,8 +87,8 @@ class RunService:
     def __init__(self, runtime_factory: Callable[[], Any], store: Any, workers: int | None = None):
         self.store = store
         self.runtime_factory = runtime_factory
-        # LangGraph persists by thread ID. Keep old graph writers fenced until
-        # their stream actually exits, even if the durable run was already stopped.
+        # Serialize writers per thread ID until their active stream actually exits,
+        # even if the durable run was already marked stopped.
         from weakref import WeakValueDictionary
         self._graph_locks = WeakValueDictionary()
         self._graph_locks_guard = threading.Lock()
@@ -247,13 +247,13 @@ class RunService:
         # The queue lives in memory. If the previous process died before a worker
         # claimed a durable turn, leave the receipt intact and allow explicit resume.
         for run in self.store.list_runs_by_status("queued"):
-            self.store.finish_queued_run(run.thread_id, "failed", "进程重启前未领取；可继续",
+            self.store.finish_queued_run(run.thread_id, "failed", "Interrupted before worker claim; click Resume to continue.",
                                          run_id=run.id)
         for run in self.store.list_runs_by_status("running"):
             thread = self.store.get_thread(run.thread_id)
             if thread and thread.status in {"waiting_question", "waiting_approval"}:
-                continue  # LangChain persisted this human interrupt; it is resumable.
-            self.store.finish_run(run.id, "failed", "进程重启前未完成；检查点已保存，可继续")
+                continue  # Human interrupt is durably persisted in SQLite and resumable.
+            self.store.finish_run(run.id, "failed", "Interrupted by server restart; checkpoint saved, click Resume to continue.")
             self.store.set_thread_status(run.thread_id, "paused")
             task = tasks.current(run.thread_id)
             if task and task["status"] == "active":

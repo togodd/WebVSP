@@ -325,8 +325,8 @@ export function StudioApp() {
       void useLedgerStore.getState().refresh(projectId)
       void syncServerWorkspaceToBrowser(projectId, {
         pruneStale: switched || crossProjectLoad,
-      }).then(() => {
-        if (!cancelled && useAgent.getState().projectId === projectId) {
+      }).then((syncedOk) => {
+        if (syncedOk && !cancelled && useAgent.getState().projectId === projectId) {
           try {
             window.localStorage.setItem(LAST_SYNCED_PROJECT_KEY, projectId)
           } catch {

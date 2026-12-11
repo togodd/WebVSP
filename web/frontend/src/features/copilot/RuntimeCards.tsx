@@ -225,7 +225,9 @@ export function RuntimeCards({ snapshot }: { snapshot: StudioSnapshot }) {
                     const proposedText =
                       typeof c.proposed_value === 'number'
                         ? `${c.proposed_value}${unit}`
-                        : String(c.proposed_value ?? '')
+                        : c.proposed_value === 'DELETED_OR_REPLACED'
+                          ? t('card.approval.pinnedDeletedOrReplaced')
+                          : String(c.proposed_value ?? '')
                     return (
                       <tr key={`${gName}:${grp}:${parm}:${idx}`}>
                         <td>{`${gName}${grp}.${parm}`}</td>

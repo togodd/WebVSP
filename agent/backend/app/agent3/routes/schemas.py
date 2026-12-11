@@ -53,10 +53,6 @@ def _key_hint(key: str) -> str:
     return f"…{key[-4:]}" if len(key) >= 8 else ""
 
 
-class BrowserTargetIn(BaseModel):
-    browser_session_id: str | None = Field(default=None, pattern=r"^[0-9a-f-]{36}$")
-
-
 class SelectionIn(BaseModel):
     model_config = ConfigDict(extra='forbid')
     id: str = Field(min_length=1, max_length=128)
@@ -208,12 +204,16 @@ class UiContextIn(BaseModel):
         return self
 
 
+class BrowserTargetIn(BaseModel):
+    browser_session_id: str | None = Field(default=None, pattern=r"^[0-9a-f-]{36}$")
+    ui_context: UiContextIn | None = None
+
+
 class TurnIn(BrowserTargetIn):
     text: str = Field(min_length=1)
     client_message_id: str | None = Field(default=None, pattern=r"^[0-9a-f-]{36}$")
     attachment_ids: list[str] = Field(default_factory=list, max_length=8)
     browser_context: BrowserContextIn | None = None
-    ui_context: UiContextIn | None = None
     reasoning_effort: TurnReasoningEffort | None = None
 
 
@@ -235,6 +235,7 @@ class ApprovalIn(BaseModel):
     reason: str | None = Field(default=None, max_length=1000)
     text: str | None = Field(default=None, min_length=1, max_length=1000)
     kind: Literal['preference', 'decision', 'assumption', 'fact'] | None = None
+    ui_context: UiContextIn | None = None
 
 
 class IngestIn(BaseModel):

@@ -82,6 +82,14 @@ class FsWriteInput(BaseModel):
     )
     overwrite: bool = Field(default=False, description="Allow overwriting an existing file on write/save_candidate/rename.")
 
+    @classmethod
+    def model_validate(cls, obj: Any, *args: Any, **kwargs: Any) -> FsWriteInput:
+        if isinstance(obj, dict) and "new_text" in obj and "text" not in obj:
+            patched = dict(obj)
+            patched["text"] = patched.pop("new_text")
+            obj = patched
+        return super().model_validate(obj, *args, **kwargs)
+
 
 def _normalize_rel_work(raw: str | None, *, allow_root: bool = True) -> str:
     text = str(raw or "").strip()

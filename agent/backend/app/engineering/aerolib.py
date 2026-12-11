@@ -485,9 +485,15 @@ class _LedgerClient:
         ctx = _require_ctx()
         return ctx.ledger_service.import_csv(ctx.project_id, {"name": name, "csv_text": csv_text, **kwargs})
 
+    def help(self, topic: str | None = None) -> str:
+        return help(topic or "ledger")
+
 
 class _ArtifactClient:
     """Read project analysis JSON/CSV/text artifacts directly in Python without round-trip tool loops."""
+
+    def help(self, topic: str | None = None) -> str:
+        return help(topic or "artifacts")
 
     def list(self, kind: str | None = None, limit: int = 30) -> list[dict[str, Any]]:
         if limit <= 0:
@@ -670,9 +676,16 @@ _HELP_RECIPES: dict[str, str] = {
     "ledger": (
         "Methods:\n"
         "  al.ledger.get() -> current project design ledger\n"
-        "  al.ledger.update(baseline_ref=cand_ref, length_unit='m', decision_note='...', mission={...}, load_cases=[...])\n"
+        "  al.ledger.update(baseline_ref=cand_ref, length_unit='m', decision_note='...', specs=[{'id':'mtow','name':'Max MTOW','quantity':'mass','upper':12.0,'unit':'kg'}], mission={...}, load_cases=[...])\n"
         "  al.ledger.rollback(candidate_ref, decision_note='...')\n"
         "  al.ledger.compare(candidate_a, candidate_b)"
+    ),
+    "artifacts": (
+        "Methods:\n"
+        "  al.artifacts.list(kind=None, limit=30) -> list recent project artifacts\n"
+        "  al.artifacts.read_json(artifact_ref) -> parsed JSON evidence\n"
+        "  al.artifacts.read_text(artifact_ref) / read_bytes(artifact_ref)\n"
+        "  al.artifacts.save_to_work(artifact_ref, '/work/out.stp', overwrite=True)"
     ),
     "mission_closure": (
         "Usually run automatically inside `al.buildup(...)` after `vsp_analyze`. For standalone pre-3D sizing use `al.tradeoff(...)`.\n"

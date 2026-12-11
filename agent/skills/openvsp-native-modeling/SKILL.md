@@ -71,7 +71,7 @@ print(fin)
 
 - Thin-only VLM uses `GeomSet=-1`, `ThinGeomSet=<lifting-only set>`, `RefFlag=0` with explicit positive `Sref/bref/cref`; omit `AlphaStart` from `vk.configure_vspaero` (pass alpha in `vsp_analyze`).
 - `vk.set_mass_props(geom_id, mass_kg=..., cg=[dx_local, dy_local, dz_local])`: `cg` is **component-local** offset from `X_Rel_Location/Y/Z` (`mass_kg` auto-divides across symmetry copies). Never put `PointMass` on a `PROP` or call `vsp.ExecAnalysis("MassProp")` in build scripts.
-- Pass `kulfan_parameters` from `aero.airfoil(...)` directly to `vk.set_airfoil(geom, kulfan_parameters)`. With low-level `vsp` CST edits, set `ContLERad=0` before `SetUpperCST`/`SetLowerCST`.
+- Pass `kulfan_parameters` from `aero.airfoil(...)` directly to `vk.set_airfoil(geom, kulfan_parameters)`. For thin/supersonic wings, use native NACA 4-series (e.g. `'naca0004'`, `'naca0003'`) or NACA 6-series rather than non-existent `'biconvex_04'`; never call nonexistent `vsp.SetVSPAERODefaults` or `vsp.SetLengthUnit`. With low-level `vsp` CST edits, set `ContLERad=0` before `SetUpperCST`/`SetLowerCST`.
 - Structural wing parameters (`Sym_Planar_Flag` before `SetDriverGroup`) require `vsp.SetParmValUpdate`; `SYM_XZ=2` (left-right), never `Sym_Planar_Flag=1`.
 - For fair A/B comparison, build A and B independently on `"blank"`, save distinct paths, run `vsp_analyze` with identical `flow` & `reference`, and compare their `aero.artifacts.read_json(ref)` metrics directly in `run_python`.
 

@@ -240,12 +240,6 @@ class ParameterSweepInput(SweepSpec):
     version: int | None = Field(default=None, ge=0)
 
 
-class SweepActionInput(Strict):
-    """Nested LLM tool action wrapper keeping design_ledger wire schema compact."""
-    version: int | None = Field(default=None, ge=0)
-    sweep: SweepSpec
-
-
 class DynamicsSpec(Strict):
     pitch_control_name: str | None = Field(default=None, max_length=80)
     max_deflection_deg: float = Field(default=25.0, gt=1, le=60)

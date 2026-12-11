@@ -233,12 +233,6 @@ def _format_validation_error(error: ValidationError) -> ToolResult:
     )
 
 
-def _attach_vision_warnings(result: ToolResult, warnings: list[dict[str, str]]) -> ToolResult:
-    if warnings and isinstance(result.data, dict):
-        result.data = {**result.data, "vision_warnings": warnings, "visual_alignment_status": "warning"}
-    return result
-
-
 def _resolve_snapshot_ref(
     design_ctx: DesignTools,
     runtime: Any,
@@ -331,8 +325,20 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
             raise ToolError(str(err), code="MIXED_RUNTIME_IMPORTS") from err
 
         if target_rt == "engineering":
+            from app.agent3.governance import workspace_write_access
+
             work_dir = server_work_root(runtime.state, project_id)
-            out = run_engineering_python(code, runtime=runtime, project_id=project_id, work_dir=work_dir)
+            allow_write, ws_mode = workspace_write_access(
+                runtime.store, project_id, str(getattr(runtime, "_thread_id", "") or "")
+            )
+            out = run_engineering_python(
+                code,
+                runtime=runtime,
+                project_id=project_id,
+                work_dir=work_dir,
+                allow_work_write=allow_write,
+                workspace_write_mode=ws_mode,
+            )
             if not out["ok"]:
                 hint = f" {out['hint']}" if out.get("hint") else ""
                 raise ToolError(
@@ -360,13 +366,10 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
                 decision_note=args.decision_note,
                 max_solver_launches=args.max_solver_launches,
             )
-            vision_warnings: list[dict[str, str]] = []
-            if vsp_args.max_solver_launches > 0 and vsp_args.snapshot_ref not in {"blank", "live"}:
-                from app.agent3.vision_gate import require_visual_ready
-
-                source = design_ctx.project_snapshot(vsp_args.snapshot_ref)
-                vision_warnings = require_visual_ready(runtime, project_id, source.content_hash) or []
-            return _attach_vision_warnings(run_vsp_python(design_ctx, vsp_args), vision_warnings)
+            res = run_vsp_python(design_ctx, vsp_args)
+            if rel_script and isinstance(res.data, dict):
+                res.data.pop("patch_tip", None)
+            return res
         except ValidationError as err:
             return _format_validation_error(err)
         except ScopeError as err:
@@ -404,13 +407,7 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
 
         try:
             parsed = AnalyzeInput.model_validate(payload)
-            vision_warnings: list[dict[str, str]] = []
-            if parsed.polar_path is None:
-                from app.agent3.vision_gate import require_visual_ready
-
-                source = design_ctx.project_snapshot(parsed.snapshot_ref)
-                vision_warnings = require_visual_ready(runtime, project_id, source.content_hash) or []
-            return _attach_vision_warnings(run_native_analysis(design_ctx, parsed), vision_warnings)
+            return run_native_analysis(design_ctx, parsed)
         except ValidationError as err:
             return _format_validation_error(err)
         except ScopeError as err:
@@ -535,8 +532,8 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
             AskUserInput.model_validate,
         ),
     ]
-    for spec, handler, validator in specs:
-        registry.register(spec, handler, validator=validator)
+    for spec, handler, _validator in specs:
+        registry.register(spec, handler)
     return registry
 
 

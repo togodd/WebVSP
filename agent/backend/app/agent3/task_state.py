@@ -7,7 +7,6 @@ A reserved operation is never retried automatically, even with an unknown outcom
 """
 from __future__ import annotations
 
-import hashlib
 import json
 from contextlib import contextmanager
 from typing import Any, Literal
@@ -19,8 +18,6 @@ from app.agent3.models import utcnow
 from app.config import task_prompt_token_limit
 
 TaskStatus = Literal["active", "waiting_question", "waiting_browser", "paused", "stopped", "completed", "blocked"]
-UsageKind = Literal["analysis", "model", "tool", "python", "solver"]
-Outcome = Literal["succeeded", "failed", "unknown"]
 
 
 class Schema(BaseModel):
@@ -99,16 +96,8 @@ class TaskStateError(ValueError):
     """Invalid, conflicting, or stale state; safe for the API to report."""
 
 
-class UsageLimitError(TaskStateError):
-    pass
-
-
 def _json(value: Any) -> str:
     return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
-
-
-def _digest(value: Any) -> str:
-    return hashlib.sha256(_json(value).encode()).hexdigest()
 
 
 class EngineeringTaskStore:
@@ -197,146 +186,6 @@ class EngineeringTaskStore:
                     raise TaskStateError("budget cannot be below consumed usage")
             return self._save_task(connection, {**task, **fields, "version": task["version"] + 1,
                                                 "updated_at": utcnow().isoformat()})
-
-    def reserve_usage(self, task_id: str, kind: UsageKind = "analysis", call_key: str | None = None,
-                      limit: int | None = None) -> dict:
-        """Count once; acquired=False means do not execute, including unknown outcomes.
-
-        Pass a stable call_key across delivery retries. Omitting it creates a new
-        operation. A per-call limit only tightens the task's configured limit.
-        """
-        if kind not in {"analysis", "model", "tool", "python", "solver"}:
-            raise TaskStateError("invalid usage kind")
-        if limit is not None and (type(limit) is not int or limit < 0):
-            raise TaskStateError("usage limit must be a nonnegative integer")
-        if call_key is not None and (not isinstance(call_key, str) or not call_key):
-            raise TaskStateError("call_key must be a nonempty string")
-        call_key = call_key or uuid4().hex
-        with self._connection(write=True) as connection:
-            task = self._task(connection, task_id)
-            previous = connection.execute(
-                "SELECT status FROM a3_task_usage WHERE task_id = ? AND kind = ? AND call_key = ?",
-                (task_id, kind, call_key),
-            ).fetchone()
-            if previous:
-                return {"acquired": False, "call_key": call_key, "status": previous["status"], "task": task}
-            budget = task["budget"]
-            if kind == "model":
-                tok_lim = budget.get("prompt_token_limit")
-                tok_used = budget.get("prompt_tokens_used", 0)
-                if type(tok_lim) is int and tok_lim > 0 and type(tok_used) is int and tok_used >= tok_lim:
-                    raise UsageLimitError(f"prompt token limit reached ({tok_used}/{tok_lim})")
-            maximum = budget[kind + "_limit"]
-            if limit is not None:
-                maximum = min(maximum, limit)
-            if budget[kind + "_used"] >= maximum:
-                raise UsageLimitError(f"{kind} limit reached ({maximum})")
-            budget[kind + "_used"] += 1
-            # Usage meters do not edit the task's requirements/plan. Advancing the
-            # content version here would make every task_context -> task_update
-            # CAS stale merely because the model made its next call.
-            task.update(updated_at=utcnow().isoformat())
-            task = self._save_task(connection, task)
-            connection.execute("INSERT INTO a3_task_usage VALUES (?, ?, ?, 'reserved')", (task_id, kind, call_key))
-            return {"acquired": True, "call_key": call_key, "status": "reserved", "task": task}
-
-    def reserve_bundle(self, task_id: str, costs: dict[str,int], call_key: str) -> dict:
-        """Atomically reserve all meters; no partial charge on rejection or replay."""
-        if not costs or any(kind not in {'model','tool','analysis','python','solver'} or type(units) is not int or units<0 for kind,units in costs.items()):
-            raise TaskStateError('Invalid budget reservation')
-        with self._connection(write=True) as connection:
-            task=self._task(connection,task_id)
-            keys=[(kind,f'{call_key}:{i}') for kind,units in costs.items() if units for i in range(units)]
-            if any(connection.execute('SELECT 1 FROM a3_task_usage WHERE task_id=? AND kind=? AND call_key=?',(task_id,kind,key)).fetchone() for kind,key in [*keys,*[(kind,call_key) for kind in costs]]):
-                return {'acquired':False,'call_key':call_key,'task':task,'keys':keys}
-            for kind,units in costs.items():
-                if units == 0:
-                    continue
-                if task['budget'][kind+'_used']+units>task['budget'][kind+'_limit']:
-                    raise UsageLimitError(f'{kind} limit reached')
-            for kind,units in costs.items():
-                if units:
-                    task['budget'][kind+'_used']+=units
-            for kind,key in keys:connection.execute("INSERT INTO a3_task_usage VALUES (?, ?, ?, 'reserved')",(task_id,kind,key))
-            task=self._save_task(connection,task)
-            return {'acquired':True,'call_key':call_key,'task':task,'keys':keys}
-
-    def settle_bundle(self, task_id, reservation, outcome, used=None):
-        """Release only the slots the caller has verified were not executed.
-
-        ``used`` maps a kind to the number of confirmed executions. Failed
-        tools/Python/analyses normally still count; a verified zero-execution
-        preflight release passes zero for each released kind. Unknown outcomes
-        and unverified counts keep every slot.
-        """
-        if outcome not in {'succeeded', 'failed', 'unknown'}:
-            raise TaskStateError('invalid usage outcome')
-        with self._connection(write=True) as connection:
-            task=self._task(connection,task_id)
-            counts={}
-            for kind,key in reservation['keys']:
-                index=counts.get(kind,0);counts[kind]=index+1
-                confirmed = (outcome in {'succeeded','failed'} and isinstance(used, dict)
-                             and type(used.get(kind)) is int
-                             and 0 <= used[kind] <= counts[kind])
-                refund = confirmed and index >= used[kind]
-                updated=connection.execute("UPDATE a3_task_usage SET status=? WHERE task_id=? AND kind=? AND call_key=? AND status='reserved'",('reused' if refund else outcome,task_id,kind,key))
-                if refund and updated.rowcount:task['budget'][kind+'_used']-=1
-            self._save_task(connection,task)
-
-    def record_prompt_tokens(self, task_id: str, prompt_tokens: int) -> None:
-        if type(prompt_tokens) is not int or prompt_tokens <= 0:
-            return
-        with self._connection(write=True) as connection:
-            task = self._task(connection, task_id)
-            budget = task["budget"]
-            budget["prompt_tokens_used"] = int(budget.get("prompt_tokens_used") or 0) + prompt_tokens
-            task.update(updated_at=utcnow().isoformat())
-            self._save_task(connection, task)
-
-    def finalize_usage(self, task_id: str, kind: UsageKind, call_key: str, outcome: Outcome) -> dict:
-        """Persist an attempt's terminal outcome without refunding/retrying it."""
-        if kind not in {"analysis", "model", "tool", "python", "solver"} or outcome not in {"succeeded", "failed", "unknown"}:
-            raise TaskStateError("invalid usage kind or outcome")
-        with self._connection(write=True) as connection:
-            task = self._task(connection, task_id)
-            row = connection.execute(
-                "SELECT status FROM a3_task_usage WHERE task_id = ? AND kind = ? AND call_key = ?",
-                (task_id, kind, call_key),
-            ).fetchone()
-            if row is None:
-                raise TaskStateError("usage reservation not found")
-            if row["status"] not in {"reserved", outcome}:
-                raise TaskStateError("conflicting usage outcome")
-            connection.execute("UPDATE a3_task_usage SET status = ? WHERE task_id = ? AND kind = ? AND call_key = ?",
-                               (outcome, task_id, kind, call_key))
-            return {"acquired": False, "call_key": call_key, "status": outcome, "task": task}
-
-    @staticmethod
-    def receipt_key(tool: str, args: dict, model_ref: Any = None) -> str:
-        """Include a model revision/content reference, not merely Python source."""
-        return _digest({"tool": tool, "args": args, "model_ref": model_ref})
-
-    def record_receipt(self, task_id: str, tool: str, args: dict, result_summary: str,
-                       run_id: str, model_ref: Any = None) -> dict:
-        """First receipt wins for identical tool, args, and model revision per task."""
-        key = self.receipt_key(tool, args, model_ref)
-        with self._connection(write=True) as connection:
-            self._task(connection, task_id)
-            receipt = {"task_id": task_id, "tool": tool, "args_digest": _digest(args),
-                       "model_ref": model_ref, "result_summary": result_summary,
-                       "run_id": run_id, "created_at": utcnow().isoformat()}
-            connection.execute("INSERT OR IGNORE INTO a3_task_receipts VALUES (?, ?, ?)",
-                               (task_id, key, _json(receipt)))
-            row = connection.execute("SELECT data FROM a3_task_receipts WHERE task_id = ? AND receipt_key = ?",
-                                     (task_id, key)).fetchone()
-            return json.loads(row["data"])
-
-    def find_receipt(self, task_id: str, tool: str, args: dict, model_ref: Any = None) -> dict | None:
-        with self._connection() as connection:
-            row = connection.execute("SELECT data FROM a3_task_receipts WHERE task_id = ? AND receipt_key = ?",
-                                     (task_id, self.receipt_key(tool, args, model_ref))).fetchone()
-            return json.loads(row["data"]) if row else None
 
     def save_kv_receipt(self, task_id: str, receipt_key: str, data: dict[str, Any]) -> None:
         """Persist an arbitrary keyed JSON receipt under `task_id` (used for pending pinned-parm approvals)."""
@@ -448,16 +297,6 @@ class EngineeringTaskStore:
         if publish:
             self.store.event_bus.notify_persisted(question["thread_id"])
         return question
-
-    def claim_answer(self, question_id: str) -> dict | None:
-        """Only one worker changes answered to claimed; there is no implicit retry."""
-        with self._connection(write=True) as connection:
-            question = self._question(connection, question_id)
-            if question["status"] != "answered":
-                return None
-            self._check_question_version(connection, question)
-            question["status"] = "claimed"
-            return self._save_question(connection, question)
 
     def _answered_batch(self, connection, run_id):
         questions = [json.loads(row["data"]) for row in connection.execute(

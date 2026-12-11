@@ -411,7 +411,7 @@ def run_inspect(snapshot_sha: str, args: dict[str, Any]) -> dict[str, Any]:
 
     geom = next((g for g in geoms if g["id"] == query["geometry_id"]), None)
     if not geom:
-        raise ValueError("Geometry does not exist in the frozen candidate")
+        raise ValueError("GEOMETRY_NOT_FOUND: Geometry does not exist in the frozen candidate")
     surfaces = get_surfaces(geom["id"])
     station = query.get("section")
     section_id = None

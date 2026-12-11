@@ -1,10 +1,15 @@
 import { openWorkspaceModel } from '../workspace/openWorkspaceModel'
 import { workspaceEngineFs } from '../api/wasmEngine'
 import { checkedWorkspacePath, workspacePath } from '../api/workspacePath'
+import { useHistoryStore } from '../domain/history/historyStore'
 import { createBrowserModelingService, type ModelIdentity } from '../modeling'
 import type { EngineParameter } from '../modeling/parameterService'
 import type { NativeJobMeasurement } from '../api/bridgeMeasurement'
+import { useViewer } from '../viewer/store'
+import { runWithApplyTransaction, useCandidateApply } from './candidateApply'
+import { useCandidateView } from './candidateView'
 import { GEOMETRY_INSPECT_V1_ROUTE, runGeometryInspectV1 } from './geometryInspect'
+import { cancelPendingCandidateLiveSync, useLiveSyncStore } from './liveSync'
 import type { BrowserRunTarget } from './workspaceBridge'
 
 export async function runEngineeringRead(api: string, target: BrowserRunTarget, args: Record<string, unknown>, measurement?: NativeJobMeasurement) {
@@ -33,8 +38,16 @@ export async function runEngineeringRead(api: string, target: BrowserRunTarget, 
           message: error instanceof Error ? error.message : 'Could not resolve the workspace path.' }
       }
       try {
-        await openWorkspaceModel(target)
-        return await service.model.getInfo()
+        cancelPendingCandidateLiveSync()
+        return await runWithApplyTransaction(async () => {
+          await openWorkspaceModel(target)
+          useCandidateApply.getState().clearUndo()
+          useCandidateView.getState().clear()
+          useViewer.getState().close()
+          useLiveSyncStore.getState().clearSync()
+          useHistoryStore.getState().clearCheckpoints()
+          return await service.model.getInfo()
+        })
       } catch (error) {
         // OpenVSP may clear the old model before a read fails; a failed refresh
         // can also hide a successfully loaded model. Neither proves no change.

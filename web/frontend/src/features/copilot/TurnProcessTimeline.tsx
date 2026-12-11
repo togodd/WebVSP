@@ -134,15 +134,19 @@ function ToolStepRow({
                   >
                     {copied ? t('turn.timeline.copied') : t('turn.timeline.copy')}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      useConsole.getState().requestScript(step.code!)
-                      useLayoutStore.getState().setDeckOpen(true, 'python')
-                    }}
-                  >
-                    {t('turn.timeline.openConsole')}
-                  </button>
+                  {step.args?.runtime !== 'engineering' &&
+                    !/(?:^|\n)\s*(?:import|from)\s+(?:aerolib|aerosandbox|neuralfoil|casadi)\b/.test(step.code) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          useConsole.getState().setActiveScriptPath(null)
+                          useConsole.getState().requestScript(step.code!)
+                          useLayoutStore.getState().setDeckOpen(true, 'python')
+                        }}
+                      >
+                        {t('turn.timeline.openConsole')}
+                      </button>
+                    )}
                 </div>
               </div>
               <pre className="proc-code">

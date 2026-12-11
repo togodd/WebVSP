@@ -432,6 +432,7 @@ interface RelayState {
   togglePin: (parm: PinnedParm) => void
   removePin: (key: string) => void
   clearPins: () => void
+  applyApprovedPinnedConflicts: (conflicts: unknown[]) => void
   reconcileEpoch: (epoch: string | null) => void
 }
 
@@ -468,6 +469,53 @@ export const useRelayStore = create<RelayState>((set, get) => ({
     }),
 
   clearPins: () => set({ pinned: {}, pinnedEpoch: null }),
+
+  applyApprovedPinnedConflicts: (conflicts) => {
+    if (!Array.isArray(conflicts) || conflicts.length === 0) return
+    set((s) => {
+      const next = { ...s.pinned }
+      let changed = false
+      for (const raw of conflicts) {
+        if (!raw || typeof raw !== 'object') continue
+        const c = raw as Record<string, unknown>
+        const geomId = typeof c.geom_id === 'string' ? c.geom_id : ''
+        const parm = typeof c.parm === 'string' ? c.parm : ''
+        const group = typeof c.group === 'string' ? c.group : ''
+        const exactKey = pinKey(geomId, parm, group)
+        let matchedKey = exactKey in next ? exactKey : ''
+        if (!matchedKey && geomId && parm) {
+          matchedKey =
+            Object.keys(next).find((k) => {
+              const entry = next[k]
+              return entry.geom_id === geomId && entry.parm === parm && (!group || entry.group === group)
+            }) ?? ''
+        }
+        if (!matchedKey) continue
+        const proposed = c.proposed_value
+        if (proposed === 'DELETED_OR_REPLACED') {
+          delete next[matchedKey]
+          changed = true
+        } else if (typeof proposed === 'number' && Number.isFinite(proposed)) {
+          const existing = next[matchedKey]
+          const nextGeomId =
+            typeof c.matched_geom_id === 'string' && c.matched_geom_id ? c.matched_geom_id : existing.geom_id
+          const nextParmId =
+            typeof c.matched_parm_id === 'string' && c.matched_parm_id ? c.matched_parm_id : existing.parm_id
+          const updated: PinnedParm = {
+            ...existing,
+            geom_id: nextGeomId,
+            ...(nextParmId ? { parm_id: nextParmId } : {}),
+            value: proposed,
+          }
+          const nextKey = pinKey(updated.geom_id, updated.parm, updated.group)
+          if (nextKey !== matchedKey) delete next[matchedKey]
+          next[nextKey] = updated
+          changed = true
+        }
+      }
+      return changed ? { pinned: next } : s
+    })
+  },
 
   reconcileEpoch: (epoch) => {
     if (!epoch) return

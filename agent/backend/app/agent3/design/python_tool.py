@@ -388,11 +388,6 @@ def _resolve_source_snapshot(tools, snapshot_ref: str):
 def execute(tools, args: PythonInput, *, api: str = "python"):
     effective_code = args.code
     source, auto_base_ref = _resolve_source_snapshot(tools, args.snapshot_ref)
-    vision_warnings: list[dict[str, str]] = []
-    if auto_base_ref is not None and args.max_solver_launches > 0 and getattr(tools, "runtime", None) is not None:
-        from app.agent3.vision_gate import require_visual_ready
-
-        vision_warnings = require_visual_ready(tools.runtime, tools.project_id, source.content_hash) or []
 
     draft = tools.save(
         _SCRIPT_DRAFT_TYPE,
@@ -586,7 +581,6 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
         "artifact": _descriptor(candidate),
         "analysis_status": "not_run",
         "runtime_scope": "Fresh native snapshot and Python globals; imported modules persist within this Agent run.",
-        **({"vision_warnings": vision_warnings, "visual_alignment_status": "warning"} if vision_warnings else {}),
     }
     if api == "python" and args.render is not None and receipt.geometry_count > 0:
         from .render_tool import RenderInput

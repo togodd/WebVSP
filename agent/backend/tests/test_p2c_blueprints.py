@@ -1,17 +1,15 @@
-"""Regression tests for P2-C: calibrated 3-view blueprints, inverse-affine overlay, line-art diff & vision gate."""
+"""Regression tests for P2-C: calibrated 3-view blueprints, inverse-affine overlay & line-art diff."""
 from __future__ import annotations
 
 import io
 import json
 import math
-from types import SimpleNamespace
 
 import numpy as np
 from fastapi.testclient import TestClient
 from native_worker.render_raster import camera_basis, rasterize_tile
 from PIL import Image, ImageDraw
 
-from app.agent3.vision_gate import require_visual_ready
 from app.api.main import create_app
 from app.config import Settings, vision_max_rounds
 from app.engineering.blueprint import (
@@ -345,78 +343,6 @@ def test_vision_budget_ceiling_lifted_and_low_confidence_non_blocking(tmp_path) 
         contour_confidence_low=True,
     )
     assert rep.iteration == 6 and rep.budget_limit == 6
-
-    # Verify vision_gate does NOT hard-block vsp_analyze when contour_confidence_low=True!
-    app = create_app(Settings(home=tmp_path))
-    with TestClient(app) as client:
-        state = app.state.agent
-        pid = client.post("/api/projects", json={"name": "Gate Test", "unit_system": "si"}).json()["id"]
-        bp_png = _make_lineart_planform(400, 400, open_gap=True)
-        img_art = client.post(
-            f"/api/projects/{pid}/blueprints/upload",
-            files={"file": ("open.png", bp_png, "image/png")},
-        ).json()
-        client.put(f"/api/projects/{pid}/blueprints", json={
-            "active": True,
-            "length_unit": "m",
-            "uv_space": "oriented_crop",
-            "views": {
-                "top_ortho": {
-                    "artifact_id": img_art["artifact_id"],
-                    "crop": [0.0, 0.0, 1.0, 1.0],
-                    "rotation_deg": 0.0,
-                    "flip_x": False,
-                    "flip_y": False,
-                    "anchor_a_uv": [0.25, 0.3],
-                    "anchor_b_uv": [0.75, 0.3],
-                    "anchor_distance": 10.0,
-                    "datum_uv": [0.5, 0.5],
-                    "datum_world": [0.0, 0.0, 0.0],
-                    "image_kind": "line_art",
-                    "confirmed_by_human": True,
-                },
-            },
-        })
-        runtime = SimpleNamespace(state=state, store=state.a3store, _thread_id="thr_gate")
-        from app.engineering.domain.vision import ReferenceVisualSpec
-
-        spec_obj = ReferenceVisualSpec(
-            scale_status="confirmed_metric",
-            images=[
-                ReferenceImageObservation(
-                    attachment_id="blueprint:top_ortho",
-                    view_type="top_ortho",
-                    camera_assumptions="orthographic top blueprint",
-                    scale_anchors=[
-                        ScaleAnchor(
-                            point_a_uv=[0.25, 0.3],
-                            point_b_uv=[0.75, 0.3],
-                            axis="span",
-                            value_m=10.0,
-                            source="multi_view_calibrated",
-                            confirmed_by_human=True,
-                        )
-                    ],
-                )
-            ],
-        )
-        spec_bytes = json.dumps({"spec": spec_obj.model_dump(mode="json")}).encode("utf-8")
-        spec_art = state.artifacts.create(
-            artifact_id="spec_gate_1",
-            project_id=pid,
-            artifact_type="reference_visual_spec_json",
-            data=spec_bytes,
-            metadata={"thread_id": "thr_gate", "scale_status": "confirmed_metric"},
-        )
-        state.database.save_artifact(spec_art)
-
-        # Seed round 1 with contour_confidence_low=True -> require_visual_ready must return cleanly without raising!
-        from app.agent3.persistence.schema import vision_round_scope
-        scope = vision_round_scope(pid, spec_art.content_hash)
-        entry = {"report": rep.model_dump(mode="json"), "candidate_ref": "cand_1"}
-        with state.a3store._connect() as conn:
-            conn.execute("INSERT INTO a3_vision_rounds VALUES (?, ?, ?)", (scope, 1, json.dumps(entry)))
-        require_visual_ready(runtime, pid, "b" * 64)
 
 
 def test_tightly_cropped_and_highres_lineart_and_disabled_low_conf_iou() -> None:

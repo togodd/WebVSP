@@ -138,6 +138,43 @@ def _fold_old_tool_result(row: dict[str, Any]) -> str:
     return " ".join(parts)
 
 
+def _level1_cutoff_idx(rows: list[dict[str, Any]], est_tokens: int) -> int:
+    """Quantized Level-1 fold cutoff: immutable below 55% window, then folds in 8-turn blocks."""
+    level1_trigger = int(context_window_limit() * 0.55)
+    assistant_indices = [idx for idx, r in enumerate(rows) if r["role"] == "assistant"]
+    if est_tokens >= level1_trigger and len(assistant_indices) > _LEVEL1_KEEP_RECENT_ASSISTANT_TURNS:
+        foldable = len(assistant_indices) - _LEVEL1_KEEP_RECENT_ASSISTANT_TURNS
+        quantized = (foldable // _LEVEL1_BLOCK_STRIDE) * _LEVEL1_BLOCK_STRIDE
+        if quantized > 0:
+            return assistant_indices[quantized]
+    return -1
+
+
+def _estimate_folded_tokens(rows: list[dict[str, Any]], cutoff_idx: int) -> int:
+    """Estimate token footprint AFTER applying Level-1 folding up to `cutoff_idx`."""
+    if cutoff_idx <= 0:
+        return estimate_tokens(rows, last_prompt_tokens=0)
+    folded_rows: list[dict[str, Any]] = []
+    for idx, row in enumerate(rows):
+        content = row.get("content") or ""
+        if row["role"] == "tool" and idx < cutoff_idx and len(content) > _LEVEL1_FOLD_CHAR_THRESHOLD:
+            folded_rows.append({**row, "content": _fold_old_tool_result(row)})
+        else:
+            folded_rows.append(row)
+    return estimate_tokens(folded_rows, last_prompt_tokens=0)
+
+
+def _ui_state_sig(ui_context: dict[str, Any] | None) -> str:
+    """Compact fingerprint of mutable user HITL state (`pinned_parms` + `manual_edit_diff`)."""
+    if not isinstance(ui_context, dict):
+        return ""
+    payload = {
+        "pinned_parms": ui_context.get("pinned_parms") or [],
+        "manual_edit_diff": ui_context.get("manual_edit_diff") or None,
+    }
+    return json.dumps(payload, sort_keys=True, ensure_ascii=False)
+
+
 def _to_wire_tool_calls(tool_calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Serialize assistant tool calls with guaranteed valid JSON object strings for strict proxies."""
     wire: list[dict[str, Any]] = []
@@ -544,14 +581,8 @@ def assemble_messages(
     # Quantized Level-1 folding: stay 100% immutable below 55% window; once >= 55%, fold in
     # 8-turn blocks so KV cache stays valid for 8 consecutive steps instead of thrashing every step.
     est_tokens = estimate_tokens(rows, last_prompt_tokens=last_prompt_tokens)
-    level1_trigger = int(context_window_limit() * 0.55)
-    assistant_indices = [idx for idx, r in enumerate(rows) if r["role"] == "assistant"]
-    cutoff_idx = -1
-    if est_tokens >= level1_trigger and len(assistant_indices) > _LEVEL1_KEEP_RECENT_ASSISTANT_TURNS:
-        foldable = len(assistant_indices) - _LEVEL1_KEEP_RECENT_ASSISTANT_TURNS
-        quantized = (foldable // _LEVEL1_BLOCK_STRIDE) * _LEVEL1_BLOCK_STRIDE
-        if quantized > 0:
-            cutoff_idx = assistant_indices[quantized]
+    cutoff_idx = _level1_cutoff_idx(rows, est_tokens)
+    current_ui_sig = _ui_state_sig(ui_context)
 
     last_user_row_idx = -1
     last_summary_row_idx = -1
@@ -570,10 +601,17 @@ def assemble_messages(
         if role in {"summary", "user"}:
             # Freeze `<workspace_state>` into the active host row's metadata on first assembly so:
             # 1. Earlier turns remain 100% byte-identical across turns (cross-turn KV cache!)
-            # 2. Mid-turn ledger/file updates & post-compaction steps never rewrite wire[1] or append a
-            #    spurious `role='user'` after `role='tool'`.
+            # 2. Mid-turn ledger/file updates never rewrite wire[1] or append a spurious `role='user'`.
+            # 3. Only refresh the active host row when fresh `ui_context` from resume/approval/question
+            #    carries changed `pinned_parms` or `manual_edit_diff`.
             frozen_state = meta.get("workspace_state")
-            if not isinstance(frozen_state, str) and idx == state_host_idx:
+            ui_sig_changed = (
+                idx == state_host_idx
+                and ui_context is not None
+                and isinstance(frozen_state, str)
+                and meta.get("workspace_state_ui_sig") != current_ui_sig
+            )
+            if (not isinstance(frozen_state, str) and idx == state_host_idx) or ui_sig_changed:
                 frozen_state = _workspace_state_suffix(
                     state,
                     store,
@@ -583,6 +621,7 @@ def assemble_messages(
                     has_live_browser=has_live_browser,
                 )
                 meta["workspace_state"] = frozen_state
+                meta["workspace_state_ui_sig"] = current_ui_sig
                 if row.get("id") and hasattr(store, "update_message_metadata"):
                     try:
                         store.update_message_metadata(int(row["id"]), meta)
@@ -666,21 +705,47 @@ def maybe_compact_history(
     if store.dangling_tool_calls(thread_id):
         return False
 
-    est_tokens = estimate_tokens(rows, last_prompt_tokens=last_prompt_tokens)
+    # Measure post-Level-1-folded footprint so Level-1 folding actually delays Level-2 compaction,
+    # without double-discounting `last_prompt_tokens` (which was already measured on the previous
+    # step's folded wire prompt!). Only scale `last_prompt_tokens` when `cutoff_idx` just advanced
+    # past the previous assistant step's cutoff.
+    raw_est = estimate_tokens(rows, last_prompt_tokens=0)
+    last_tokens = int(last_prompt_tokens or 0)
+    cutoff_idx = _level1_cutoff_idx(rows, max(raw_est, last_tokens))
+    folded_est = _estimate_folded_tokens(rows, cutoff_idx)
+
+    last_asst_idx = -1
+    for i in range(len(rows) - 1, -1, -1):
+        if rows[i]["role"] == "assistant":
+            last_asst_idx = i
+            break
+    prev_rows = rows[:last_asst_idx] if last_asst_idx > 0 else rows
+    prev_raw_est = estimate_tokens(prev_rows, last_prompt_tokens=0)
+    prev_cutoff_idx = _level1_cutoff_idx(prev_rows, max(prev_raw_est, last_tokens))
+    if cutoff_idx > prev_cutoff_idx and last_tokens > 0:
+        prev_folded_est = _estimate_folded_tokens(prev_rows, prev_cutoff_idx)
+        fold_ratio = min(1.0, folded_est / max(1, prev_folded_est))
+    else:
+        fold_ratio = 1.0
+    scaled_last = int(last_tokens * fold_ratio)
+    est_tokens = max(folded_est, scaled_last)
     trigger = int(context_window_limit() * 0.65)
     if est_tokens < trigger:
         return False
 
     t0 = time.perf_counter()
-    # Preserve the active turn's user goal and attachments so mid-turn compaction never erases them.
+    # Preserve the active turn's substantive user goal (skipping generic /resume nudges) and attachments.
     active_user_text = ""
     active_att_ids: list[str] = []
     for r in reversed(rows):
         if r["role"] == "user":
-            active_user_text = str(r.get("content") or "")[:1200]
+            candidate_text = str(r.get("content") or "").strip()
             rmeta = r.get("metadata") if isinstance(r.get("metadata"), dict) else {}
-            if isinstance(rmeta.get("attachment_ids"), list):
+            if not active_att_ids and isinstance(rmeta.get("attachment_ids"), list):
                 active_att_ids = [str(a) for a in rmeta["attachment_ids"] if isinstance(a, str)]
+            if candidate_text.startswith("继续上一轮未完成的任务"):
+                continue
+            active_user_text = candidate_text[:1200]
             break
 
     ledger = _ledger_brief(state, project_id)

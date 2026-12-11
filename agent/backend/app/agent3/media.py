@@ -350,7 +350,7 @@ def build_attachment_content_blocks(
     *,
     supports_images: bool | None = None,
 ) -> list[dict[str, str]]:
-    """Build standard LangChain text/image blocks for a validated list of IDs.
+    """Build OpenAI-compatible text/image content blocks for a validated list of IDs.
 
     `supports_images=None` means provider capability is unknown: preserve the user's
     attachment and let the configured provider accept it or return its normal error.

@@ -353,9 +353,16 @@ class NativeRuntime(Runtime):
                 self._release_cancel_token(run_id)
 
     def _turn_context(self, thread_id: str, run_id: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None, str | None, list[str]]:
-        """Read exact turn metadata for `run_id` without any tail-window limit or stale attachment bleed."""
+        """Read exact turn metadata for `run_id`, preferring fresh UI context from resume/approval/question."""
         payload = self.store.run_user_payload(thread_id, run_id) or {}
-        ui_ctx = payload.get("ui_context") if isinstance(payload.get("ui_context"), dict) else None
+        fresh_ui = (
+            self.store.latest_run_ui_context(thread_id, run_id)
+            if hasattr(self.store, "latest_run_ui_context")
+            else None
+        )
+        ui_ctx = fresh_ui if isinstance(fresh_ui, dict) else (
+            payload.get("ui_context") if isinstance(payload.get("ui_context"), dict) else None
+        )
         if ui_ctx is None:
             pinned = self.store.latest_thread_pinned_parms(thread_id)
             if pinned:
@@ -365,6 +372,46 @@ class NativeRuntime(Runtime):
         # Only use attachment_ids explicitly present on THIS run's own user_message (never copied on /resume).
         att_ids = [str(a) for a in (payload.get("attachment_ids") or []) if isinstance(a, str)]
         return ui_ctx, browser_ctx, effort, att_ids
+
+    def _maybe_pause_for_pinned_drift(
+        self,
+        thread: Any,
+        run: Any,
+        tc_id: str,
+        tc_name: str,
+        tc_args: dict[str, Any],
+        result: ToolResult,
+        ui_context: dict[str, Any] | None,
+    ) -> bool:
+        """If a 3D `run_python` candidate drifted any user-pinned parameter, stash and pause for approval."""
+        if (
+            not result.ok
+            or tc_name != "run_python"
+            or not isinstance(result.data, dict)
+            or result.data.get("runtime") == "engineering"
+        ):
+            return False
+        cand_ref = result.data.get("candidate_ref")
+        conflicts = check_pinned_parms_drift(self, thread.project_id, cand_ref, ui_context)
+        if not conflicts:
+            return False
+        self._stash_pending_pinned_result(thread.id, thread.project_id, tc_id, result)
+        approval = approval_for(
+            run.id,
+            thread.id,
+            ToolCall(
+                id=tc_id,
+                name=tc_name,
+                arguments={**tc_args, "pinned_conflicts": conflicts},
+            ),
+            format_pinned_conflicts_reason(conflicts),
+            project_id=thread.project_id,
+        )
+        approval.interrupt_id = tc_id
+        if not self.store.publish_approval(approval):
+            raise Cancelled("run stopped before pinned-parm approval pause")
+        self.store.append_event(thread.id, "run_state", {"status": "waiting_approval"}, run.id)
+        return True
 
     def _stash_pending_pinned_result(self, thread_id: str, project_id: str, tc_id: str, result: ToolResult) -> None:
         task = self.tasks.ensure_task(thread_id, project_id, getattr(self, "_request_text", "design"))
@@ -696,6 +743,18 @@ class NativeRuntime(Runtime):
                             result = registry.execute(call, thread.id)
                         finally:
                             active_tool_call.reset(tool_ctx_tok)
+                        if token.is_set() or not self.store.can_dispatch(thread.id, run.id):
+                            raise Cancelled("cancelled during approval execution")
+                        if self._maybe_pause_for_pinned_drift(
+                            thread,
+                            run,
+                            call.id,
+                            call.name,
+                            call.arguments if isinstance(call.arguments, dict) else {},
+                            result,
+                            ui_ctx,
+                        ):
+                            return True
                 else:
                     if is_pinned_override:
                         self._pop_pending_pinned_result(thread.id, call.id)
@@ -836,11 +895,13 @@ class NativeRuntime(Runtime):
                     len(recent_errors) >= 3
                     and len(set(recent_errors[-3:])) == 1
                 )
-                bump_temp = dup_streak[0] >= 2 or error_streak_stuck
-                if bump_temp:
-                    dup_streak[0] = 0
-                    if error_streak_stuck:
-                        recent_errors.clear()
+                temp_override: float | None = None
+                if dup_streak[0] >= 2:
+                    temp_override = 0.9
+                elif dup_streak[0] == 1 or error_streak_stuck:
+                    temp_override = 0.65
+                if error_streak_stuck:
+                    recent_errors.clear()
 
                 step_num = self.store.increment_run_step(run.id)
                 cur_step = step_num
@@ -856,7 +917,7 @@ class NativeRuntime(Runtime):
                         run_id=run.id,
                         project_id=thread.project_id,
                         reasoning_effort=reasoning_effort,
-                        temperature_override=0.6 if bump_temp else None,
+                        temperature_override=temp_override,
                         on_delta=deltas.on_delta,
                     )
                 except Cancelled:
@@ -900,8 +961,8 @@ class NativeRuntime(Runtime):
                 ):
                     fr = response.finish_reason or "unknown"
                     content_out = (
-                        f"模型返回了空响应（finish_reason={fr}），未产生文本或工具调用。"
-                        "请重试或发送更具体的指令。"
+                        f"The model returned an empty response (finish_reason={fr}) with no text or tool calls. "
+                        "Please retry or provide a more specific instruction."
                     )
 
                 self.store.append_message(
@@ -980,7 +1041,7 @@ class NativeRuntime(Runtime):
                 run.id,
                 "cancelled",
                 "paused",
-                reason=f"已达到单轮最大步数上限（{max_steps} 步），进度已保存在 /work 与数据库，可直接点击继续。",
+                reason=f"Reached single-turn step limit ({max_steps} steps). Progress is saved in /work and the database; click Resume to continue.",
                 task_status="paused",
             )
         except Cancelled:
@@ -1075,7 +1136,7 @@ class NativeRuntime(Runtime):
                     run.id,
                     thread.id,
                     ToolCall(id=tc_id, name=tc_name, arguments=tc_args),
-                    reason or f"{tc_name} 需要确认",
+                    reason or f"Approval required for {tc_name}",
                     project_id=thread.project_id,
                 )
                 approval.interrupt_id = tc_id
@@ -1116,34 +1177,22 @@ class NativeRuntime(Runtime):
             if token.is_set() or not self.store.can_dispatch(thread.id, run.id):
                 raise Cancelled("cancelled during tool execution")
 
+            # Any successful state mutation invalidates prior-turn duplicate signatures so parallel
+            # `[fs_write(edit, "/work/build.py"), run_python(script_path="/work/build.py")]` iterations
+            # never falsely trigger DUPLICATE_CALL.
+            if prev_turn_sigs is not None and result.ok:
+                mutated = tc_name == "fs_write" or (
+                    isinstance(result.data, dict)
+                    and (bool(result.data.get("files_written")) or bool(result.data.get("ledger_updated")))
+                )
+                if mutated:
+                    prev_turn_sigs.clear()
+
             # Check pinned OpenVSP parameter drift after 3D CAD modeling
-            if (
-                result.ok
-                and tc_name == "run_python"
-                and isinstance(result.data, dict)
-                and result.data.get("runtime") != "engineering"
+            if self._maybe_pause_for_pinned_drift(
+                thread, run, tc_id, tc_name, tc_args, result, ui_context
             ):
-                cand_ref = result.data.get("candidate_ref")
-                conflicts = check_pinned_parms_drift(self, thread.project_id, cand_ref, ui_context)
-                if conflicts:
-                    # Stash the full built ToolResult so approval restores candidate_ref/view_image/stdout intact.
-                    self._stash_pending_pinned_result(thread.id, thread.project_id, tc_id, result)
-                    approval = approval_for(
-                        run.id,
-                        thread.id,
-                        ToolCall(
-                            id=tc_id,
-                            name=tc_name,
-                            arguments={**tc_args, "pinned_conflicts": conflicts},
-                        ),
-                        format_pinned_conflicts_reason(conflicts),
-                        project_id=thread.project_id,
-                    )
-                    approval.interrupt_id = tc_id
-                    if not self.store.publish_approval(approval):
-                        raise Cancelled("run stopped before pinned-parm approval pause")
-                    self.store.append_event(thread.id, "run_state", {"status": "waiting_approval"}, run.id)
-                    return True
+                return True
 
             # Soft reflection hint on 3 identical consecutive errors (never blocks/hides tools,
             # and never false-triggers on successful distinct edits/builds/renders).

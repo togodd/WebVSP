@@ -127,7 +127,7 @@ def test_native_executor_mixed_hydration_skips_cached_sha_and_recovers_on_miss()
     try:
         with patch.object(executor, "_post_execute", side_effect=_fake_post):
             result = executor.execute(
-                "candidate_create",
+                "python",
                 {
                     "snapshot_sha256": sha_a,
                     "snapshot_base64": base64.b64encode(raw_a).decode("ascii"),

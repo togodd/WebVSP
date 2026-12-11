@@ -30,10 +30,12 @@ def _list_workspace_entries(root: Any) -> tuple[list[dict[str, Any]], bool]:
     for entry in sorted(root.rglob("*")):
         if entry.is_symlink() or entry.name.startswith(".webvsp_tmp_"):
             continue
+        rel = entry.relative_to(root).as_posix()
+        if ".blueprints" in rel.split("/"):
+            continue
         if len(entries) >= _MAX_LIST_ENTRIES:
             truncated = True
             break
-        rel = entry.relative_to(root).as_posix()
         if entry.is_dir():
             entries.append({"path": rel, "kind": "dir"})
         elif entry.is_file():
@@ -117,6 +119,8 @@ def build_router() -> APIRouter:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if not target.is_file():
             raise HTTPException(status_code=404, detail=f"File not found: /work/{rel}")
+        if target.stat().st_size > _MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="Workspace file exceeds 32 MiB limit")
         raw = target.read_bytes()
         sha = hashlib.sha256(raw).hexdigest()
         return Response(
@@ -152,11 +156,14 @@ def build_router() -> APIRouter:
             code = (res.data or {}).get("code")
             status = 409 if code in {"FILE_EXISTS", "STALE_FILE", "IS_DIRECTORY", "PARENT_IS_FILE"} else 400
             raise HTTPException(status_code=status, detail=res.error or "Workspace write failed")
+        target = _resolve_server_path(root, rel)
+        mtime_ms = int(target.stat().st_mtime * 1000) if target.is_file() else 0
         return {
             "ok": True,
             "path": f"/work/{rel}",
             "sha256": sha,
             "size_bytes": len(raw),
+            "mtime_ms": mtime_ms,
         }
 
     @router.post("/api/projects/{project_id}/workspace/mkdir")
@@ -200,6 +207,8 @@ def build_router() -> APIRouter:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if not src.exists():
             raise HTTPException(status_code=404, detail=f"Path not found: /work/{src_rel}")
+        if src_rel == dst_rel:
+            return {"ok": True, "from_path": f"/work/{src_rel}", "to_path": f"/work/{dst_rel}"}
         if dst.exists():
             raise HTTPException(status_code=409, detail=f"Destination already exists: /work/{dst_rel}")
         try:
@@ -225,6 +234,9 @@ def build_router() -> APIRouter:
         except ToolError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if target.is_dir():
+            for child in target.rglob("*"):
+                if child.is_symlink():
+                    raise HTTPException(status_code=400, detail="Refusing to delete directory containing symlinks")
             shutil.rmtree(target)
             return {"ok": True, "path": f"/work/{rel}", "deleted": True, "kind": "dir"}
         if not target.is_file():

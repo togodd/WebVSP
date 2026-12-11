@@ -5,7 +5,8 @@ Handles:
   1. Approval / Deny policy — respects project `a3_permission_policy` (`allow` / `ask` / `deny`)
      and action-scoped thread/project grants (`fs_write:<action>`).
   2. Pinned parameter drift check — inspects newly created frozen 3D candidates directly via
-     `DesignTools.inspect` against user-pinned `(geom_id, group, parm, parm_id, value)`.
+     `DesignTools.inspect` against user-pinned `(geom_id, geom_name, group, parm, parm_id, value)`,
+     falling back to case-insensitive `geom_name` matching after `snapshot_ref='blank'` rebuilds.
   3. Soft reflection hint — gentle guidance if the exact same tool error repeats 3+ times consecutively.
 """
 from __future__ import annotations
@@ -14,7 +15,6 @@ import re
 from typing import Any, Literal
 
 _LIVE_MUTATING_ACTIONS = frozenset({"apply_live", "open_model"})
-_DESTRUCTIVE_FS_ACTIONS = frozenset({"delete"})
 _WORKSPACE_FS_ACTIONS = frozenset({"write", "edit", "mkdir", "rename", "delete", "save_candidate"})
 _SEC_SUFFIX_RE = re.compile(r"^(XSec|XSecCurve|WingSect|Section)_(\d+)$")
 
@@ -28,6 +28,18 @@ def grant_key_for_call(tool_name: str, args: dict[str, Any] | None) -> str:
         if action:
             return f"fs_write:{action}"
     return tool_name
+
+
+def workspace_write_access(store: Any, project_id: str, thread_id: str) -> tuple[bool, str]:
+    """Return `(allowed, mode)` for direct workspace file writes inside `run_python(runtime='engineering')`."""
+    policy = store.get_permission_policy(project_id) if hasattr(store, "get_permission_policy") else {}
+    granted = store.granted_tools(project_id, thread_id) if hasattr(store, "granted_tools") else set()
+    mode = str(policy.get("workspace_write") or "ask")
+    if mode == "deny":
+        return False, "deny"
+    if mode == "allow" or "fs_write:write" in granted or "fs_write" in granted:
+        return True, mode
+    return False, mode
 
 
 def evaluate_policy(
@@ -45,10 +57,10 @@ def evaluate_policy(
     if tool_name in {"run_python", "vsp_analyze"}:
         mode = str(policy.get("isolated_modeling") or "allow")
         if mode == "deny":
-            return "deny", f"项目权限策略禁止运行隔离建模/仿真工具（isolated_modeling=deny）：{tool_name}"
+            return "deny", f"Project policy forbids isolated modeling/analysis (isolated_modeling=deny): {tool_name}"
         if mode == "ask" and gkey not in granted:
-            label = "执行 Python 计算/建模脚本" if tool_name == "run_python" else "运行原生 OpenVSP 仿真分析"
-            return "ask", f"{label}（isolated_modeling=ask）"
+            label = "Execute Python modeling/engineering script" if tool_name == "run_python" else "Run native OpenVSP analysis"
+            return "ask", f"{label} (isolated_modeling=ask)"
         return "allow", None
 
     if tool_name != "fs_write":
@@ -60,32 +72,31 @@ def evaluate_policy(
     if action in _LIVE_MUTATING_ACTIONS:
         mode = str(policy.get("live_model_edit") or "ask")
         target = str(args.get("candidate_ref") or args.get("path") or "")
-        label = "应用候选模型到实时视口" if action == "apply_live" else "打开模型替换当前实时视口"
+        label = "Apply candidate model to live viewport" if action == "apply_live" else "Open workspace model into live viewport"
         if mode == "deny":
-            return "deny", f"项目权限策略禁止修改实时视口模型（live_model_edit=deny）：{target}"
+            return "deny", f"Project policy forbids live viewport model edits (live_model_edit=deny): {target}"
         if mode == "allow" or gkey in granted:
             return "allow", None
-        return "ask", f"{label} ({target})"
+        return "ask", f"{label} ({target})" if target else label
 
-    # Workspace mutations (write / edit / mkdir / delete / save_candidate)
+    # Workspace mutations (write / edit / mkdir / rename / delete / save_candidate)
     if action in _WORKSPACE_FS_ACTIONS:
         mode = str(policy.get("workspace_write") or "ask")
         target = str(args.get("path") or "")
         if mode == "deny":
-            return "deny", f"项目权限策略禁止写入工作区（workspace_write=deny）：{target}"
-        is_overwrite = (
-            action == "edit"
-            or (action in {"write", "save_candidate", "rename"} and bool(args.get("overwrite")))
-        )
-        if action in _DESTRUCTIVE_FS_ACTIONS or is_overwrite:
-            if mode == "allow" or gkey in granted:
-                return "allow", None
-            verb = (
-                "删除路径"
-                if action == "delete"
-                else ("编辑已有文件" if action == "edit" else ("覆盖重命名" if action == "rename" else "覆盖已有文件"))
-            )
-            return "ask", f"{verb}: {target}"
+            return "deny", f"Project policy forbids workspace writes (workspace_write=deny): {target}"
+        if mode == "allow" or gkey in granted:
+            return "allow", None
+        verbs = {
+            "delete": "Delete workspace path",
+            "edit": "Edit workspace file",
+            "rename": f"Rename workspace path to {args.get('new_path') or ''}".strip(),
+            "mkdir": "Create workspace directory",
+            "save_candidate": "Save candidate .vsp3 to workspace",
+            "write": "Overwrite workspace file" if bool(args.get("overwrite")) else "Write workspace file",
+        }
+        verb = verbs.get(action, "Modify workspace path")
+        return "ask", f"{verb}: {target}" if target else verb
 
     return "allow", None
 
@@ -103,7 +114,13 @@ def _differs(locked: float, proposed: float) -> bool:
     return abs(proposed - locked) > 1e-6 * max(1.0, abs(locked))
 
 
-def _conflict_entry(pin: dict[str, Any], proposed: float | str) -> dict[str, Any]:
+def _conflict_entry(
+    pin: dict[str, Any],
+    proposed: float | str,
+    *,
+    matched_geom_id: str | None = None,
+    matched_parm_id: str | None = None,
+) -> dict[str, Any]:
     raw_locked = pin.get("value")
     try:
         locked_val: float | str = float(raw_locked)
@@ -116,8 +133,43 @@ def _conflict_entry(pin: dict[str, Any], proposed: float | str) -> dict[str, Any
         "parm": str(pin.get("parm") or ""),
         "locked_value": locked_val,
         "proposed_value": proposed,
+        **({"parm_id": str(pin["parm_id"])} if pin.get("parm_id") else {}),
+        **({"matched_geom_id": matched_geom_id} if matched_geom_id else {}),
+        **({"matched_parm_id": matched_parm_id} if matched_parm_id else {}),
         **({"unit": pin["unit"]} if pin.get("unit") else {}),
     }
+
+
+def _candidate_geoms_by_name(design_ctx: Any, candidate_ref: str) -> dict[str, list[str]]:
+    """Inspect candidate geometry list (paginated <= 50 per InspectCandidate schema) by lower-cased name."""
+    from app.agent3.design.request_schemas import InspectCandidate
+
+    name_map: dict[str, list[str]] = {}
+    offset = 0
+    for _ in range(8):
+        try:
+            res = design_ctx.inspect(InspectCandidate(candidate_ref=candidate_ref, limit=50, offset=offset))
+        except Exception:  # noqa: BLE001
+            break
+        if not res.ok or not isinstance(res.data, dict):
+            break
+        geoms = res.data.get("geometries") or []
+        if not isinstance(geoms, list) or not geoms:
+            break
+        for g in geoms:
+            if not isinstance(g, dict):
+                continue
+            gid = str(g.get("id") or "").strip()
+            gname = str(g.get("name") or "").strip().lower()
+            if gid and gname:
+                ids = name_map.setdefault(gname, [])
+                if gid not in ids:
+                    ids.append(gid)
+        next_off = res.data.get("next_offset")
+        if not isinstance(next_off, int) or next_off <= offset:
+            break
+        offset = next_off
+    return name_map
 
 
 def check_pinned_parms_drift(
@@ -126,7 +178,7 @@ def check_pinned_parms_drift(
     candidate_ref: str | None,
     ui_context: dict[str, Any] | None,
 ) -> list[dict[str, Any]]:
-    """Inspect only the user-pinned geometries on a freshly built 3D candidate for parameter drift."""
+    """Inspect user-pinned geometries on a freshly built 3D candidate for parameter drift."""
     if not candidate_ref or not isinstance(ui_context, dict):
         return []
     pinned_parms = ui_context.get("pinned_parms")
@@ -149,39 +201,83 @@ def check_pinned_parms_drift(
 
     design_ctx = DesignTools(getattr(runtime, "registry", None), runtime, project_id)
     conflicts: list[dict[str, Any]] = []
+    name_lookup_cache: dict[str, list[str]] | None = None
+
+    def _inspect_geom(target_gid: str, parm_names: list[str]) -> tuple[str, list[dict[str, Any]] | None]:
+        """Return `('ok'|'not_found'|'error', rows)` with pagination respecting `InspectCandidate.limit <= 50`."""
+        collected: list[dict[str, Any]] = []
+        offset = 0
+        for _ in range(6):
+            try:
+                res = design_ctx.inspect(
+                    InspectCandidate(
+                        candidate_ref=candidate_ref,
+                        geometry_id=target_gid,
+                        parameter_names=parm_names,
+                        limit=50,
+                        offset=offset,
+                    )
+                )
+            except ScopeError as err:
+                err_text = str(err).lower()
+                if (
+                    err.code in {"GEOMETRY_NOT_FOUND", "TARGET_NOT_FOUND"}
+                    or "not found" in err_text
+                    or "does not exist" in err_text
+                ):
+                    return "not_found", None
+                return "error", None
+            except Exception:  # noqa: BLE001
+                return "error", None
+
+            if not res.ok or not isinstance(res.data, dict):
+                err_code = str((res.data or {}).get("code") or "") if isinstance(res.data, dict) else ""
+                err_text = str(res.error or "").lower()
+                if (
+                    err_code in {"GEOMETRY_NOT_FOUND", "TARGET_NOT_FOUND"}
+                    or "not found" in err_text
+                    or "does not exist" in err_text
+                ):
+                    return "not_found", None
+                return "error", None
+
+            page = res.data.get("parameters") or []
+            if isinstance(page, list):
+                collected.extend(r for r in page if isinstance(r, dict))
+            next_off = res.data.get("next_offset")
+            if not isinstance(next_off, int) or next_off <= offset:
+                break
+            offset = next_off
+
+        return "ok", collected
 
     for gid, pins in by_geom.items():
         parm_names = list(dict.fromkeys(str(p["parm"]) for p in pins if p.get("parm")))[:32]
         if not parm_names:
             continue
-        try:
-            res = design_ctx.inspect(
-                InspectCandidate(
-                    candidate_ref=candidate_ref,
-                    geometry_id=gid,
-                    parameter_names=parm_names,
-                    limit=50,
-                )
-            )
-        except ScopeError as err:
-            if err.code in {"GEOMETRY_NOT_FOUND", "TARGET_NOT_FOUND"}:
-                for pin in pins:
-                    conflicts.append(_conflict_entry(pin, "DELETED_OR_REPLACED"))
+        status, rows = _inspect_geom(gid, parm_names)
+        effective_gid = gid
+        remapped = False
+
+        # On `snapshot_ref='blank'` full-script rebuilds, OpenVSP assigns fresh random geom IDs.
+        # Fall back to matching the geometry by case-insensitive `geom_name` before flagging deletion.
+        if status == "not_found":
+            if name_lookup_cache is None:
+                name_lookup_cache = _candidate_geoms_by_name(design_ctx, candidate_ref)
+            geom_name = str(pins[0].get("geom_name") or "").strip().lower()
+            candidates = name_lookup_cache.get(geom_name, []) if geom_name else []
+            if len(candidates) == 1:
+                effective_gid = candidates[0]
+                remapped = True
+                status, rows = _inspect_geom(effective_gid, parm_names)
+
+        if status == "not_found":
+            for pin in pins:
+                conflicts.append(_conflict_entry(pin, "DELETED_OR_REPLACED"))
             continue
-        except Exception:  # noqa: BLE001
+        if status != "ok" or rows is None:
             continue
 
-        if not res.ok or not isinstance(res.data, dict):
-            err_code = str((res.data or {}).get("code") or "") if isinstance(res.data, dict) else ""
-            err_text = str(res.error or "").lower()
-            if err_code in {"GEOMETRY_NOT_FOUND", "TARGET_NOT_FOUND"} or "not found" in err_text or "does not exist" in err_text:
-                for pin in pins:
-                    conflicts.append(_conflict_entry(pin, "DELETED_OR_REPLACED"))
-            continue
-
-        rows = res.data.get("parameters") or []
-        if not isinstance(rows, list):
-            continue
         for pin in pins:
             try:
                 locked = float(pin["value"])
@@ -196,7 +292,7 @@ def check_pinned_parms_drift(
                 if not isinstance(row, dict):
                     continue
                 row_id = str(row.get("id") or row.get("parm_id") or "").strip()
-                if pin_id and row_id and pin_id == row_id:
+                if not remapped and pin_id and row_id and pin_id == row_id:
                     matched_row = row
                     break
                 if str(row.get("name") or "").strip() != pin_parm:
@@ -211,13 +307,28 @@ def check_pinned_parms_drift(
                     break
 
             if matched_row is None or matched_row.get("value") is None:
+                conflicts.append(
+                    _conflict_entry(
+                        pin,
+                        "DELETED_OR_REPLACED",
+                        matched_geom_id=effective_gid if remapped else None,
+                    )
+                )
                 continue
             try:
                 proposed = float(matched_row["value"])
             except (TypeError, ValueError):
                 continue
             if _differs(locked, proposed):
-                conflicts.append(_conflict_entry(pin, round(proposed, 6)))
+                row_id = str(matched_row.get("id") or matched_row.get("parm_id") or "").strip() or None
+                conflicts.append(
+                    _conflict_entry(
+                        pin,
+                        round(proposed, 6),
+                        matched_geom_id=effective_gid if remapped else None,
+                        matched_parm_id=row_id if remapped else None,
+                    )
+                )
 
     return conflicts
 
@@ -233,7 +344,7 @@ def format_pinned_conflicts_reason(conflicts: list[dict[str, Any]]) -> str:
         locked_str = f"{locked:g}{unit}" if isinstance(locked, (int, float)) else str(locked)
         parts.append(f"{c['geom_name']}{grp}.{c['parm']} ({locked_str} -> {prop_str})")
     suffix = f" (+{len(conflicts) - 6} more)" if len(conflicts) > 6 else ""
-    return f"候选模型修改了已锁定参数：{'; '.join(parts)}{suffix}"
+    return f"Candidate modifies pinned parameter(s): {'; '.join(parts)}{suffix}"
 
 
 def consecutive_error_hint(recent_errors: list[tuple[str, str]]) -> str | None:

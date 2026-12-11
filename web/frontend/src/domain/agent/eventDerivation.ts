@@ -33,6 +33,7 @@ export interface AgentRuntimeError {
 export interface ActiveToolStep {
   callId: string
   tool: string
+  args?: Record<string, unknown>
   detail: string
   solver?: SolverProgressSummary
   startedAt: number
@@ -297,9 +298,11 @@ export function deriveFromEvents(
         if (tool && tool !== 'ask_user') {
           const callId = typeof p.call_id === 'string' && p.call_id ? p.call_id : `seq:${ev.seq}`
           const prog = toolProgressByCallId[callId]
+          const args = asRecord(p.args ?? p.input)
           activeToolsById[callId] = {
             callId,
             tool,
+            args: Object.keys(args).length ? args : undefined,
             detail: prog?.detail ?? (typeof p.summary === 'string' ? p.summary : ''),
             solver: prog?.solver,
             startedAt: Date.parse(ev.created_at) || Date.now(),

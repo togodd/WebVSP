@@ -48,6 +48,7 @@ TOOL_DOMAINS = {
     "fs_write:write": "workspace_write",
     "fs_write:edit": "workspace_write",
     "fs_write:mkdir": "workspace_write",
+    "fs_write:rename": "workspace_write",
     "fs_write:delete": "workspace_write",
     "fs_write:save_candidate": "workspace_write",
     "fs_write:apply_live": "live_model_edit",

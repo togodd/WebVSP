@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { WasmEngineError } from '../api/engineTypes'
 import type { ModelTree } from '../api/types'
 import { applyAgentDesignSnapshot, captureAgentDesignSnapshot, saveWorkspaceCopy } from '../api/wasmEngine'
 import {
@@ -73,15 +74,23 @@ export async function captureLiveBase() {
   } finally { service.close() }
 }
 
-let transactionActive = false
+let txChain: Promise<void> = Promise.resolve()
+
 async function transact<T>(work: () => Promise<T>): Promise<T> {
-  if (transactionActive) throw new Error('A candidate apply or undo is already running.')
-  transactionActive = true
-  try { return await work() }
-  finally { transactionActive = false }
+  const prev = txChain
+  let release!: () => void
+  txChain = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await prev
+  try {
+    return await work()
+  } finally {
+    release()
+  }
 }
 
-/** Shared mutual-exclusion lock for all live WASM snapshot writes (manual apply, undo, and AI live sync). */
+/** Shared serialized mutual-exclusion lock for all live WASM snapshot writes (manual apply, undo, open, and AI live sync). */
 export function runWithApplyTransaction<T>(work: () => Promise<T>): Promise<T> {
   return transact(work)
 }
@@ -125,19 +134,39 @@ export async function applyGuardedCandidate(
       const live = await service.model.getInfo(base.identity)
       if (live.context.engineRevision !== base.revision) throw new CandidateConflict('patch', 'The live model changed after this base was frozen.')
       if (live.geometries.some(geom => /^(?:ngon|ngonmesh)$/i.test(geom.type))) {
-        throw new Error('A native NGon mesh cannot round-trip through .vsp3.')
+        throw new WasmEngineError(422, 'A native NGon mesh cannot round-trip through .vsp3.', 'not_written', null, 'APPLY_UNAVAILABLE')
       }
+      const existingUndo = useCandidateApply.getState().undo
+      const undoStillContiguous = Boolean(
+        existingUndo &&
+          existingUndo.after.identity.modelEpoch === base.identity.modelEpoch &&
+          existingUndo.after.revision === base.revision,
+      )
       const path = currentPath(base)
-      const preApplyManualBaseline = snapshotManualBaseline()
-      const { result, after } = await applyNative(base, bytes, candidate.applyMode === 'full_model' ? 'Untitled.vsp3' : undefined)
-      useCandidateApply.setState({ undo: { before: base, after, candidateRef: candidate.candidate_ref,
-        digest: candidate.snapshot_sha256, path, previousName: result.previousName, preApplyManualBaseline } })
+      const preApplyManualBaseline = undoStillContiguous
+        ? existingUndo!.preApplyManualBaseline
+        : snapshotManualBaseline()
+      const preserveName =
+        candidate.applyMode === 'patch_edit' ||
+        (undoStillContiguous && existingUndo!.digest === candidate.snapshot_sha256)
+      const { result, after } = await applyNative(base, bytes, preserveName ? undefined : 'Untitled.vsp3')
+      useCandidateApply.setState({
+        undo: {
+          before: undoStillContiguous ? existingUndo!.before : base,
+          after,
+          candidateRef: candidate.candidate_ref,
+          digest: candidate.snapshot_sha256,
+          path: undoStillContiguous ? existingUndo!.path : path,
+          previousName: undoStillContiguous ? existingUndo!.previousName : result.previousName,
+          preApplyManualBaseline,
+        },
+      })
       useCandidateView.getState().clear()
-      if (candidate.applyMode === 'patch_edit') rebindPinnedEpoch(result.epoch)
-      await refreshLiveModel(candidate.applyMode === 'patch_edit' ? path : null, result.epoch)
+      if (candidate.applyMode === 'patch_edit' || undoStillContiguous) rebindPinnedEpoch(result.epoch)
+      await refreshLiveModel(preserveName ? (undoStillContiguous ? existingUndo!.path : path) : null, result.epoch)
       await syncManualBaseline().catch(() => {})
       return { identity: after.identity, context: { ...live.context, engineRevision: result.revision },
-        geometry_count: result.geometryCount, replaced_live_model: candidate.applyMode !== 'patch_edit' }
+        geometry_count: result.geometryCount, replaced_live_model: !preserveName }
     } finally {
       historySyncHook?.setAiSyncing(false)
       service.close()

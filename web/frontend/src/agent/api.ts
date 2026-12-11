@@ -24,6 +24,12 @@ export interface NativeWorkerHealth {
   cache_bytes?: number | null
   cache_max_bytes?: number | null
   step_export: boolean
+  render_views?: boolean
+  warm_pool_enabled?: boolean
+  warm_workers_idle?: number | null
+  warm_workers_busy?: number | null
+  warm_jobs_served?: number | null
+  recycles?: number | null
 }
 
 export interface HealthInfo {

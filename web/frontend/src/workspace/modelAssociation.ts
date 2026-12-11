@@ -56,7 +56,10 @@ export function renameWorkspaceModelAssociation(from: string, to: string): void 
   }
 }
 
-/** Deleting the workspace file does not discard the live model. */
+/** Deleting the workspace file (or an ancestor folder) does not discard the live model. */
 export function markWorkspaceModelDeleted(path: string): void {
-  if (useModelAssociation.getState().path === path) useModelAssociation.setState({ status: 'missing' })
+  const current = useModelAssociation.getState().path
+  if (current && (current === path || current.startsWith(`${path}/`))) {
+    useModelAssociation.setState({ status: 'missing' })
+  }
 }

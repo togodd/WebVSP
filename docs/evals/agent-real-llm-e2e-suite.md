@@ -1,7 +1,7 @@
 # WebVSP Real-LLM Agent E2E Evaluation Suite (`v1.0`)
 
 > **Harness**: [`web/frontend/scripts/e2e/e2e-agent-real-llm-suite.mjs`](../../web/frontend/scripts/e2e/e2e-agent-real-llm-suite.mjs) (all 12 cases run natively in a single self-contained runner)  
-> **Zero-Mock Policy**: Every case runs end-to-end against a live Chromium browser (WebGL + OpenVSP 3.55.0 WASM), a real FastAPI/LangGraph Agent backend, and a real configured LLM provider (`WEBVSP_AGENT_LLM_*`). No mocked model responses, no scripted tool traces, and no synthetic solver numbers.
+> **Zero-Mock Policy**: Every case runs end-to-end against a live Chromium browser (WebGL + OpenVSP 3.55.0 WASM), a real FastAPI Native-v5 Agent backend (`NativeRuntime`), and a real configured LLM provider (`WEBVSP_AGENT_LLM_*`). No mocked model responses, no scripted tool traces, and no synthetic solver numbers.
 
 ## 1. Capability Matrix (12 Orthogonal Cases)
 

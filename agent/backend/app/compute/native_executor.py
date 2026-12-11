@@ -28,7 +28,6 @@ NATIVE_SUPPORTED_OPS = frozenset({
     "python",
     "native_analysis",
     "candidate_inspect",
-    "candidate_create",
     "render_views",
 })
 

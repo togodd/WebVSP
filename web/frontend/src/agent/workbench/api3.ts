@@ -247,15 +247,23 @@ export const agent3 = {
     }),
   remove: (threadId: string) =>
     request<{ deleted: string }>(`/api/agent3/threads/${threadId}`, { method: 'DELETE' }),
-  resume: (threadId: string) =>
+  resume: (threadId: string, uiContext?: UiContext) =>
     request<{ run: { id: string }; status: string }>(`/api/agent3/threads/${threadId}/resume`,
-      { method: 'POST', body: JSON.stringify({ browser_session_id: getEngineSessionId() }) }),
+      { method: 'POST', body: JSON.stringify({ browser_session_id: getEngineSessionId(), ...(uiContext ? { ui_context: uiContext } : {}) }) }),
   stop: (threadId: string, mode: 'pause' | 'stop' = 'stop') =>
     request<{ status: string }>(`/api/agent3/threads/${threadId}/stop${mode === 'stop' ? '' : `?mode=${mode}`}`, { method: 'POST' }),
-  answerQuestion: (questionId: string, answer: A3QuestionAnswer) =>
+  answerQuestion: (questionId: string, answer: A3QuestionAnswer, uiContext?: UiContext) =>
     request<{ status: 'accepted' | 'resumed' | string; thread_id?: string; run?: { id: string } }>(
       `/api/agent3/questions/${encodeURIComponent(questionId)}/answer`,
-      { method: 'POST', body: JSON.stringify({ selected: answer.selected, custom: answer.custom ?? '', browser_session_id: getEngineSessionId() }) },
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          selected: answer.selected,
+          custom: answer.custom ?? '',
+          browser_session_id: getEngineSessionId(),
+          ...(uiContext ? { ui_context: uiContext } : {}),
+        }),
+      },
     ),
   grants: (projectId: string) =>
     request<{ id: string; tool: string; scope: string; thread_id: string }[]>(

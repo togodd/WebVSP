@@ -14,6 +14,7 @@ import {
 } from '../../kernel/transport/contractAdapter'
 import { asRecord } from '../../lib/records'
 import { useLedgerStore } from '../ledger/ledgerStore'
+import { useRelayStore } from '../relay/relayStore'
 import {
   extractConvergenceAndSha,
   mergeTelemetry,
@@ -80,6 +81,10 @@ export function inspectEventSideEffects(ev: A3Event, projectId: string | null, r
     readback: data.readback,
     adv_link_readback: data.adv_link_readback,
   })
+
+  if (refreshLedger && p.ok !== false && Array.isArray(data.approved_pinned_conflicts) && data.approved_pinned_conflicts.length > 0) {
+    useRelayStore.getState().applyApprovedPinnedConflicts(data.approved_pinned_conflicts)
+  }
 
   if (sha) {
     if (convergence) rememberConvergence(sha, convergence)

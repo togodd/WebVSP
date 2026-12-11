@@ -19,7 +19,7 @@ READ_ONLY_CALLS = frozenset({
 
 
 ISOLATED_BROWSER_CALLS = frozenset({
-    "engineering_design_blank_base", "engineering_design_candidate_create",
+    "engineering_design_blank_base",
     "engineering_design_candidate_inspect", "engineering_design_native_analysis",
     "engineering_design_python", "engineering_design_render_views",
 })

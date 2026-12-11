@@ -143,6 +143,10 @@ export const {
   onMutation: notifyWorkspaceMutation,
 })
 
+export function isWorkspacePersistenceBlocked(): boolean {
+  return Boolean(workspacePersistence?.blocked)
+}
+
 export function beginPythonWorkspaceUse() {
   if (workspaceMutation) throw new Error('A workspace update is in progress')
   pythonRuns++

@@ -181,12 +181,13 @@ export function serializeManualEditDiffForWire(raw: {
   return fits() ? out : undefined
 }
 
-/** Contract B: Approval submission supporting optional redirect `reason`. */
+/** Contract B: Approval submission supporting optional redirect `reason` and fresh `ui_context`. */
 export function decideApprovalWithReason(
   approvalId: string,
   approved: boolean,
   scope: 'once' | 'thread' | 'project' = 'once',
   reason?: string,
+  uiContext?: Record<string, unknown>,
 ) {
   const trimmed = reason?.trim()
   return request<{ approval: { status: string }; grant: { id: string } | null }>(
@@ -197,6 +198,7 @@ export function decideApprovalWithReason(
         approved,
         scope,
         ...(trimmed ? { reason: trimmed } : {}),
+        ...(uiContext ? { ui_context: uiContext } : {}),
       }),
     },
   )

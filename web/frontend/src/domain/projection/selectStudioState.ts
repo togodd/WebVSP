@@ -272,18 +272,23 @@ function buildActionPill(args: {
         primaryAction: 'focus_ai',
         primaryLabel: translate('studio.action.inspect', undefined, locale),
       }
-    case 'approval':
+    case 'approval': {
+      const firstApproval = pendingApprovals[0]
+      const approvalToolLabel = firstApproval
+        ? describeTool(firstApproval.tool, locale, firstApproval.args).title
+        : translate('studio.action.sensitiveAction', undefined, locale)
       return {
         visible: true,
         tone: 'warning',
         label: translate(
           'studio.action.approvalLabel',
-          { tool: pendingApprovals[0]?.tool ?? translate('studio.action.sensitiveAction', undefined, locale) },
+          { tool: approvalToolLabel },
           locale,
         ),
         primaryAction: 'focus_approval',
         primaryLabel: translate('studio.action.review', undefined, locale),
       }
+    }
     case 'question':
       return {
         visible: true,
@@ -303,7 +308,7 @@ function buildActionPill(args: {
         secondaryLabel: translate('studio.action.details', undefined, locale),
       }
     case 'running': {
-      const toolDisplay = activeTool?.tool ? describeTool(activeTool.tool, locale).title : ''
+      const toolDisplay = activeTool?.tool ? describeTool(activeTool.tool, locale, activeTool.args).title : ''
       const toolLabel = toolDisplay
         ? activeTool?.solver?.caseIndex
           ? `${toolDisplay} · ${activeTool.solver.caseIndex}/${activeTool.solver.caseCount ?? '?'}`

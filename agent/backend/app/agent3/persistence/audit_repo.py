@@ -160,23 +160,67 @@ class AuditRepo:
             ).fetchall()
         return {(str(row["type"]), str(row["call_id"])) for row in rows if row["call_id"]}
 
-    def latest_thread_pinned_parms(self, thread_id: str) -> list[dict[str, Any]] | None:
-        """Recover user-pinned parameters from the most recent user turn when resuming a thread."""
+    def save_run_ui_context(
+        self, thread_id: str, run_id: str, ui_context: dict[str, Any]
+    ) -> None:
+        """Persist fresh UI context attached on resume / approval / question answer."""
+        if not isinstance(ui_context, dict):
+            return
+        self.append_audit(thread_id, run_id, "ui_context_snapshot", {"ui_context": ui_context})
+
+    def latest_run_ui_context(
+        self, thread_id: str, run_id: str
+    ) -> dict[str, Any] | None:
+        """Return the latest UI context snapshot recorded for `(thread_id, run_id)`, if any."""
         with closing(self._connect(load_vec=False)) as connection:
             row = connection.execute(
-                "SELECT payload FROM a3_events WHERE thread_id = ? AND type = 'user_message' "
-                "ORDER BY seq DESC LIMIT 1",
-                (thread_id,),
+                "SELECT metadata FROM a3_run_audit WHERE thread_id = ? AND run_id = ? "
+                "AND kind = 'ui_context_snapshot' ORDER BY seq DESC LIMIT 1",
+                (thread_id, run_id),
             ).fetchone()
         if not row:
             return None
         try:
-            payload = json.loads(row["payload"])
+            payload = json.loads(row["metadata"])
         except ValueError:
             return None
         ui_ctx = payload.get("ui_context") if isinstance(payload, dict) else None
-        pinned = ui_ctx.get("pinned_parms") if isinstance(ui_ctx, dict) else None
-        return pinned if isinstance(pinned, list) and pinned else None
+        return ui_ctx if isinstance(ui_ctx, dict) else None
+
+    def latest_thread_pinned_parms(self, thread_id: str) -> list[dict[str, Any]] | None:
+        """Recover user-pinned parameters from the latest UI context snapshot or user turn."""
+        with closing(self._connect(load_vec=False)) as connection:
+            audit_row = connection.execute(
+                "SELECT metadata, created_at FROM a3_run_audit WHERE thread_id = ? "
+                "AND kind = 'ui_context_snapshot' ORDER BY seq DESC LIMIT 1",
+                (thread_id,),
+            ).fetchone()
+            ev_row = connection.execute(
+                "SELECT payload, created_at FROM a3_events WHERE thread_id = ? AND type = 'user_message' "
+                "ORDER BY seq DESC LIMIT 1",
+                (thread_id,),
+            ).fetchone()
+        candidates: list[tuple[str, dict[str, Any]]] = []
+        if audit_row:
+            try:
+                p = json.loads(audit_row["metadata"])
+                if isinstance(p, dict) and isinstance(p.get("ui_context"), dict):
+                    candidates.append((str(audit_row["created_at"] or ""), p["ui_context"]))
+            except ValueError:
+                pass
+        if ev_row:
+            try:
+                p = json.loads(ev_row["payload"])
+                if isinstance(p, dict) and isinstance(p.get("ui_context"), dict):
+                    candidates.append((str(ev_row["created_at"] or ""), p["ui_context"]))
+            except ValueError:
+                pass
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        for _, ui_ctx in candidates:
+            pinned = ui_ctx.get("pinned_parms")
+            if isinstance(pinned, list):
+                return pinned if pinned else None
+        return None
 
     def append_audit(
         self, thread_id: str, run_id: str, kind: str, metadata: dict[str, Any]

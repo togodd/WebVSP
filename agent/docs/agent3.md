@@ -18,8 +18,8 @@ persisted in `a3_messages` + `a3_events` inside `agent.db`). Schema size is obse
 | `run_python` | Execute inline or `/work/.../*.py` scripts (`openvsp`/`vspkit` on Native/WASM OR `aerolib` multi-physics, ledger & artifact reads on backend) |
 | `vsp_analyze` | Parallel multi-modal native OpenVSP analyses (mass, drag, VSPAERO sweep/stability, wave drag, blade element, FEA, CAD exports) |
 | `vsp_render` | Native orthographic, detail, X-Ray, section-sheet, blueprint-overlay & custom-camera PNG renders with deterministic geometry audits |
-| `fs_read` | Paginated line-numbered reads and directory listing over `/work`, `/skills`, `/priors`, and `/docs/api/{aerolib,vspkit,components}` |
-| `fs_write` | Workspace file create/overwrite/line-range edit (with Python syntax checking), `mkdir`, `delete`, atomic `save_candidate`, `open_model`, and `apply_live` |
+| `fs_read` | Paginated line-numbered reads, directory listing, and search over `/work`, `/knowledge`, `/skills`, `/priors`, and `/docs/api/{aerolib,vspkit,components}` |
+| `fs_write` | Workspace file create/overwrite/edit (with Python syntax checking), `mkdir`, `rename`, `delete`, atomic `save_candidate`, `open_model`, and `apply_live` |
 | `ask_user` | Durable human clarification questions with optional choices and custom answers |
 
 Public project, ledger, task and Inspector evidence REST APIs remain available independently of the model surface.
@@ -33,10 +33,10 @@ browser Workers (`web/frontend/src/agent/isolated/`). Browser VSPAERO uses a fre
 per invocation. The agent never replaces an OpenVSP screen or edits the live model through an
 isolated operation.
 
-`workspace(action="freeze_live")` or `workspace(action="freeze_blank")` produces a frozen base;
-`vsp_edit` or `vsp_python` produces a new candidate.
-Read native parameters/drivers before modifying coupled wing dimensions, and reopen the
-saved model to verify dimensions, airfoils, hierarchy, sets and controls. Native
+`run_python(runtime="vsp", snapshot_ref="blank"|"live"|"/work/..."|candidate_ref, ...)` executes
+parametric `openvsp`/`vspkit` modeling scripts on an isolated frozen snapshot and returns a new
+immutable `candidate_ref`. Read native parameters/drivers before modifying coupled wing dimensions,
+and reopen the saved model to verify dimensions, airfoils, hierarchy, sets and controls. Native
 ReadFileAirfoil handles supported Selig/Lednicer files; analytic profiles use native
 section types. `vk.help()` exposes actual helper signatures, and `vk.add_*` returns a
 dictionary whose `geom_id` identifies the geometry. Temporary Python files live only
@@ -73,10 +73,10 @@ residual checks. Other supported cases use a bounded search. A solver exit of ze
 a mesh image or finite coefficients alone never establishes convergence or stability.
 
 Each successful analysis stores a complete JSON evidence artifact and separately
-hashed native products. Model-facing ToolMessages allow up to 12,000 serialized
-UTF-8 bytes by default and 16,000 for on-demand Skills loaded via `knowledge(action="skill_load")`.
-Compact calculation previews retain their smaller budget. Truncated receipts identify
-omitted detail and point to complete evidence. Invalid values,
+hashed native products. Model-facing tool results allow up to 32,000 serialized
+UTF-8 characters with structured truncation preserving stdout and key metrics, while
+complete evidence stays addressable via `al.artifacts.read_json(ref)` or `fs_read`.
+Truncated receipts identify omitted detail and point to complete evidence. Invalid values,
 incomplete/duplicate coverage, snapshot or reference mismatch fail validation. Failed
 or unconverged studies retain their evidence and must be reported as such. Aerodynamic
 comparison requires matching source lineage, solver/flow/reference settings and quality.
@@ -96,26 +96,26 @@ compaction persisted as `role='summary'` rows in `a3_messages` when context exce
 enabled skill paths, confirmed memory, `<ledger_brief>`, `<pinned_parms>`,
 `<manual_model_edits>`, and `<installed_components>` without breaking strict role alternation.
 
-Usage is reserved before work. `vsp_python` declares an explicit native solver-launch budget
-(`max_solver_launches`, default zero); multi-modality `vsp_analyze` batches and solver calls
-reserve expected launches and refund verified unused launches. A verified cache hit consumes no new solver launch. Failed or uncertain work
-remains charged unless the receipt proves actual usage. Budget increases follow the
-existing approval policy. Call limits are runaway guards, not evidence of a completed
-design or an optimum.
+`run_python(runtime="vsp")` declares an explicit native solver-launch budget
+(`max_solver_launches`, default zero); prefer `vsp_analyze` for native solvers and sweeps.
+Engineering scripts (`runtime="engineering"`) execute inside an isolated child process with a
+stripped environment, `sys.addaudithook` filesystem lockdown, and `workspace_write` policy
+enforcement. Per-turn step limits (`WEBVSP_AGENT_MAX_STEPS`) act as runaway guards, pausing
+cleanly so the user can resume at any time.
 
 ## Workspace and approvals
 
 Browser calls bind to the run's captured session. A missing session returns
 `HOST_OFFLINE`; another tab is never selected as a fallback. Candidate work does not
-apply live. Live apply/open, destructive cleanup, overwrite, live Python and budget
-increases retain their existing approval and grant policy. Skills grant no permission.
+apply live until promoted via `fs_write(action="apply_live")` or live viewport sync.
+Live apply/open and workspace mutations follow `a3_permission_policy` (`allow`/`ask`/`deny`)
+and action-scoped grants (`fs_write:<action>`). Skills grant no permission.
 
-Use `workspace(action="save_candidate", candidate_ref=..., path="/work/...")` for a
-requested model copy. Success requires committed IndexedDB bytes with the candidate
-SHA-256. A live read or download does not prove durable delivery. An uncertain save
-fences additional writes/model calls in that run, records a runtime notice and pauses
-active stages. Cleanup uses plan/apply/restore receipts and reversible trash. A live
-file deletion and a failed durable checkpoint are distinct outcomes.
+Use `fs_write(action="save_candidate", candidate_ref=..., path="/work/...")` for a
+requested model copy. Server-side project `/work` is authoritative in Docker mode and
+mirrors bidirectionally with the browser WASM workspace FS (`GET/PUT/POST/DELETE
+/api/projects/{id}/workspace/*`). A live file deletion and a failed durable checkpoint
+remain distinct outcomes.
 
 ## Durable runtime and API
 
@@ -141,9 +141,8 @@ Deployment upgrades also require a consistent backup of the entire data director
 
 Four bundled methods are seeded into reference scope: `aircraft-concept-design`,
 `openvsp-native-modeling`, `aero-stability-analysis`, and `verification-and-delivery`.
-Metadata loads into context; `knowledge(action="skill_load", ...)` retrieves selected
-instructions/references. Each runtime instance pins the first loaded digest. This is
-not a durable thread-wide pin across turns.
+Enabled skill paths are surfaced in `<workspace_state>`, and `fs_read(path="/skills/...")`
+retrieves instructions and references on demand.
 
 Installation grants nothing. `/skills/trial` validates manifest identity, manifest
 content digest and the method-only policy without executing solver fixtures.
@@ -152,7 +151,8 @@ cannot pass method-only validation or run through a Skill tool. Retired generate
 packages are archived outside the active catalogue; digest-pinned historical text
 reports unavailable dependencies. User packages and records remain intact.
 
-Knowledge uses local FTS5/vector storage through a LangChain VectorStore adapter.
+Knowledge uses local SQLite FTS5 + optional `sqlite-vec` vector storage (`app/agent3/knowledge.py`),
+exposed to the model via `fs_read(path="/knowledge", pattern="...")`.
 Generation publication is atomic; failed ingestion retains the prior active version.
 Search results cite source, page/heading, generation and quote. Deleted sources retain
 tombstone metadata so historical citations remain resolvable. Reference scope and

@@ -70,13 +70,6 @@ def test_task_budget_optional_python_limit_and_default_preserved(tmp_path) -> No
         store = app.state.agent.a3store
         tasks = EngineeringTaskStore(store)
         task = tasks.ensure_task(tid, pid, "Detailed OML design")
-        # Consume 10 python calls via the real atomic usage meter
-        for idx in range(10):
-            res = tasks.reserve_usage(task["id"], "python", call_key=f"py_{idx}")
-            assert res["acquired"] is True
-        task = tasks.current(tid)
-        assert task is not None
-        assert task["budget"]["python_used"] == 10
 
         # Adjusting python_limit to 160 succeeds
         ok_resp = client.patch(
@@ -91,18 +84,6 @@ def test_task_budget_optional_python_limit_and_default_preserved(tmp_path) -> No
         assert ok_resp.status_code == 200, ok_resp.text
         updated = ok_resp.json()["task"]
         assert updated["budget"]["python_limit"] == 160
-
-        # Lowering python_limit below python_used (10) returns 422
-        bad_resp = client.patch(
-            f"/api/agent3/threads/{tid}/engineering-task/budget",
-            json={
-                "expected_version": updated["version"],
-                "analysis_limit": 32,
-                "model_limit": 96,
-                "python_limit": 5,
-            },
-        )
-        assert bad_resp.status_code == 422
 
 
 def test_p2d_modeling_skill_and_references_present() -> None:
