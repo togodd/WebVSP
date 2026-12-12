@@ -40,10 +40,16 @@ _PRIORITY_DATA_KEYS = (
     "snapshot_ref",
     "base_ref",
     "script_ref",
+    "snapshot_ref",
     "snapshot_sha256",
+    "errors",
+    "diagnostic",
     "artifact_ref",
     "artifact_id",
     "evidence_map",
+    "results_by_analysis",
+    "citation_note",
+    "metrics",
     "batch",
     "digest",
     "view_image",
@@ -57,7 +63,6 @@ _PRIORITY_DATA_KEYS = (
     "products",
     "files_written",
     "stdout",
-    "errors",
     "code",
     "error",
     "next_action",
@@ -115,6 +120,7 @@ def _slim_value(val: Any, budget: int) -> Any:
                         "name",
                         "status",
                         "ok",
+                        "code",
                         "artifact_ref",
                         "artifact_id",
                         "evidence",
@@ -123,6 +129,7 @@ def _slim_value(val: Any, budget: int) -> Any:
                         "path",
                         "summary",
                         "error",
+                        "diagnostic",
                         "warnings",
                         "digest",
                         "metrics",
@@ -139,7 +146,7 @@ def _slim_value(val: Any, budget: int) -> Any:
                         break
                     share = max(48, rem_k // max(1, n_keys - idx_k))
                     # Reserve extra room for digest/next_action/metrics within the item budget.
-                    if ik in {"digest", "metrics", "next_action", "error"}:
+                    if ik in {"digest", "metrics", "next_action", "error", "diagnostic"}:
                         share = max(share, int(rem_k * 0.55))
                     val_budget = max(32, min(share, rem_k) - len(json.dumps(ik, ensure_ascii=False)) - 4)
                     sub = _slim_value(item[ik], val_budget)
@@ -192,7 +199,9 @@ def _canonical_tool_sig(tc_name: str, tc_args: dict[str, Any]) -> tuple[str, str
     """Canonicalize tool arguments by stripping cosmetic labels and collapsing whitespace in inline code."""
     cleaned: dict[str, Any] = {}
     for k, v in tc_args.items():
-        if k in _COSMETIC_ARG_KEYS:
+        # Only run_python accepts these fields. Removing an unsupported field
+        # from another tool is a validation repair, not a duplicate call.
+        if tc_name == "run_python" and k in _COSMETIC_ARG_KEYS:
             continue
         if k == "code" and isinstance(v, str):
             cleaned[k] = re.sub(r"\s+", " ", v).strip()
@@ -286,23 +295,20 @@ def _step_pacing_note(cur_step: int, max_steps: int) -> str | None:
     if cur_step >= urgent_at:
         return (
             f"URGENT FINAL PACING (step {cur_step}/{max_steps}): Almost out of steps! "
-            "Stop all further exploration/edits. If a verified candidate is not yet saved to /work, "
-            "call fs_write(action='save_candidate', ...) NOW, and immediately deliver your complete "
-            "Chief-Engineer final report with all measured results, file paths, and caveats."
+            "Stop exploration. Complete only outstanding required and authorized deliverables, "
+            "then report verified results and any unmet requirements."
         )
     if cur_step >= warn_at:
         return (
             f"PACING WARNING (step {cur_step}/{max_steps}): Approaching step limit. "
-            "Do NOT start new geometry redesigns or raw artifact probing. Finish any remaining "
-            "verification/CAD export + fs_write(action='save_candidate') in the next 1–3 calls, "
-            "then deliver your complete Chief-Engineer final report."
+            "Prioritize the remaining verification or delivery required by the user. "
+            "Do not start optional work or introduce new side effects."
         )
     mid_steps = {s for s in (int(max_steps * 0.50), int(max_steps * 0.65)) if s < warn_at}
     if cur_step in mid_steps:
         return (
             f"PACING (step {cur_step}/{max_steps}): Past halfway in step budget. "
-            "Wrap up minor geometry/micro-tweaks and transition promptly to native vsp_analyze, "
-            "al.buildup/ledger closure, fs_write(action='save_candidate'), and your final report."
+            "Check which requested outcomes still lack evidence and focus remaining calls on those."
         )
     return None
 
@@ -1305,8 +1311,8 @@ class NativeRuntime(Runtime):
                 self.store.append_event(thread.id, "run_state", {"status": "waiting_approval"}, run.id)
                 return True
 
-            # Break canonical duplicate calls across a rolling 8-turn window (stripping cosmetic
-            # `label`/`decision_note`) AND break near-duplicate inline engineering Python spinning
+            # Break canonical duplicate calls across a rolling 8-turn window AND
+            # break near-duplicate inline engineering Python spinning
             # (e.g. incrementing a single bound or probing one dict index per turn) without ever
             # hiding tools or blocking legitimate file-edited VSP iterations.
             is_eng_inline = False
@@ -1321,10 +1327,9 @@ class NativeRuntime(Runtime):
                         ok=False,
                         error=(
                             f"DUPLICATE_CALL: You recently executed `{tc_name}` with equivalent arguments "
-                            "(changing only `label` or cycling prior indices does not produce new information) "
-                            "and already have its result above. Move forward immediately to the next engineering "
-                            "phase (consolidate remaining math into one script, build 3D CAD via `fs_write('/work/build.py')` "
-                            "+ `run_python(runtime='vsp')`, run `vsp_analyze`, save `.vsp3`, or present your final answer)."
+                            "and its result is already available. Use that evidence. If the remaining work is "
+                            "blocked by a missing input, report the verified results and name the blocker. "
+                            "Only make another call if it can supply a specific missing result."
                         ),
                         summary=f"Skipped duplicate `{tc_name}` call.",
                         data={"code": "DUPLICATE_CALL"},
@@ -1354,12 +1359,9 @@ class NativeRuntime(Runtime):
                                     ok=False,
                                     error=(
                                         "SPIN_DETECTED: You have run multiple nearly identical inline engineering Python "
-                                        "snippets in a row without advancing the workflow. Stop micro-probing individual "
-                                        "indices or incrementing bounds — you ALREADY have the quantitative sizing/feasibility "
-                                        "data above. Either run ONE genuinely new consolidated script for all remaining math, "
-                                        "OR move immediately to the next phase (`fs_write('/work/build.py')` + "
-                                        "`run_python(runtime='vsp')`, `vsp_analyze`, `fs_write(action='save_candidate')`, "
-                                        "or write your final engineering report to the user)."
+                                        "snippets in a row without advancing the workflow. Use the evidence already returned. "
+                                        "If a specific required result remains missing, retrieve or compute it in one new "
+                                        "consolidated call; otherwise report the verified results and remaining blockers."
                                     ),
                                     summary="Blocked near-duplicate inline engineering Python spin.",
                                     data={"code": "SPIN_DETECTED"},

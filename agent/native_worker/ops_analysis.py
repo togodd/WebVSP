@@ -763,6 +763,16 @@ def run_generic_analysis(snapshot_sha: str, options: dict[str, Any], workdir: Pa
             set_analysis_input(native_name, name, val)
             applied_overrides[name] = [val]
 
+        if kind == "parasite_drag":
+            if vsp.GetIntAnalysisInput(native_name, "UseModeFlag")[0]:
+                mode_id = vsp.GetStringAnalysisInput(native_name, "ModeID")[0]
+                geom_set, _ = resolve_mode(mode_id)
+            else:
+                geom_set = vsp.GetIntAnalysisInput(native_name, "GeomSet")[0]
+            if geom_set is None or not 0 <= geom_set < vsp.GetNumSets():
+                raise ValueError(f"Parasite drag geometry set {geom_set} does not exist on this snapshot")
+            if not any(vsp.GetSetFlag(geom, geom_set) for geom in vsp.FindGeoms()):
+                raise ValueError(f"Parasite drag geometry set {geom_set} has no members on this snapshot")
         res_id = vsp.ExecAnalysis(native_name)
         if not res_id:
             raise ValueError("Native analysis returned no result")

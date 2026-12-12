@@ -6,6 +6,7 @@ import { runSweep } from './solver'
 import { computeCompMass } from './compMass'
 import { createModelQueries } from './model'
 import { nativeInputOverrides, verifyNativeInputs, verifyParasiteFlow } from './nativeInputs'
+import { geometryFailure } from './workerErrors'
 
 const analyses = { parasite_drag: 'ParasiteDrag', wave_drag: 'WaveDrag', eminton_lord: 'EmintonLord', blade_element: 'BladeElement',
   geometry_check: 'GeometryAnalysis', surface_intersection: 'SurfaceIntersection', fea_mesh: 'FeaMeshAnalysis', export_cad: 'DegenGeom', planar_slice: 'PlanarSlice', projection: 'Projection', degen_geom: 'DegenGeom', surface_patches: 'SurfacePatches', degen_geom_mesh: 'DegenGeomMesh' } as const
@@ -301,6 +302,28 @@ export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, 
       }
       const suffix = { int: 'Int', double: 'Double', string: 'String' }[binding.type]
       await call(`liveAnalysisSet${suffix}`, analysis, packet(name, ...binding.values))
+    }
+    if (options.analysis === 'parasite_drag') {
+      const [useMode] = await call<number[]>('liveAnalysisGetInt', analysis, 'UseModeFlag')
+      const model = createModelQueries(call)
+      let [set] = await call<number[]>('liveAnalysisGetInt', analysis, 'GeomSet')
+      if (useMode) {
+        const [mode] = await call<string[]>('liveAnalysisGetString', analysis, 'ModeID')
+        if (!(await model.api<string[]>('GetAllModes', 'V0')).includes(mode)) {
+          throw geometryFailure('INVALID_GEOM_MODE', 'preflight', 'Parasite drag Mode does not exist on this snapshot.',
+            'Use a valid Mode from this snapshot or disable Mode selection.', { mode_id: mode })
+        }
+        const parm = await call<string>('liveParmFind', mode, 'Sets\x1fNormalSet')
+        set = Number((await model.getParm(parm)).value)
+      }
+      const count = await call<number>('liveNumSets')
+      const valid = Number.isInteger(set) && set >= 0 && set < count
+      if (!valid || !(await call<string[]>('liveGeomSetAtIndex', '', '', set)).length) {
+        throw geometryFailure(valid ? 'EMPTY_GEOM_SET' : 'INVALID_GEOM_SET', 'preflight',
+          `Parasite drag geometry set ${set} ${valid ? 'has no members' : 'does not exist'} on this snapshot.`,
+          'Confirm a nonempty outer-mold-line set. Keep any independent successful receipts; retry only the affected analysis.',
+          { GeomSet: set, set_count: count, use_mode: Boolean(useMode) })
+      }
     }
     const root = await call<string>('liveAnalysisRun', analysis)
     if (!root) throw new Error('Native analysis returned no result')

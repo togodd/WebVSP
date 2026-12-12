@@ -204,11 +204,23 @@ def _smart_error_hint(exc: BaseException | None, exc_type: str, msg: str, sandbo
             "Filter for positive values (cl > 0) or use max(0.0, cl)**1.5."
         )
     if exc_type == "TypeError" and ("unexpected keyword argument" in msg or "missing" in msg):
-        for name in dir(sandbox_aero):
-            if not name.startswith("_") and f"{name}()" in msg:
-                fn = getattr(sandbox_aero, name, None)
+        target = re.match(r"(?:TypeError:\s*)?([\w.]+)\(\)", msg)
+        if target:
+            parts = target[1].split(".")
+            name = parts[-1]
+            if not name.startswith("_"):
+                if len(parts) == 1:
+                    owner, path = sandbox_aero, "aerolib"
+                else:
+                    owner, path = next(
+                        ((client, f"aerolib.{attr}") for attr in ("ledger", "artifacts")
+                         if (client := getattr(sandbox_aero, attr, None)) is not None
+                         and type(client).__name__ == parts[-2]),
+                        (None, ""),
+                    )
+                fn = getattr(owner, name, None)
                 if callable(fn):
-                    return f"Signature: aerolib.{name}{inspect.signature(fn)}"
+                    return f"Signature: {path}.{name}{inspect.signature(fn)}"
     return None
 
 

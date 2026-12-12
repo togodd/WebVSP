@@ -18,6 +18,14 @@ from .common import ScopeError, _descriptor, _result
 from .limits import _CANDIDATE_TYPE
 
 
+def _batch_scope_error(analysis: str, error: ScopeError) -> dict[str, Any]:
+    entry = {"analysis": analysis, "code": error.code, "error": str(error), "next_action": error.next_action}
+    diagnostic = error.details.get("diagnostic")
+    if isinstance(diagnostic, dict):
+        entry["diagnostic"] = diagnostic
+    return entry
+
+
 def _extract_cg_triplet(raw_cg) -> list[float] | None:
     if isinstance(raw_cg, list) and len(raw_cg) == 3 and all(isinstance(v, (int, float)) for v in raw_cg):
         return [float(raw_cg[0]), float(raw_cg[1]), float(raw_cg[2])]
@@ -135,7 +143,8 @@ def _analyze_one(tools, source, options: NativeOptions):
     build = tools.browser("solver_build", {}, SolverBuild).solver_build if codec.uses_solver else None
     cache_key = hashlib.sha256(
         json.dumps(
-            {"configuration_contract": 1, "snapshot": source.content_hash, "build": build, "options": options.model_dump(mode="json")},
+            {"configuration_contract": 2 if options.analysis == "parasite_drag" else 1,
+             "snapshot": source.content_hash, "build": build, "options": options.model_dump(mode="json")},
             sort_keys=True,
         ).encode()
     ).hexdigest()
@@ -152,6 +161,7 @@ def _analyze_one(tools, source, options: NativeOptions):
         descriptor = _descriptor(item)
         payload = {
             "analysis": cached["analysis"],
+            "snapshot_ref": source.id,
             "snapshot_sha256": cached["snapshot_sha256"],
             "solver_build": cached.get("solver_build"),
             "evidence": descriptor,
@@ -159,6 +169,7 @@ def _analyze_one(tools, source, options: NativeOptions):
             "solver_launches": 0,
             "cache_hit": True,
             "digest": codec.summarize({**cached, "evidence": descriptor}, products),
+            "metrics": _extract_metric_summary(options.analysis, cached),
             "snapshot_label": tools.snapshot_label(source),
         }
         return "Reused the identical frozen-model native analysis", payload, "no_change"
@@ -222,11 +233,13 @@ def _analyze_one(tools, source, options: NativeOptions):
     )
     return "Completed native analysis on the frozen model", {
         "analysis": receipt.analysis,
+        "snapshot_ref": source.id,
         "snapshot_sha256": receipt.snapshot_sha256,
         "snapshot_label": tools.snapshot_label(source),
         "solver_launches": receipt.solver_launches,
         "solver_build": build,
         "digest": digest,
+        "metrics": _extract_metric_summary(options.analysis, evidence),
         "convergence": convergence,
         "next_action": guidance,
         "evidence": evidence_descriptor,
@@ -356,6 +369,7 @@ def execute(tools, args: AnalyzeInput):
             {
                 "analysis": evidence["analysis"],
                 "source": evidence["source"],
+                "snapshot_ref": source.id,
                 "snapshot_sha256": source.content_hash,
                 "solver_launches": 0,
                 "analysis_launches": 0,
@@ -432,7 +446,7 @@ def execute(tools, args: AnalyzeInput):
             except ScopeError as err:
                 if first_error is None:
                     first_error = err
-                errors.append({"analysis": opt.analysis, "code": err.code, "error": str(err), "next_action": err.next_action})
+                errors.append(_batch_scope_error(opt.analysis, err))
             except Exception as err:  # noqa: BLE001 - preserve completed sibling analyses
                 if first_error is None:
                     first_error = err
@@ -454,12 +468,7 @@ def execute(tools, args: AnalyzeInput):
                 except ScopeError as err:
                     if first_error is None:
                         first_error = err
-                    errors.append({
-                        "analysis": opt.analysis,
-                        "code": err.code,
-                        "error": str(err),
-                        "next_action": err.next_action,
-                    })
+                    errors.append(_batch_scope_error(opt.analysis, err))
                 except Exception as err:  # noqa: BLE001 - preserve completed sibling analyses
                     if first_error is None:
                         first_error = err
@@ -516,7 +525,7 @@ def execute(tools, args: AnalyzeInput):
                 # Only propagate ParasiteDrag freestream into VSPAERO when SI units (m, m/s) are active.
                 is_si_pd = (lu_v in (None, 2)) and (vu_v in (None, 1))
                 if is_si_pd:
-                    for src_key, dst_key in (("vinf", "Vinf"), ("mach", "MachStart"), ("rho", "Rho"), ("re_l", "Re_L")):
+                    for src_key, dst_key in (("vinf", "Vinf"), ("mach", "MachStart"), ("rho", "Rho"), ("re_per_length", "Re_L"), ("sref", "Sref")):
                         val = fs.get(src_key)
                         if isinstance(val, (int, float)) and not isinstance(val, bool) and val > 0:
                             p1_flow[dst_key] = float(val)
@@ -589,6 +598,7 @@ def execute(tools, args: AnalyzeInput):
             "summary": summary,
             "effect": effect,
             "analysis": options.analysis,
+            "metrics": payload.get("metrics", {}),
             "duration_ms": elapsed_ms,
             "digest": payload.get("digest"),
             "evidence": ev,
@@ -668,11 +678,33 @@ def execute(tools, args: AnalyzeInput):
     fresh_analyses = sum(1 for item in items if not item.get("cache_hit"))
     analysis_launches = fresh_analyses + len(errors)
     all_cached = bool(items) and fresh_analyses == 0 and not errors
+    results_by_analysis = {}
+    for item in items:
+        analysis = item["analysis"]
+        headline = {"artifact_ref": evidence_map.get(analysis), **item["metrics"]}
+        if analysis == "parasite_drag":
+            digest = item["digest"] or {}
+            drag = digest.get("drag") or {}
+            flow = digest.get("freestream") or {}
+            if "parasite_force_n" in drag:
+                headline.update(
+                    parasite_force_n=drag["parasite_force_n"],
+                    dynamic_pressure_pa=flow.get("dynamic_pressure_pa"),
+                    sref_m2=flow.get("sref"),
+                    vinf_m_s=flow.get("vinf"),
+                )
+                if drag.get("equivalent_flat_plate_area_unit") == "f (m^2)":
+                    headline["equivalent_flat_plate_area_m2"] = drag.get("equivalent_flat_plate_area")
+        results_by_analysis[analysis] = headline
+    citation_note = "Put each full artifact_ref from results_by_analysis beside its reported result, including results reused from prior turns. Snapshot hashes identify the model, not the analysis."
     return _result(
         summary_text,
         {
+            "results_by_analysis": results_by_analysis,
+            "citation_note": citation_note,
             "batch": items,
             "evidence_map": evidence_map,
+            "snapshot_ref": source.id,
             "snapshot_sha256": source.content_hash,
             "analysis_count": len(items),
             "analysis_launches": analysis_launches,

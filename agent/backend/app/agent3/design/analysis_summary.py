@@ -531,9 +531,25 @@ def summarize_parasite_drag(evidence: dict[str, Any], products: list[dict[str, A
     }
     digest["drag"] = {
         "total_cd0": pd_fields.get("Total_CD_Total"),
-        "total_f": pd_fields.get("Total_f_Total"),
+        "equivalent_flat_plate_area": pd_fields.get("Total_f_Total"),
+        "equivalent_flat_plate_area_unit": pd_fields.get("f_Label"),
         "excres_cd": pd_fields.get("Excres_CD_Total"),
     }
+    # Manual Re/L mode need not specify a physical density or airspeed.
+    # Use native result labels as the unit authority, not requested settings.
+    if (
+        pd_fields.get("FreestreamPropChoice") in (0, 1, 2, 3, 4)
+        and pd_fields.get("Sref_Label") == "S_ref (m^2)"
+        and pd_fields.get("Vinf_Label") == "Vinf (m/s)"
+        and pd_fields.get("Rho_Label") == "Density (kg/m^3)"
+    ):
+        sref, vinf, rho, cd0 = (pd_fields.get(key) for key in ("FC_Sref", "FC_Vinf", "FC_Rho", "Total_CD_Total"))
+        if all(type(value) in (int, float) for value in (sref, vinf, rho, cd0)) and sref > 0 and vinf >= 0 and rho > 0 and cd0 >= 0:
+            dynamic_pressure_pa = 0.5 * rho * vinf * vinf
+            force_n = dynamic_pressure_pa * (cd0 * sref)
+            if math.isfinite(force_n):
+                digest["freestream"]["dynamic_pressure_pa"] = dynamic_pressure_pa
+                digest["drag"]["parasite_force_n"] = force_n
     if pd_obj:
         raw_map = {f.get("name"): f.get("value") for f in pd_obj.get("fields", []) if isinstance(f, dict)}
         labels = raw_map.get("Comp_Label") if isinstance(raw_map.get("Comp_Label"), list) else []
@@ -569,6 +585,8 @@ def summarize_parasite_drag(evidence: dict[str, Any], products: list[dict[str, A
         "AltLengthUnit": _compact_scalar(eff.get("AltLengthUnit")),
         "FreestreamPropChoice": _compact_scalar(eff.get("FreestreamPropChoice")),
         "Vinf_Label": pd_fields.get("Vinf_Label"),
+        "Sref_Label": pd_fields.get("Sref_Label"),
+        "Rho_Label": pd_fields.get("Rho_Label"),
         "Alt_Label": pd_fields.get("Alt_Label"),
     }
     digest["effective_inputs"] = {

@@ -16,7 +16,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from app.agent3.design.analysis_options import AnalyzeInput
+from app.agent3.design.analysis_options import AnalyzeInput, FlowSpec, ReferenceSpec
 from app.agent3.design.analysis_tool import execute as run_native_analysis
 from app.agent3.design.common import Number, ScopeError, _failure
 from app.agent3.design.limits import _BASE_TYPE
@@ -90,7 +90,7 @@ class AnalyzeV5Input(BaseModel):
     snapshot_ref: str = Field(
         min_length=1,
         max_length=4096,
-        description="Frozen snapshot/candidate ref, '/work/<file>.vsp3', or 'live' to freeze current model.",
+        description="Frozen snapshot/candidate ref, '/work/<file>.vsp3' to analyze exact workspace bytes, or 'live' to freeze the current model.",
     )
     analyses: list[NativeAnalysisName] | None = Field(
         default=None,
@@ -98,16 +98,13 @@ class AnalyzeV5Input(BaseModel):
         max_length=6,
         description="One or more native OpenVSP analyses to run in parallel on one frozen snapshot.",
     )
-    flow: dict[str, Any] | None = Field(
+    flow: FlowSpec | None = Field(
         default=None,
-        description=(
-            "Flight condition (altitude_m, mach, vinf_m_s, re_cref, alpha_deg [single number or uniformly spaced list] "
-            "or alpha_start_deg/alpha_end_deg/alpha_points, stability_alpha_deg, beta_deg, wake_iter)."
-        ),
+        description="Shared flight condition. Use a single alpha_deg, uniformly spaced alpha_deg list, or a start/end/points grid.",
     )
-    reference: dict[str, Any] | None = Field(
+    reference: ReferenceSpec | None = Field(
         default=None,
-        description="Reference geometry & sets (sref, bref, cref, cg='auto_from_mass'|[x,y,z], oml_set, lifting_set, mass_set, length_unit, mass_mode).",
+        description="Shared reference dimensions, CG and integer geometry sets.",
     )
     options: dict[str, Any] | None = Field(
         default=None,
@@ -126,14 +123,6 @@ class AnalyzeV5Input(BaseModel):
 
     @model_validator(mode="after")
     def _has_work(self) -> AnalyzeV5Input:
-        if isinstance(self.reference, dict):
-            for set_key in ("oml_set", "lifting_set", "mass_set"):
-                val = self.reference.get(set_key)
-                if isinstance(val, str):
-                    raise ValueError(
-                        f"{set_key}={val!r} must be an integer set index from vk.finalize_aircraft()['sets'] "
-                        "(typically oml_set=4, lifting_set=5, mass_set=0), not a set name string."
-                    )
         opt_analysis = (self.options or {}).get("analysis") if isinstance(self.options, dict) else None
         if self.export_format:
             if not self.analyses and not opt_analysis:
@@ -278,7 +267,11 @@ def _resolve_snapshot_ref(
             raise ScopeError(
                 "NOT_FOUND",
                 f"Workspace model not found: /work/{rel}",
-                "List '/work' with fs_read to check existing .vsp3 files.",
+                "The named file was not available at this path. Report it as missing and continue with independent inputs. "
+                "Only list the workspace if the user asked to locate an alternative or the path is ambiguous. "
+                "Retry after the file is uploaded or a corrected path is provided.",
+                stage="preflight",
+                path=f"/work/{rel}",
             )
         raw_bytes = target.read_bytes()
         if len(raw_bytes) > 32 * 1024 * 1024:
@@ -389,14 +382,7 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
         except ValidationError as err:
             return _format_validation_error(err)
 
-        payload = args.model_dump(exclude_none=True)
-        try:
-            payload["snapshot_ref"] = _resolve_snapshot_ref(
-                design_ctx, runtime, project_id, str(payload.get("snapshot_ref") or ""), allow_blank=False
-            )
-        except ScopeError as err:
-            return _failure(err)
-
+        payload = args.model_dump(exclude_unset=True, exclude_none=True)
         export_fmt = payload.pop("export_format", None)
         if export_fmt:
             analyses = payload.get("analyses") or []
@@ -415,7 +401,8 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
 
         try:
             parsed = AnalyzeInput.model_validate(payload)
-            return run_native_analysis(design_ctx, parsed)
+            resolved_ref = _resolve_snapshot_ref(design_ctx, runtime, project_id, parsed.snapshot_ref)
+            return run_native_analysis(design_ctx, parsed.model_copy(update={"snapshot_ref": resolved_ref}))
         except ValidationError as err:
             return _format_validation_error(err)
         except ScopeError as err:
@@ -470,7 +457,8 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
                 description=(
                     "Run one or more native OpenVSP analyses in parallel on a frozen snapshot "
                     "(comp_mass, parasite_drag, vspaero_sweep, vspaero_stability, wave_drag, blade_element, export_cad, etc.). "
-                    "Returns compact metrics and evidence artifact_refs readable via `aero.artifacts.read_json(ref)`."
+                    "Use the returned metrics (results_by_analysis for a batch) and evidence artifact_refs in your report. "
+                    "Read the full artifact via aero.artifacts.read_json(ref) only for required details absent from the receipt."
                 ),
                 parameters=_clean_json_schema(AnalyzeV5Input),
                 effect="artifact",

@@ -456,7 +456,14 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
                 " Edit the failing line in `/work/build.py` with fs_write(action='edit', old_text=..., text=...) "
                 "and re-run run_python(runtime='vsp') without resending the full script."
             )
-            if "SetBasisUnits" in message and "AttributeError" in message:
+            if "Parameter ID is required" in message:
+                error.next_action = (
+                    "Check the lookup result before calling GetParmVal or SetParmValUpdate. "
+                    "Use vsp.FindParm(geom_id, name, group), not (geom_id, group, name); "
+                    "if the ID is empty, use vk.find_parms(geom_id, name) to confirm the exact group. "
+                    "Retry on the same snapshot_ref with the corrected lookup."
+                )
+            elif "SetBasisUnits" in message and "AttributeError" in message:
                 error.next_action = (
                     "Remove SetBasisUnits and retry on the same snapshot_ref. "
                     "Enter geometry and mass in the declared units." + patch_hint

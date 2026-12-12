@@ -333,9 +333,10 @@ class ReferenceSpec(Strict):
     bref: float | None = Field(default=None, gt=0, le=1e6)
     cref: float | None = Field(default=None, gt=0, le=1e6)
     cg: Literal["auto_from_mass"] | list[float] | None = None
-    oml_set: int | None = Field(default=None, ge=0, le=999)
-    mass_set: int | None = Field(default=None, ge=0, le=999)
-    lifting_set: int | None = Field(default=None, ge=0, le=999)
+    oml_set: int | None = Field(default=None, ge=0, le=999, description="Shared OpenVSP outer-mold-line set for drag and CompGeom. For a set specified only for parasite drag, use parasite_drag_set instead.")
+    parasite_drag_set: int | None = Field(default=None, ge=0, le=999, description="OpenVSP set for parasite drag only. Does not select geometry for CompGeom, MassProp, WaveDrag or VSPAERO.")
+    mass_set: int | None = Field(default=None, ge=0, le=999, description="OpenVSP MassProp set; 0 selects all geometries. Does not override the separate CompGeom set.")
+    lifting_set: int | None = Field(default=None, ge=0, le=999, description="Integer OpenVSP thin lifting set index.")
     length_unit: Literal["m", "ft", "native"] = "m"
     mass_mode: Literal["stored", "effective_solid"] = "stored"
     stored_mass_unit: Literal["kg", "lbm", "slug"] = "kg"
@@ -472,8 +473,9 @@ def _apply_declarative_flow_and_reference(
             if ref.sref is not None and not ({"Sref", "sref", "ref_area", "RefArea", "S_ref"} & explicit_pd_keys):
                 pd_defaults["Sref"] = float(ref.sref)
                 pd_defaults["RefFlag"] = 0
-            if ref.oml_set is not None and not ({"GeomSet", "geom_set"} & explicit_pd_keys):
-                pd_defaults["GeomSet"] = int(ref.oml_set)
+            pd_set = ref.parasite_drag_set if ref.parasite_drag_set is not None else ref.oml_set
+            if pd_set is not None and not ({"GeomSet", "geom_set"} & explicit_pd_keys):
+                pd_defaults["GeomSet"] = pd_set
         if analyses is None and opts.get("analysis") == "parasite_drag":
             opts["settings"] = {**pd_defaults, **existing}
         else:
@@ -576,7 +578,7 @@ def _apply_declarative_flow_and_reference(
 
 
 class AnalyzeInput(Strict):
-    snapshot_ref: Identifier
+    snapshot_ref: str = Field(min_length=1, max_length=4096)
     options: NativeOptions | None = None
     polar_path: str | None = Field(default=None, max_length=1024)
     analyses: list[str] | None = Field(default=None, min_length=1, max_length=6)
