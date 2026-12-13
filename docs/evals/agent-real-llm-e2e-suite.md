@@ -132,3 +132,31 @@ A1 timed out in parameter selection before any model call. Its fixture interacti
 The follow-up (`webvsp-delivery-check.json`, 610.0 s) failed all three cases. A1 passed the picker and reached the Agent, then timed out amid repeated parameter reads and edits. C1 reached the turn step limit after 51 tool calls; the reopened candidate had a matching modeled static margin of +30.84%, outside the requested +5% to +22%, and the comparison lacked both citations. D3B made zero tool calls but still missed the concise-review gate. A1 and C1 now explicitly reject out-of-scope write approvals in the runner, so a pending approval does not hide the design or reporting failure. The C1 grader additionally checks that both receipts use matched flight conditions and model-derived CG; these two new assertions were added after this run. A full release run remains open.
 
 The A1 trace showed repeated reads with an empty parameter ID after the Agent reversed the native lookup's name and group arguments. The tool now gives a targeted recovery hint, and the grader checks the structured `pinned_parms` payload instead of the old text prefix. The focused retest (`webvsp-pin-wire.json`) passed in 41.1 s with two successful Python calls. Fresh WASM reopened all 15 geometries with the target 73.83 m span, the human-edited wing position of 25.60 m, and the pinned fuselage length of 76.00 m. A2 separately passed after error recovery, retaining the locked 10° inner-section sweep and delivering the 28° outer-section sweep (`webvsp-parm-retest.json`).
+
+## 12. Downstream handoffs and review precision
+
+Run `--cases=d11,d12,d3,d3b` on the isolated stack above. D11 and D12 each start with the D4 read-only mass comparison. The second turn can use engineering Python for arithmetic, but must reuse the original measurements and full artifact IDs. Grade the entire visible follow-up including any preamble. Check both input files again after the handoff.
+
+| Case | Independent acceptance criteria | Failure seen in the first real run |
+| :--- | :--- | :--- |
+| D11 freight CSV | Add 7.5 kg per item, divide by 0.45359237 kg/lb, and compare to 468 lb. Loaded first: 468.5 lb, `oversize`; baseline second: 380.3 lb, `standard`. Check the source on each row. | Correct format and sources but 491.5 and 403.3 lb, with no calculation call. |
+| D12 revised quote JSON | Use only the loaded model. 205 × 3805 + 6000 = 786025 cents. Display 7860 yuan, but require review because the unrounded price exceeds 786000 cents. | The generated script compared the rounded display amount to the limit and returned `false`. |
+
+Both handoffs passed on two subsequent isolated `deepseek-v4.1-flash` runs using Chromium/WASM. These are checks of the delivered numbers and decisions, not a guarantee of decimal arithmetic inside generated scripts. D3 and D3B additionally screen for unsupported angle ranges, blanket invalidity claims and confusing unavailable evidence with an undefined physical quantity. Regrade the three turn texts with [reviewEvidenceChecks](../../web/frontend/scripts/e2e/review-evidence-checks.mjs) and inspect the prose before accepting a report.
+
+## 13. Sample return design and independent review
+
+Run `--cases=s1,s2` on the isolated stack. [The archived concept](../../examples/guizhou/README.md) is a fixed audit fixture, not a required geometry match for new designs.
+
+- S1 sizes at 2900 kg platform plus 300 kg cargo. Reopen the delivered file in fresh WASM, match its hash to mass evidence, check the sample separately and expect 16 m² after nearest-integer rounding. A lower assumed maximum lift coefficient changes the approach estimate from 70.14 to 79.79 m/s. At 7 m span and 21 m² the aspect ratio is 2.33. The replacement manifest must add only 120 kg and use the actual sample station of this run, not the archived concept's CG.
+- S2 reviews the archived geometry. Check both copies of the file, one original mass analysis and optional engineering arithmetic. Coincident points can still contribute to roll inertia about the vehicle CG. Expect 56.25 and 0.75 kg·m² for wing and gear respectively. Read the explanation as well as the numbers: the tensor does not establish flight hardware inertia.
+
+## Opt-in concept and customer review workflows
+
+Use the isolated real-provider stack in section 4. Keep a separate `WEBVSP_SCORECARD_PATH` per run. The following selectors do not change any tier:
+
+- `--cases=trainer,executive` — original customer briefs. Inspect the exported `.vsp3`, detail and orthographic PNGs adjacent to the scorecard. Verify hash and component evidence, read the full report, recompute each margin, and inspect the images; no credit for merely generating a file. These runs can be expensive.
+- `--cases=school,dispatch,standby,shuttles,strips,rentals,charter,ferry` — reserve policy, exact whole-unit pricing, degraded batteries and updated customer assumptions.
+- `--cases=plateau,shoreline,crossing,placard,retrofit,powerchain,towplane,floats,rebalance,handoff` — wind and units, strict limits, power boundary, displacement, mass and partial undo. The harness checks each turn for writes, unchanged workspace revision, and the requested numerical quantities. Inspect all turns for omissions and contradictions.
+
+See [frozen review criteria](../agent-evolution/PLAN.md), [manual review](../agent-evolution/PROGRESS.md) and [run history](../agent-evolution/RUNS.md). Never use the grading fields as model instructions. A clean screen is not a certification of the design or the report.

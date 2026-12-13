@@ -16,6 +16,7 @@ import os
 import tempfile
 import types
 from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -113,6 +114,137 @@ def atmosphere(
             base["chord_m"] = float(chord_m)
             base["re_chord"] = re_per_m * float(chord_m)
     return base
+
+
+def _budget_quantity(value: float, label: str) -> Fraction:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+        raise ValueError(f"{label} must be a nonnegative finite number")
+    return Fraction(str(value))
+
+
+def battery_draw_kw(
+    *,
+    drive_efficiency: float,
+    shaft_kw: float | None = None,
+    thrust_kw: float | None = None,
+    propeller_efficiency: float | None = None,
+    auxiliary_kw: float = 0,
+) -> float:
+    """Battery kW for one steady operating point, given exactly one power boundary.
+
+    For measured shaft power, omit propeller_efficiency. For useful thrust
+    power T*V, supply it. Efficiencies are fractions. Auxiliary loads draw
+    directly from the battery. This does not predict the power required.
+    """
+    if (shaft_kw is None) == (thrust_kw is None):
+        raise ValueError("Supply either shaft_kw or thrust_kw (T*V), not both")
+
+    def efficiency(value: float, label: str) -> Fraction:
+        fraction = _budget_quantity(value, label)
+        if not 0 < fraction <= 1:
+            raise ValueError(f"{label} must be in (0, 1]")
+        return fraction
+
+    if shaft_kw is not None:
+        if propeller_efficiency is not None:
+            raise ValueError("Omit propeller_efficiency: measured shaft_kw already includes propeller losses")
+        shaft = _budget_quantity(shaft_kw, "shaft_kw")
+    else:
+        if propeller_efficiency is None or thrust_kw is None:
+            raise ValueError("thrust_kw requires propeller_efficiency to derive shaft power")
+        shaft = _budget_quantity(thrust_kw, "thrust_kw") / efficiency(propeller_efficiency, "propeller_efficiency")
+    return float(shaft / efficiency(drive_efficiency, "drive_efficiency") + _budget_quantity(auxiliary_kw, "auxiliary_kw"))
+
+
+def transit_minutes(distance_km: float, ground_speed_m_s: float) -> float | None:
+    """Time for one constant-groundspeed leg. None means no forward progress."""
+    km = _budget_quantity(distance_km, "distance_km")
+    if (isinstance(ground_speed_m_s, bool) or not isinstance(ground_speed_m_s, (float, int))
+            or not math.isfinite(ground_speed_m_s)):
+        raise ValueError("ground_speed_m_s must be finite")
+    if not km:
+        return 0.0
+    if ground_speed_m_s <= 0:
+        return None
+    return float(km * 1000 / (60 * Fraction(str(ground_speed_m_s))))
+
+
+def whole_units(available: float, per_unit: float, *, deductions: list[float] | tuple[float, ...] = ()) -> tuple[int, float]:
+    """Return (count, remaining). Pass original decimal amounts, not float differences.
+
+    `n, left = al.whole_units(gross, cost, deductions=[setup, reserve])`.
+    A negative remainder with zero units means the fixed costs alone exceed the budget.
+    """
+    budget = _budget_quantity(available, "available")
+    for amount in deductions:
+        budget -= _budget_quantity(amount, "deduction")
+    unit = _budget_quantity(per_unit, "per_unit")
+    if not unit:
+        raise ValueError("per_unit must be positive")
+    if budget < 0:
+        return 0, float(budget)
+    count, remaining = divmod(budget, unit)
+    return count, float(remaining)
+
+
+def energy_schedule(
+    usable_kwh: float,
+    legs: list[tuple[float, float]],
+    *,
+    reserve: tuple[float, float] | None = None,
+    reserve_kwh: float | None = None,
+    deductions_kwh: list[float] | tuple[float, ...] = (),
+    flexible_kw: float | None = None,
+) -> dict[str, Any]:
+    """Check a battery schedule in (minutes, battery kW) pairs, not a performance prediction.
+
+    `legs` are fixed flying segments. Pass other known energy costs in
+    `deductions_kwh` without subtracting them in floating point first. Their
+    durations are unknown and not counted in scheduled_flying_min. Protect either a (minutes, kW) reserve
+    or a fixed reserve_kwh, never both. Omit both for net energy. For maximum whole minutes at a
+    flexible power, omit that segment from legs. A negative fixed margin means
+    even zero flexible minutes is infeasible; scheduled times then return None.
+    """
+    def segment(pair: tuple[float, float]) -> tuple[Fraction, Fraction]:
+        if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+            raise ValueError("Each leg and reserve must be a (minutes, battery_kw) pair")
+        minutes = _budget_quantity(pair[0], "minutes")
+        return minutes, minutes * _budget_quantity(pair[1], "battery_kw") / 60
+
+    available = _budget_quantity(usable_kwh, "usable_kwh")
+    fixed_min = fixed_kwh = Fraction(0)
+    by_leg = []
+    for leg in legs:
+        duration, energy = segment(leg)
+        fixed_min += duration
+        fixed_kwh += energy
+        by_leg.append(float(energy))
+    if reserve is not None and reserve_kwh is not None:
+        raise ValueError("Use reserve=(minutes, kW) OR reserve_kwh, not both. Omit both for net energy.")
+    if reserve_kwh is not None:
+        protected = _budget_quantity(reserve_kwh, "reserve_kwh")
+    else:
+        _, protected = segment(reserve if reserve is not None else (0, 0))
+    deductions = sum((_budget_quantity(v, "deduction_kwh") for v in deductions_kwh), Fraction(0))
+    fixed_kwh += deductions
+    margin = available - fixed_kwh - protected
+    result = {
+        "usable_kwh": float(available), "leg_kwh_in_order": by_leg, "fixed_flying_min": float(fixed_min), "fixed_kwh": float(fixed_kwh),
+        "deductions_kwh": float(deductions),
+        "reserve_kwh": float(protected), "required_before_flexible_kwh": float(fixed_kwh + protected),
+        "fixed_margin_kwh": float(margin), "fixed_feasible": margin >= 0,
+    }
+    if flexible_kw is not None:
+        per_min = _budget_quantity(flexible_kw, "flexible_kw") / 60
+        if not per_min:
+            raise ValueError("Omit flexible_kw for a fixed plan. A finite time limit requires positive flexible_kw.")
+        whole = margin // per_min if margin >= 0 else None
+        result.update(
+            max_whole_min=whole,
+            scheduled_flying_min=None if whole is None else float(fixed_min + whole),
+            remaining_above_reserve_kwh=None if whole is None else float(margin - whole * per_min),
+        )
+    return result
 
 
 def mission_closure(
@@ -616,6 +748,10 @@ _PUBLIC_EXPORTS: dict[str, Any] = {
     "dynamics": dynamics,
     "performance": performance,
     "buildup": buildup,
+    "battery_draw_kw": battery_draw_kw,
+    "transit_minutes": transit_minutes,
+    "whole_units": whole_units,
+    "energy_schedule": energy_schedule,
     "mission_closure": mission_closure,
     "resolve_vehicle_taxonomy": resolve_vehicle_taxonomy,
     "ledger": ledger,
@@ -653,13 +789,13 @@ _HELP_RECIPES: dict[str, str] = {
         "Pre-3D continuous Pareto sizing optimizer (IPOPT + Reverse-Mode AD). Pass kwargs directly:\n"
         "Required: propulsion_type ('electric'|'fuel'|'hybrid'|'unpowered'), altitude_m, speed_m_s, duration_s, payload_mass_kg, ar_bounds=[lo,hi], ws_bounds=[lo,hi], cl_max, thrust_weight_available, oswald_e, empty_weight_fraction, propulsive_efficiency, reserve_fraction, cd0, assumption_source.\n"
         "Propulsion-specific: electric -> battery_specific_energy_wh_kg; fuel -> engine_type ('piston'|'turboprop'|'jet') + bsfc_kg_kw_hr or tsfc_kg_n_hr.\n"
-        "Returns: {pareto_front: [...], sensitivity: {design_point: {mtow_kg, sref_m2, span_m, aspect_ratio, wing_loading_pa, ld_cruise, energy_mass_kg, ...}, ranked_sensitivities: [{variable, elasticity_mtow, ...}]}, status}\n"
+        "Returns: {pareto_front: [...], sensitivity: {design_point: {mtow_kg, sref_m2, span_m, cl, cd, ld, propulsion_mass_fraction, ...}, ranked_sensitivities: [{variable, value, d_mtow_dx, d_objective_dx, elasticity_mtow, ...}]}, status}\n"
         "Example: tr = al.tradeoff(propulsion_type='electric', altitude_m=1500, speed_m_s=28, duration_s=7200, payload_mass_kg=2.0, ar_bounds=[8,16], ws_bounds=[80,250], cl_max=1.4, thrust_weight_available=0.35, oswald_e=0.82, empty_weight_fraction=0.45, propulsive_efficiency=0.75, reserve_fraction=0.15, battery_specific_energy_wh_kg=260, cd0=0.028, assumption_source='user_input + prior')"
     ),
     "screen": (
-        "Constraint envelope screening over wing_loadings_pa:\n"
+        "Constraint envelope screening over wing_loadings_pa. Conditions accept only name, altitude_m, speed_m_s, climb_m_s (no load_factor; labels do not change the physics):\n"
         "Required: conditions=[{'name':'cruise','altitude_m':1500,'speed_m_s':28,'climb_m_s':0}], wing_loadings_pa=[80,120,160,200], cl_max, induced_factor (or aspect_ratio + oswald_e), thrust_weight_available, assumption_source, options={'propulsion_type':'electric','cd0':0.028}.\n"
-        "Returns: {status, wing_loading_pa: [...], curves: [...], required_thrust_weight: [...], feasible: [bool,...], cd0, hover}\n"
+        "Returns: {status, wing_loading_pa: [...], curves: [{name, cl, thrust_weight: [...], ...}], required_thrust_weight: [...], feasible: [bool,...], cd0, hover}\n"
         "Note: Before 3D ParasiteDrag exists, pass options={'propulsion_type':..., 'cd0': <est>}."
     ),
     "buildup": (
@@ -701,6 +837,12 @@ _HELP_RECIPES: dict[str, str] = {
         "  al.artifacts.read_json(artifact_ref) -> parsed JSON evidence\n"
         "  al.artifacts.read_text(artifact_ref) / read_bytes(artifact_ref)\n"
         "  al.artifacts.save_to_work(artifact_ref, '/work/out.stp', overwrite=True)"
+    ),
+    "whole_units": "count, remaining = al.whole_units(gross, per_unit, deductions=[setup, reserve])",
+    "energy_schedule": (
+        "al.energy_schedule(24, [(6, 42), (8, 15)], reserve=(15, 18), flexible_kw=22). "
+        "For fixed costs given as energy, pass deductions_kwh=[cost, ...] instead of pre-subtracting. "
+        "Check the original plan separately with all flying legs included and no flexible_kw."
     ),
     "mission_closure": (
         "Usually run automatically inside `al.buildup(...)` after `vsp_analyze`. For standalone pre-3D sizing use `al.tradeoff(...)`.\n"
@@ -774,6 +916,7 @@ __all__ = [
     "class2_component_weights",
     "convert",
     "dynamics",
+    "energy_schedule",
     "help",
     "ledger",
     "loads_weight",
@@ -785,4 +928,7 @@ __all__ = [
     "screen",
     "sweep",
     "tradeoff",
+    "battery_draw_kw",
+    "transit_minutes",
+    "whole_units",
 ]

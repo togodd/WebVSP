@@ -16,8 +16,10 @@ from contextlib import contextmanager
 from typing import Any
 
 from app.agent3.context_assembler import assemble_messages, maybe_compact_history
+from app.agent3.design.visual_delivery import duplicate_build_feedback
 from app.agent3.engine_executor import EngineExecutor, build_engine_executor
 from app.agent3.engineering_python import detect_python_runtime
+from app.agent3.fs_tools import checked_candidate
 from app.agent3.governance import (
     check_pinned_parms_drift,
     consecutive_error_hint,
@@ -29,7 +31,7 @@ from app.agent3.provider_client import cancel_run, stream_chat_completion
 from app.agent3.run_audit import active_audit_sink, active_tool_call
 from app.agent3.runtime import Runtime
 from app.agent3.task_state import EngineeringTaskStore, QuestionArgs
-from app.agent3.tools import approval_for
+from app.agent3.tools import ToolError, approval_for
 from app.agent3.toolset_v5 import build_v5_registry, openai_tool_schemas
 from app.compute.host import Cancelled
 from app.config import agent_max_steps
@@ -55,6 +57,8 @@ _PRIORITY_DATA_KEYS = (
     "view_image",
     "model_receipt",
     "model_identity",
+    "visual_check",
+    "visual_progress",
     "geometry_audit",
     "seam_audit",
     "slice_audit",
@@ -208,6 +212,33 @@ def _canonical_tool_sig(tc_name: str, tc_args: dict[str, Any]) -> tuple[str, str
         else:
             cleaned[k] = v
     return (tc_name, json.dumps(cleaned, sort_keys=True, ensure_ascii=False))
+
+
+def _fold_duplicate_scripts(messages: list[dict[str, Any]]) -> None:
+    """Avoid feeding the model a page of identical failed calls during recovery."""
+    rejected = set()
+    for message in reversed(messages):
+        role = message.get("role")
+        if role == "tool" and "DUPLICATE_CALL" in str(message.get("content")):
+            try:
+                receipt = json.loads(message["content"])
+            except (ValueError, TypeError):
+                continue
+            if (isinstance(receipt, dict) and receipt.get("ok") is False
+                    and isinstance(receipt.get("data"), dict) and receipt["data"].get("code") == "DUPLICATE_CALL"):
+                rejected.add(message.get("tool_call_id"))
+        elif role == "assistant" and rejected:
+            for call in message.get("tool_calls") or []:
+                fn = call.get("function") or {}
+                if call.get("id") not in rejected or fn.get("name") != "run_python":
+                    continue
+                try:
+                    args = json.loads(fn["arguments"])
+                except (ValueError, TypeError, KeyError):
+                    continue
+                if isinstance(args, dict) and isinstance(args.get("code"), str) and len(args["code"]) > 800:
+                    args["code"] = "# Rejected duplicate omitted. Reuse the prior execution receipt."
+                    fn["arguments"] = json.dumps(args, ensure_ascii=False)
 
 
 def _is_inline_engineering_call(tc_name: str, tc_args: dict[str, Any]) -> bool:
@@ -1056,6 +1087,12 @@ class NativeRuntime(Runtime):
                 if error_streak_stuck:
                     recent_errors.clear()
 
+                # Repeated inline CAD scripts dominate the next-token context. On a
+                # duplicate, omit only rejected copies on the wire. Keep the last
+                # executed source, tool IDs, errors and durable transcript intact.
+                if dup_streak[0] and wire_messages:
+                    _fold_duplicate_scripts(wire_messages)
+
                 step_num = self.store.increment_run_step(run.id)
                 cur_step = step_num
                 deltas = _DeltaBuffer(self.store, thread.id, run.id, token)
@@ -1298,6 +1335,16 @@ class NativeRuntime(Runtime):
                 self._record_tool_result(thread, run, tc_name, denied_res, pacing_note=step_pacing)
                 continue
             if decision == "ask":
+                # Avoid asking the user to approve a draft we already know cannot be saved.
+                # The write handler rechecks the exact ref after approval.
+                if (tc_name == 'fs_write' and tc_args.get('action') == 'save_candidate'
+                        and isinstance(tc_args.get('candidate_ref'), str)):
+                    try:
+                        checked_candidate(self, thread.project_id, tc_args['candidate_ref'])
+                    except ToolError as err:
+                        rejected = ToolResult(call_id=tc_id, ok=False, error=str(err), data=err.data)
+                        self._record_tool_result(thread, run, tc_name, rejected, pacing_note=step_pacing)
+                        continue
                 approval = approval_for(
                     run.id,
                     thread.id,
@@ -1322,6 +1369,8 @@ class NativeRuntime(Runtime):
                 seen_recent = cur_sig in cur_turn_sigs or any(cur_sig in s for s in recent_turn_sigs)
                 if seen_recent:
                     turn_had_dup = True
+                    is_build = tc_name == "run_python" and tc_args.get("runtime") == "vsp"
+                    recovery = duplicate_build_feedback(self) if is_build else {}
                     dup_res = ToolResult(
                         call_id=tc_id,
                         ok=False,
@@ -1331,8 +1380,8 @@ class NativeRuntime(Runtime):
                             "blocked by a missing input, report the verified results and name the blocker. "
                             "Only make another call if it can supply a specific missing result."
                         ),
-                        summary=f"Skipped duplicate `{tc_name}` call.",
-                        data={"code": "DUPLICATE_CALL"},
+                        summary=recovery.get("next_action", f"Skipped duplicate `{tc_name}` call."),
+                        data={"code": "DUPLICATE_CALL", **recovery},
                     )
                     self._record_tool_result(thread, run, tc_name, dup_res, pacing_note=step_pacing)
                     continue

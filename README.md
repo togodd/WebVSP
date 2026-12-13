@@ -73,7 +73,7 @@ see the deployment guide below. GitHub Pages continues to support the standalone
 - [agent/backend/README.md](agent/backend/README.md): run the Agent service directly for development.
 - [web/README.md](web/README.md): building, running and deploying the web app.
 - [web/wasm/README.md](web/wasm/README.md): the WebAssembly build of OpenVSP.
-- [AGENTS.md](AGENTS.md): how the code fits together, for contributors and coding agents.
+- [AGENTS.md](AGENTS.md): contributor safeguards. See the [state map](docs/architecture/map.md) for ownership.
 
 To build desktop OpenVSP itself, see the
 [OpenVSP repository](https://github.com/OpenVSP/OpenVSP) and its build instructions.

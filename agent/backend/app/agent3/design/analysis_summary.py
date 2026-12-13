@@ -250,8 +250,14 @@ def _bound_digest(digest: dict[str, Any]) -> dict[str, Any]:
         if _size() > budget:
             digest["spanwise"] = {"omitted": True, "reason": "Read full spanwise distribution from artifact_ref."}
     if isinstance(digest.get("mass_properties"), dict) and isinstance(digest["mass_properties"].get("components"), list):
-        while _size() > budget and len(digest["mass_properties"]["components"]) > 1:
-            digest["mass_properties"]["components"].pop()
+        # For combined CompGeom/MassProp, don't let the separate wetted-area
+        # preview squeeze the load manifest down to one or two components.
+        mp = digest["mass_properties"]
+        while _size() > budget and len(digest.get("components", [])) > 1:
+            digest["components"].pop()
+        while _size() > budget and len(mp["components"]) > 1:
+            mp["components"].pop()
+            mp["components_truncated"] = True
     if isinstance(digest.get("cp_slices"), dict) and isinstance(digest["cp_slices"].get("slices"), list):
         while _size() > budget and len(digest["cp_slices"]["slices"]) > 1:
             digest["cp_slices"]["slices"].pop()
@@ -447,6 +453,41 @@ def summarize_sweep(evidence: dict[str, Any], products: list[dict[str, Any]]) ->
     return _bound_digest(digest)
 
 
+def _valid_station(cg: Any) -> bool:
+    return isinstance(cg, (list, tuple)) and len(cg) == 3 and all(
+        type(value) in (int, float) and math.isfinite(value) for value in cg
+    )
+
+
+def _coincident_point_masses(components: list[dict[str, Any]], cg_m: Any) -> list[dict[str, Any]]:
+    """Flag shared stations, not duplicate weight. Only compare copies of the same geom."""
+    stations: dict[tuple[str, float, float, float], dict[str, Any]] = {}
+    for comp in components:
+        gid, cg = comp.get('geom_id'), comp.get('cg')
+        if not isinstance(gid, str) or not gid or not str(comp.get('name')).endswith('_pm'):
+            continue
+        if not _valid_station(cg):
+            continue
+        key = (gid, cg[0], cg[1], cg[2])
+        group = stations.setdefault(key, {
+            'geom_id': gid, 'name': comp['name'], 'cg': cg, 'copy_count': 0, 'subtotal_mass_kg': 0.0,
+        })
+        group['copy_count'] += 1
+        group['subtotal_mass_kg'] += float(comp['mass_kg'])
+    groups = [group for group in stations.values() if group['copy_count'] > 1][:12]
+    if _valid_station(cg_m):
+        for group in groups:
+            # The copies coincide with each other, not necessarily with the vehicle's roll axis.
+            _, y, z = group['cg']
+            dy, dz = y - cg_m[1], z - cg_m[2]
+            offset_ixx = group['subtotal_mass_kg'] * (dy * dy + dz * dz)
+            if math.isfinite(offset_ixx):
+                group['dy_from_vehicle_cg_m'] = dy
+                group['dz_from_vehicle_cg_m'] = dz
+                group['ixx_offset_about_vehicle_cg_kg_m2'] = offset_ixx
+    return groups
+
+
 def summarize_comp_mass(evidence: dict[str, Any], products: list[dict[str, Any]]) -> dict[str, Any]:
     digest, data = _base_digest(evidence, products)
     digest["totals"] = data.get("totals")
@@ -476,8 +517,17 @@ def summarize_comp_mass(evidence: dict[str, Any], products: list[dict[str, Any]]
                 {k: c[k] for k in ("name", "geom_id", "mass_kg", "cg", "volume") if k in c}
                 for c in kept
             ]
+            if len(nonzero) > len(kept):
+                compact_mp["components_truncated"] = True
             if zero_count > 0:
                 compact_mp["zero_mass_shell_count"] = zero_count
+            coincident = _coincident_point_masses(nonzero, mp.get('cg') if mp.get('length_unit') == 'm' else None)
+            if coincident:
+                compact_mp['coincident_point_masses'] = coincident
+                digest['warnings'].append(
+                    'Shared stations do not imply double counting or zero Ixx. Use reported offsets from vehicle CG: '
+                    'subtotal mass * (dy² + dz²), excluding intrinsic inertia. Actual inertia and direction of error are unknown.'
+                )
             by_name: dict[str, list[float]] = {}
             for c in nonzero:
                 nm = str(c.get("name") or "")
@@ -579,6 +629,19 @@ def summarize_parasite_drag(evidence: dict[str, Any], products: list[dict[str, A
             comp_rows.sort(key=lambda r: float(r.get("cd0") or 0.0), reverse=True)
             if comp_rows:
                 digest["components"] = comp_rows[:12]
+                # Flag a dominant term with an unusually high form factor for
+                # review. This is a screening heuristic, not a solver rejection.
+                leading = comp_rows[0]
+                total = digest.get("drag", {}).get("total_cd0")
+                if (isinstance(total, (int, float)) and total > 0 and len(comp_rows) > 1
+                        and leading.get("ff", 0) >= 10 and leading["cd0"] >= 0.5 * total):
+                    digest["drag"]["review_required"] = {
+                        "component": leading["name"], "form_factor": leading["ff"],
+                        "fraction_of_total_cd0": round(leading["cd0"] / total, 4),
+                        "reason": "One high-form-factor component dominates modeled drag. Check its geometry, "
+                                  "reference length, drag correlation and flight configuration before sizing. "
+                                  "Report sensitivity, not a general feasibility verdict; do not silently drop it.",
+                    }
     digest["units"] = {
         "LengthUnit": _compact_scalar(eff.get("LengthUnit")),
         "VelocityUnit": _compact_scalar(eff.get("VelocityUnit")),

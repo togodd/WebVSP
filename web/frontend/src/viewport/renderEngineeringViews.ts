@@ -7,6 +7,7 @@ import {
   computeSeamAudit,
   computeSectionSlices,
   drawSectionSheetCanvas,
+  sampleTopSurface,
   type AuditedPartMesh,
   type GeometryAuditSummary,
   type PartRenderMeta,
@@ -306,6 +307,9 @@ export async function renderEngineeringViews(
   if (bounds.isEmpty()) throw new Error('No finite geometry to render')
 
   const geometry_audit = computeGeometryAudit(auditedParts, bounds)
+  if (!isSingleView && viewPreset === 'ortho_4view') {
+    geometry_audit.top_surface = sampleTopSurface(auditedParts, bounds)
+  }
   let seam_audit: ReturnType<typeof computeSeamAudit> | undefined
   let mesh_quality: ReturnType<typeof computeMeshQuality> | undefined
   let slice_audit: Record<string, unknown> | undefined
@@ -318,6 +322,8 @@ export async function renderEngineeringViews(
   }
   if (auditLevel === 'detailed') {
     mesh_quality = computeMeshQuality(auditedParts)
+  }
+  if (auditLevel === 'detailed' || (auditedParts.length > 1 && auditedParts.length <= 16)) {
     seam_audit = computeSeamAudit(auditedParts, bounds)
   }
 

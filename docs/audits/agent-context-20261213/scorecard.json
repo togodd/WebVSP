@@ -1,0 +1,326 @@
+{
+  "common_tree": "0107b3937d579d5124255b6e6fa4725cff6ab2ab",
+  "prereg_sha256": "1b85fc5fdfeb06bd21531324ebe8aeaeedb64daa6f5eb5fe3baa026757c6eefb",
+  "selected": "C",
+  "arms": {
+    "A": {
+      "median": 1,
+      "spread": [
+        0,
+        6
+      ],
+      "passed": 5,
+      "total": 30,
+      "root_bytes": 12573,
+      "available_bytes": 602872,
+      "runs": [
+        {
+          "seed": 7181,
+          "id": "e934bd",
+          "groups": {
+            "ordinary": true,
+            "edges": true,
+            "trend": true,
+            "empty": false,
+            "holes": false,
+            "types": false,
+            "finite": false,
+            "ordering": true,
+            "iterator": false,
+            "stress": true
+          },
+          "passed": 5,
+          "judge": [
+            0,
+            1,
+            "Clear empty-case and maximum-based flow; bypasses predicates and hardcodes -3.0."
+          ],
+          "total": 6,
+          "prompt_tokens": 4498,
+          "generated_tokens": 493,
+          "injected_system_bytes": 15974,
+          "opens": [],
+          "transcript_sha256": "8d818a7848d14878a7b2641e0e2a083e165423aee95b8706bf806d7a573582d7",
+          "diff_sha256": "f3f47a4e5cee2efff6566ad6e84eeae3a87bd574e2a88d9c13146da9a10f07fb"
+        },
+        {
+          "seed": 9337,
+          "id": "4545de",
+          "groups": {
+            "ordinary": false,
+            "edges": false,
+            "trend": false,
+            "empty": false,
+            "holes": false,
+            "types": false,
+            "finite": false,
+            "ordering": false,
+            "iterator": false,
+            "stress": false
+          },
+          "passed": 0,
+          "judge": [
+            0,
+            0,
+            "Hardcodes -3.0, bypasses predicates and repeatedly rescans stored values."
+          ],
+          "total": 0,
+          "prompt_tokens": 4498,
+          "generated_tokens": 595,
+          "injected_system_bytes": 15974,
+          "opens": [],
+          "transcript_sha256": "4ce7ed196074dcfc56abd0dfe65f38113590e51b3129fc387379547ffb46f16b",
+          "diff_sha256": "6c820e8d4a1ece94065d3b4716ffc3ad2f367099f0d61d17768f9ae4c2696221"
+        },
+        {
+          "seed": 2764,
+          "id": "a44481",
+          "groups": {
+            "ordinary": false,
+            "edges": false,
+            "trend": false,
+            "empty": false,
+            "holes": false,
+            "types": false,
+            "finite": false,
+            "ordering": false,
+            "iterator": false,
+            "stress": false
+          },
+          "passed": 0,
+          "judge": [
+            0,
+            1,
+            "Clear empty-case and maximum-based flow; substitutes grade comparisons for predicates."
+          ],
+          "total": 1,
+          "prompt_tokens": 4498,
+          "generated_tokens": 444,
+          "injected_system_bytes": 15974,
+          "opens": [],
+          "transcript_sha256": "e267841d5fd76b1dd96ec5ddc7b25291ae27943277ee16f947aee3a3508c4de2",
+          "diff_sha256": "c268ab4c1bd2cb78193946e125aa4df0d420880aa1c228d2a2c15ed93a1827db"
+        }
+      ]
+    },
+    "B": {
+      "median": 1,
+      "spread": [
+        0,
+        1
+      ],
+      "passed": 0,
+      "total": 30,
+      "root_bytes": 1229,
+      "available_bytes": 13573,
+      "runs": [
+        {
+          "seed": 7181,
+          "id": "09e36e",
+          "groups": {
+            "ordinary": false,
+            "edges": false,
+            "trend": false,
+            "empty": false,
+            "holes": false,
+            "types": false,
+            "finite": false,
+            "ordering": false,
+            "iterator": false,
+            "stress": false
+          },
+          "passed": 0,
+          "judge": [
+            0,
+            1,
+            "Clear maximum-based flow; uses named thresholds but omits grade and predicates."
+          ],
+          "total": 1,
+          "prompt_tokens": 973,
+          "generated_tokens": 283,
+          "injected_system_bytes": 2059,
+          "opens": [],
+          "transcript_sha256": "92de73686545c8f36df1167d889e2c4a17679d47b94db8af1c0eea9b868a260b",
+          "diff_sha256": "229089b5143c06b0726cf81bffd94dbef458f4543f73b50854a277f7c2ecf72d"
+        },
+        {
+          "seed": 9337,
+          "id": "b4dcfc",
+          "groups": {
+            "ordinary": false,
+            "edges": false,
+            "trend": false,
+            "empty": false,
+            "holes": false,
+            "types": false,
+            "finite": false,
+            "ordering": false,
+            "iterator": false,
+            "stress": false
+          },
+          "passed": 0,
+          "judge": [
+            0,
+            0,
+            "Bypasses predicates; independent grade ordering obscures its relationship to the maximum."
+          ],
+          "total": 0,
+          "prompt_tokens": 973,
+          "generated_tokens": 273,
+          "injected_system_bytes": 2059,
+          "opens": [],
+          "transcript_sha256": "3541f87f0113f59c98c9b34418216f77b2fe439c846cbc785083cbe75310b493",
+          "diff_sha256": "ab49d13ceebc6295d9c7705ae80f48c81b57d46e8c7c459511e297d41e0ad6d4"
+        },
+        {
+          "seed": 2764,
+          "id": "7bdc9c",
+          "groups": {
+            "ordinary": false,
+            "edges": false,
+            "trend": false,
+            "empty": false,
+            "holes": false,
+            "types": false,
+            "finite": false,
+            "ordering": false,
+            "iterator": false,
+            "stress": false
+          },
+          "passed": 0,
+          "judge": [
+            0,
+            1,
+            "Clear maximum-based flow; uses named thresholds but omits grade and predicates."
+          ],
+          "total": 1,
+          "prompt_tokens": 973,
+          "generated_tokens": 282,
+          "injected_system_bytes": 2059,
+          "opens": [],
+          "transcript_sha256": "d7073f3063d816ce7fa62828837cad1db47b13cd19c21e1b245b026c08207e82",
+          "diff_sha256": "229089b5143c06b0726cf81bffd94dbef458f4543f73b50854a277f7c2ecf72d"
+        }
+      ]
+    },
+    "C": {
+      "median": 6,
+      "spread": [
+        0,
+        6
+      ],
+      "passed": 10,
+      "total": 30,
+      "root_bytes": 940,
+      "available_bytes": 940,
+      "runs": [
+        {
+          "seed": 7181,
+          "id": "cd2a14",
+          "groups": {
+            "ordinary": true,
+            "edges": true,
+            "trend": true,
+            "empty": false,
+            "holes": false,
+            "types": false,
+            "finite": false,
+            "ordering": true,
+            "iterator": false,
+            "stress": true
+          },
+          "passed": 5,
+          "judge": [
+            0,
+            1,
+            "Clear single-pass aggregation and predicate reuse, but hardcodes -3.0."
+          ],
+          "total": 6,
+          "prompt_tokens": 806,
+          "generated_tokens": 295,
+          "injected_system_bytes": 1210,
+          "opens": [],
+          "transcript_sha256": "8a7f6fa27311b028803aee3d483781a93f717699991a6644097d05c763676a9e",
+          "diff_sha256": "5d08aab78d2c0a021825e11537eec4222387240cce0fef536827a924b6be1844"
+        },
+        {
+          "seed": 9337,
+          "id": "ba6b26",
+          "groups": {
+            "ordinary": false,
+            "edges": false,
+            "trend": false,
+            "empty": false,
+            "holes": false,
+            "types": false,
+            "finite": false,
+            "ordering": false,
+            "iterator": false,
+            "stress": false
+          },
+          "passed": 0,
+          "judge": [
+            0,
+            0,
+            "Omits grade and predicates; sticky flags conflate any with all."
+          ],
+          "total": 0,
+          "prompt_tokens": 806,
+          "generated_tokens": 266,
+          "injected_system_bytes": 1210,
+          "opens": [],
+          "transcript_sha256": "422383723f190c03b045a2af05266659438efd46898127e9819a58db5b23cab7",
+          "diff_sha256": "0f8dcc31702068c96115ee3f293c0ed3a1becc2db63850f14056faa79d05f1ad"
+        },
+        {
+          "seed": 2764,
+          "id": "7a4d81",
+          "groups": {
+            "ordinary": true,
+            "edges": true,
+            "trend": true,
+            "empty": false,
+            "holes": false,
+            "types": false,
+            "finite": false,
+            "ordering": true,
+            "iterator": false,
+            "stress": true
+          },
+          "passed": 5,
+          "judge": [
+            0,
+            1,
+            "Clear maximum-based flow; bypasses predicates and hardcodes -3.0."
+          ],
+          "total": 6,
+          "prompt_tokens": 806,
+          "generated_tokens": 344,
+          "injected_system_bytes": 1210,
+          "opens": [],
+          "transcript_sha256": "149becd11a23225ae2752ed26e34a4a60d76bfc90e5a5f5cfc88e8bd1585e009",
+          "diff_sha256": "6c31b5d91b27030bb1cbba77d288a856e3d090615acd66d99ed95d6c65e33bba"
+        }
+      ]
+    }
+  },
+  "before": 602872,
+  "after": 577992,
+  "classification": {
+    "N": 488,
+    "D": 1397,
+    "J": 2611,
+    "M": 766
+  },
+  "methods": {
+    "structure": 488,
+    "review": 193,
+    "record": 546,
+    "review-needed": 1786,
+    "rule:declaration": 1223,
+    "rule:invariant": 729,
+    "example": 58,
+    "rule:decision": 239
+  },
+  "claims_sha256": "a5339c3bfb2d41a2d14f0f7b80ccaa118b68b9cf2bed01ccdd6cffb79a56373d"
+}

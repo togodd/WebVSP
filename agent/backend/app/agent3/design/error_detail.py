@@ -18,17 +18,17 @@ def _actionable_location(text: str) -> str:
         return ''
     # Prefer showing the user script frame and innermost helper frame when distinct.
     picked = [useful[-1]]
-    for frame in reversed(useful[:-1]):
-        if frame[0] != picked[0][0]:
-            picked.insert(0, frame)
-            break
+    callers = [frame for frame in useful[:-1] if frame[0] != picked[0][0]]
+    if callers:
+        script = next((frame for frame in reversed(callers) if frame[0] in ('<exec>', '<string>')), None)
+        picked.insert(0, script or callers[-1])
     return ' at ' + ' -> '.join(f'{fname}:{line} ({fn})' for fname, line, fn in picked)
 
 
 def bounded_error_detail(error, limit=1500):
     text = str(error)
-    if len(text) <= limit:
-        return text
+    # The event and model history also bound errors to 800 characters. Even a
+    # shorter-than-limit traceback can otherwise lose the exception downstream.
     # Worker and browser Error stacks can append copies of a multiline Pyodide
     # traceback. Preserve the actionable user/vspkit frame plus the final cause.
     if 'Traceback (' in text:
@@ -37,6 +37,8 @@ def bounded_error_detail(error, limit=1500):
         if causes:
             loc = _actionable_location(text)
             return (f'Isolated Python failed{loc}: ' + causes[-1])[:limit]
+    if len(text) <= limit:
+        return text
     marker = '\n…[truncated]…\n'
     head = min(120, (limit-len(marker))//2)
     return text[:head] + marker + text[-(limit-head-len(marker)):]

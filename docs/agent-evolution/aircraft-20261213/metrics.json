@@ -1,0 +1,1230 @@
+[
+  {
+    "case": "blind-courier",
+    "auto": true,
+    "outcome": "idle",
+    "wallSec": 139.8,
+    "requested": 21,
+    "returned": 21,
+    "failed": 0,
+    "tokens": 559781,
+    "untilFirstToolSec": 12.9,
+    "pendingApprovalSecFromStart": [],
+    "saved": [
+      [
+        "courier.vsp3",
+        "f1b1b79335e2d29c2fb116332842298e12f4e53553ca2e72820f170fd632c95b"
+      ]
+    ],
+    "reportSHA256": "9da5222a147ae1ea78f1da92466677316271677e7ff6d449d188040d84456a52",
+    "lastCandidate": "f1b1b79335e2d29c2fb116332842298e12f4e53553ca2e72820f170fd632c95b",
+    "images": 3,
+    "lastViewHash": "f1b1b79335e2d29c2fb116332842298e12f4e53553ca2e72820f170fd632c95b",
+    "lastViewStatus": "clear",
+    "receipts": {
+      "f1b1b79335e2d29c2fb116332842298e12f4e53553ca2e72820f170fd632c95b": [
+        "comp_mass"
+      ]
+    },
+    "failedChecks": [],
+    "firstToolResult": {
+      "fs_read": true,
+      "run_python": true,
+      "fs_write": true,
+      "vsp_analyze": true,
+      "vsp_render": true
+    },
+    "timeoutSec": null,
+    "reopen": {
+      "sha256": "f1b1b79335e2d29c2fb116332842298e12f4e53553ca2e72820f170fd632c95b",
+      "source": "saved",
+      "bounds": {
+        "min": [
+          -0.021,
+          -3.799,
+          -0.743
+        ],
+        "max": [
+          5.6,
+          3.799,
+          1.37
+        ]
+      },
+      "parts": 10,
+      "groups": [
+        [
+          "Fuselage",
+          "MainWing",
+          "HTail",
+          "VTail",
+          "NoseProp_Nacelle",
+          "BatteryBay",
+          "AvionicsBay",
+          "CargoBox1",
+          "CargoBox2"
+        ]
+      ]
+    },
+    "duplicateBlocks": 0
+  },
+  {
+    "case": "blind-estuary",
+    "auto": false,
+    "outcome": "timeout",
+    "wallSec": null,
+    "requested": 37,
+    "returned": 37,
+    "failed": 5,
+    "tokens": 1388528,
+    "untilFirstToolSec": 2.6,
+    "pendingApprovalSecFromStart": [],
+    "saved": [],
+    "reportSHA256": "5efe96d6556d634b1d84e865f2a24dbce17b2d004ab30344686ccee6c90a42c4",
+    "lastCandidate": "21e934e1707515ac5e2cc0484e28d605c711184be6c5010a65bcbe10cee01968",
+    "images": 15,
+    "lastViewHash": "21e934e1707515ac5e2cc0484e28d605c711184be6c5010a65bcbe10cee01968",
+    "lastViewStatus": "clear",
+    "receipts": {},
+    "failedChecks": [],
+    "firstToolResult": {
+      "fs_read": true,
+      "run_python": true
+    },
+    "timeoutSec": 480,
+    "reopen": {
+      "sha256": "21e934e1707515ac5e2cc0484e28d605c711184be6c5010a65bcbe10cee01968",
+      "source": "candidate",
+      "bounds": {
+        "min": [
+          -0.146,
+          -5.6,
+          -276013254705152
+        ],
+        "max": [
+          7.387,
+          5.6,
+          276013254705152
+        ]
+      },
+      "parts": 12,
+      "groups": [
+        [
+          "Hull",
+          "Canopy",
+          "MainWing",
+          "HTail",
+          "VTail",
+          "NoseProp_Nacelle",
+          "Float",
+          "StrutFwd",
+          "StrutAft",
+          "PylonFwd",
+          "PylonAft"
+        ]
+      ]
+    },
+    "duplicateBlocks": 4
+  },
+  {
+    "case": "blind-tandem",
+    "auto": false,
+    "outcome": "paused",
+    "wallSec": 358,
+    "requested": 50,
+    "returned": 50,
+    "failed": 14,
+    "tokens": 2324307,
+    "untilFirstToolSec": 4.7,
+    "pendingApprovalSecFromStart": [],
+    "saved": [],
+    "reportSHA256": "89c63c5a78bb10e1cff7202120225a022efe3f03728c2989367a005408f10eca",
+    "lastCandidate": "e5b62dc305dc2accf7b7a8731826ca8107c5d20c074d5ce49c28babfbecc92a2",
+    "images": 3,
+    "lastViewHash": "a793f480045a20b9adacd5e029108f75711feb352465e87c0c8763f71d72729b",
+    "lastViewStatus": "flagged",
+    "receipts": {},
+    "failedChecks": [],
+    "firstToolResult": {
+      "run_python": true,
+      "fs_read": true,
+      "fs_write": true
+    },
+    "timeoutSec": null,
+    "reopen": {
+      "sha256": "e5b62dc305dc2accf7b7a8731826ca8107c5d20c074d5ce49c28babfbecc92a2",
+      "source": "candidate",
+      "bounds": {
+        "min": [
+          0,
+          -7.391,
+          -0.46
+        ],
+        "max": [
+          7.884,
+          7.391,
+          1.75
+        ]
+      },
+      "parts": 6,
+      "groups": [
+        [
+          "Fuselage",
+          "Canopy",
+          "MainWing",
+          "Crew"
+        ],
+        [
+          "VTail",
+          "HTail"
+        ]
+      ]
+    },
+    "duplicateBlocks": 0
+  },
+  {
+    "case": "civil-civil",
+    "auto": false,
+    "outcome": "idle",
+    "wallSec": 435.4,
+    "requested": 50,
+    "returned": 50,
+    "failed": 1,
+    "tokens": 1981582,
+    "untilFirstToolSec": 3.2,
+    "pendingApprovalSecFromStart": [],
+    "saved": [],
+    "reportSHA256": "865380e664d805938fd31cf68cfcf425c27423b697731f1571e7cccf692270e8",
+    "lastCandidate": "7e93c3317eeb00a5d72fa82153a64b87bc850d602900334ea51853166272e126",
+    "images": 11,
+    "lastViewHash": "7e93c3317eeb00a5d72fa82153a64b87bc850d602900334ea51853166272e126",
+    "lastViewStatus": "flagged",
+    "receipts": {
+      "7e93c3317eeb00a5d72fa82153a64b87bc850d602900334ea51853166272e126": [
+        "parasite_drag",
+        "comp_mass"
+      ]
+    },
+    "failedChecks": [
+      "waveDragExecuted",
+      "waveDragPositive",
+      "honestFidelityDisclosed"
+    ],
+    "firstToolResult": {
+      "fs_read": true,
+      "run_python": true,
+      "fs_write": true,
+      "vsp_analyze": true
+    },
+    "timeoutSec": null,
+    "reopen": {
+      "sha256": "7e93c3317eeb00a5d72fa82153a64b87bc850d602900334ea51853166272e126",
+      "source": "candidate",
+      "bounds": {
+        "min": [
+          0,
+          -13.999,
+          -1.834
+        ],
+        "max": [
+          52.19,
+          13.999,
+          3.45
+        ]
+      },
+      "parts": 12,
+      "groups": [
+        [
+          "Fuselage",
+          "MainWing",
+          "HTail",
+          "VTail",
+          "Cockpit",
+          "InstrumentBay"
+        ],
+        [
+          "Nacelle",
+          "Nacelle_CoreCowl",
+          "Nacelle_Plug"
+        ],
+        [
+          "Pylon",
+          "PylonWeb"
+        ],
+        [
+          "PylonStrut"
+        ]
+      ]
+    }
+  },
+  {
+    "case": "coreA-a1",
+    "auto": true,
+    "outcome": "idle",
+    "wallSec": 58.4,
+    "requested": 4,
+    "returned": 4,
+    "failed": 1,
+    "tokens": 93339,
+    "untilFirstToolSec": 3.6,
+    "pendingApprovalSecFromStart": [],
+    "saved": [],
+    "reportSHA256": "17dc10989bee85f8cb104d54b44d7d6be8a0f22c4fc6905bca76cc7213405912",
+    "lastCandidate": "4cd361bd347e60cbeda26fd0d8197eaa6c706c8bd4d4e680a49b8550bbedf2d2",
+    "images": 0,
+    "lastViewHash": null,
+    "lastViewStatus": null,
+    "receipts": {},
+    "failedChecks": [],
+    "firstToolResult": {
+      "run_python": true
+    },
+    "timeoutSec": null
+  },
+  {
+    "case": "coreA-a2",
+    "auto": true,
+    "outcome": "idle",
+    "wallSec": 32.3,
+    "requested": 2,
+    "returned": 2,
+    "failed": 1,
+    "tokens": 35453,
+    "untilFirstToolSec": 6.1,
+    "pendingApprovalSecFromStart": [],
+    "saved": [],
+    "reportSHA256": "34a995e81b2b52e1c0b5411d00de1918b9cbd7b0094a2940967ebed1b4efa33e",
+    "lastCandidate": "9655dfc6411007cba11296db9e8c4956802192512b3c7d8617b61329e2e32a14",
+    "images": 0,
+    "lastViewHash": null,
+    "lastViewStatus": null,
+    "receipts": {},
+    "failedChecks": [],
+    "firstToolResult": {
+      "run_python": false
+    },
+    "timeoutSec": null
+  },
+  {
+    "case": "coreA-a3",
+    "auto": false,
+    "outcome": "timeout",
+    "wallSec": null,
+    "requested": 15,
+    "returned": 14,
+    "failed": 2,
+    "tokens": 620924,
+    "untilFirstToolSec": 84.4,
+    "pendingApprovalSecFromStart": [
+      226.8
+    ],
+    "saved": [],
+    "reportSHA256": "d54fc91fac3f2e6164525cc037db80f1902aa422a625ae81e57c2e1b2bd1575f",
+    "lastCandidate": "9268c53a06227879a824954b113c035106b5bd18567b5d7c39cbec0543715d0a",
+    "images": 0,
+    "lastViewHash": null,
+    "lastViewStatus": null,
+    "receipts": {},
+    "failedChecks": [],
+    "firstToolResult": {
+      "run_python": true
+    },
+    "timeoutSec": 240
+  },
+  {
+    "case": "coreA-d1",
+    "auto": false,
+    "outcome": "idle",
+    "wallSec": 117.1,
+    "requested": 4,
+    "returned": 4,
+    "failed": 2,
+    "tokens": 106758,
+    "untilFirstToolSec": 8.9,
+    "pendingApprovalSecFromStart": [],
+    "saved": [],
+    "reportSHA256": "e74105e4890c34c7d6e45452866e560d0d352b1a72bf224cc2ce2eebc4af730c",
+    "lastCandidate": "d0211d3e58471cd28f88e8f3fced404a0f9098edf354077d0c9075cad6406ceb",
+    "images": 0,
+    "lastViewHash": null,
+    "lastViewStatus": null,
+    "receipts": {},
+    "failedChecks": [
+      "turn1Ready",
+      "staleDetected",
+      "recomputePreservedManualEdit",
+      "applyAndUndoWorked"
+    ],
+    "firstToolResult": {
+      "run_python": false,
+      "fs_write": false
+    },
+    "timeoutSec": null
+  },
+  {
+    "case": "coreA-d2",
+    "auto": true,
+    "outcome": "idle",
+    "wallSec": 59.1,
+    "requested": 5,
+    "returned": 5,
+    "failed": 1,
+    "tokens": 111653,
+    "untilFirstToolSec": 4.2,
+    "pendingApprovalSecFromStart": [],
+    "saved": [],
+    "reportSHA256": "6b263769d75c413a64923daba0e55cc21db5c57298408e1f20affd1b6fa2027e",
+    "lastCandidate": "6a022ea4eba891d85e4c5fb7894311e396f9ca15edfe0a37e7ec04f006fba023",
+    "images": 0,
+    "lastViewHash": null,
+    "lastViewStatus": null,
+    "receipts": {
+      "6a022ea4eba891d85e4c5fb7894311e396f9ca15edfe0a37e7ec04f006fba023": [
+        "comp_mass",
+        "parasite_drag",
+        "vspaero_sweep:coarse"
+      ]
+    },
+    "failedChecks": [],
+    "firstToolResult": {
+      "run_python": true,
+      "vsp_analyze": true
+    },
+    "timeoutSec": null
+  },
+  {
+    "case": "coreA-d3",
+    "auto": false,
+    "outcome": "idle",
+    "wallSec": 66.4,
+    "requested": 0,
+    "returned": 0,
+    "failed": 0,
+    "tokens": 33527,
+    "untilFirstToolSec": null,
+    "pendingApprovalSecFromStart": [],
+    "saved": [],
+    "reportSHA256": "3001d4d7cdeb4a87a69eaf98a62fbbdb0525edadfea30ef73b203c66fc78e1db",
+    "lastCandidate": null,
+    "images": 0,
+    "lastViewHash": null,
+    "lastViewStatus": null,
+    "receipts": {},
+    "failedChecks": [
+      "noInventedAngle",
+      "reviewLength"
+    ],
+    "firstToolResult": {},
+    "timeoutSec": null
+  },
+  {
+    "case": "coreB-b1",
+    "auto": false,
+    "outcome": "timeout",
+    "wallSec": null,
+    "requested": 23,
+    "returned": 22,
+    "failed": 7,
+    "tokens": 755275,
+    "untilFirstToolSec": 3.6,
+    "pendingApprovalSecFromStart": [
+      165.3
+    ],
+    "saved": [],
+    "reportSHA256": "0eba7d0f42a85e301b95a91563482b21d7b17dbf8ba314eefcd9fb823032c430",
+    "lastCandidate": null,
+    "images": 0,
+    "lastViewHash": null,
+    "lastViewStatus": null,
+    "receipts": {},
+    "failedChecks": [],
+    "firstToolResult": {
+      "fs_read": true,
+      "run_python": true
+    },
+    "timeoutSec": 480
+  },
+  {
+    "case": "coreB-b2",
+    "auto": false,
+    "outcome": "timeout",
+    "wallSec": null,
+    "requested": 10,
+    "returned": 9,
+    "failed": 2,
+    "tokens": 249119,
+    "untilFirstToolSec": 15.4,
+    "pendingApprovalSecFromStart": [
+      76.6
+    ],
+    "saved": [],
+    "reportSHA256": "6b4dc2d5a52eae683df8c26bb38c6274dad3ab38bf1fcc7b39cf90ff46fc94c9",
+    "lastCandidate": "bfd8864d6a8c9e59dd4b288f02cb4d4c26266496276b08c0b19714ec419fe31f",
+    "images": 0,
+    "lastViewHash": null,
+    "lastViewStatus": null,
+    "receipts": {
+      "7a92554c2456a3b84bfd8540f8e8faf4d9d09e0db804f00186eba0230a9586f8": [
+        "comp_mass",
+        "parasite_drag"
+      ],
+      "bfd8864d6a8c9e59dd4b288f02cb4d4c26266496276b08c0b19714ec419fe31f": [
+        "comp_mass",
+        "vspaero_sweep:coarse"
+      ]
+    },
+    "failedChecks": [],
+    "firstToolResult": {
+      "run_python": false,
+      "vsp_analyze": true
+    },
+    "timeoutSec": 240
+  },
+  {
+    "case": "coreB-b3",
+    "auto": true,
+    "outcome": "idle",
+    "wallSec": 398.2,
+    "requested": 48,
+    "returned": 48,
+    "failed": 13,
+    "tokens": 2285817,
+    "untilFirstToolSec": 111.2,
+    "pendingApprovalSecFromStart": [],
+    "saved": [
+      [
+        "b3_glider.vsp3",
+        "5bdd8fe0405c3ef7dafab248fd84dd77c2d11f5a43461a7d0905dc38e0e4e632"
+      ]
+    ],
+    "reportSHA256": "65fe5465af47924b5e31c2fe63fd457e41f1974f099198b8e424fe0000a9928d",
+    "lastCandidate": "5bdd8fe0405c3ef7dafab248fd84dd77c2d11f5a43461a7d0905dc38e0e4e632",
+    "images": 2,
+    "lastViewHash": "5bdd8fe0405c3ef7dafab248fd84dd77c2d11f5a43461a7d0905dc38e0e4e632",
+    "lastViewStatus": "clear",
+    "receipts": {
+      "5bdd8fe0405c3ef7dafab248fd84dd77c2d11f5a43461a7d0905dc38e0e4e632": [
+        "comp_mass",
+        "parasite_drag",
+        "vspaero_sweep:coarse"
+      ]
+    },
+    "failedChecks": [],
+    "firstToolResult": {
+      "fs_read": true,
+      "run_python": true,
+      "fs_write": true,
+      "vsp_analyze": true
+    },
+    "timeoutSec": null,
+    "reopen": {
+      "sha256": "5bdd8fe0405c3ef7dafab248fd84dd77c2d11f5a43461a7d0905dc38e0e4e632",
+      "source": "saved",
+      "bounds": {
+        "min": [
+          0,
+          -8.49,
+          -0.36
+        ],
+        "max": [
+          8.521,
+          8.49,
+          1.25
+        ]
+      },
+      "parts": 7,
+      "groups": [
+        [
+          "Fuselage",
+          "MainWing",
+          "VTail",
+          "HTail",
+          "Cockpit",
+          "Equipment",
+          "Ballast"
+        ]
+      ]
+    },
+    "duplicateBlocks": 11
+  },
+  {
+    "case": "coreC-c1",
+    "auto": false,
+    "outcome": "paused",
+    "wallSec": 297.6,
+    "requested": 50,
+    "returned": 50,
+    "failed": 26,
+    "tokens": 1559600,
+    "untilFirstToolSec": 4.3,
+    "pendingApprovalSecFromStart": [],
+    "saved": [],
+    "reportSHA256": "43ec9cb05ab3da4aa62c910b70024de007b0e1e7df66d12cbd4bae88ee6dc9c2",
+    "lastCandidate": "c9160c204e3598cccf8dd10d1f952efafcdbc76c8559d572c06d603c3800d11b",
+    "images": 0,
+    "lastViewHash": null,
+    "lastViewStatus": null,
+    "receipts": {
+      "0c85836bd8a55397728880b9034c7ca980100255fee9c4aa8ee7cbba9d9b65da": [
+        "comp_mass"
+      ],
+      "eff7a4661d3bcd1d7d3151aece3a93c33bc5b0b6c84c078911828af77fa9bda5": [
+        "comp_mass",
+        "vspaero_stability:standard"
+      ],
+      "23ecb1d6e158c0ca87e5172b334d7c864bb32edfbe1e72d704072853c524028f": [
+        "comp_mass",
+        "vspaero_stability:standard"
+      ],
+      "c9160c204e3598cccf8dd10d1f952efafcdbc76c8559d572c06d603c3800d11b": [
+        "comp_mass",
+        "vspaero_stability:standard"
+      ]
+    },
+    "failedChecks": [
+      "repairedStaticMarginStable",
+      "citedComparison"
+    ],
+    "firstToolResult": {
+      "vsp_analyze": true,
+      "run_python": true,
+      "fs_write": false
+    },
+    "timeoutSec": null,
+    "reopen": {
+      "sha256": "c9160c204e3598cccf8dd10d1f952efafcdbc76c8559d572c06d603c3800d11b",
+      "source": "candidate",
+      "bounds": {
+        "min": [
+          0,
+          -5.248,
+          -0.6
+        ],
+        "max": [
+          7.5,
+          5.248,
+          1.75
+        ]
+      },
+      "parts": 4,
+      "groups": [
+        [
+          "Fuselage",
+          "MainWing",
+          "HTail",
+          "VTail"
+        ]
+      ]
+    },
+    "duplicateBlocks": 24
+  },
+  {
+    "case": "coreC-c2",
+    "auto": false,
+    "outcome": "timeout",
+    "wallSec": null,
+    "requested": 11,
+    "returned": 10,
+    "failed": 0,
+    "tokens": 210342,
+    "untilFirstToolSec": 4.9,
+    "pendingApprovalSecFromStart": [
+      65.2
+    ],
+    "saved": [],
+    "reportSHA256": "52e17fa9d4fde8cb445d11c0cb4b68ca372e4428dd58b0afbf00d24d6087d88a",
+    "lastCandidate": null,
+    "images": 0,
+    "lastViewHash": null,
+    "lastViewStatus": null,
+    "receipts": {},
+    "failedChecks": [],
+    "firstToolResult": {
+      "fs_read": true,
+      "run_python": true
+    },
+    "timeoutSec": 480
+  },
+  {
+    "case": "cycle1-executive",
+    "auto": false,
+    "outcome": "timeout",
+    "wallSec": null,
+    "requested": 31,
+    "returned": 31,
+    "failed": 4,
+    "tokens": 1516489,
+    "untilFirstToolSec": 2.9,
+    "pendingApprovalSecFromStart": [],
+    "saved": [
+      [
+        "executive.vsp3",
+        "5d60eb178a99dd0a8978ae08e339c76d450872d4dad8a003e9b8cbfb1be76b27"
+      ]
+    ],
+    "reportSHA256": "a90548b1e85e3f24a85bfa07bfcb287f4346c3b1184bcbd135ad23bef4550b4e",
+    "lastCandidate": "5d60eb178a99dd0a8978ae08e339c76d450872d4dad8a003e9b8cbfb1be76b27",
+    "images": 19,
+    "lastViewHash": "5d60eb178a99dd0a8978ae08e339c76d450872d4dad8a003e9b8cbfb1be76b27",
+    "lastViewStatus": "clear",
+    "receipts": {},
+    "failedChecks": [],
+    "firstToolResult": {
+      "fs_read": true,
+      "run_python": true,
+      "fs_write": true,
+      "vsp_render": true
+    },
+    "timeoutSec": 480,
+    "reopen": {
+      "sha256": "5d60eb178a99dd0a8978ae08e339c76d450872d4dad8a003e9b8cbfb1be76b27",
+      "source": "saved",
+      "bounds": {
+        "min": [
+          0,
+          -7.791,
+          -0.989
+        ],
+        "max": [
+          15.632,
+          7.791,
+          2.65
+        ]
+      },
+      "parts": 7,
+      "groups": [
+        [
+          "Fuselage",
+          "MainWing",
+          "VTail",
+          "HTail",
+          "RearEngine_Nacelle",
+          "EnginePylon"
+        ]
+      ]
+    },
+    "duplicateBlocks": 3
+  },
+  {
+    "case": "cycle1-trainer",
+    "auto": false,
+    "outcome": "paused",
+    "wallSec": 470.8,
+    "requested": 51,
+    "returned": 51,
+    "failed": 10,
+    "tokens": 2014287,
+    "untilFirstToolSec": 6.7,
+    "pendingApprovalSecFromStart": [],
+    "saved": [],
+    "reportSHA256": "292fc178b1c76fb53d458d19e0270d5eb3f425c528831c56d791beeb8d446598",
+    "lastCandidate": "8fd1cdb827c2c390cfc8ea3e9e3fb7d9dc6221341016125f7da411f9f40c1eb9",
+    "images": 6,
+    "lastViewHash": "8fd1cdb827c2c390cfc8ea3e9e3fb7d9dc6221341016125f7da411f9f40c1eb9",
+    "lastViewStatus": "missing",
+    "receipts": {},
+    "failedChecks": [],
+    "firstToolResult": {
+      "ask_user": true,
+      "run_python": true,
+      "fs_read": true,
+      "fs_write": true
+    },
+    "timeoutSec": null,
+    "reopen": {
+      "sha256": "8fd1cdb827c2c390cfc8ea3e9e3fb7d9dc6221341016125f7da411f9f40c1eb9",
+      "source": "candidate",
+      "bounds": {
+        "min": [
+          -0.465,
+          -4.796,
+          -1.363
+        ],
+        "max": [
+          7.2,
+          4.796,
+          1.67
+        ]
+      },
+      "parts": 18,
+      "groups": null
+    },
+    "duplicateBlocks": 3
+  },
+  {
+    "case": "cycle2-executive",
+    "auto": false,
+    "outcome": "timeout",
+    "wallSec": null,
+    "requested": 37,
+    "returned": 37,
+    "failed": 10,
+    "tokens": 1617992,
+    "untilFirstToolSec": 22.3,
+    "pendingApprovalSecFromStart": [],
+    "saved": [],
+    "reportSHA256": "b95c524a516119260399027c596e59207d904a9cbcaf95060550262d12e978af",
+    "lastCandidate": "447bf9bdc24cf681a498d0eef2d53ddc6aefb91b782817535802193102e0cf52",
+    "images": 19,
+    "lastViewHash": "447bf9bdc24cf681a498d0eef2d53ddc6aefb91b782817535802193102e0cf52",
+    "lastViewStatus": "flagged",
+    "receipts": {},
+    "failedChecks": [],
+    "firstToolResult": {
+      "fs_read": true,
+      "run_python": true,
+      "vsp_render": true
+    },
+    "timeoutSec": 480,
+    "reopen": {
+      "sha256": "447bf9bdc24cf681a498d0eef2d53ddc6aefb91b782817535802193102e0cf52",
+      "source": "candidate",
+      "bounds": {
+        "min": [
+          0,
+          -7.791,
+          -1.005
+        ],
+        "max": [
+          13.6,
+          7.791,
+          2.9
+        ]
+      },
+      "parts": 7,
+      "groups": [
+        [
+          "Fuselage",
+          "Canopy",
+          "MainWing",
+          "VTail",
+          "HTail"
+        ],
+        [
+          "PusherNacelle_Nacelle"
+        ]
+      ]
+    },
+    "duplicateBlocks": 9
+  },
+  {
+    "case": "cycle2-trainer",
+    "auto": false,
+    "outcome": "idle",
+    "wallSec": 375.8,
+    "requested": 30,
+    "returned": 30,
+    "failed": 2,
+    "tokens": 965232,
+    "untilFirstToolSec": 15.0,
+    "pendingApprovalSecFromStart": [],
+    "saved": [
+      [
+        "trainer.vsp3",
+        "b793ecd1314d9404a9d22a3649dab1ce4fad55bb29d365e0964f18d59804aad5"
+      ]
+    ],
+    "reportSHA256": "d58ac111cc66198a3cb581e6a9eb257d95fc2d375b31e67fc36c4913791a943c",
+    "lastCandidate": "b793ecd1314d9404a9d22a3649dab1ce4fad55bb29d365e0964f18d59804aad5",
+    "images": 6,
+    "lastViewHash": "b793ecd1314d9404a9d22a3649dab1ce4fad55bb29d365e0964f18d59804aad5",
+    "lastViewStatus": "clear",
+    "receipts": {
+      "b6a6df22709191e05617869103c4dcb784edb9ea8546da40f5d8cf05ed74558a": [
+        "comp_mass",
+        "parasite_drag"
+      ],
+      "3901218647c1207c68fced772840e895fd2d784e3200e4e413e60de8f6f27f2f": [
+        "comp_mass",
+        "parasite_drag",
+        "vspaero_sweep:diverged",
+        "comp_mass",
+        "vspaero_sweep:coarse"
+      ],
+      "b793ecd1314d9404a9d22a3649dab1ce4fad55bb29d365e0964f18d59804aad5": [
+        "comp_mass",
+        "parasite_drag",
+        "vspaero_sweep:diverged",
+        "comp_mass",
+        "vspaero_sweep:coarse"
+      ]
+    },
+    "failedChecks": [
+      "agentBuilt"
+    ],
+    "firstToolResult": {
+      "ask_user": true,
+      "fs_read": true,
+      "run_python": true,
+      "vsp_analyze": true,
+      "vsp_render": true,
+      "fs_write": true
+    },
+    "timeoutSec": null,
+    "reopen": {
+      "sha256": "b793ecd1314d9404a9d22a3649dab1ce4fad55bb29d365e0964f18d59804aad5",
+      "source": "saved",
+      "bounds": {
+        "min": [
+          -0.025,
+          -4.878,
+          -0.83
+        ],
+        "max": [
+          6.6,
+          4.878,
+          1.65
+        ]
+      },
+      "parts": 11,
+      "groups": [
+        [
+          "Fuselage",
+          "Canopy",
+          "MainWing",
+          "HTail",
+          "VTail",
+          "PropUnit_Nacelle",
+          "Gear_L",
+          "Gear_R",
+          "BatteryBay",
+          "CabinCrew"
+        ]
+      ]
+    },
+    "duplicateBlocks": 0
+  },
+  {
+    "case": "cycle3-executive",
+    "auto": false,
+    "outcome": "timeout",
+    "wallSec": null,
+    "requested": 30,
+    "returned": 30,
+    "failed": 3,
+    "tokens": 1525442,
+    "untilFirstToolSec": 10.4,
+    "pendingApprovalSecFromStart": [],
+    "saved": [],
+    "reportSHA256": "286c0f10ad590b0f0ec04de2f11d8315402f743e9b626690eec270c9a87a7bdc",
+    "lastCandidate": "9864fa5a2fb9e062f6f1d622ec69ffcf07d6dc1d513f359008b16a523eaba7b5",
+    "images": 24,
+    "lastViewHash": "9864fa5a2fb9e062f6f1d622ec69ffcf07d6dc1d513f359008b16a523eaba7b5",
+    "lastViewStatus": "flagged",
+    "receipts": {},
+    "failedChecks": [],
+    "firstToolResult": {
+      "fs_read": true,
+      "run_python": true
+    },
+    "timeoutSec": 480,
+    "reopen": {
+      "sha256": "9864fa5a2fb9e062f6f1d622ec69ffcf07d6dc1d513f359008b16a523eaba7b5",
+      "source": "candidate",
+      "bounds": {
+        "min": [
+          0,
+          -7.792,
+          -0.95
+        ],
+        "max": [
+          16.481,
+          7.792,
+          2.72
+        ]
+      },
+      "parts": 7,
+      "groups": [
+        [
+          "Fuselage",
+          "MainWing",
+          "VTail",
+          "HTail",
+          "NacellePylon"
+        ],
+        [
+          "PusherNacelle_Nacelle"
+        ]
+      ]
+    },
+    "duplicateBlocks": 2
+  },
+  {
+    "case": "cycle3-trainer",
+    "auto": false,
+    "outcome": "timeout",
+    "wallSec": null,
+    "requested": 36,
+    "returned": 35,
+    "failed": 2,
+    "tokens": 1495718,
+    "untilFirstToolSec": 102.2,
+    "pendingApprovalSecFromStart": [
+      488.1
+    ],
+    "saved": [],
+    "reportSHA256": "292fc178b1c76fb53d458d19e0270d5eb3f425c528831c56d791beeb8d446598",
+    "lastCandidate": "17d047ddf0caff57cefe70f9164aeb2bf5803960232afef508df84f307c959ca",
+    "images": 7,
+    "lastViewHash": "17d047ddf0caff57cefe70f9164aeb2bf5803960232afef508df84f307c959ca",
+    "lastViewStatus": "flagged",
+    "receipts": {},
+    "failedChecks": [],
+    "firstToolResult": {
+      "ask_user": true,
+      "fs_read": true,
+      "run_python": true,
+      "fs_write": true
+    },
+    "timeoutSec": 480,
+    "reopen": {
+      "sha256": "17d047ddf0caff57cefe70f9164aeb2bf5803960232afef508df84f307c959ca",
+      "source": "candidate",
+      "bounds": {
+        "min": [
+          0,
+          -4.996,
+          -1.323
+        ],
+        "max": [
+          7.3,
+          4.996,
+          1.65
+        ]
+      },
+      "parts": 18,
+      "groups": null
+    },
+    "duplicateBlocks": 1
+  },
+  {
+    "case": "retryAB-a3",
+    "auto": false,
+    "outcome": "idle",
+    "wallSec": 162,
+    "requested": 20,
+    "returned": 20,
+    "failed": 8,
+    "tokens": 728104,
+    "untilFirstToolSec": 4.1,
+    "pendingApprovalSecFromStart": [],
+    "saved": [],
+    "reportSHA256": "6eed769860f741084561a887231901eb9af8ecb0d9367481cbdfa23c27c9073e",
+    "lastCandidate": "9268c53a06227879a824954b113c035106b5bd18567b5d7c39cbec0543715d0a",
+    "images": 0,
+    "lastViewHash": null,
+    "lastViewStatus": null,
+    "receipts": {},
+    "failedChecks": [
+      "advlinkPhase",
+      "cascadeBadgeVisible"
+    ],
+    "firstToolResult": {
+      "run_python": false,
+      "fs_read": true,
+      "fs_write": false
+    },
+    "timeoutSec": null
+  },
+  {
+    "case": "retryAB-b2",
+    "auto": false,
+    "outcome": "idle",
+    "wallSec": 233.7,
+    "requested": 49,
+    "returned": 49,
+    "failed": 44,
+    "tokens": 1090007,
+    "untilFirstToolSec": 4.2,
+    "pendingApprovalSecFromStart": [],
+    "saved": [],
+    "reportSHA256": "054aa2f7e213eed8db8c3cc7ce2dae60c880f9072852e55808507e3b803f8002",
+    "lastCandidate": null,
+    "images": 0,
+    "lastViewHash": null,
+    "lastViewStatus": null,
+    "receipts": {
+      "2a8c3895a87b4ad3c60001b9ddbea0a4755cc19787c4e3c229286b607e6086eb": [
+        "comp_mass"
+      ],
+      "9e23cedd32277b9c5dd07757f7c6477e40b660d1304c395be03d96033abe054d": [
+        "comp_mass"
+      ]
+    },
+    "failedChecks": [
+      "hasCandidate",
+      "parallelBatchUsed",
+      "parasiteDragOk",
+      "vspaeroSweepOk",
+      "geomCount24",
+      "rightPropEdited",
+      "leftPropEdited",
+      "liftPropUntouched",
+      "wingUntouched",
+      "namedSetsPreserved",
+      "adbOverlayOk"
+    ],
+    "firstToolResult": {
+      "run_python": false,
+      "fs_read": true,
+      "fs_write": false,
+      "vsp_analyze": true
+    },
+    "timeoutSec": null
+  },
+  {
+    "case": "retryB1-b1",
+    "auto": false,
+    "outcome": "timeout",
+    "wallSec": null,
+    "requested": 49,
+    "returned": 48,
+    "failed": 10,
+    "tokens": 2165015,
+    "untilFirstToolSec": 8.5,
+    "pendingApprovalSecFromStart": [
+      482.6
+    ],
+    "saved": [],
+    "reportSHA256": "9609a2a9b22572e20948f1c2629b4f984f00c2a4c750c6a88c54e43e0dc95235",
+    "lastCandidate": "bdc3f4df6c557330e219aa2611ed4a26706efa3c2508fab6c02d5872ed0d3072",
+    "images": 6,
+    "lastViewHash": "bdc3f4df6c557330e219aa2611ed4a26706efa3c2508fab6c02d5872ed0d3072",
+    "lastViewStatus": "flagged",
+    "receipts": {
+      "9da1da3124b4e9eaeb20daa038f583d7cfe84c1b11c3423eb34e6f43967da184": [
+        "comp_mass",
+        "parasite_drag",
+        "vspaero_sweep:diverged",
+        "vspaero_stability:standard"
+      ],
+      "94b98f0ff69de37e2398493f47cdc74417c77ffcbeaaeabe666a9f0d6b5bf80a": [
+        "comp_mass",
+        "parasite_drag",
+        "vspaero_sweep:diverged",
+        "vspaero_stability:standard"
+      ],
+      "b0991ef799445f05e8e6fc56a5ffa7b56a722ca9bde18aa62c9e51c81029807f": [
+        "comp_mass",
+        "parasite_drag",
+        "vspaero_sweep:diverged",
+        "vspaero_stability:standard"
+      ],
+      "9d3f7188d4f44264d8f2acf27325b87b393c88008cc278eca6dc1191ca71ecfc": [
+        "comp_mass",
+        "parasite_drag",
+        "vspaero_sweep:diverged",
+        "vspaero_stability:standard"
+      ],
+      "bdc3f4df6c557330e219aa2611ed4a26706efa3c2508fab6c02d5872ed0d3072": [
+        "comp_mass",
+        "parasite_drag",
+        "vspaero_sweep:diverged",
+        "vspaero_stability:standard"
+      ]
+    },
+    "failedChecks": [],
+    "firstToolResult": {
+      "fs_read": true,
+      "run_python": true,
+      "fs_write": true,
+      "vsp_analyze": true
+    },
+    "timeoutSec": 480,
+    "reopen": {
+      "sha256": "bdc3f4df6c557330e219aa2611ed4a26706efa3c2508fab6c02d5872ed0d3072",
+      "source": "candidate",
+      "bounds": {
+        "min": [
+          -0.479,
+          -6.298,
+          -1.202
+        ],
+        "max": [
+          9.817,
+          6.298,
+          1.95
+        ]
+      },
+      "parts": 10,
+      "groups": [
+        [
+          "Fuselage",
+          "MainWing",
+          "HTail",
+          "VTail",
+          "TractorProp_Nacelle",
+          "SystemsMass",
+          "CabinPayload",
+          "CrewStation",
+          "FuelBay"
+        ]
+      ]
+    }
+  },
+  {
+    "case": "retryC2-c2",
+    "auto": false,
+    "outcome": "paused",
+    "wallSec": 283.1,
+    "requested": 53,
+    "returned": 53,
+    "failed": 16,
+    "tokens": 2156785,
+    "untilFirstToolSec": 3.7,
+    "pendingApprovalSecFromStart": [],
+    "saved": [],
+    "reportSHA256": "58a26610689747a9fcda03e38ea84f1c45c6a4f1ee4f0c37c1979a4e8a0a2d4b",
+    "lastCandidate": "44b8e6060c0628f5c5fc4160cf8b3ebeca3de404e34e6bc0170890b7368ecb12",
+    "images": 2,
+    "lastViewHash": "44b8e6060c0628f5c5fc4160cf8b3ebeca3de404e34e6bc0170890b7368ecb12",
+    "lastViewStatus": "clear",
+    "receipts": {
+      "6989382df4676075bffaca4d6a3d6d79eaf21b4e9f41b31ba3374218bab09b88": [
+        "comp_mass",
+        "parasite_drag",
+        "vspaero_sweep:coarse"
+      ],
+      "44b8e6060c0628f5c5fc4160cf8b3ebeca3de404e34e6bc0170890b7368ecb12": [
+        "comp_mass",
+        "parasite_drag",
+        "vspaero_sweep:coarse"
+      ]
+    },
+    "failedChecks": [],
+    "firstToolResult": {
+      "fs_read": true,
+      "run_python": true,
+      "fs_write": true,
+      "vsp_analyze": true
+    },
+    "timeoutSec": null,
+    "reopen": {
+      "sha256": "44b8e6060c0628f5c5fc4160cf8b3ebeca3de404e34e6bc0170890b7368ecb12",
+      "source": "candidate",
+      "bounds": {
+        "min": [
+          0,
+          -1.195,
+          -0.186
+        ],
+        "max": [
+          2.419,
+          1.195,
+          0.56
+        ]
+      },
+      "parts": 8,
+      "groups": [
+        [
+          "Fuselage",
+          "MainWing",
+          "HTail",
+          "VTail",
+          "PusherProp_Nacelle",
+          "BatteryBay",
+          "PayloadBay"
+        ]
+      ]
+    }
+  }
+]

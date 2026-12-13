@@ -5,6 +5,7 @@ from pydantic import Field, field_validator, model_validator
 
 from .analysis_options import NativeProduct
 from .common import Identifier, Number, Strict, _descriptor, _result
+from .visual_delivery import check_outline_view, needs_outline, visual_check
 
 
 class CameraSpec(Strict):
@@ -265,7 +266,15 @@ def execute(tools, args: RenderInput):
             1 for p in (seam_d.get('pairs') or [])
             if isinstance(p, dict) and p.get('status') in {'floating_seam', 'floating'}
         )
+    check = visual_check(audit, ann_dump, seam_d)
+    audit_flag_count += sum(issue['kind'] in {'unsupported_gear', 'invalid_bounds', 'degenerate_extents'}
+                            for issue in check.get('issues', []))
+    if check.get('assembly_count', 1) > 1:
+        audit_flag_count += 1
+    if needs_outline(getattr(getattr(tools, 'runtime', None), '_request_text', '')):
+        check_outline_view(check, ann_dump, data)
     artifact = tools.save('engineering_views_png', data, {
+        'visual_check': check,
         'source_ref': source.id, 'snapshot_sha256': source.content_hash, 'model_label': label,
         'annotations': ann_dump, 'name': 'engineering-views.png',
         'view_type': receipt.view_type, 'bounds': receipt.bounds, 'length_unit': receipt.length_unit,
@@ -282,6 +291,8 @@ def execute(tools, args: RenderInput):
         f"(snapshot_ref={source.id}, sha={source.content_hash[:8]})"
     )
     flags: list[str] = []
+    if check.get('next_action'):
+        flags.append(check['next_action'])
     if blueprint_diff:
         if blueprint_diff.get('contour_confidence_low'):
             flags.append('blueprint contour_confidence=low (visual inspection advised)')
@@ -308,6 +319,7 @@ def execute(tools, args: RenderInput):
     if flags:
         summary += f" — AUDIT FLAGS: {', '.join(flags)}"
     return _result(summary, {
+        'visual_check': check,
         'model_identity': model_identity,
         'snapshot_ref': source.id,
         'snapshot_sha256': source.content_hash,

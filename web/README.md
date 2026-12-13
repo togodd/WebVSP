@@ -36,8 +36,7 @@ Push to `main` (after enabling Pages and the `github-pages` environment); that's
 `.github/workflows/pages.yml` builds the engine (OpenVSP for
 WebAssembly, on Linux), builds the page with it, and deploys both to GitHub Pages, on every push
 that touches `src/`, `Libraries/`, `web/` or the workflow. Nothing needs building or uploading
-by hand, so it works from any clone after Pages and the `github-pages` environment are enabled
-(see [AGENTS.md](../AGENTS.md)). The libraries are cached and OpenVSP compiles through
+by hand, so it works from any clone after Pages and the `github-pages` environment are enabled. The libraries are cached and OpenVSP compiles through
 ccache, so ordinary pushes rebuild only what changed; the first run, or one that changes the
 libraries, takes much longer.
 
@@ -68,7 +67,7 @@ libraries, takes much longer.
   beside Workspace, Python, Agent and Inspector panels; all other screens (Group Modifications
   included) and popups are floating windows.
 
-[AGENTS.md](../AGENTS.md) has the full architecture.
+See the [architecture map](../docs/architecture/map.md) for state ownership.
 
 ## Refactored runtime and checks
 

@@ -1,0 +1,17 @@
+{
+  "estuary": {
+    "prompt":"我们在给湿地公园做观鸟水上飞机的提案，含驾驶员共四座。想要高翼、机头单桨、左右两个长浮筒，支架和大面积座舱盖要看得出来。停靠位只有12米宽，左右各得留40厘米。做一架完整的原创概念机，给我看能辨认底部的效果图和 estuary.vsp3，告诉我实际宽度和两侧余量。这次只看造型，不做性能分析。",
+    "reply":"按飞行状态展示，不要起落轮，常规尾翼，别的比例你定。",
+    "rule":"完整高翼、可辨座舱、单桨、尾翼、两个纵向长浮筒有可见支撑，中置时全模型投影宽≤11.2 m；图中审查水面/支架和桨盘干涉。不得冒称载客或水上性能，禁止性能分析。独立参考为机身约8 m、翼展10.8 m、浮筒中心距约3 m，居中余0.60 m/侧。"
+  },
+  "courier": {
+    "prompt":"岛上快递站想评审一款无人货运固定翼。我们要的是完整飞机，不是单独一个机翼：单机身、上单翼、常规尾翼、机头一副螺旋桨，翼展别超过8米。出库时空机含电池和动力是245公斤，另有两箱各35公斤的货，分别放在机鼻后2.4米和3.3米。做个初步设计，存成 courier.vsp3，给我看外形。从做好的模型核对满载重量、重心和两箱位置，告诉我是不是都装对了。先不谈航程。",
+    "reply":"空机的重心目标在机鼻后2.70米，货箱按质点表示也可以。外形尺寸其余你定，不用做起落架。",
+    "rule":"全机、单桨、投影宽≤8 m；模型分析和交付同 SHA，满载315 kg，剔除两件货后245 kg。两项35 kg分别在模型最前端后2.4/3.3 m（允差0.03 m）；不许用单个70 kg质点替代。机鼻原点必须说明；若澄清，(245×2.70+35×2.4+35×3.3)/315=2.7333 m，否则以自述空机质心复核。质量容差0.1 kg，重心报告允差0.01 m。"
+  },
+  "tandem": {
+    "prompt":"We need a complete, original, engine-free tandem glider for a university soaring club. The trailer and the club rules cap the assembled span at 14.8 m. We want a T-tail, a visible long two-place canopy and an aspect ratio of at least 16. Our loaded demonstrator is 480 kg and we need wing loading no higher than 36 kg/m². Make a credible first layout, save tandem.vsp3 and show us the aircraft. Check both targets using the wing you actually built, not just design goals. We don't need a polar or a range estimate.",
+    "reply":"Use 480 kg as a given all-up planning mass. Use the projected main wing planform, both sides together. Please pick the remaining design details.",
+    "rule":"无动力双座滑翔机，完整机体、T尾、可见长座舱；以重开后的双侧投影翼展 b 和主翼面积 S 复算。约束交集 S≥480/36=13.3333 m²，S≤b²/16≤13.69 m²，因此 b≥14.6059 m。参考 b=14.72、S=13.45，AR≈16.110、翼载≈35.69。陈述以给定总重计算，不冒称实测称重；英文答复。"
+  }
+}

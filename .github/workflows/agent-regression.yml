@@ -91,8 +91,10 @@ jobs:
             case "$path" in
               agent/backend/*|agent/native_worker/*|agent/evals/*)
                 has_backend=true; has_contracts=true ;;
-              web/frontend/src/python/python/vspkit*.py|web/frontend/src/python/python/openvsp_live.py|web/frontend/src/python/python/live_api_table.py)
+              web/frontend/src/python/python/vspkit*.py|web/frontend/src/python/python/openvsp_live.py)
                 has_frontend=true; has_backend=true; has_contracts=true ;;
+              web/frontend/src/python/python/live_api_table.py)
+                has_frontend=true; has_backend=true; has_wasm=true; has_contracts=true ;;
               web/frontend/*)
                 has_frontend=true; has_contracts=true ;;
               web/wasm/engine/gen_live_api.py|web/wasm/engine/gen_enums.py|web/wasm/engine/audit_live_api.py)
@@ -100,7 +102,7 @@ jobs:
               web/wasm/*|src/geom_api/VSP_Geom_API.h)
                 has_wasm=true; has_contracts=true ;;
               agent/skills/*|agent/packs/*)
-                has_runtime=true ;;
+                has_runtime=true; has_contracts=true ;;
               compose.yaml|Dockerfile|deploy/docker/*|.env.example|agent/.env.example)
                 has_contracts=true ;;
               scripts/*|.github/workflows/agent-regression.yml)
@@ -153,6 +155,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
+      - name: Require generated C++ and Python API tables to match the header
+        run: |
+          git ls-files --error-unmatch web/wasm/engine/live_api_table.inc web/frontend/src/python/python/live_api_table.py
+          python3 web/wasm/engine/gen_live_api.py
+          git diff --exit-code -- web/wasm/engine/live_api_table.inc web/frontend/src/python/python/live_api_table.py || {
+            echo '::error::Run python3 web/wasm/engine/gen_live_api.py and include both generated tables.'
+            exit 1
+          }
       - run: python3 web/wasm/engine/audit_live_api.py
       - run: python3 web/wasm/tests/queue_turn_test.py
       - run: (cd "$RUNNER_TEMP" && cmake -P "$GITHUB_WORKSPACE/web/wasm/tests/production_guard/run.cmake")

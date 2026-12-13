@@ -309,40 +309,58 @@ def check_vehicle_taxonomy_parity(errors: list[str]) -> None:
 
 
 def check_skills_and_tier0_ssot(errors: list[str]) -> None:
-    """Verify every bundled skill & reference loads in 1 single call and Tier-0 vspkit card stays in SSOT sync (stdlib-only)."""
+    """Run the same package and manifest checks as the skill registry."""
+    sys.path.insert(0, str(REPO_ROOT / "agent/backend"))
+    try:
+        from app.agent3.skill_parser import (
+            MAX_SKILL_FILE_BYTES,
+            list_references,
+            load_reference,
+            parse_skill,
+            validate_package,
+        )
+    finally:
+        sys.path.pop(0)
+
     skills_dir = REPO_ROOT / "agent/skills"
     if not skills_dir.is_dir():
         errors.append("[skills] agent/skills directory missing")
         return
 
-    max_doc_bytes = 512_000
-
-    skill_dirs = sorted(p for p in skills_dir.iterdir() if p.is_dir() and (p / "SKILL.md").is_file())
+    skill_dirs = sorted(
+        p for p in skills_dir.iterdir() if p.is_dir() and not p.name.startswith(".") and p.name != "__pycache__"
+    )
     if not skill_dirs:
         errors.append("[skills] No bundled skills found")
         return
 
     for sdir in skill_dirs:
         skill_file = sdir / "SKILL.md"
-        raw = skill_file.read_text(encoding="utf-8")
-        if not raw.startswith("---\n"):
-            errors.append(f"[skills] {sdir.name}/SKILL.md missing YAML frontmatter")
+        if not skill_file.is_file():
+            errors.append(f"[skills] add the missing {skill_file}")
             continue
-        parts = raw.split("\n---\n", 1)
-        if len(parts) != 2 or not parts[1].strip():
-            errors.append(f"[skills] {sdir.name}/SKILL.md missing body after frontmatter")
+        try:
+            validate_package(sdir)
+            manifest = parse_skill(skill_file)
+        except ValueError as exc:
+            errors.append(f"[skills] {skill_file}: {exc}")
             continue
-        if len(raw.encode("utf-8")) > max_doc_bytes:
-            errors.append(f"[skills] {sdir.name}/SKILL.md exceeds {max_doc_bytes} B safety guard")
-        refs_dir = sdir / "references"
-        actual_refs = {p.name for p in refs_dir.glob("*.md")} if refs_dir.is_dir() else set()
+        if manifest["name"] != sdir.name:
+            errors.append(f"[skills] {skill_file}: set name to {sdir.name!r} to match its package")
+        if not manifest["body"]:
+            errors.append(f"[skills] {skill_file} missing body after frontmatter")
+        if skill_file.stat().st_size > MAX_SKILL_FILE_BYTES:
+            errors.append(f"[skills] {skill_file} exceeds {MAX_SKILL_FILE_BYTES} B safety guard")
+        actual_refs = set(list_references(sdir))
         for ref_name in sorted(actual_refs):
-            ref_text = (refs_dir / ref_name).read_text(encoding="utf-8")
-            if not ref_text.strip():
+            try:
+                ref = load_reference(sdir, ref_name)
+            except ValueError as exc:
+                errors.append(f"[skills] {sdir.name}/references/{ref_name}: {exc}")
+                continue
+            if not ref["body"].strip():
                 errors.append(f"[skills] {sdir.name}/references/{ref_name} is empty")
-            if len(ref_text.encode("utf-8")) > max_doc_bytes:
-                errors.append(f"[skills] {sdir.name}/references/{ref_name} exceeds {max_doc_bytes} B safety guard")
-        m_refs = re.search(r"^References:\s*(.+)$", parts[1], re.MULTILINE)
+        m_refs = re.search(r"^References:\s*(.+)$", manifest["body"], re.MULTILINE)
         if m_refs:
             listed = {tok.strip().rstrip(".") for tok in m_refs.group(1).split(",") if tok.strip()}
             missing_refs = sorted(listed - actual_refs)
@@ -370,7 +388,7 @@ def main() -> int:
         return 1
     print(
         "check-contracts passed: EventType, sandbox CSP, vspkit modules/completions/catalog parity, "
-        "native analyses, CAD export formats, vehicle taxonomy, and skills/Tier-0 SSOT verified."
+        "native analyses, CAD export formats, vehicle taxonomy, and bundled skill packages verified."
     )
     return 0
 

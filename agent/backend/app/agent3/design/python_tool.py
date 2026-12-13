@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from typing import Any, Literal
 
 from pydantic import Field
@@ -452,10 +453,13 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
             error.details.setdefault("base_ref", auto_base_ref)
         if error.code in {"PYTHON_EXEC_ERROR", "ISOLATED_OPERATION_FAILED"}:
             message = str(error)
-            patch_hint = (
-                " Edit the failing line in `/work/build.py` with fs_write(action='edit', old_text=..., text=...) "
-                "and re-run run_python(runtime='vsp') without resending the full script."
-            )
+            location = re.search(r"<(?:exec|string)>:(\d+)", message)
+            lines = effective_code.splitlines()
+            line = int(location[1]) if location else 0
+            patch_hint = " Fix the failing statement before retrying; adding diagnostics after it cannot run."
+            if 0 < line <= len(lines):
+                patch_hint += f" Line {line}: {lines[line - 1].strip()[:220]}"
+
             if "Parameter ID is required" in message:
                 error.next_action = (
                     "Check the lookup result before calling GetParmVal or SetParmValUpdate. "
@@ -483,6 +487,12 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
                     'vk.add_* returns a dict. Extract result["geom_id"] before passing it to controls, mass or sets.'
                     + patch_hint
                 )
+            elif "AttributeError" in message and "module 'openvsp'" in message and "Geom" in message:
+                error.next_action = (
+                    "Use vsp.FindGeoms() for all geometry IDs, len(vsp.FindGeoms()) for the count, "
+                    "and vsp.GetGeomName(gid) for names. Check the documented API for other operations."
+                    + patch_hint
+                )
             elif "AttributeError" in message and (
                 "module 'openvsp'" in message or "'str' object has no attribute" in message
             ):
@@ -490,6 +500,8 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
                     "Use documented vk build helpers or valid OpenVSP 3.55.0 symbols; "
                     "check diagnostic.api_hint / context_lines above." + patch_hint
                 )
+            elif location:
+                error.next_action = "The Python script failed, not the browser connection." + patch_hint
             elif "fs_write(" not in (error.next_action or ""):
                 error.next_action = (error.next_action or "Fix the failing line in the script.") + patch_hint
         raise
@@ -615,7 +627,7 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
                 result_data["view_image"] = rdata["view_image"]
                 result_data["model_identity"] = rdata.get("model_identity")
                 result_data["render_summary"] = render_res.summary
-            for audit_key in ("geometry_audit", "seam_audit", "mesh_quality", "slice_audit", "blueprint_diff"):
+            for audit_key in ("visual_check", "geometry_audit", "seam_audit", "mesh_quality", "slice_audit", "blueprint_diff"):
                 if rdata.get(audit_key) is not None:
                     result_data[audit_key] = rdata[audit_key]
         except (ScopeError, ValueError) as render_err:
@@ -653,4 +665,7 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
     )
     if anomalies:
         summary_text += f" [WARNING: {len(anomalies)} structural anomaly(s) detected]"
+    check = result_data.get('visual_check') or {}
+    if check.get('status') == 'flagged':
+        summary_text += f" [Review before delivery: {check['issues']}]"
     return _result(summary_text, result_data, effect="no_change" if unchanged else "committed")

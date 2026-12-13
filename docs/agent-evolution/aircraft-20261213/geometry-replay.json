@@ -1,0 +1,98 @@
+[
+  {
+    "model": "blind-courier",
+    "sha256": "f1b1b79335e2d29c2fb116332842298e12f4e53553ca2e72820f170fd632c95b",
+    "before": "clear",
+    "after": "clear"
+  },
+  {
+    "model": "blind-estuary",
+    "sha256": "21e934e1707515ac5e2cc0484e28d605c711184be6c5010a65bcbe10cee01968",
+    "before": "clear",
+    "after": "flagged"
+  },
+  {
+    "model": "blind-tandem",
+    "sha256": "e5b62dc305dc2accf7b7a8731826ca8107c5d20c074d5ce49c28babfbecc92a2",
+    "before": "flagged",
+    "after": "flagged"
+  },
+  {
+    "model": "civil-civil",
+    "sha256": "7e93c3317eeb00a5d72fa82153a64b87bc850d602900334ea51853166272e126",
+    "before": "flagged",
+    "after": "flagged"
+  },
+  {
+    "model": "coreB-b3",
+    "sha256": "5bdd8fe0405c3ef7dafab248fd84dd77c2d11f5a43461a7d0905dc38e0e4e632",
+    "before": "clear",
+    "after": "clear"
+  },
+  {
+    "model": "coreC-c1",
+    "sha256": "c9160c204e3598cccf8dd10d1f952efafcdbc76c8559d572c06d603c3800d11b",
+    "before": "clear",
+    "after": "clear"
+  },
+  {
+    "model": "cycle1-executive",
+    "sha256": "5d60eb178a99dd0a8978ae08e339c76d450872d4dad8a003e9b8cbfb1be76b27",
+    "before": "clear",
+    "after": "clear"
+  },
+  {
+    "model": "cycle1-trainer",
+    "sha256": "8fd1cdb827c2c390cfc8ea3e9e3fb7d9dc6221341016125f7da411f9f40c1eb9",
+    "before": "missing",
+    "after": "missing"
+  },
+  {
+    "model": "cycle2-executive",
+    "sha256": "447bf9bdc24cf681a498d0eef2d53ddc6aefb91b782817535802193102e0cf52",
+    "before": "flagged",
+    "after": "flagged"
+  },
+  {
+    "model": "cycle2-trainer",
+    "sha256": "b793ecd1314d9404a9d22a3649dab1ce4fad55bb29d365e0964f18d59804aad5",
+    "before": "clear",
+    "after": "clear"
+  },
+  {
+    "model": "cycle3-executive",
+    "sha256": "9864fa5a2fb9e062f6f1d622ec69ffcf07d6dc1d513f359008b16a523eaba7b5",
+    "before": "flagged",
+    "after": "flagged"
+  },
+  {
+    "model": "cycle3-trainer",
+    "sha256": "17d047ddf0caff57cefe70f9164aeb2bf5803960232afef508df84f307c959ca",
+    "before": "flagged",
+    "after": "flagged"
+  },
+  {
+    "model": "retryB1-b1",
+    "sha256": "bdc3f4df6c557330e219aa2611ed4a26706efa3c2508fab6c02d5872ed0d3072",
+    "before": "flagged",
+    "after": "flagged"
+  },
+  {
+    "model": "retryC2-c2",
+    "sha256": "44b8e6060c0628f5c5fc4160cf8b3ebeca3de404e34e6bc0170890b7368ecb12",
+    "before": "clear",
+    "after": "clear"
+  },
+  {
+    "model": "upright",
+    "sha256": "36074991824712aa723b4fd636d7b49758eba6c1e7594e02eed4bbdee1606a9e",
+    "before": "flagged",
+    "after": "flagged"
+  },
+  {
+    "model": "negative",
+    "sha256": "0089010d124888a3d1e1cf66ef9ac4fd4aecc95ecfc2e226507a975b8955a98f",
+    "before": "clear",
+    "after": "flagged"
+  }
+]

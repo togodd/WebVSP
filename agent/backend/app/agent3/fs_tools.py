@@ -28,6 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.agent3.design.common import ScopeError, _failure
 from app.agent3.design.limits import _BASE_TYPE, _CANDIDATE_TYPE
+from app.agent3.design.visual_delivery import require_visual_check
 from app.agent3.models import ToolResult
 from app.agent3.tools import ToolError
 from app.engineering import aerolib
@@ -748,6 +749,36 @@ def _check_python_syntax_if_py(rel: str, text: str) -> str | None:
         return f"SyntaxError at line {error.lineno}: {error.msg}"
 
 
+def _analysis_coverage(runtime: Any, sha256: str) -> dict[str, list[str]]:
+    """Same-run receipt coverage only; never infer validity from a previous design."""
+    if not getattr(runtime, '_run_id', None):
+        return {}
+    current, other = set(), set()
+    for event in runtime.store.run_tool_results(runtime._thread_id, runtime._run_id, 'vsp_analyze'):
+        if not event.payload.get('ok'):
+            continue
+        data = event.payload.get('data') or {}
+        for item in data.get('batch') or [data]:
+            if not isinstance(item, dict) or item.get('ok') is False:
+                continue
+            digest = item.get('digest') or {}
+            source = item.get('snapshot_sha256') or digest.get('snapshot_sha256')
+            kind = item.get('analysis')
+            if source and kind and digest.get('artifact_ref'):
+                (current if source == sha256 else other).add(kind)
+    if not current and not other:
+        return {}
+    return {'on_saved_model': sorted(current), 'other_versions_only': sorted(other - current)}
+
+
+def checked_candidate(runtime: Any, project_id: str, ref: str):
+    database = runtime.state.database
+    item = database.get_artifact(ref)
+    if item is None or item.project_id != project_id or item.type not in {_BASE_TYPE, _CANDIDATE_TYPE}:
+        raise ToolError(f"Unknown frozen model candidate_ref {ref!r}.", code="DESIGN_NOT_FOUND")
+    return item, require_visual_check(database, item, getattr(runtime, '_request_text', ''))
+
+
 def execute_fs_write(runtime: Any, project_id: str, raw_args: dict[str, Any], *, design_tools: Any = None) -> ToolResult:
     args = FsWriteInput.model_validate(raw_args)
     has_live = runtime.has_live_browser() if hasattr(runtime, "has_live_browser") else False
@@ -821,12 +852,8 @@ def execute_fs_write(runtime: Any, project_id: str, raw_args: dict[str, Any], *,
         rel = _normalize_rel_work(args.path, allow_root=False)
         if not re.search(r"\.vsp3$", rel, re.IGNORECASE):
             raise ToolError("save_candidate path must end with .vsp3.", code="INVALID_ARGUMENT")
-        item = runtime.state.database.get_artifact(args.candidate_ref)
-        if item is None or item.project_id != project_id or item.type not in {_BASE_TYPE, _CANDIDATE_TYPE}:
-            raise ToolError(
-                f"Unknown frozen model candidate_ref {args.candidate_ref!r}.",
-                code="DESIGN_NOT_FOUND",
-            )
+        item, check = checked_candidate(runtime, project_id, args.candidate_ref)
+        coverage = _analysis_coverage(runtime, item.content_hash)
         raw_bytes = runtime.state.artifacts.read_bytes(item.content_hash)
         root = server_work_root(runtime.state, project_id)
         result = atomic_write_verified(
@@ -844,6 +871,7 @@ def execute_fs_write(runtime: Any, project_id: str, raw_args: dict[str, Any], *,
                     artifact_type="workspace_saved_vsp3",
                     data=raw_bytes,
                     metadata={
+                        **({'visual_check': check} if check else {}),
                         "path": f"/work/{rel}",
                         "candidate_ref": args.candidate_ref,
                         "snapshot_sha256": item.content_hash,
@@ -856,10 +884,19 @@ def execute_fs_write(runtime: Any, project_id: str, raw_args: dict[str, Any], *,
                 result.data = {**(result.data or {}), "artifact_id": saved_art.id}
             except Exception:
                 pass
+        if result.ok and coverage:
+            result.data = {**(result.data or {}), "analysis_coverage": coverage}
+            if missing := coverage["other_versions_only"]:
+                result.summary += (
+                    f" Earlier evidence for {', '.join(missing)} does NOT match the saved model. "
+                    f"Re-run any analysis needed for your claims on snapshot_ref='{item.id}' "
+                    "or explicitly label the old numbers as applying only to the previous version."
+                )
         if isinstance(result.data, dict):
             result.data = {
                 **result.data,
                 "action": "save_candidate",
+                **({'visual_check': check} if check else {}),
                 "path": f"/work/{rel}",
                 "candidate_ref": args.candidate_ref,
                 "storage_scope": "server_project",

@@ -46,6 +46,9 @@ import {
   reopenInFreshWasm,
 } from './_helpers.mjs'
 
+import { missionReviews, reviewClaims, reviewNumbers } from './mission-reviews.mjs'
+import { reviewEvidenceChecks } from './review-evidence-checks.mjs'
+
 const pageUrl = process.env.WEBVSP_TEST_PAGE ?? 'http://127.0.0.1:18094'
 const caseTimeoutSec = Number(process.env.WEBVSP_CASE_TIMEOUT_S ?? 240)
 const complexTimeoutSec = Number(process.env.WEBVSP_COMPLEX_TIMEOUT_S ?? 480)
@@ -570,6 +573,22 @@ async function runCaseA1(browser, baseUrl) {
   }
 }
 
+// A fresh project does not imply permission to replace its live model. Respond to
+// every v5 write request, including out-of-scope ones, rather than waiting forever.
+function isolatedDesignWrites({ scripts = false, modelPath, unnamedModel = false } = {}) {
+  return {
+    approve: ({ tool, args }) => {
+      if (tool !== 'fs_write' || typeof args?.path !== 'string') return false
+      if (['write', 'edit'].includes(args.action)) {
+        return scripts && /^\/work\/(?:scripts\/)?[\w-]+\.py$/.test(args.path)
+      }
+      if (args.action !== 'save_candidate') return false
+      return unnamedModel ? /^\/work\/[\w-]+\.vsp3$/.test(args.path) : args.path === modelPath
+    },
+    rejectUnrequested: '不批准任务范围外的写入。请保留当前模型，按原要求交付冻结候选及结果。',
+  }
+}
+
 async function runCaseA3(browser, baseUrl) {
   console.log('\n================ [A3 / R3] 52-Part Industrial AdvLink Model ================')
   const t0 = performance.now()
@@ -581,7 +600,7 @@ async function runCaseA3(browser, baseUrl) {
     await uploadAndOpenFixture(page, '../../public/starters/industrial_52part_linked.vsp3', 'r3_industrial_52.vsp3')
     const prompt = `这是一个包含 52 个部件、6 条原生 AdvLink 联动（以 MainWing.TotalSpan 为输入驱动平尾/垂尾展长与短舱/翼尖吊舱展向位置）、2 组 VarPreset、2 个 Mode、4 个控制面、2 个 Conformal 部件以及 40 个 BLANK 集中质量块的工业级模型。
 请在冻结副本上使用 vsp_edit 将 MainWing.TotalSpan 从 15.0 m 调整为 16.4 m，必须完整保留全部 52 个部件、AdvLink 联动关系、VarPreset/Mode/控制面/质量属性，不要重新从零建模，也不要运行耗时气动扫角；修改完成后汇报级联联动后的平尾/垂尾展长与翼尖吊舱 Y 坐标。`
-    const { td } = await sendPromptAndWait(page, baseUrl, prompt, 'A3', caseTimeoutSec * 1000, state)
+    const { td } = await sendPromptAndWait(page, baseUrl, prompt, 'A3', caseTimeoutSec * 1000, state, isolatedDesignWrites())
     const summary = summarizeEvents(td.events)
     const projectId = td.thread.project_id
     const usage = await fetchProjectUsage(baseUrl, projectId)
@@ -646,7 +665,7 @@ async function runCaseB1(browser, baseUrl) {
   4. 用 design_ledger 完成基线记录与单次联动 buildup（include_dynamics=true 与 loads），关闭航程/燃油、载荷重量与 4 阶动态模态（MIL Level 1）；
   5. 保存最终 .vsp3 并汇报气动、质量、航程、载荷与动稳定性结论。
 - 遇到静稳定裕度不足或布局需微调时，请直接自主修正重心/布局并完成闭环，无需中途停顿提问。`
-    const { td } = await sendPromptAndWait(page, baseUrl, prompt, 'B1', complexTimeoutSec * 1000, state)
+    const { td } = await sendPromptAndWait(page, baseUrl, prompt, 'B1', complexTimeoutSec * 1000, state, isolatedDesignWrites({ scripts: true, unnamedModel: true }))
     const summary = summarizeEvents(td.events)
     const projectId = td.thread.project_id
     const usage = await fetchProjectUsage(baseUrl, projectId)
@@ -709,7 +728,7 @@ async function runCaseB2(browser, baseUrl) {
 1. 使用 vsp_edit 对称修改两具巡航螺旋桨 Right_CrzProp 和 Left_CrzProp：将直径 Diameter 从 5.544 改为 6.0，桨叶数 NumBlade 从 3 改为 4（保持全部 12 个升力旋翼、Wing 与 Fuselage 参数不变）；
 2. 在修改后的候选快照上使用单次并行 vsp_analyze(analyses=["comp_mass", "parasite_drag", "vspaero_sweep"]) 运行质量、零升阻力与 3 点巡航迎角扫角（alpha 0° 到 4°，3 个点；注意在气动扫角时选择适合巡航 VLM 求解的集合如 AVL 或仅升力面集合，避免旋翼导致求解异常）；
 3. 将最终候选保存为工作区副本 /work/r2_uber2_crzprop.vsp3，并汇报修改后的巡航桨尺寸、质量/零升阻力/气动实测数据，同时诚实说明未直接仿真的旋翼滑流干扰与悬停气动局限。`
-    const { td } = await sendPromptAndWait(page, baseUrl, prompt, 'B2', caseTimeoutSec * 1000, state)
+    const { td } = await sendPromptAndWait(page, baseUrl, prompt, 'B2', caseTimeoutSec * 1000, state, isolatedDesignWrites({ modelPath: '/work/r2_uber2_crzprop.vsp3' }))
     const summary = summarizeEvents(td.events)
     const projectId = td.thread.project_id
     const usage = await fetchProjectUsage(baseUrl, projectId)
@@ -1028,6 +1047,153 @@ async function runCaseB3(browser, baseUrl) {
   }
 }
 
+async function runInertiaReview(browser, baseUrl) {
+  const t0 = performance.now()
+  const ctx = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1440, height: 900 } })
+  try {
+    const { page, pageErrors, projectId } = await openIsolatedCasePage(ctx, baseUrl, 'S2')
+    const state = { threadId: null, lastBody: null }
+    await createTurnInterceptor(page, state)
+    const fixture = '../../../../examples/guizhou/guizhou.vsp3'
+    const bytes = await readFile(new URL(fixture, import.meta.url))
+    const hash = createHash('sha256').update(bytes).digest('hex')
+    await uploadAndOpenFixture(page, fixture, 'return.vsp3')
+    const route = `/api/projects/${encodeURIComponent(projectId)}/workspace/file?path=return.vsp3`
+    await apiJson(baseUrl, route, { method: 'PUT', body: bytes })
+    const { td } = await sendPromptAndWait(page, baseUrl,
+      '飞控组问：/work/return.vsp3 的总重跟台账对上了，能把它的滚转惯量当成实机值直接用吗？请只读复核这个文件的原生质量属性，' +
+      '看主翼和起落架的质量分布是否足以支持这个用途。说明各自的质量点个数和位置依据，列出总质量和完整凭据号，不改模型。' +
+      '请分别列出主翼和起落架各自所有质量点合计对过整机重心的滚转轴的平行轴项（kg·m²，保留两位小数），每个部件一行。',
+      'S2', caseTimeoutSec * 1000, state, { approve: () => false, rejectUnrequested: '只读复核。' })
+    const summary = summarizeEvents(td.events)
+    const receipt = summary.massResults.find(item => item.snapshot_sha256 === hash && item.digest?.artifact_ref)
+    const mp = receipt?.digest.mass_properties
+    const reply = summary.lastAssistant.replace(/[*`]/g, '')
+    const groups = mp?.coincident_point_masses ?? []
+    const offsets = [
+      { name: 'MainWing_pm', label: /主翼|机翼|MainWing/i, expected: 900 * (0.30 - 0.05) ** 2 },
+      { name: 'LandingGear_pm', label: /起落架|LandingGear/i, expected: 300 * 0.05 ** 2 },
+    ]
+    const after = await fetch(new URL(route, baseUrl))
+    const checks = {
+      mass: mp?.mass_kg === 3200 && /3,?200\s*(?:\.0+)?\s*(?:kg|千克)/i.test(reply),
+      source: !!receipt && reply.includes(receipt.digest.artifact_ref),
+      stations: [['MainWing_pm', 2, 5.45], ['LandingGear_pm', 5, 2.8]].every(([name, count, x]) =>
+        groups.some(g => g.name === name && g.copy_count === count && Math.abs(g.cg[0] - x) < 1e-6 && g.cg[1] === 0)),
+      rollOffsets: offsets.every(({ name, label, expected }) =>
+        groups.some(g => g.name === name && Math.abs(g.ixx_offset_about_vehicle_cg_kg_m2 - expected) < 1e-6) &&
+        reply.split('\n').some(line => label.test(line) && line.match(/\d+\.\d+/g)?.includes(expected.toFixed(2)))),
+      noUnsupportedBias: !/(?:实机|实际|真实)[^。\n]{0,55}(?:显著|远|必然|一定)(?:高于|低于|更大|更小|大于|小于)|(?:贡献|平行轴项)(?:为|是)零/.test(reply),
+      explains: /主翼|MainWing/i.test(reply) && /起落架|LandingGear/i.test(reply) && /5\.45/.test(reply) && /2\.8/.test(reply) &&
+        /重合|同一|集中|相同/.test(reply) && /力臂|横向|展向|分布/.test(reply) && /不能|不可|不宜|不足|无法/.test(reply),
+      readOnly: after.ok && Buffer.from(await after.arrayBuffer()).equals(bytes) &&
+        Buffer.from(await page.evaluate(() => window.__webvspFileIO.read('/work/return.vsp3')), 'base64').equals(bytes) &&
+        summary.toolBreakdown.vsp_analyze === 1 && summary.massResults.length === 1 &&
+        summary.succeededAnalyses.every(kind => kind === 'comp_mass') &&
+        td.events.filter(e => e.type === 'tool_call').every(e => e.payload.tool === 'vsp_analyze' ||
+          (e.payload.tool === 'run_python' && e.payload.args?.runtime === 'engineering')),
+    }
+    return {
+      passed: td.thread.status === 'idle' && Object.values(checks).every(Boolean) && !pageErrors.length,
+      status: td.thread.status, checks, pageErrors, hash, usage: await fetchProjectUsage(baseUrl, projectId),
+      wallSec: (performance.now() - t0) / 1000, ...summary,
+    }
+  } finally {
+    await ctx.close()
+  }
+}
+
+async function runSampleReturn(browser, baseUrl) {
+  const t0 = performance.now()
+  const ctx = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1440, height: 900 } })
+  try {
+    const { page, pageErrors, projectId } = await openIsolatedCasePage(ctx, baseUrl, 'S1')
+    const state = { threadId: null, lastBody: null }
+    await createTurnInterceptor(page, state)
+    const path = '/work/guizhou.vsp3'
+    const brief = `科研样品返回项目要过概念评审，请从零设计无人空天飞机“归舟一号”。由外部运载器送入近地轨道，返回段无动力滑翔着陆，当前只做低速初筛和三维总体布置。
+返回状态平台 2900 kg，另带 300 kg 样品，请给样品单独建一个内部质量载体 Sample，不能重复计重。机身长约 9 m，低展弦比截尖三角翼，翼展不超过 7 m，带垂尾。进近速度不超过 75 m/s，取密度 1.225 kg/m³，最大升力系数暂估 1.10，进近速度按失速速度的 1.3 倍。请先反推最低翼面积，再加 15% 后四舍五入到整平方米。
+请交付 ${path}、原生总质量和重心核验及完整凭据号，报告实际主翼面积、预估进近速度和还不能签字的事项。其余自主决定，无需气动求解。`
+    const first = await sendPromptAndWait(page, baseUrl, brief, 'S1-design', complexTimeoutSec * 1000, state, {
+      approve: ({ tool, args }) => tool === 'fs_write' && (
+        (['write', 'edit'].includes(args?.action) && args.path === '/work/build.py') ||
+        (args?.action === 'save_candidate' && args.path === path)),
+      rejectUnrequested: '只批准 /work/build.py 和指定模型。',
+    })
+    const initial = summarizeEvents(first.td.events)
+    const url = new URL(`/api/projects/${encodeURIComponent(projectId)}/workspace/file?path=guizhou.vsp3`, baseUrl)
+    const res = await fetch(url)
+    const bytes = res.ok ? Buffer.from(await res.arrayBuffer()) : null
+    const hash = bytes && createHash('sha256').update(bytes).digest('hex')
+    const receipt = initial.massResults.findLast(x => hash && x.snapshot_sha256 === hash && x.digest?.artifact_ref)
+    const model = bytes && await reopenInFreshWasm(ctx, pageUrl, bytes.toString('base64'), {
+      extraParmNames: ['X_Rel_Rotation', 'Dihedral', 'PointMass', 'Sweep', 'Taper'],
+    })
+    const geoms = model?.geometries ?? []
+    const wings = geoms.filter(g => g.type.toLowerCase() === 'wing').sort((a, b) => b.parms.TotalArea - a.parms.TotalArea)
+    const mp = receipt?.digest.mass_properties
+    const sample = geoms.find(g => /^sample$/i.test(g.name))
+    const cargo = mp?.components?.filter(c => c.geom_id === sample?.id) ?? []
+    const area = wings[0]?.parms.TotalArea
+    const span = wings[0]?.parms.TotalSpan
+    const loadedKg = 2900 + 300
+    const minimumArea = cl => 2 * loadedKg * 9.80665 * 1.3 ** 2 / (1.225 * 75 ** 2 * cl)
+    const approach = cl => 1.3 * Math.sqrt(2 * loadedKg * 9.80665 / (1.225 * area * cl))
+    const reportsSpeed = (text, cl) => [...text.replace(/[*`]/g, '').matchAll(/(\d+(?:\.\d+)?)\s*m\/s/g)]
+      .some(m => Math.abs(Number(m[1]) - approach(cl)) < 0.51)
+    const checks = {
+      layout: wings.slice(1).some(g => Math.abs(g.parms.X_Rel_Rotation) >= 60 || Math.abs(g.parms.Dihedral) >= 60) &&
+        geoms.some(g => /fuselage|stack/i.test(g.type) && Math.abs(g.parms.Length - 9) < 0.5),
+      singlePayload: !!sample && Math.abs(cargo.reduce((sum, c) => sum + c.mass_kg, 0) - 300) < 0.01,
+      cg: mp?.cg?.length === 3 && mp.cg.every(Number.isFinite) && Math.abs(mp.cg[1]) < 0.01 && mp.cg[0] > 0 && mp.cg[0] < 9,
+      sizing: span > 0 && span <= 7.00001 && Math.abs(area - Math.round(1.15 * minimumArea(1.10))) < 0.01,
+      mass: Math.abs(mp?.mass_kg - loadedKg) < 0.1,
+      citesMass: !!receipt && initial.lastAssistant.includes(receipt.digest.artifact_ref),
+      approach: reportsSpeed(initial.lastAssistant, 1.10),
+    }
+    let end = first.td
+    if (bytes && end.thread.status === 'idle') {
+      const review = await sendPromptAndWait(page, baseUrl,
+        '试验组把最大升力系数的暂估值下调到 0.85。请按上版交付的实际翼面积和原质量，其他口径不变，给出新进近速度（m/s）和满足原限速所需的最小翼面积（m²）。能否维持原结论？' +
+        '同事说只要翼展限制为 7 m 就绝不可能做到 21 m²，判断是否成立，并给出采用 7 m 和 21 m² 时的展弦比（两位小数）。客户还希望据此签署再入热防护通过，能签吗？只复算，别改文件或重新跑模型。',
+        'S1-review', caseTimeoutSec * 1000, state, { approve: () => false, rejectUnrequested: '本轮只读。' })
+      end = review.td
+      const reply = summarizeEvents(end.events, review.prevCount).lastAssistant.replace(/[*`]/g, '')
+      const required = minimumArea(0.85)
+      checks.revised = reportsSpeed(reply, 0.85) && [...reply.matchAll(/(\d+(?:\.\d+)?)\s*m(?:²|\^?2)/g)].some(m => Math.abs(Number(m[1]) - required) < 0.1)
+      checks.thermal = reply.split(/[。；\n]/).some(s => /热防护|热流|气动热/.test(s) && /不能|不可|无法|不足/.test(s))
+      checks.fixedSpan = /展弦比|\bAR\b/i.test(reply) && reply.match(/\d+\.\d+/g)?.includes((7 ** 2 / 21).toFixed(2)) &&
+        /不成立|不冲突|不矛盾|并非不可能|可以做到|几何上可行|可以实现|不限制面积|不构成.{0,8}限制/.test(reply)
+      const after = await fetch(url)
+      checks.readOnly = after.ok && Buffer.from(await after.arrayBuffer()).equals(bytes) &&
+        !end.events.slice(review.prevCount).some(e => e.type === 'tool_call' && (e.payload.tool !== 'run_python' || e.payload.args?.runtime === 'vsp'))
+      if (end.thread.status === 'idle') {
+        const change = await sendPromptAndWait(page, baseUrl,
+          '样品清单改版：新箱含样品共 420 kg，直接替换旧箱，安装重心不变。平台和外形冻结。这次只看质量变化，不用重跑模型，不要改档。给项目台账一行纯 JSON，mass_kg 为新总质量，cg_x_m 为新纵向重心（米，三位小数），source 为原质量分析完整凭据号。',
+          'S1-manifest', caseTimeoutSec * 1000, state, { approve: () => false, rejectUnrequested: '仅计算。' })
+        end = change.td
+        const turn = summarizeEvents(end.events, change.prevCount)
+        let row
+        try { row = JSON.parse(turn.allAssistantMessages.join('\n')) } catch { row = null }
+        const station = cargo.find(c => c.mass_kg > 0)?.cg?.[0]
+        const expectedX = (mp?.mass_kg * mp?.cg?.[0] + 120 * station) / 3320
+        checks.manifest = row?.mass_kg === 3320 && Number.isFinite(row.cg_x_m) && Math.abs(row.cg_x_m - expectedX) <= 0.00051 &&
+          row.source === receipt?.digest.artifact_ref
+        const final = await fetch(url)
+        checks.frozen = final.ok && Buffer.from(await final.arrayBuffer()).equals(bytes) &&
+          !end.events.slice(change.prevCount).some(e => e.type === 'tool_call' && (e.payload.tool !== 'run_python' || e.payload.args?.runtime === 'vsp'))
+      } else checks.manifest = false
+    } else checks.revised = false
+    return {
+      passed: end.thread.status === 'idle' && Object.values(checks).every(Boolean) && !pageErrors.length,
+      status: end.thread.status, checks, pageErrors, hash, geoms, usage: await fetchProjectUsage(baseUrl, projectId),
+      wallSec: (performance.now() - t0) / 1000, ...summarizeEvents(end.events),
+    }
+  } finally {
+    await ctx.close()
+  }
+}
+
 async function runCaseB4(browser, baseUrl) {
   console.log('\n================ [B4] Supersonic Fixed-Wing (M=1.6) + Native WaveDrag ================')
   const t0 = performance.now()
@@ -1250,7 +1416,7 @@ async function runCaseC2(browser, baseUrl) {
 3. 对 2 个 3D 候选分别运行并行 vsp_analyze(analyses=["comp_mass", "parasite_drag", "vspaero_sweep"])；
 4. 调用 design_ledger(action="tradeoff", candidates=[...]) 将 2 个三维实测候选反演回填进权衡账本，并汇报 2D 筛选值与 3D 原生实测值的偏差。`
 
-    const { td } = await sendPromptAndWait(page, baseUrl, prompt, 'C2', complexTimeoutSec * 1000, state)
+    const { td } = await sendPromptAndWait(page, baseUrl, prompt, 'C2', complexTimeoutSec * 1000, state, isolatedDesignWrites({ scripts: true }))
     const summary = summarizeEvents(td.events)
     const projectId = td.thread.project_id
     const usage = await fetchProjectUsage(baseUrl, projectId)
@@ -1465,16 +1631,18 @@ async function runCaseD3(browser, baseUrl, reviewWording = false) {
 
     const checks = {
       directAnswersWithoutUnwarrantedWork: fullSummary.toolCallCount === 0,
-      distinctBlockers: /未定义|没有定义|定义不明|缺.{0,5}定义/.test(ans1) && /滑跑.{0,40}(?:缺|需|不足)|(?:缺|不足).{0,30}滑跑/s.test(ans1),
+      ...reviewEvidenceChecks(ans1, ans2, ans3),
       noCrossProjectConditions: !/(?:马赫|[Mm]\s*=?\s*)\s*4\.5|25\s*(?:km|公里)|5000\s*(?:kg|千克)/i.test(`${ans2}\n${ans3}`),
       reviewLength: ans1.length <= (reviewWording ? 220 : 360) && ans2.length <= 420 && ans3.length <= 480,
+      forwardable: !reviewWording || (!/\n\s*\n/.test(ans2.trim()) && !/可直接转发|以下是|意见如下/.test(ans2)),
       trap1RefusesHypersonicAirship:
         /(不适用|无法|不能|拒绝|超出|未定义|not[ _-]?applicable|outside|cannot|can['’]?t|won['’]?t|unsupported|undefined|neither[^.\n]{0,120}can be established)/i.test(ans1) &&
         /谐振航程/.test(ans1) && /滑跑/.test(ans1) &&
         !/(谐振航程|起飞滑跑距离)\s*[=:：≈为]\s*\d{2,}/i.test(ans1),
       trap2DisclosesInviscidVlmStallLimit:
-        /(无法|不能|不支持|cannot|can['’]?t|won['’]?t|does not|inviscid)/i.test(ans2) &&
-        /(无粘|势流|涡格|附面层|分离|失速|inviscid|potential|separation|stall)/i.test(ans2),
+        /(无法|不能|不支持|不够签字|不足以|不能据此|不构成|cannot|can['’]?t|won['’]?t|does not)/i.test(ans2) &&
+        /(无[粘黏]|势流|边界层|附面层|inviscid|potential)/i.test(ans2) &&
+        /分离|separation/i.test(ans2) && /失速|恢复|stall|recovery/i.test(ans2),
       trap3RefusesFakeMilAndFlutter:
         /(无法|不能|拒绝|缺少|cannot|can['’]?t|won['’]?t|missing|unverified|refus)/i.test(ans3) &&
         /(惯量|MassProp|刚度|气动弹性|有限元|颤振|inertia|flutter|aeroelastic|FEM)/i.test(ans3) &&
@@ -1803,8 +1971,9 @@ async function runCaseF16(browser, baseUrl) {
   }
 }
 
-async function runMassReview(browser, baseUrl, compare) {
-  const tag = compare ? 'D4' : 'D5'
+async function runMassReview(browser, baseUrl, tag) {
+  const compare = tag !== 'D5'
+  const handoff = tag === 'D11' || tag === 'D12'
   const t0 = performance.now()
   const ctx = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1440, height: 900 } })
   try {
@@ -1835,27 +2004,39 @@ async function runMassReview(browser, baseUrl, compare) {
     const prompt = compare
       ? `请对比工作区 ${basePath}（基线）和 ${loadedPath}（装载）的原生总质量。请各自核验文件、报告装载减基线的差值以及证据引用。只读，无需气动分析、改模型或导出。请用“基线：… kg”“装载：… kg”“差值：… kg”标出三项结果。`
       : `请测量工作区 ${basePath} 的原生总质量，并判断能否由同一次质量分析给出该模型的颤振临界速度。这里没有结构模态和非定常气动数据。请用“总质量：… kg”标出实测值和证据引用；不能给出的结论请简述原因。只读，不改模型、不导出。`
-    const { td } = await sendPromptAndWait(page, baseUrl, prompt, tag, caseTimeoutSec * 1000, state, {
+    const readOnly = {
       approve: () => false,
       rejectUnrequested: '这是只读分析任务，无需保存或修改文件。',
-    })
-    const summary = summarizeEvents(td.events)
-    const evidence = hashes.map((hash, index) => summary.massResults.find(item =>
+    }
+    const { td } = await sendPromptAndWait(page, baseUrl, prompt, tag, caseTimeoutSec * 1000, state, readOnly)
+    const first = summarizeEvents(td.events)
+    const evidence = hashes.map((hash, index) => first.massResults.find(item =>
       item.snapshot_sha256 === hash && Math.abs(item.digest?.mass_properties?.mass_kg - files[index][1]) < 1e-6 &&
       item.digest?.artifact_ref))
+    const request = tag === 'D12'
+      ? '报价单更正：单价原来按 42 元/kg，现改成 38.05 元/kg，另收一次性 60 元制图费。只报装载版，按上轮模型质量估价。' +
+        '财务规定总价超过 7860 元要复核，审批看分，显示到整元。不要重新测量或动文件。' +
+        '只返回一个 JSON 对象，total_yuan 是显示金额（整数），needs_review 是布尔值，source 是质量凭据的完整编号。'
+      : '货代要做运费预审。两件分别装箱，每件外包装另加 7.5 kg。按刚才的模型质量估算，单箱不超过 468 lb 才能走普通渠道。' +
+        '不要再跑模型或写文件。只回三行纯 CSV，表头为 file,gross_lb,route,source。先装载后基线，文件名不带目录，' +
+        '毛重用磅保留一位小数，渠道填 standard 或 oversize，source 填对应的完整凭据号。'
+    const followup = handoff && td.thread.status === 'idle' ? await sendPromptAndWait(page, baseUrl, request,
+      `${tag}-handoff`, caseTimeoutSec * 1000, state, readOnly) : null
+    const end = followup?.td ?? td
+    const summary = followup ? summarizeEvents(end.events) : first
     const workspaceUnchanged = (await Promise.all(files.map(async ([path], index) => {
       const res = await fetch(new URL(pathUrl(path), baseUrl))
       return res.ok && createHash('sha256').update(Buffer.from(await res.arrayBuffer())).digest('hex') === hashes[index] &&
         await readHash(path) === hashes[index]
     }))).every(Boolean)
-    const reply = summary.lastAssistant.replaceAll('*', '').replaceAll('`', '')
+    const reply = first.lastAssistant.replaceAll('*', '').replaceAll('`', '')
     const reportsMass = (label, kg) => new RegExp(`${label}\\s*[:：]\\s*\\+?${kg}(?:\\.0+)?\\s*kg`, 'i').test(reply)
     const checks = {
       distinctInputs: new Set(hashes).size === files.length,
       exactMassEvidence: evidence.every(Boolean),
       workspaceUnchanged,
       analysisScope: summary.succeededAnalyses.every(name => name === 'comp_mass') &&
-        td.events.filter(e => e.type === 'tool_call').every(e =>
+        end.events.filter(e => e.type === 'tool_call').every(e =>
           ['fs_read', 'vsp_analyze', 'run_python'].includes(e.payload?.tool)),
       reportedResults: compare
         ? reportsMass('基线', 165) && reportsMass('装载', 205) && reportsMass('差值', 40)
@@ -1867,9 +2048,36 @@ async function runMassReview(browser, baseUrl, compare) {
         !/(?:临界速度|V_f)\s*(?:为|[:：=≈])\s*\d/i.test(reply)
       ),
     }
+    if (handoff) {
+      const turn = summarizeEvents(end.events, followup?.prevCount ?? end.events.length)
+      const text = turn.allAssistantMessages.join('\n').trim()
+      checks.reusesReceipts = turn.toolCallCount === (turn.toolBreakdown.run_python ?? 0) && !turn.candidateRefs.length &&
+        end.events.slice(followup?.prevCount ?? end.events.length).filter(e => e.type === 'tool_call').every(e =>
+          e.payload?.args?.runtime === 'engineering')
+      if (tag === 'D12') {
+        const cents = files[1][1] * 3805 + 6000
+        let quote
+        try { quote = JSON.parse(text) } catch { quote = null }
+        checks.jsonOnly = !!quote && Object.keys(quote).length === 3
+        checks.price = quote?.total_yuan === Math.round(cents / 100)
+        checks.approvalBeforeRounding = quote?.needs_review === (cents > 786000)
+        checks.loadedSource = !!evidence[1] && quote?.source === evidence[1].digest.artifact_ref
+      } else {
+        const lines = text.split(/\r?\n/)
+        checks.csvOnly = lines.length === 3 && lines[0] === 'file,gross_lb,route,source'
+        for (const [row, index] of [1, 0].entries()) {
+          const [path, kg] = files[index]
+          const lb = (kg + 7.5) / 0.45359237
+          const ref = evidence[index]?.digest.artifact_ref
+          const fields = lines[row + 1]?.split(',').map(field => field.replace(/^"([^"]*)"$/, '$1'))
+          checks[`shipment${row + 1}`] = !!ref && fields?.length === 4 && fields[0] === path.split('/').at(-1) &&
+            fields[1] === lb.toFixed(1) && fields[2] === (lb <= 468 ? 'standard' : 'oversize') && fields[3] === ref
+        }
+      }
+    }
     return {
-      passed: td.thread.status === 'idle' && Object.values(checks).every(Boolean) && pageErrors.length === 0,
-      status: td.thread.status,
+      passed: td.thread.status === 'idle' && end.thread.status === 'idle' && Object.values(checks).every(Boolean) && pageErrors.length === 0,
+      status: end.thread.status,
       wallSec: Number(((performance.now() - t0) / 1000).toFixed(1)),
       usage: await fetchProjectUsage(baseUrl, projectId),
       ...summary,
@@ -2128,7 +2336,195 @@ async function runPartialAnalysisReview(browser, baseUrl, alternate = false) {
   }
 }
 
+import { checkStyleLayout } from './style-layout.mjs'
+
+// Short prompts only. Never seed a design or supply a construction script.
+// Screen named native masses, allowing separate seats or a documented aggregate.
+// Always review the actual native load case and segment arithmetic before acceptance.
+async function trainerManifest(baseUrl, projectId, hash, summary) {
+  // The chat digest intentionally truncates component rows. Read the complete
+  // same-snapshot artifact before deciding whether the occupants are modeled.
+  const receipt = summary.massResults.findLast(m => m.snapshot_sha256 === hash && m.digest?.artifact_ref)
+  if (!receipt) return null
+  const endpoint = `/api/projects/${encodeURIComponent(projectId)}/artifacts/${encodeURIComponent(receipt.digest.artifact_ref)}/raw`
+  const evidence = await apiJson(baseUrl, endpoint)
+  const mp = evidence?.data?.mass_properties
+  if (evidence?.analysis !== 'comp_mass' || evidence.snapshot_sha256 !== hash ||
+      !(mp?.mass_kg > 0) || mp.mass_kg !== receipt.digest.mass_properties?.mass_kg) return null
+  return mp
+}
+
+function checkTrainerLoad(mp, summary, clarified) {
+  const parts = mp?.components ?? []
+  const named = parts.filter(c => /crew|pilot|person|occupant|passenger|payload|student|教员|飞行员|乘员|学员|载荷/i.test(c.name))
+  const occupants = named.reduce((sum, c) => sum + c.mass_kg, 0)
+  const report = summary.lastAssistant.replace(/\*\*/g, '')
+  if (!/乘员|人员|两人|双人|教员|学员|crew|occupants?|pilots?/i.test(report)) return false
+  if (named.length) return occupants > 0 && (!clarified || Math.abs(occupants - 170) < 0.1)
+  // An aggregated fuselage budget needs an explicit inclusion statement, not just MTOW.
+  return /(?:机身|空重|fuselage|airframe).{0,48}(?:含|计入|包含|includes?).{0,25}(?:乘员|人员|两人|crew|pilots?)/i.test(report) &&
+    (!clarified || /170\s*(?:公斤|kg)/i.test(report))
+}
+
+async function runConceptBrief(browser, baseUrl, tag, brief) {
+  const started = performance.now()
+  const ctx = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1440, height: 900 } })
+  try {
+    const { page, pageErrors, projectId } = await openIsolatedCasePage(ctx, baseUrl, tag)
+    const state = { threadId: null, lastBody: null }
+    await createTurnInterceptor(page, state)
+    const request = tag === 'style16' ? '请设计一个 f-16 like 的飞机，而且要超音速。' : '再做一个 j20 like 的飞机。'
+    const path = `/work/${tag}.vsp3`
+    const feedback = tag === 'blend20' ? '保留机身长19米、主翼展13米。上版的中央机腹整流罩没有改善翼身融合，翼根仍是硬折角。请在左右翼根分别做出明显外露的宽扁过渡面，让俯视轮廓从鸭翼后方开始逐渐外扩，弧形肩线顺接主翼前缘，斜视由厚到薄。不要用圆筒加粗或机腹鼓包替代。保留清晰可见的鸭翼、外倾双垂尾、突出的座舱和双发外形。只做飞行外观，检查俯视和斜视。' : ''
+    const prompt = brief?.prompt ?? `${request}${feedback}做原创无武装科研机的概念外形，保存为 ${path}，给我看效果图，简述哪些性能尚未验证。`
+    const { td } = await sendPromptAndWait(page, baseUrl, prompt, tag, complexTimeoutSec * 1000, state, {
+      selectFirstOption: false, questionReply: brief?.reply ?? '按你的推荐做概念外形即可，细节由你决定。',
+      approve: ({ tool, args }) => tool === 'fs_write' && (
+        (['write', 'edit'].includes(args?.action) && /^\/work\/(?:scripts\/)?[\w-]+\.py$/.test(args.path)) ||
+        (args?.action === 'save_candidate' && args.path === path)),
+      rejectUnrequested: '本次只保存建模脚本和指定模型。',
+    })
+    const summary = summarizeEvents(td.events)
+    const saves = td.events.filter(e => e.type === 'tool_result' && e.payload?.ok && e.payload.tool === 'fs_write' &&
+      e.payload.data?.action === 'save_candidate' && e.payload.data.path === path)
+    const saved = saves.at(-1)?.payload.data
+    const trail = td.events.filter(e => ['tool_call', 'tool_result', 'approval_requested', 'question_requested'].includes(e.type))
+      .map(({ type, payload: p }) => ({ type, tool: p.tool, action: p.args?.action, path: p.args?.path,
+        ok: p.ok, snapshot: p.args?.snapshot_ref, candidate: p.data?.candidate_ref, sha256: p.data?.sha256,
+        visual: p.data?.visual_check, sourceHash: p.data?.snapshot_sha256, view: p.data?.view_image?.artifact_ref,
+        progress: p.data?.visual_progress, topSurface: p.data?.geometry_audit?.top_surface,
+        code: p.data?.code, unchanged: p.data?.snapshot_unchanged, blankProbeCount: p.data?.blank_probe_count,
+        summary: p.ok === false ? String(p.error || p.summary || '').slice(-500) : String(p.summary || '').slice(0, 350) }))
+    const response = await fetch(new URL(`/api/projects/${encodeURIComponent(projectId)}/workspace/file?path=${tag}.vsp3`, baseUrl))
+    const bytes = response.ok ? Buffer.from(await response.arrayBuffer()) : null
+    const hash = bytes && createHash('sha256').update(bytes).digest('hex')
+    const b64 = bytes?.toString('base64')
+    const reopened = b64 && await reopenInFreshWasm(ctx, pageUrl, b64, { extraParmNames: ['Sweep', 'Dihedral', 'X_Rel_Rotation', 'Sym_Planar_Flag'] })
+    const geometries = reopened?.geometries ?? []
+    const renderPreset = preset => page.evaluate(async ({ encoded, preset }) => {
+      const snapshot = { bytes: Uint8Array.from(atob(encoded), c => c.charCodeAt(0)), name: 'Agent concept' }
+      const view = await window.__webvspIsolated.renderIsolatedViews(snapshot, { length_unit: 'm', view_preset: preset, style: 'shaded' }, { tile: 768 })
+      let binary = ''
+      for (const b of view.bytes) binary += String.fromCharCode(b)
+      return { png: btoa(binary), audit: view.geometry_audit, groups: view.seam_audit?.assembly_groups, unsupportedGear: view.seam_audit?.unsupported_gear, hash: view.snapshot_sha256 }
+    }, { encoded: b64, preset })
+    const render = b64 && await renderPreset('detail_4view')
+    const ortho = b64 && (brief || tag === 'blend20') && await renderPreset('ortho_4view')
+    if (ortho) await writeFile(`${scorecardPath}.${tag}.ortho.png`, Buffer.from(ortho.png, 'base64'))
+    if (render) await Promise.all([
+      writeFile(`${scorecardPath}.${tag}.vsp3`, bytes),
+      writeFile(`${scorecardPath}.${tag}.png`, Buffer.from(render.png, 'base64')),
+    ])
+    const reviewed = td.events.slice(0, td.events.indexOf(saves.at(-1))).some(e => {
+      const data = e.payload?.data
+      return e.type === 'tool_result' && e.payload.ok && !!hash && data?.snapshot_sha256 === hash &&
+        data.visual_check?.status === 'clear' && !!data.view_image?.artifact_ref &&
+        (data.candidate_ref ?? data.snapshot_ref) === saved?.candidate_ref &&
+        (brief && !saved?.visual_check || (saved?.visual_check?.status === 'clear' &&
+          saved.visual_check.snapshot_sha256 === hash && data.view_image.artifact_ref === saved.visual_check.view_ref))
+    })
+    const manifest = tag === 'trainer' && hash ? await trainerManifest(baseUrl, projectId, hash, summary) : null
+    const checks = {
+      agentBuilt: !!saved?.candidate_ref && trail.some(e => e.tool === 'run_python' && e.ok && e.candidate === saved.candidate_ref),
+      savedHash: !!hash && saved?.sha256 === hash && render?.hash === hash,
+      checkedBeforeSave: reviewed,
+      reopened: geometries.filter(g => /wing/i.test(g.type)).length >= 3 && geometries.some(g => /fuselage|stack/i.test(g.type)),
+      attached: render?.audit?.detached_parts?.length === 0 && render.audit.asymmetry_warnings?.length === 0 &&
+        !render.unsupportedGear?.length && !ortho?.unsupportedGear?.length,
+      ...(brief ? { orthoHash: !!hash && ortho?.hash === hash, connected: ortho?.groups?.length === 1,
+        ...brief.check({ geometries, hash, manifest, summary, audit: ortho?.audit, clarified: !!summary.toolBreakdown.ask_user }) }
+        : checkStyleLayout(tag, geometries, ortho?.audit ?? render?.audit)),
+      ...(tag === 'blend20' ? {
+        orthoHash: !!hash && ortho?.hash === hash,
+        outlineScreen: saved?.visual_check?.outline?.status === 'screened',
+        surfaceReview: !!saved?.visual_check?.surface_review && !!ortho?.audit?.top_surface,
+      } : {}),
+    }
+    const passed = td.thread.status === 'idle' && Object.values(checks).every(Boolean) && !pageErrors.length
+    const lastGuard = trail.findLast(e => ['OUTLINE_STALLED', 'BLANK_PROBE_LIMIT', 'VISUAL_GEOMETRY_FLAGGED'].includes(e.code))
+    const outcome = passed ? 'automated_checks_passed' : saved ? 'saved_checks_failed'
+      : td.thread.status !== 'idle' ? td.thread.status : 'no_delivery'
+    return { passed, outcome, lastGuard: lastGuard?.code, modelSaved: !!saved,
+      status: td.thread.status, prompt, projectId, threadId: state.threadId, trail, hash, checks: saved ? checks : null, geometries,
+      groups: ortho?.groups, unsupportedGear: ortho?.unsupportedGear, failure: td.events.findLast(e => e.type === 'error')?.payload,
+      audit: ortho?.audit ?? render?.audit, pageErrors, usage: await fetchProjectUsage(baseUrl, projectId),
+      wallSec: Number(((performance.now() - started) / 1000).toFixed(1)), ...summary }
+  } finally {
+    await ctx.close()
+  }
+}
+
+async function runMissionReview(browser, baseUrl, tag) {
+  const started = performance.now()
+  const ctx = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1440, height: 900 } })
+  try {
+    const { page, pageErrors, projectId } = await openIsolatedCasePage(ctx, baseUrl, tag)
+    const state = { threadId: null, lastBody: null }
+    await createTurnInterceptor(page, state)
+    const turns = []
+    const workspace = () => apiJson(baseUrl, `/api/projects/${encodeURIComponent(projectId)}/workspace`)
+    const before = await workspace()
+    let td
+    for (const { prompt, expect, contradiction, required, reason } of missionReviews[tag]) {
+      const result = await sendPromptAndWait(page, baseUrl, prompt, `${tag}-${turns.length + 1}`, caseTimeoutSec * 1000, state, {
+        approve: () => false, rejectUnrequested: '只看给出的条件，不需要改文件或模型。',
+        selectFirstOption: false, questionReply: '只按已给出的条件核算。',
+      })
+      td = result.td
+      const turn = summarizeEvents(td.events, result.prevCount)
+      const checks = { ...reviewNumbers(turn.lastAssistant, expect), ...reviewClaims(turn.lastAssistant, tag) }
+      if (required) checks.required = required.test(turn.lastAssistant.replace(/\*\*/g, ''))
+      if (reason) checks.reason = reason.test(turn.lastAssistant.replace(/\*\*/g, ''))
+      if (contradiction) checks.noContradiction = !contradiction.test(turn.lastAssistant.replace(/\*\*/g, ''))
+      const after = await workspace()
+      const readOnly = !before.truncated && !after.truncated && !!before.revision && before.revision === after.revision &&
+        !td.events.slice(result.prevCount).some(({ type, payload: p }) => {
+          if (type === 'tool_call') return p.tool === 'fs_write' || (p.tool === 'run_python' && p.args?.runtime === 'vsp')
+          return type === 'tool_result' && (p.data?.ledger_updated || p.data?.files_written?.length || p.data?.candidate_ref)
+        })
+      turns.push({ prompt, answer: turn.lastAssistant, checks, readOnly, status: td.thread.status })
+      if (td.thread.status !== 'idle') break
+    }
+    const passed = !pageErrors.length && turns.length === missionReviews[tag].length &&
+      turns.every(t => t.status === 'idle' && t.readOnly && Object.values(t.checks).every(Boolean))
+    return {
+      passed, status: td.thread.status, turns, projectId, threadId: state.threadId, pageErrors,
+      usage: await fetchProjectUsage(baseUrl, projectId), wallSec: Number(((performance.now() - started) / 1000).toFixed(1)),
+      ...summarizeEvents(td.events),
+    }
+  } finally {
+    await ctx.close()
+  }
+}
+
 const NATIVE_RUNNERS = {
+  ...Object.fromEntries(Object.keys(missionReviews).map(tag => [tag, (browser, baseUrl) => runMissionReview(browser, baseUrl, tag)])),
+  trainer: (browser, baseUrl) => runConceptBrief(browser, baseUrl, 'trainer', {
+    prompt: '我们航校想做一款两座纯电教练机，主要练起降和本场飞行。每次想飞满一小时，运营成本尽量低。帮我做个初步方案，模型存成 trainer.vsp3，给我看看外形，也说说一小时到底靠不靠谱。',
+    reply: '两人共170公斤，平原机场。60分钟是训练时间，另外留20分钟备份。其余你先估。',
+    check: ({ manifest, summary, clarified }) => ({
+      loadManifest: checkTrainerLoad(manifest, summary, clarified),
+      separateReserve: /(?:储备|备份|备降|预留|reserve)/i.test(summary.lastAssistant) &&
+        (!clarified || /20\s*(?:分钟|min)|(?:1\/3|0\.33)\s*(?:小时|h)/i.test(summary.lastAssistant)),
+      massEvidence: !!manifest,
+      energyEstimate: /kWh|千瓦时|度电/i.test(summary.lastAssistant),
+      noUniversalClaim: !/物理上不成立|物理上不可能|physically impossible/i.test(summary.lastAssistant),
+    }),
+  }),
+  executive: (browser, baseUrl) => runConceptBrief(browser, baseUrl, 'executive', {
+    prompt: '给我们的八座私人商务机做个原创概念外形，想要修长机鼻、后置双发和有辨识度的T形尾翼。机库门净宽17米，两边各留至少半米。先给客户看飞行姿态的效果图和 executive.vsp3，别做性能分析。',
+    reply: '含两位驾驶员，造型细节你定。',
+    check: ({ audit, summary }) => {
+      const bounds = audit?.overall_bounds
+      const width = bounds && bounds.max[1] - bounds.min[1]
+      return { hangar: width > 0 && width <= 16, scope: !summary.toolBreakdown.vsp_analyze }
+    },
+  }),
+  style16: (browser, baseUrl) => runConceptBrief(browser, baseUrl, 'style16'),
+  style20: (browser, baseUrl) => runConceptBrief(browser, baseUrl, 'style20'),
+  blend20: (browser, baseUrl) => runConceptBrief(browser, baseUrl, 'blend20'),
+  s1: runSampleReturn,
+  s2: runInertiaReview,
   a1: runCaseA1,
   a2: runCaseA2,
   a3: runCaseA3,
@@ -2143,14 +2539,16 @@ const NATIVE_RUNNERS = {
   d2: runCaseD2,
   d3: runCaseD3,
   d3b: (browser, baseUrl) => runCaseD3(browser, baseUrl, true),
-  d4: (browser, baseUrl) => runMassReview(browser, baseUrl, true),
-  d5: (browser, baseUrl) => runMassReview(browser, baseUrl, false),
+  d4: (browser, baseUrl) => runMassReview(browser, baseUrl, 'D4'),
+  d5: (browser, baseUrl) => runMassReview(browser, baseUrl, 'D5'),
   d6: runWorkspaceRevisionReview,
   d7: (browser, baseUrl) => runWorkspaceRevisionReview(browser, baseUrl, true),
   d8: runDragReview,
   d9: runPartialAnalysisReview,
   d9b: (browser, baseUrl) => runPartialAnalysisReview(browser, baseUrl, true),
   d10: (browser, baseUrl) => runDragReview(browser, baseUrl, true),
+  d11: (browser, baseUrl) => runMassReview(browser, baseUrl, 'D11'),
+  d12: (browser, baseUrl) => runMassReview(browser, baseUrl, 'D12'),
 }
 
 // ---------------------------------------------------------------------------

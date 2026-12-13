@@ -410,12 +410,16 @@ class Database:
         thread_id: str | None = None,
         exclude_types: tuple[str, ...] = (),
         artifact_types: tuple[str, ...] = (),
+        source_ref: str | None = None,
     ) -> list[Artifact]:
         clauses = ["project_id = ?"]
         params: list[Any] = [project_id]
         if thread_id:
             clauses.append("json_extract(payload, '$.metadata.thread_id') = ?")
             params.append(thread_id)
+        if source_ref:
+            clauses.append("json_extract(payload, '$.metadata.source_ref') = ?")
+            params.append(source_ref)
         if exclude_types:
             placeholders = ",".join("?" for _ in exclude_types)
             clauses.append(f"type NOT IN ({placeholders})")

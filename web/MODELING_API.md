@@ -48,30 +48,7 @@ console.log(moved.origin) // 移动后的位置（已回读确认）
 
 ## 三、接口一览
 
-| 分组 | 方法 | 作用 | 修改模型？ |
-|---|---|---|---|
-| 生命周期 | `close()` | 关闭句柄；之后的新调用返回 `SESSION_CLOSED` | 否 |
-| 能力 | `capabilities()` | 静态列出接口支持的功能 | 否 |
-| 能力 | `protocol()` | 向引擎查询它声明的操作名称 | 否 |
-| 能力 | `declaredCapabilities()` | 把引擎声明与 v1 需求对照 | 否 |
-| 模型 | `model.getInfo(token?)` | 模型信息；不带令牌时返回新的身份 | 否 |
-| 模型 | `model.getSelection(token)` | 当前选中的几何 | 否 |
-| 模型 | `model.getVisibleSurfaceBounds(token)` | 显示中几何的包围盒 | 否 |
-| 几何 | `geometry.listTypes(token)` | 引擎注册的几何类型名 | 否 |
-| 几何 | `geometry.list(token)` | 模型中所有几何的摘要 | 否 |
-| 几何 | `geometry.get(id, token)` | 单个几何的详细信息 | 否 |
-| 参数 | `parameter.listSurfaces(id, token)` | 几何下的截面（XSec）列表 | 否 |
-| 参数 | `parameter.getFuselageLength(id, token)` | 机身长度参数 | 否 |
-| 参数 | `parameter.listGeometryParameterIds(id, token)` | 几何的可连接参数 ID 列表 | 否 |
-| 参数 | `parameter.listCrossSectionParameterIds(xsecId, token)` | 截面的可连接参数 ID 列表 | 否 |
-| 参数 | `parameter.getGeometryParameter(id, parm, token)` | 读取几何参数 | 否 |
-| 参数 | `parameter.getCrossSectionParameter(id, parm, token)` | 读取截面参数 | 否 |
-| 参数 | `parameter.set(input, token)` | 设置参数值并回读 | **是** |
-| 写入 | `write.create(input, token)` | 创建几何 | **是** |
-| 写入 | `write.move(input, token)` | 移动几何 | **是** |
-| 机翼 | `wing.get(id, token)` | 机翼的组合信息（截面与站位） | 否 |
-| 机翼 | `wing.getSectionDimensions(id, xsecId, token)` | 翼段原生展长、根弦和梢弦观察值 | 否 |
-| 机身 | `fuselage.get(id, token)` | 机身的组合信息（截面与长度） | 否 |
+完整签名见[建模契约](frontend/src/modeling/contracts.ts)与[服务入口](frontend/src/modeling/index.ts)。[浏览器只读入口](frontend/src/modeling/browserReadApi.ts)只暴露其中一部分。判断能否通过当前入口写入时，不能用底层服务的能力列表代替入口本身。
 
 ## 四、身份令牌（identity）
 

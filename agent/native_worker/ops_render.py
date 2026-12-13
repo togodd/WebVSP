@@ -22,6 +22,7 @@ from native_worker.render_audit import (
     compute_mesh_quality,
     compute_seam_audit,
     compute_section_slices,
+    sample_top_surface,
 )
 from native_worker.render_extract import extract_parts
 from native_worker.render_raster import (
@@ -192,6 +193,10 @@ def run_render_views(snapshot_sha: str, args: dict[str, Any], workdir: Path) -> 
     overall_min = np.min(np.vstack([p["min"] for p in parts]), axis=0)
     overall_max = np.max(np.vstack([p["max"] for p in parts]), axis=0)
     geometry_audit = compute_geometry_audit(parts, overall_min, overall_max)
+    if not is_single_view and view_preset == 'ortho_4view':
+        top = sample_top_surface(parts, overall_min, overall_max)
+        if top is not None:
+            geometry_audit['top_surface'] = top
 
     seam_audit: dict[str, Any] | None = None
     mesh_quality: dict[str, Any] | None = None
@@ -204,6 +209,7 @@ def run_render_views(snapshot_sha: str, args: dict[str, Any], workdir: Path) -> 
         )
     if audit_level == "detailed":
         mesh_quality = compute_mesh_quality(parts)
+    if audit_level == "detailed" or (1 < len(parts) <= 16):
         seam_audit = compute_seam_audit(parts, overall_min, overall_max)
 
     # Highlight set (matching part names OR Set names) for X-Ray opaque interior highlighting.

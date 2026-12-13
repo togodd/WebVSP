@@ -862,6 +862,7 @@ def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='
                   order_policy=None, cap_min=None, cap_max=None, cap_tess=None, tess_w=None):
     """FUSELAGE/STACK station loft with Skinning/EditCurve/EndCap/Cluster, or native COBRA parameters.
 
+    For station lofts, omitted length is the maximum local station x (not the last point on a loop).
     Each entry in `sections` MUST be a dict (NOT a tuple):
     `[{"x": 0.0, "width": 0.0, "height": 0.0, "shape": "point"}, {"x": 2.0, "width": 1.2, "height": 1.2, "z": -0.05, "shape": "ellipse"}, {"x": 10.0, "width": 0.0, "height": 0.0, "shape": "point"}]`.
     Accepts `position=(x,y,z)` or `x/y/z` and `rotation=(rx,ry,rz)` or `rotate_x/y/z`.
@@ -885,9 +886,13 @@ def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='
             _set(geom, key, 'Design', value)
         _place(geom, pos, rot_eff)
         return geometry_readback(geom)
-    length = _finite(length, 'length', True)
     if not isinstance(sections, (list, tuple)) or not 2 <= len(sections) <= 32:
         raise ValueError('sections requires 2..32 native station dicts')
+    if length is None:
+        if not all(isinstance(row, dict) and 'x' in row for row in sections):
+            raise ValueError('Inferring length requires station dicts with local x coordinates')
+        length = max(_finite(row['x'], 'station x') for row in sections)
+    length = _finite(length, 'length', True)
     shapes = {
         'point': vsp.XS_POINT,
         'circle': vsp.XS_CIRCLE,
@@ -1285,14 +1290,8 @@ def add_flow_duct(name, diameter=None, *, kind='BODYOFREVOLUTION', chord=None, t
     rot_eff = rot if any(rot) else None
     kind = kind.upper()
     if kind == 'STACK':
-        eff_length = length
-        if eff_length is None and isinstance(sections, (list, tuple)) and sections:
-            xs_vals = [float(s['x']) for s in sections if isinstance(s, dict) and 'x' in s]
-            if xs_vals:
-                span_x = max(xs_vals) - min(xs_vals)
-                eff_length = max(xs_vals) if max(xs_vals) > 0 else span_x
         result = add_loft_body(
-            name, eff_length, sections, kind='STACK', loop=loop, parent=parent,
+            name, length, sections, kind='STACK', loop=loop, parent=parent,
             position=pos, rotation=rot_eff, sym=sym, order_policy=order_policy,
             cap_min=cap_min, cap_max=cap_max, cap_tess=cap_tess, tess_w=tess_w,
         )

@@ -8,21 +8,7 @@ See the [Agent platform plan](../../docs/agent-v2/OPENVSP_AGENT_NATIVE_V5_PLAN.m
 
 ## Current tool contract
 
-The model receives **6** single-layer atomic primitives registered in `app/agent3/toolset_v5.py`
-and driven by the zero-LangChain event-sourced `NativeRuntime` (`app/agent3/native_loop.py`,
-persisted in `a3_messages` + `a3_events` inside `agent.db`). Schema size is observed via
-`agent/evals/measure_tool_schemas.py` without artificial hard caps.
-
-| Tool | Purpose |
-| --- | --- |
-| `run_python` | Execute inline or `/work/.../*.py` scripts (`openvsp`/`vspkit` on Native/WASM OR `aerolib` multi-physics, ledger & artifact reads on backend) |
-| `vsp_analyze` | Parallel multi-modal native OpenVSP analyses (mass, drag, VSPAERO sweep/stability, wave drag, blade element, FEA, CAD exports) |
-| `vsp_render` | Native orthographic, detail, X-Ray, section-sheet, blueprint-overlay & custom-camera PNG renders with deterministic geometry audits |
-| `fs_read` | Paginated line-numbered reads, directory listing, and search over `/work`, `/knowledge`, `/skills`, `/priors`, and `/docs/api/{aerolib,vspkit,components}` |
-| `fs_write` | Workspace file create/overwrite/edit (with Python syntax checking), `mkdir`, `rename`, `delete`, atomic `save_candidate`, `open_model`, and `apply_live` |
-| `ask_user` | Durable human clarification questions with optional choices and custom answers |
-
-Public project, ledger, task and Inspector evidence REST APIs remain available independently of the model surface.
+Read the [registered tools and input schemas](../backend/app/agent3/toolset_v5.py) for the exact calls available to the model. The [native loop](../backend/app/agent3/native_loop.py) runs them. Use [schema measurement](../evals/measure_tool_schemas.py) to inspect the actual context cost.
 
 ## Native ownership and modeling
 
@@ -83,18 +69,7 @@ comparison requires matching source lineage, solver/flow/reference settings and 
 
 ## Agent loop, context and budgets
 
-`native_loop.py` (`NativeRuntime`) runs a direct, zero-LangChain event-sourced agent loop over
-`provider_client.py` (`openai.OpenAI` + `_CancelTransport`), storing durable message history in
-`a3_messages` and events in `a3_events` inside `agent.db` (zero `checkpoints.db`).
-`governance.py` enforces permission policies (`allow`/`ask`/`deny`), action-scoped grants
-(`fs_write:<action>`), and post-build `pinned_parms` drift verification.
-
-History stays strictly append-only (preserving provider KV prefix caching) with Level-1
-non-destructive tool-result clearing on wire projection and Level-2 deterministic engineering
-compaction persisted as `role='summary'` rows in `a3_messages` when context exceeds 65% of
-`WEBVSP_CONTEXT_LIMIT` (default 128,000 tokens). Active turn `<workspace_state>` injects
-enabled skill paths, confirmed memory, `<ledger_brief>`, `<pinned_parms>`,
-`<manual_model_edits>`, and `<installed_components>` without breaking strict role alternation.
+The [context assembler](../backend/app/agent3/context_assembler.py) projects durable history into a provider request. Clearing an old tool result from that request does not delete the receipt. For a missing reference, check the original event, the saved summary and the current request separately.
 
 `run_python(runtime="vsp")` declares an explicit native solver-launch budget
 (`max_solver_launches`, default zero); prefer `vsp_analyze` for native solvers and sweeps.
@@ -139,10 +114,7 @@ Deployment upgrades also require a consistent backup of the entire data director
 
 ## Methods, knowledge and resources
 
-Four bundled methods are seeded into reference scope: `aircraft-concept-design`,
-`openvsp-native-modeling`, `aero-stability-analysis`, and `verification-and-delivery`.
-Enabled skill paths are surfaced in `<workspace_state>`, and `fs_read(path="/skills/...")`
-retrieves instructions and references on demand.
+The [bundled methods](../skills/) are product inputs. The model sees enabled paths in `<workspace_state>` and reads a method or reference through `fs_read` on demand. Listing a path does not load its body.
 
 Installation grants nothing. `/skills/trial` validates manifest identity, manifest
 content digest and the method-only policy without executing solver fixtures.
@@ -178,18 +150,4 @@ calls, tokens, cost and latency; these reporting totals differ from task reserva
 
 ## Maintenance and acceptance
 
-`bootstrap.py` owns construction/shutdown; `app/config.py` and `app/primitives.py` own runtime
-configuration and shared leaf primitives; `app/compute/` owns host/native-sidecar execution;
-`routes/` owns durable endpoints; `design/`, `ledger/` and `persistence/` (centralized `a3_*`
-schema in `persistence/schema.py`) own contracts and repositories. The preserved
-project/Inspector APIs use `evidence.py` and shared math in `app/engineering/`.
-The frontend workbench separates thread/SSE and resources from its views; canonical
-event types match the backend (`scripts/check-contracts.py`). Isolated jobs import a real static Worker entry.
-
-Run backend/frontend/Python contract checks (`scripts/check-contracts.py`,
-`scripts/check-python-cycles.py`), native API and production guards, then
-real WASM integration and the 4 golden zero-mock E2E suites described in the
-[evaluation guide](../evals/README.md). Completion status alone does not pass a case.
-Independent engineering review remains distinct from automated acceptance. Docker
-build/deployment and backup instructions are in the
-[deployment guide](../../deploy/docker/README.md).
+The [regression workflow](../../.github/workflows/agent-regression.yml) checks code contracts. A completed run still needs an [independent comparison](../evals/README.md) with the requested engineering outcome. See the [deployment guide](../../deploy/docker/README.md) for backups and rollback.

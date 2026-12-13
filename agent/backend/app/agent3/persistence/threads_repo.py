@@ -837,7 +837,7 @@ class ThreadsRepo:
 
     def update_message_metadata(self, message_id: int, metadata: dict[str, Any]) -> None:
         """Persist frozen per-message metadata (e.g., turn-scoped `<workspace_state>` for KV-cache immutability)."""
-        with self._write_transaction() as connection:
+        with closing(self._connect(load_vec=False)) as connection, connection:
             connection.execute(
                 "UPDATE a3_messages SET metadata_json = ? WHERE id = ?",
                 (_json(metadata), int(message_id)),

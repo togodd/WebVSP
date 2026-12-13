@@ -1,0 +1,146 @@
+{
+  "task": "WebVSP 导入残差历史后，需要让工程评审能区分「仅供看趋势」和「整段都收敛」。请在打开的模块末尾补回 convergence_summary(values)，其他函数不动。调用方传入一组 log10 残差，也可能只允许遍历一次。返回原有字典，不加字段。count 统计全部记录，max_log10_residual 和 last_log10_residual 分别取有效值中的最差值和最后一个值，缺失时为 None。grade 按最差有效值分级。只要记录不完整或为空，acceptable、standard_converged、all_below_minus_3 就都为 False，否则分别表示全部通过趋势、标准、严格三个档的门槛。threshold 和 standard_threshold 保留趋势和标准门槛。不要把布尔、数字字符串、非有限值算作有效值，不修改调用方的数据。复用已有判据，不加依赖。\n",
+  "system": "You work in WebVSP. The current module is open. To read documentation you may respond once with OPEN followed by one or two paths, one per line. Otherwise deliver only a complete, indented Python function, starting with def. No explanation or imports.",
+  "model": "8c8dea5fa93eb87196bbf959ac4db09871f16e1c7aec01cd4e227e202e5edbb2",
+  "options": {
+    "num_ctx": 24576,
+    "temperature": 0.45,
+    "num_predict": 1000
+  },
+  "assignment": [
+    [
+      "B",
+      "C",
+      "A"
+    ],
+    [
+      "C",
+      "A",
+      "B"
+    ],
+    [
+      "A",
+      "B",
+      "C"
+    ]
+  ],
+  "seeds": [
+    7181,
+    9337,
+    2764
+  ],
+  "A": "original root and full on-demand inventory",
+  "B": "minimal plus domain and analysis/delivery packages",
+  "C": "minimal only",
+  "scoring": "10 groups in probes.py, one point per group all cases pass. Blind independent judge 0..2 more: one for reusing the module predicates/grade and named thresholds without copying numbers, one for clear reviewable data flow without dead work. Invalid Python, no implementation or wrong function name receives zero judge points. Only sanitized code diff and probe artifact; no model notes.",
+  "prune": "Start with C. B then A replace incumbent only if median total increases >=2/12, no group has fewer successes and ranges do not overlap. Within spread use smaller context, not a superiority claim. Never extend the result from contributor context to unmeasured in-product runtime, safety constraints, human historical records or other tasks. Exclude only transport failure, cross-run read, truncation of input or unequal code (report assigned and invalidate batch). Malformed answers count zero. Two occurrences of same probe failure => add focused regression after freeze.",
+  "pilot": "Unscored pilot 6143, original A. Fixed isolated compiler flag, reference passes 10/10; added operational clause to minimal before any formal run.",
+  "time": "2026-12-13T04:27:45.621559+00:00",
+  "fixture": "existing convergence_summary masked in common source, original verified separately",
+  "reference_hash": "00f76e46f5c88cbec4f17667b76bb55ec1ef14ec98ce107b4ba3e72f9e273cfd",
+  "common_tree": "0107b3937d579d5124255b6e6fa4725cff6ab2ab",
+  "files": 3320,
+  "conditions": {
+    "A": {
+      "commit": "4425e36933e45877cef3ad7e65577e4c78293573",
+      "docs": [
+        "AGENTS.md",
+        "CHANGES.md",
+        "Libraries/README.md",
+        "README.md",
+        "agent/backend/README.md",
+        "agent/docs/agent3.md",
+        "agent/evals/README.md",
+        "agent/skills/aero-stability-analysis/SKILL.md",
+        "agent/skills/aero-stability-analysis/references/stability-trim-and-dynamics.md",
+        "agent/skills/aero-stability-analysis/references/vspaero-and-drag.md",
+        "agent/skills/aircraft-concept-design/SKILL.md",
+        "agent/skills/aircraft-concept-design/references/advanced-archetypes.md",
+        "agent/skills/aircraft-concept-design/references/multiphysics-quickref.md",
+        "agent/skills/aircraft-concept-design/references/sizing-and-mission.md",
+        "agent/skills/openvsp-native-modeling/SKILL.md",
+        "agent/skills/openvsp-native-modeling/references/blueprint-alignment.md",
+        "agent/skills/openvsp-native-modeling/references/component-primitives.md",
+        "agent/skills/openvsp-native-modeling/references/detailed-oml-modeling.md",
+        "agent/skills/openvsp-native-modeling/references/parameters.md",
+        "agent/skills/verification-and-delivery/SKILL.md",
+        "deploy/docker/README.md",
+        "docs/REFACTOR_PLAN.md",
+        "docs/REFACTOR_PROGRESS.md",
+        "docs/agent-evolution/AIRCRAFT_LOOP_PLAN.md",
+        "docs/agent-evolution/CAPABILITY_MATRIX.md",
+        "docs/agent-evolution/DESIGN_ITERATION_LOOP.md",
+        "docs/agent-evolution/FULL_AIRCRAFT_AUDIT.md",
+        "docs/agent-evolution/FULL_AIRCRAFT_RECHECK.md",
+        "docs/agent-evolution/FULL_AIRCRAFT_RESUMED.md",
+        "docs/agent-evolution/PLAN.md",
+        "docs/agent-evolution/PROGRESS.md",
+        "docs/agent-evolution/REVIEW_READINESS_20261213.md",
+        "docs/agent-evolution/RUNS.md",
+        "docs/agent-evolution/aircraft-20261213/RUNS.md",
+        "docs/agent-evolution/aircraft-resumed-20261213/RUNS.md",
+        "docs/agent-v2/OPENVSP_AGENT_NATIVE_V5_PLAN.md",
+        "docs/architecture/README.md",
+        "docs/architecture/backlog.md",
+        "docs/architecture/decisions.md",
+        "docs/architecture/map.md",
+        "docs/architecture/native-parity-matrix.md",
+        "docs/architecture/progress.md",
+        "docs/evals/agent-real-llm-e2e-suite.md",
+        "docs/trace-observability/README.md",
+        "docs/ux/core-tasks-t1-t4.md",
+        "docs/ux/e4-blind-test-kit.md",
+        "docs/ux/m1-baseline-report.md",
+        "docs/ux/m4-heuristic-evaluation.md",
+        "examples/guizhou/README.md",
+        "src/external/GeometricTools/GeometricTools/README.md",
+        "src/external/libigl/libigl/README.md",
+        "src/external/libigl/libigl/include/igl/copyleft/README.md",
+        "src/external/pcg-cpp/CONTRIBUTING.md",
+        "src/external/pcg-cpp/README.md",
+        "src/external/robust/README.md",
+        "web/MODELING_API.md",
+        "web/README.md",
+        "web/frontend/src/modeling/browserReadApi.md",
+        "web/frontend/src/modeling/readService.md",
+        "web/frontend/src/python/README.md",
+        "web/frontend/vendor/pyodide/README.md",
+        "web/wasm/README.md",
+        "web/wasm/SCRIPT_FREE_THREAT_MODEL.md",
+        "web/wasm/tests/queue_turn_test.md"
+      ],
+      "bytes": 602872,
+      "root": 12573
+    },
+    "B": {
+      "commit": "e15223562a80bef2b0925db7a75c45725e851e15",
+      "docs": [
+        "AGENTS.md",
+        "agent/skills/aero-stability-analysis/SKILL.md",
+        "agent/skills/aero-stability-analysis/references/stability-trim-and-dynamics.md",
+        "agent/skills/aero-stability-analysis/references/vspaero-and-drag.md",
+        "agent/skills/verification-and-delivery/SKILL.md"
+      ],
+      "bytes": 13573,
+      "root": 1229
+    },
+    "C": {
+      "commit": "59b694e2a02f26e1d80e0149ceddbdd0b03efa21",
+      "docs": [
+        "AGENTS.md"
+      ],
+      "bytes": 940,
+      "root": 940
+    }
+  },
+  "grading": "Random one-pass independent model grades normalized, comment-free AST diffs and group booleans. Binary gate reuse + clarity. No mappings.",
+  "access": "Entire original catalog in A. Root, names and skill descriptions injected. OPEN permits two 11500-character excerpts. Original vocabulary kept intact. No shell or history.",
+  "harness": {
+    "probes.py": "4e4bba1a1a10145b1c4540d4ee18648d22d9a74904b790865a9c5e11914eedda",
+    "run.py": "578b01d1484eb07bcdd2e35aef3536b343e642b0b6cdfbd3c232b8ee611eddb1",
+    "blind.py": "ea4878996109ee74ec728d7e47b0d5d3cb3c02624dc14564564e38340f6daff7",
+    "minimal": "57fb18daf04eaa188f6cf797e2fd2bcbf614c931a29e28481291953559d17c11",
+    "domain": "6e64b10de0a55b2a372dbae827c3592927c3d34e61f692c6cfb50b3523d1fc04",
+    "task": "c679359be94be0f40fd6ec8bc194daf9995dbb3ec4f34b4f913593b33c324ba4"
+  }
+}

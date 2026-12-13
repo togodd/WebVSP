@@ -53,9 +53,13 @@ def add_tail_assembly(kind, x, z=0.0, *, h_span=None, h_area=None, v_span=None, 
     pfx = f'{name_prefix}_' if name_prefix else ''
     geom_ids = []
     control_groups = []
-    out = {'kind': k}
+    out = {'kind': k, 'geom_ids': geom_ids}
 
     if k in ('conventional', 't_tail', 'h_tail'):
+        dimensions = {'h_span': h_span, 'h_area': h_area, 'v_span': v_span, 'v_area': v_area}
+        missing = [key for key, value in dimensions.items() if value is None]
+        if missing:
+            raise ValueError(f'{k} requires h_span, h_area, v_span, v_area; missing: {", ".join(missing)}')
         hs = _pos_float(h_span, 'h_span')
         ha = _pos_float(h_area, 'h_area')
         vs = _pos_float(v_span, 'v_span')
@@ -110,22 +114,19 @@ def add_tail_assembly(kind, x, z=0.0, *, h_span=None, h_area=None, v_span=None, 
             el = add_control_surface(ht_id, f'{pfx}Elevator', u_start=0.08, u_end=0.92, chord_frac=0.32, mode='pitch')
             rd = add_control_surface(vt_id, f'{pfx}Rudder', u_start=0.10, u_end=0.92, chord_frac=0.32, mode='yaw')
             control_groups.extend([el['group_name'], rd['group_name']])
+        # Preserve the same area-weighted mass model for assignments made later.
+        h_frac = ha / (ha + va)
+        ht_sweep_eff = max(0.0, float(sweep_deg) * (0.3 if k == 'h_tail' else 0.5))
+        vt_span_eff = 0.5 * vs if k == 'h_tail' else vs
+        out['mass_distribution'] = [
+            {'geom_id': ht_id, 'fraction': h_frac,
+             'cg': [0.35 * (ha / hs) + 0.22 * hs * math.tan(math.radians(ht_sweep_eff)), 0.0, 0.0]},
+            # Local +Y on a vertical fin maps to world +Z.
+            {'geom_id': vt_id, 'fraction': 1.0 - h_frac,
+             'cg': [0.35 * (va / vs) + 0.45 * vt_span_eff * math.tan(math.radians(v_sweep)), 0.45 * vt_span_eff, 0.0]},
+        ]
         if mass_kg is not None:
-            m_tot = _pos_float(mass_kg, 'mass_kg')
-            h_frac = ha / (ha + va)
-            ht_sweep_eff = max(0.0, float(sweep_deg) * (0.3 if k == 'h_tail' else 0.5))
-            set_mass_props(
-                ht_id,
-                mass_kg=m_tot * h_frac,
-                cg=[0.35 * (ha / hs) + 0.22 * hs * math.tan(math.radians(ht_sweep_eff)), 0.0, 0.0],
-            )
-            # Local +Y on rotate_x=90 VTail maps to world +Z; place CG at ~45% fin span with sweep offset.
-            vt_span_eff = 0.5 * vs if k == 'h_tail' else vs
-            set_mass_props(
-                vt_id,
-                mass_kg=m_tot * (1.0 - h_frac),
-                cg=[0.35 * (va / vs) + 0.45 * vt_span_eff * math.tan(math.radians(v_sweep)), 0.45 * vt_span_eff, 0.0],
-            )
+            set_mass_props(out, mass_kg=_pos_float(mass_kg, 'mass_kg'))
 
     elif k == 'v_tail':
         hs = _pos_float(h_span if h_span is not None else v_span, 'h_span/v_span')
@@ -168,7 +169,6 @@ def add_tail_assembly(kind, x, z=0.0, *, h_span=None, h_area=None, v_span=None, 
         if mass_kg is not None:
             set_mass_props(cn_id, mass_kg=_pos_float(mass_kg, 'mass_kg'), cg=[0.35 * (ha / hs), 0.0, 0.0])
 
-    out['geom_ids'] = geom_ids
     out['control_groups'] = control_groups
     return out
 
@@ -261,6 +261,7 @@ def add_prop_unit(name, diameter, x, y=0.0, z=0.0, *, kind='tractor', blades=3, 
         'nacelle_id': nac_id,
         'prop_id': prop_id,
         'mass_geom_id': nac_id,
+        'mass_cg_local': [0.45 * nac_l, 0.0, 0.0],
         'geom_ids': [g for g in (hinge_id, nac_id, prop_id) if g],
     }
     if hinge_id:
@@ -443,12 +444,34 @@ def _apply_model_length_unit(length_unit, sref=None):
                 _write_parm(pid, len_enum)
 
 
+def _set_members(items, role, all_geoms):
+    """Resolve geometry IDs and builder receipts without dropping assembly members."""
+    if isinstance(items, (str, dict)):
+        items = [items]
+    members = []
+    for item in items:
+        ids = [item]
+        if isinstance(item, dict) and 'geom_ids' in item:
+            # A catalog assembly can contain both exterior and internal geometry.
+            # An explicitly empty role is meaningful, not a fallback to all parts.
+            ids = (item.get('sets') or {}).get(role, item['geom_ids'])
+            if not isinstance(ids, (list, tuple)):
+                raise ValueError(f'{role}_geoms requires a list of assembly geometry IDs')
+        for part in ids:
+            gid = _unwrap_geom_id(part)
+            if not isinstance(gid, str) or gid not in all_geoms:
+                raise ValueError(f'{role}_geoms: expected an existing geometry ID or builder receipt, got {str(gid)[:80]}')
+            members.append(gid)
+    return list(dict.fromkeys(members))
+
+
 def finalize_aircraft(oml_geoms=None, lifting_geoms=None, packaging_geoms=None, *,
                       ref_wing=None, ref_dims=None, vspaero_mode='vlm',
                       mach=None, vinf=None, rho=None, re_cref=None, cg=None,
                       length_unit=None, use_mode=None):
     """Wire standard geometry sets, read native wing Sref/bref/MAC, roll up stored mass/CG safely, and configure VSPAERO.
 
+    Each geometry set accepts IDs, single-part receipts and multi-part builder receipts.
     Safe by construction: never invokes ExecAnalysis('MassProp') (so SET_SHOWN stays intact and no stray MeshGeom is created).
     """
     all_geoms = list(vsp.FindGeoms())
@@ -456,14 +479,14 @@ def finalize_aircraft(oml_geoms=None, lifting_geoms=None, packaging_geoms=None, 
         raise ValueError('Model has no geometries to finalize')
 
     pkg_idx, existing_pkg = _packaging_set_members()
-    pkg_ids = {_unwrap_geom_id(g) for g in (packaging_geoms or ())} | existing_pkg
+    known = set(all_geoms)
+    pkg_ids = set(_set_members(packaging_geoms or (), 'packaging', known)) | existing_pkg
+    raw_oml = (_set_members(oml_geoms, 'oml', known) if oml_geoms is not None
+               else [g for g in all_geoms if g not in pkg_ids])
+    requested_lift = _set_members(lifting_geoms, 'lifting', known) if lifting_geoms is not None else None
     if pkg_ids:
         pkg_idx = geometry_set('Packaging', sorted(pkg_ids))
 
-    if oml_geoms is not None:
-        raw_oml = [_unwrap_geom_id(g) for g in oml_geoms]
-    else:
-        raw_oml = [g for g in all_geoms if g not in pkg_ids]
     neg_ids = _all_negative_geom_ids(raw_oml)
     oml_ids = [
         g for g in raw_oml
@@ -476,10 +499,10 @@ def finalize_aircraft(oml_geoms=None, lifting_geoms=None, packaging_geoms=None, 
         if hasattr(vsp, 'GetActuatorDiskIDVec') and hasattr(vsp, 'GetActuatorDiskGeomID')
         else set()
     )
-    if lifting_geoms is not None:
+    if requested_lift is not None:
         lift_ids = [
-            _unwrap_geom_id(g) for g in lifting_geoms
-            if _unwrap_geom_id(g) not in neg_ids and _geom_type(_unwrap_geom_id(g)).upper() not in ('BLANK', 'HINGE', 'MESHGEOM')
+            g for g in requested_lift
+            if g not in neg_ids and _geom_type(g).upper() not in ('BLANK', 'HINGE', 'MESHGEOM')
         ]
         # Ensure configured actuator-disk owner geoms are not silently dropped from ThinGeomSet.
         for dg in sorted(disk_geoms):

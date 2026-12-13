@@ -121,15 +121,7 @@ helper（[上游 utilities.py](../../../../src/python_api/packages/openvsp/openv
 
 ### 签名驱动批量桥接
 
-手工桥接只留给需要打包参数或解码结果的接口。其余“纯输入、标量/列表返回”的原生函数由
-`web/wasm/engine/gen_live_api.py` 从头文件生成：
-
-```
-python3 web/wasm/engine/gen_live_api.py
-```
-
-它同时写出引擎侧的 `live_api_table.inc` 和门面侧的 `live_api_table.py`，两边形状不会漂移。
-`VSP_Geom_API.h` 有 1017 个不同函数名；其中 780 个由签名表自动桥接（122 种形状），其余的重载、引用出参与 `Matrix4d` 由手写门面覆盖。
+[生成器](../../../wasm/engine/gen_live_api.py)从头文件生成两端的调用表。[签名审计](../../../wasm/engine/audit_live_api.py)检查参数和分派。重载、引用出参和 `Matrix4d` 等例外由[手写门面](python/openvsp_live.py)处理。
 
 通道路径：门面包装函数 → `live_api` / `live_api_write` → `liveApi` 引擎分发（按形状解析
 长度前缀参数包）→ 直接调用 `vsp::`。写操作按动词判定：返回 `void`，或名字以 `Add`、`Set`、
@@ -465,18 +457,6 @@ vsp.DeleteAllResults()                      # 清空
   真要支持需按分析逐项定义：允许的输入类型与名字、文件输出策略（禁写或重定向到 MEMFS 并清理）、超时/
   取消、结果清理，以及桌面对照测试。下一步成本分级：`ParasiteDrag` 较高（需要 double/string 输入、CSV/导出路径处理，且会改导出文件名），
   VSPAERO/CFD/FEA 与同步桥语义冲突、不建议在控制台做。
-
-### 签名驱动桥接
-
-`openvsp_live.py` 里绝大多数函数不是手写的：`web/wasm/engine/gen_live_api.py` 读取
-`VSP_Geom_API.h`，把所有“参数都是普通输入、返回标量或简单向量”的函数生成到
-`python/live_api_table.py` 与 `engine/live_api_table.inc`。改完头文件后重跑生成器，再用
-`python3 web/wasm/engine/audit_live_api.py` 校验：参数类型、返回类型、默认参数截断、出参是否被误当输入、
-每个函数在 C++ 表里是否真有分派、形状/别名/文件参数是否都能解析。审计 0 problem 才算一致。
-
-仍需手写的是表里表达不了的部分：重载（`ComputeFeaMesh`）、C++ 引用出参（`GetBBoxSet`、
-`CalcAtmosphere`、`*Vec*` 系列）、`Matrix4d`，以及分析/VSPAERO/结果树。文件名参数在派发前由
-`_resolve_path` 解析到 `/work` 内。
 
 `MirrorMoveGeoms`、`MirrorRotateGeoms`、`MirrorDuplicateGeoms`、`FindGeomClones` 是页面自己的引擎入口
 （`api.moveGeoms` 等），不提供 Python 绑定。

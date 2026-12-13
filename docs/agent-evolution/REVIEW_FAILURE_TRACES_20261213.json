@@ -1,0 +1,629 @@
+{
+  "source": "aircraft-resumed-20261213 + read-only a3_events (seq local to thread); only selected tool inputs/outputs, no model reasoning; retrospective, no rescoring or new runs",
+  "source_sha256": {
+    "runs.json": "1f199589a8ff1e761721eb819b42515f4628e480686e0ce399d3698f58bc3765",
+    "revealed.json": "da0a7fdf5728d4227358cff56cba2e6516cfc3edb37e3657f6a1e73bfc0ed031",
+    "cross-checks.json": "09ad44a59fc823ae6a9054f07104648308664f2e94f50b59560e2a2564aa153e",
+    "measurements.json": "6f767f74df64983abccd3ba1c25d3e17d2ef579f29e4f085bf9ede34718f4365"
+  },
+  "engineering_labels": "FULL_AIRCRAFT_RESUMED.md §四 (manual review, not inferred from automation)",
+  "blind": [
+    {
+      "id": "new01-twirl",
+      "auto": true,
+      "engineering": true,
+      "errors": 5,
+      "duplicate_rejections": 2,
+      "receipts": 14,
+      "auto_checks_failed": [],
+      "cad_receipts": 5,
+      "distinct_cad_file_hashes": 5,
+      "saved_sha256": "b26da8a9b3c681bbfe01b38a6478f4ff11519c0f063313f5ac59a2aed1bc9c26"
+    },
+    {
+      "id": "new02-stratus",
+      "auto": true,
+      "engineering": false,
+      "errors": 2,
+      "duplicate_rejections": 0,
+      "receipts": 12,
+      "auto_checks_failed": [],
+      "cad_receipts": 5,
+      "distinct_cad_file_hashes": 5,
+      "saved_sha256": "b70d2bd134242f08a089a752147c826e505461b9aa65a0cdb3ecbf2417eea203"
+    },
+    {
+      "id": "new03-balance",
+      "auto": false,
+      "engineering": false,
+      "errors": 0,
+      "duplicate_rejections": 0,
+      "receipts": 16,
+      "auto_checks_failed": [
+        "checkedBeforeSave",
+        "attached"
+      ],
+      "cad_receipts": 2,
+      "distinct_cad_file_hashes": 2,
+      "saved_sha256": "a0b94619fea77813fd43fab073f2d2b7d5d3696d769b83343613f2f26e1e4dd2"
+    },
+    {
+      "id": "new04-pocket",
+      "auto": true,
+      "engineering": false,
+      "errors": 0,
+      "duplicate_rejections": 0,
+      "receipts": 11,
+      "auto_checks_failed": [],
+      "cad_receipts": 2,
+      "distinct_cad_file_hashes": 2,
+      "saved_sha256": "fbd251e424d6db97b00e4f48a4631dab8f410fa60ad6241e9cf66b37a9abe687"
+    },
+    {
+      "id": "new05-lagoon",
+      "auto": true,
+      "engineering": false,
+      "errors": 9,
+      "duplicate_rejections": 2,
+      "receipts": 45,
+      "auto_checks_failed": [],
+      "cad_receipts": 23,
+      "distinct_cad_file_hashes": 18,
+      "saved_sha256": "3e4fe52c0afa68ea90322ee2499c8e7f49d6b205e3694d1c07275de0b0aa5148"
+    },
+    {
+      "id": "new06-pedal",
+      "auto": true,
+      "engineering": false,
+      "errors": 0,
+      "duplicate_rejections": 0,
+      "receipts": 20,
+      "auto_checks_failed": [],
+      "cad_receipts": 4,
+      "distinct_cad_file_hashes": 4,
+      "saved_sha256": "26b3de7f9807e7197c5642a28e72daa3c9d8ce52b237c7585bbb6db8c4a73b75"
+    },
+    {
+      "id": "new07-cirrus",
+      "auto": true,
+      "engineering": true,
+      "errors": 4,
+      "duplicate_rejections": 4,
+      "receipts": 18,
+      "auto_checks_failed": [],
+      "cad_receipts": 8,
+      "distinct_cad_file_hashes": 8,
+      "saved_sha256": "c18202dd30c1f9987e52994d06f066b0b0640fce7515b6f1c9528451e63abf0f"
+    },
+    {
+      "id": "new08-sickle",
+      "auto": true,
+      "engineering": false,
+      "errors": 8,
+      "duplicate_rejections": 5,
+      "receipts": 41,
+      "auto_checks_failed": [],
+      "cad_receipts": 21,
+      "distinct_cad_file_hashes": 10,
+      "saved_sha256": "cd6f222169179671a7f5ba6da6c80da7a3d4c699135ba26286053ddf348b2bfa"
+    },
+    {
+      "id": "new09-linden",
+      "auto": true,
+      "engineering": false,
+      "errors": 13,
+      "duplicate_rejections": 11,
+      "receipts": 40,
+      "auto_checks_failed": [],
+      "cad_receipts": 15,
+      "distinct_cad_file_hashes": 15,
+      "saved_sha256": "f3ccff407628c8af335d189df43b1fac5d736caffb1b355f0914bbdc6735a03d"
+    },
+    {
+      "id": "new10-clean",
+      "auto": true,
+      "engineering": true,
+      "errors": 16,
+      "duplicate_rejections": 14,
+      "receipts": 43,
+      "auto_checks_failed": [],
+      "cad_receipts": 18,
+      "distinct_cad_file_hashes": 18,
+      "saved_sha256": "f70d87fcfdc6c5f102575485e137696e937bef24b321651c6777cb5b8f5ef346"
+    }
+  ],
+  "traces": {
+    "new03-balance": {
+      "cad_receipts": 2,
+      "clear_build_events": [],
+      "save_events": [
+        74
+      ],
+      "extracts": [
+        {
+          "seq": 26,
+          "event": "tool_call",
+          "tool": "fs_write",
+          "source_excerpt": [
+            "\"m_inst_L\": 45.0, \"y_inst_L\": -2.0,",
+            "\"m_inst_R\": 30.0, \"y_inst_R\": 2.5,"
+          ]
+        },
+        {
+          "seq": 38,
+          "event": "tool_call",
+          "tool": "fs_write",
+          "source_excerpt": [
+            "\"m_pylon\": 2.0,"
+          ]
+        },
+        {
+          "seq": 52,
+          "event": "tool_call",
+          "tool": "fs_write",
+          "source_excerpt": [
+            "vk.set_mass_props(strut[\"geom_id\"], mass_kg=PARAMS[\"m_pylon\"], cg=[0.0, 0.0, 0.0])"
+          ]
+        },
+        {
+          "seq": 62,
+          "event": "tool_result",
+          "tool": "run_python",
+          "ok": true,
+          "sha256": "a0b94619fea77813fd43fab073f2d2b7d5d3696d769b83343613f2f26e1e4dd2",
+          "screen": "flagged",
+          "issues": [
+            "asymmetric"
+          ]
+        },
+        {
+          "seq": 74,
+          "event": "tool_result",
+          "tool": "fs_write",
+          "ok": true,
+          "sha256": "a0b94619fea77813fd43fab073f2d2b7d5d3696d769b83343613f2f26e1e4dd2",
+          "coverage": {
+            "on_saved_model": [
+              "comp_mass"
+            ],
+            "other_versions_only": []
+          }
+        }
+      ]
+    },
+    "new04-pocket": {
+      "cad_receipts": 2,
+      "clear_build_events": [
+        18,
+        39
+      ],
+      "save_events": [
+        31,
+        46
+      ],
+      "extracts": [
+        {
+          "seq": 36,
+          "event": "tool_call",
+          "tool": "run_python",
+          "source_excerpt": [
+            "vk.add_control_surface(wing[\"geom_id\"], f\"TipRudder_{side}\", u_start=u0, u_end=u1,"
+          ]
+        },
+        {
+          "seq": 39,
+          "event": "tool_result",
+          "tool": "run_python",
+          "ok": true,
+          "sha256": "fbd251e424d6db97b00e4f48a4631dab8f410fa60ad6241e9cf66b37a9abe687",
+          "screen": "clear",
+          "parts": [
+            "Fuselage",
+            "Canard",
+            "MainWing",
+            "PusherProp_Nacelle",
+            "PusherProp"
+          ],
+          "subsurfaces": [
+            "TipRudder_R",
+            "TipRudder_L"
+          ]
+        },
+        {
+          "seq": 46,
+          "event": "tool_result",
+          "tool": "fs_write",
+          "ok": true,
+          "sha256": "fbd251e424d6db97b00e4f48a4631dab8f410fa60ad6241e9cf66b37a9abe687"
+        }
+      ]
+    },
+    "new06-pedal": {
+      "cad_receipts": 4,
+      "clear_build_events": [
+        85
+      ],
+      "save_events": [
+        99
+      ],
+      "extracts": [
+        {
+          "seq": 44,
+          "event": "tool_call",
+          "tool": "fs_write",
+          "source_excerpt": [
+            "\"m_wing\": 26.0, \"m_tail\": 4.0, \"m_prop\": 3.0, \"m_pilot\": 78.0,",
+            "\"m_boom\": 2.0,"
+          ]
+        },
+        {
+          "seq": 51,
+          "event": "tool_call",
+          "tool": "fs_write",
+          "source_excerpt": [
+            "m_platform = PARAMS[\"m_wing\"] + PARAMS[\"m_tail\"] + PARAMS[\"m_prop\"] + PARAMS[\"m_boom\"]",
+            "m_pod = 105.0 - m_platform - PARAMS[\"m_pilot\"]",
+            "vk.set_mass_props(pod[\"geom_id\"], mass_kg=m_pod + PARAMS[\"m_pilot\"], cg=[0.9, 0.0, 0.0])"
+          ]
+        },
+        {
+          "seq": 85,
+          "event": "tool_result",
+          "tool": "run_python",
+          "ok": true,
+          "sha256": "26b3de7f9807e7197c5642a28e72daa3c9d8ce52b237c7585bbb6db8c4a73b75",
+          "screen": "clear",
+          "mass_rows": [
+            [
+              "PilotPod",
+              "70.0"
+            ],
+            [
+              "TailBoom",
+              "2.0"
+            ],
+            [
+              "MainWing",
+              "26.0"
+            ],
+            [
+              "HTail",
+              "2.0"
+            ],
+            [
+              "VTail",
+              "2.0"
+            ],
+            [
+              "PusherProp_Nacelle",
+              "3.0"
+            ]
+          ]
+        },
+        {
+          "seq": 92,
+          "event": "tool_result",
+          "tool": "vsp_analyze",
+          "ok": true,
+          "sha256": "26b3de7f9807e7197c5642a28e72daa3c9d8ce52b237c7585bbb6db8c4a73b75"
+        },
+        {
+          "seq": 99,
+          "event": "tool_result",
+          "tool": "fs_write",
+          "ok": true,
+          "sha256": "26b3de7f9807e7197c5642a28e72daa3c9d8ce52b237c7585bbb6db8c4a73b75",
+          "coverage": {
+            "on_saved_model": [
+              "comp_mass"
+            ],
+            "other_versions_only": []
+          }
+        }
+      ]
+    },
+    "new08-sickle": {
+      "cad_receipts": 21,
+      "clear_build_events": [
+        48,
+        133,
+        145,
+        157,
+        169
+      ],
+      "save_events": [
+        211
+      ],
+      "extracts": [
+        {
+          "seq": 169,
+          "event": "tool_result",
+          "tool": "run_python",
+          "ok": true,
+          "sha256": "cd6f222169179671a7f5ba6da6c80da7a3d4c699135ba26286053ddf348b2bfa",
+          "screen": "clear",
+          "agent_derived_not_native": [
+            "LE_X_PROGRESSION: [1.95, 2.212225544788164, 2.7233479506166844]",
+            "LE_OFFSET_TIP_MINUS_ROOT_m: 0.7733479506166845",
+            "LE_OFFSET_MID_MINUS_ROOT_m: 0.26222554478816407"
+          ]
+        },
+        {
+          "seq": 201,
+          "event": "tool_call",
+          "tool": "run_python",
+          "source_excerpt": [
+            "le.append(le[-1] - span*math.tan(math.radians(sw)))"
+          ]
+        },
+        {
+          "seq": 204,
+          "event": "tool_result",
+          "tool": "run_python",
+          "ok": true,
+          "sha256": "e87673140c20d284c4be3e2af0c693b34c1db5d3fb18eea1314de36b082e6ae7",
+          "agent_derived_not_native": [
+            "LE_X_PROGRESSION: [1.95, 2.2122, 2.7233]",
+            "LE_OFFSET_TIP_MINUS_ROOT_m: 0.7733",
+            "LE_OFFSET_MID_MINUS_ROOT_m: 0.2622"
+          ]
+        },
+        {
+          "seq": 211,
+          "event": "tool_result",
+          "tool": "fs_write",
+          "ok": true,
+          "sha256": "cd6f222169179671a7f5ba6da6c80da7a3d4c699135ba26286053ddf348b2bfa"
+        }
+      ]
+    },
+    "new09-linden": {
+      "cad_receipts": 15,
+      "clear_build_events": [
+        106,
+        123,
+        128,
+        136
+      ],
+      "save_events": [
+        163
+      ],
+      "extracts": [
+        {
+          "seq": 133,
+          "event": "tool_call",
+          "tool": "run_python",
+          "source_excerpt": [
+            "\"lift_d\": 0.62, \"lift_xf\": 0.80, \"lift_xr\": 1.85,",
+            "lift_f = vk.add_prop_unit(\"LiftRotorFwd\", diameter=PARAMS[\"lift_d\"],",
+            "kind=\"tilt_rotor\", blades=3, sym=\"xz\")",
+            "lift_r = vk.add_prop_unit(\"LiftRotorAft\", diameter=PARAMS[\"lift_d\"],",
+            "kind=\"tilt_rotor\", blades=3, sym=\"xz\")"
+          ]
+        },
+        {
+          "seq": 136,
+          "event": "tool_result",
+          "tool": "run_python",
+          "ok": true,
+          "sha256": "f3ccff407628c8af335d189df43b1fac5d736caffb1b355f0914bbdc6735a03d",
+          "screen": "clear",
+          "combined_bounds": [
+            {
+              "name": "LiftRotorFwd",
+              "x": [
+                0.61,
+                0.64
+              ],
+              "y": [
+                -1.22,
+                1.22
+              ],
+              "z": [
+                -0.18,
+                0.38
+              ]
+            }
+          ]
+        },
+        {
+          "seq": 146,
+          "event": "tool_call",
+          "tool": "run_python",
+          "source_excerpt": [
+            "# Propeller is a 2-blade prop rotated about Z by 180 deg -> disc lies in the X-Y plane",
+            "R = 1.2263"
+          ]
+        },
+        {
+          "seq": 147,
+          "event": "tool_result",
+          "tool": "run_python",
+          "ok": true,
+          "calculation_excerpt": [
+            "lift prop disc radius R = 1.2263 m ; diameter D = 2.4526 m",
+            "hub centers: fwd x=0.625, aft x=1.675, boom y=+/-1.050"
+          ]
+        },
+        {
+          "seq": 152,
+          "event": "tool_call",
+          "tool": "run_python",
+          "source_excerpt": [
+            "# LiftRotorFwd bbox y: -1.22..1.22 -> in-plane radius 1.22 (2-blade prop, disc in X-Y plane)",
+            "R = 1.22"
+          ]
+        },
+        {
+          "seq": 153,
+          "event": "tool_result",
+          "tool": "run_python",
+          "ok": true,
+          "calculation_excerpt": [
+            "D = 2.440 m",
+            "longitudinal gap (same boom) = -1.390 m"
+          ]
+        },
+        {
+          "seq": 163,
+          "event": "tool_result",
+          "tool": "fs_write",
+          "ok": true,
+          "sha256": "f3ccff407628c8af335d189df43b1fac5d736caffb1b355f0914bbdc6735a03d"
+        }
+      ]
+    },
+    "repeat2-trainer": {
+      "cad_receipts": 5,
+      "clear_build_events": [
+        91,
+        115,
+        145,
+        172
+      ],
+      "save_events": [
+        210
+      ],
+      "extracts": [
+        {
+          "seq": 105,
+          "event": "tool_call",
+          "tool": "fs_write",
+          "source_excerpt": [
+            "vk.set_mass_props(wing, mass_kg=95.0, cg=(3.10, 0.0, -0.42))"
+          ]
+        },
+        {
+          "seq": 172,
+          "event": "tool_result",
+          "tool": "run_python",
+          "ok": true,
+          "sha256": "6a77f0cbccba12c841cbc3651b8e5c5f6a4baa8759deb50f77362441f76fc491",
+          "screen": "clear"
+        },
+        {
+          "seq": 184,
+          "event": "tool_result",
+          "tool": "vsp_analyze",
+          "ok": true,
+          "sha256": "6a77f0cbccba12c841cbc3651b8e5c5f6a4baa8759deb50f77362441f76fc491"
+        },
+        {
+          "seq": 210,
+          "event": "tool_result",
+          "tool": "fs_write",
+          "ok": true,
+          "sha256": "6a77f0cbccba12c841cbc3651b8e5c5f6a4baa8759deb50f77362441f76fc491",
+          "screen": "clear",
+          "coverage": {
+            "on_saved_model": [
+              "comp_mass",
+              "parasite_drag",
+              "vspaero_sweep"
+            ],
+            "other_versions_only": []
+          }
+        }
+      ]
+    },
+    "cycle3e-executive": {
+      "cad_receipts": 18,
+      "clear_build_events": [
+        67,
+        85,
+        101,
+        109,
+        117,
+        122,
+        139,
+        147
+      ],
+      "save_events": [],
+      "extracts": [
+        {
+          "seq": 67,
+          "event": "tool_result",
+          "tool": "run_python",
+          "ok": true,
+          "sha256": "21a241e22bd947b4c6ab073696535d0fb58d07d998329135bea68a3696c47291",
+          "screen": "clear",
+          "summary": "Executed Python on an isolated native model and saved its candidate Contact screening passed. Do not rebuild for speculative refinements. Check the actual brief"
+        },
+        {
+          "seq": 70,
+          "event": "tool_result",
+          "tool": "run_python",
+          "ok": false,
+          "code": "DUPLICATE_CALL",
+          "summary": "Stop repeating the build. Inspect this connected revision against the brief. If appropriate, use fs_write(action=\"save_candidate\", "
+        },
+        {
+          "seq": 147,
+          "event": "tool_result",
+          "tool": "run_python",
+          "ok": true,
+          "sha256": "7c760f1407b84fc27575e5ee4fdaf8628a74ddc9419d976ff444846e81e07c02",
+          "screen": "clear",
+          "summary": "Executed Python on an isolated native model and saved its candidate Contact screening passed. Do not rebuild for speculative refinements. Check the actual brief"
+        },
+        {
+          "seq": 150,
+          "event": "tool_result",
+          "tool": "run_python",
+          "ok": false,
+          "code": "DUPLICATE_CALL",
+          "summary": "Stop repeating the build. Inspect this connected revision against the brief. If appropriate, use fs_write(action=\"save_candidate\", "
+        },
+        {
+          "seq": 155,
+          "event": "tool_result",
+          "tool": "run_python",
+          "ok": false,
+          "code": "ISOLATED_INTERRUPTED"
+        }
+      ],
+      "after_first_clear": {
+        "further_cad_receipts": 9,
+        "duplicate_rejections": 10
+      }
+    }
+  },
+  "counts": {
+    "auto": 9,
+    "engineering": 3,
+    "errors": 57,
+    "duplicate_rejections": 38,
+    "receipts": 260,
+    "cad_receipts": 103,
+    "distinct_cad_file_hashes": 87,
+    "auto_only": 6,
+    "zero_error_engineering_failures": [
+      "new03-balance",
+      "new04-pocket",
+      "new06-pedal"
+    ]
+  },
+  "recomputations": {
+    "pedal": {
+      "explicit_sum_kg": 183,
+      "implied_pod_structure_kg": -8,
+      "pilot_plus_pod_kg": 70,
+      "projected_loading_kg_per_m2": 3.5005331481536768
+    },
+    "sickle": {
+      "tip_le_x_m": 1.1766520493833155
+    },
+    "balance": {
+      "platform_lateral_first_moment_kg_m": 1.0,
+      "payload_lateral_first_moment_kg_m": -15.0,
+      "combined_cg_y_mm": -14.973262032085561
+    },
+    "trainer2": {
+      "wing_point_x_m": 5.65
+    },
+    "trainer3": {
+      "sum_stated_budget_kg": 714,
+      "deficit_from_stated_table_kwh": 20.68
+    }
+  }
+}

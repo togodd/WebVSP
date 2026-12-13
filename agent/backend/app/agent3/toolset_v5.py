@@ -10,7 +10,9 @@ Tools:
 """
 from __future__ import annotations
 
+import ast
 import copy
+import re
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -26,6 +28,12 @@ from app.agent3.design.python_tool import execute as run_vsp_python
 from app.agent3.design.render_tool import RenderInput
 from app.agent3.design.render_tool import execute as run_vsp_render
 from app.agent3.design.tools import DesignTools
+from app.agent3.design.visual_delivery import (
+    check_revision_budget,
+    needs_outline,
+    record_blank_probe,
+    record_comparison,
+)
 from app.agent3.engineering_python import detect_python_runtime, run_engineering_python
 from app.agent3.fs_tools import (
     FsReadInput,
@@ -192,6 +200,27 @@ class AskUserInput(BaseModel):
     unit: str | None = Field(default=None, max_length=32)
 
 
+def _budget_advice(code: str, stdout: str) -> str:
+    """Flag likely lost whole units without silently rounding the user's inputs."""
+    if '//' not in code and 'flexible_kw' not in code and 'whole_units' not in code:
+        return ''
+    try:
+        tree = ast.parse(code)
+    except (SyntaxError, ValueError, RecursionError):
+        return ''
+    floor_division = any(isinstance(node, ast.FloorDiv) for node in ast.walk(tree))
+    decimal_inputs = any(isinstance(node, ast.Constant) and isinstance(node.value, float) for node in ast.walk(tree))
+    # In particular a float difference just below an exact fit can survive
+    # serialization to an exact-decimal helper. Do not add an epsilon to it.
+    noisy_output = re.search(r'\.\d{0,7}(?:9{10}|0{10}\d{0,5}[1-9])', stdout[:8000])
+    if not (floor_division and decimal_inputs or noisy_output):
+        return ''
+    return ('Check decimal boundaries before quoting a count or time. Float // or pre-subtraction can lose a unit. '
+            'Recompute from the original amounts with al.whole_units(gross, per_unit, deductions=[...]) or '
+            'al.energy_schedule(gross, legs, deductions_kwh=[...], reserve_kwh=..., flexible_kw=...). '
+            'Do not round up a real shortfall. Verify that the next whole unit exceeds the budget.')
+
+
 def _clean_json_schema(model_cls: type[BaseModel]) -> dict[str, Any]:
     """Produce a compact, OpenAI-compatible JSON Schema with `$defs` inlined and `title` stripped."""
     raw = model_cls.model_json_schema()
@@ -349,10 +378,14 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
                     hint=out.get("hint"),
                 )
             summary = f"Executed engineering Python in {out['elapsed_ms']:.0f} ms"
+            if advice := _budget_advice(code, out.get("stdout") or ""):
+                out["precision_review"] = advice
+                summary += f". {advice}"
             if out.get("ledger_updated"):
                 summary += f" (ledger v{out.get('ledger_version')})"
             return ToolResult(call_id="", ok=True, summary=summary, data=out)
 
+        check_revision_budget(runtime)
         derived_label = args.label
         if not derived_label and rel_script:
             derived_label = rel_script.rsplit("/", 1)[-1][:120] or "script.py"
@@ -361,14 +394,17 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
             vsp_args = PythonInput(
                 snapshot_ref=resolved_snap,
                 code=code,
-                render=args.render,
+                render=args.render or ('ortho_4view' if needs_outline(getattr(runtime, '_request_text', '')) else None),
                 render_options=args.render_options,
                 label=derived_label,
                 decision_note=args.decision_note,
                 max_solver_launches=args.max_solver_launches,
             )
             res = run_vsp_python(design_ctx, vsp_args)
-            if rel_script and isinstance(res.data, dict):
+            if args.snapshot_ref == 'blank':
+                record_blank_probe(res, runtime)
+            record_comparison(res, runtime)
+            if (rel_script or needs_outline(getattr(runtime, '_request_text', ''))) and isinstance(res.data, dict):
                 res.data.pop("patch_tip", None)
             return res
         except ValidationError as err:
@@ -415,7 +451,9 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
             raw_snap = str(payload.pop("snapshot_ref"))
             snap = _resolve_snapshot_ref(design_ctx, runtime, project_id, raw_snap, allow_blank=False)
             parsed = RenderInput.model_validate({"snapshot_ref": snap, "annotations": payload})
-            return run_vsp_render(design_ctx, parsed)
+            result = run_vsp_render(design_ctx, parsed)
+            record_comparison(result, runtime)
+            return result
         except ValidationError as err:
             return _format_validation_error(err)
         except ScopeError as err:

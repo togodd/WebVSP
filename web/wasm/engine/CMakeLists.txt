@@ -59,26 +59,7 @@ OPTION( WEBVSP_LIVE_BINARY_TEST "Enable the isolated live binary integration fix
 IF( WEBVSP_LIVE_BINARY_TEST AND WEBVSP_PRODUCTION_BUILD )
     MESSAGE( FATAL_ERROR "WEBVSP_LIVE_BINARY_TEST cannot be enabled in a production build" )
 ENDIF()
-SET( VSP_ENGINE_SOURCES engine.cpp engine_state.cpp
-    json.cpp
-    model_serialization.cpp
-    mesh_vspm.cpp
-    model_watcher.cpp
-    write_guard.cpp
-    live_results.cpp
-    modeling_ops.cpp
-    geometry_inspection.cpp
-    test_hooks.cpp
-    write_preflight.cpp
-    model_queries.cpp
-    analysis_ops.cpp
-    live_api_bridge.cpp
-    section_ops.cpp
-    parameter_ops.cpp
-    surface_ops.cpp
-    utility_ops.cpp
-    model_edits.cpp
-    model_files.cpp )
+include("${CMAKE_CURRENT_LIST_DIR}/engine_sources.cmake")
 ADD_EXECUTABLE( vsp_wasm ${VSP_ENGINE_SOURCES} )
 # Same job queue/ABI, linked to the non-GUI API library. No FLTK entry or GL stubs.
 ADD_EXECUTABLE( vsp_worker ${VSP_ENGINE_SOURCES} )

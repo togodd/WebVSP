@@ -12,6 +12,7 @@ from vspkit_core import (
     _new_geometry,
     _parm,
     _parse_symmetry,
+    _parse_vec3,
     _resolve_pose,
     _set,
     _set_many,
@@ -128,10 +129,31 @@ def add_prop(name, diameter, blades=2, x=0.0, y=0.0, z=0.0, normal=(1, 0, 0),
     return result
 
 
+def _assign_assembly_mass(receipt, mass_kg):
+    """Apply the builder's split once; each part still verifies its native copies."""
+    parts = receipt['mass_distribution']
+    ids = receipt['geom_ids']
+    if not isinstance(mass_kg, (int, float)) or isinstance(mass_kg, bool) or not math.isfinite(mass_kg) or mass_kg <= 0:
+        raise ValueError('Assembly mass_kg must be finite and positive')
+    if (not isinstance(parts, list) or not parts or not all(isinstance(p, dict) for p in parts)
+            or [p.get('geom_id') for p in parts] != ids or len(set(ids)) != len(ids)
+            or not set(ids).issubset(vsp.FindGeoms())):
+        raise ValueError('Mass distribution must name each existing assembly member exactly once')
+    fractions = [p.get('fraction') for p in parts]
+    if (not all(isinstance(f, (int, float)) and not isinstance(f, bool) and 0 < f <= 1 for f in fractions)
+            or not math.isclose(sum(fractions), 1.0)):
+        raise ValueError('Assembly mass fractions must be positive and sum to one')
+    for part in parts:
+        _parse_vec3(part.get('cg'), 'mass distribution local cg')
+    rows = [set_mass_props(p['geom_id'], mass_kg=mass_kg * p['fraction'], cg=p['cg']) for p in parts]
+    return {'geom_ids': ids, 'parts': rows, 'total_point_mass': sum(row['total_point_mass'] for row in rows)}
+
+
 def set_mass_props(geom_id, mass_kg=None, density=None, mass_area=None, cg=None,
                    shell=False, inertia=None):
     """Set stored point or distributed mass and verify every native readback.
 
+    A tail assembly receipt with mass_kg alone reuses its builder distribution; custom CGs require individual parts.
     IMPORTANT: OpenVSP `CGx/CGy/CGz` are in the COMPONENT LOCAL frame (offsets from the
     component's `X_Rel_Location / Y_Rel_Location / Z_Rel_Location`), NOT world coordinates!
     Example: for a wing placed at `x=6.0` with chord `3.0 m`, pass `cg=[1.2, 0.0, 0.0]`
@@ -139,6 +161,25 @@ def set_mass_props(geom_id, mass_kg=None, density=None, mass_area=None, cg=None,
     Pass `mass_kg` for whole-component PointMass (split automatically across symmetry copies),
     or `density` / `mass_area` for distributed mass. `cg` accepts `[x, y, z]` or `{"x", "y", "z"}` in native model units.
     """
+    if isinstance(geom_id, dict) and 'geom_ids' in geom_id:
+        ids = geom_id['geom_ids']
+        if 'mass_distribution' in geom_id and cg is None and density is None and mass_area is None and inertia is None and not shell:
+            return _assign_assembly_mass(geom_id, mass_kg)
+        if geom_id.get('mass_geom_id'):
+            # Prop unit receipts declare the nacelle as their single mass anchor.
+            if geom_id['mass_geom_id'] not in ids:
+                raise ValueError('Mass anchor must belong to its assembly')
+            if cg is None and mass_kg is not None:
+                cg = geom_id.get('mass_cg_local')
+            geom_id = geom_id['mass_geom_id']
+        elif isinstance(ids, (list, tuple)) and len(ids) == 1:
+            geom_id = ids[0]
+        elif not geom_id.get('geom_id'):
+            raise ValueError(
+                'set_mass_props needs one geometry, not an assembly. Pass mass_kg= to the '
+                'assembly builder (e.g. add_tail_assembly), or allocate the total among '
+                'receipt["geom_ids"] using a separate LOCAL cg per part. Do not repeat the total.'
+            )
     geom_id = _unwrap_geom_id(geom_id)
     copies = _geometry_copies(geom_id)
     # OpenVSP MassProp instantiates one PointMass per total surface copy (GetTotalNumSurfs),

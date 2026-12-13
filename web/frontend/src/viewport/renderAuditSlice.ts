@@ -37,6 +37,7 @@ export interface GeometryAuditSummary {
   envelope_overhangs: { name: string; aft_overhang: number; fwd_overhang: number }[]
   width_ratios: Record<string, number>
   part_bounds: { name: string; x: [number, number]; y: [number, number]; z: [number, number] }[]
+  top_surface?: ReturnType<typeof sampleTopSurface>
 }
 
 export interface MeshQualityAudit {
@@ -64,6 +65,8 @@ export interface SeamPairEntry {
 }
 
 export interface SeamAudit {
+  unsupported_gear?: { name: string; surface: number; min_gap_m: number }[]
+  assembly_groups: string[][]
   evaluated_pairs: number
   floating_seam_count: number
   floating_seams: SeamPairEntry[]
@@ -113,6 +116,34 @@ function partGap3D(a: THREE.Box3[], b: THREE.Box3[]): number {
     }
   }
   return best
+}
+
+// One GEAR geometry may contain an attached nose wheel and unsupported main
+// wheels. A single shortest distance for the whole geometry hides that gap.
+// Walk the individual surface boxes, including fairings, from the airframe.
+// This is a conservative negative screen: overlap does not prove attachment.
+function unsupportedGear(parts: AuditedPartMesh[], tolerance: number, contacts: Set<number>[]) {
+  const isGear = (p: { type?: string }) => p.type?.toLowerCase() === 'gear'
+  if (!parts.some(isGear)) return []
+  const boxes = parts.flatMap((p, id) => /^prop(eller)?$/i.test(p.type ?? '') ? [] :
+    p.surfaceBoxes.map((box, index) => ({ box, part: p, id, index })))
+  if (boxes.length > 512) return [] // bound the quadratic optional screen
+  const anchor = boxes.filter(b => !isGear(b.part)).sort((a, b) =>
+    (b.box.max.x - b.box.min.x) - (a.box.max.x - a.box.min.x))[0]
+  if (!anchor) return []
+  const supported = new Set([anchor])
+  for (const current of supported) {
+    for (const b of boxes) {
+      if (supported.has(b)) continue
+      // A wing bbox may overlap the leg while its surface is well above it.
+      if (current.id !== b.id && !contacts[current.id].has(b.id)) continue
+      if (boxGap3D(current.box, b.box) <= tolerance) supported.add(b)
+    }
+  }
+  return boxes.filter(b => isGear(b.part) && !supported.has(b)).slice(0, 6).map(b => ({
+    name: b.part.name, surface: b.index,
+    min_gap_m: roundN(Math.min(...[...supported].map(other => boxGap3D(b.box, other.box))), 3),
+  }))
 }
 
 export function computeGeometryAudit(
@@ -553,6 +584,12 @@ export function computeSeamAudit(parts: AuditedPartMesh[], overall: THREE.Box3):
   parts.forEach((p, idx) => { if (p.geom_id) byGid.set(p.geom_id, idx) })
 
   const pairs: SeamPairEntry[] = []
+  // Use part indices, not display names (which can repeat). Keep the full
+  // graph before truncating pair diagnostics for the tool receipt.
+  // A blade mesh can start outside the hub. Neither require blade contact
+  // nor let a rotor disk bridge two otherwise disconnected structures.
+  const group = parts.map((p, i) => /^prop(eller)?$/i.test(p.type ?? '') ? -1 : i)
+  const contacts = parts.map(() => new Set<number>())
   const floating: SeamPairEntry[] = []
   for (let i = 0; i < parts.length; i++) {
     const pi = parts[i]
@@ -599,6 +636,14 @@ export function computeSeamAudit(parts: AuditedPartMesh[], overall: THREE.Box3):
         minSurfGap = Math.min(minOverlapVertsToTrisDist(taOv, tbOv), minOverlapVertsToTrisDist(tbOv, taOv))
       }
 
+      if (aabbOverlaps && minSurfGap <= contactTol && group[i] >= 0 && group[j] >= 0) {
+        contacts[i].add(j)
+        contacts[j].add(i)
+        if (group[i] !== group[j]) {
+          const from = group[j]
+          for (let k = 0; k < group.length; k++) if (group[k] === from) group[k] = group[i]
+        }
+      }
       const status: SeamPairEntry['status'] = aabbOverlaps && minSurfGap > floatTol
         ? 'floating_seam'
         : minSurfGap <= floatTol
@@ -646,12 +691,15 @@ export function computeSeamAudit(parts: AuditedPartMesh[], overall: THREE.Box3):
     }
   }
   pairs.sort((a, b) => (a.status === 'floating_seam' ? 0 : 1) - (b.status === 'floating_seam' ? 0 : 1) || a.min_surface_gap - b.min_surface_gap)
+  const unsupported = unsupportedGear(parts, contactTol, contacts)
   return {
+    ...(unsupported.length ? { unsupported_gear: unsupported } : {}),
+    assembly_groups: [...new Set(group)].filter(id => id >= 0).map(id => parts.filter((_, i) => group[i] === id).map(p => p.name)),
     evaluated_pairs: pairs.length,
     floating_seam_count: floating.length,
     floating_seams: floating.slice(0, 8),
     pairs: pairs.slice(0, 16),
-    scope: 'Triangle-triangle intersection, containment & point-to-triangle proximity on extracted meshes.',
+    scope: 'Sampled mesh intersection, containment & proximity. Assembly groups exclude propellers and use the geometry gap tolerance.',
   }
 }
 
@@ -684,6 +732,79 @@ function sliceTrianglesAtX(verts: Float32Array, tris: Uint32Array, xPlane: numbe
     )
   }
   return new Float64Array(out)
+}
+
+/** Independent of render colors, outlines and camera resolution. Sample +Z first hits on X sections. */
+export function sampleTopSurface(parts: AuditedPartMesh[], bounds: THREE.Box3) {
+  const nx = 64, ny = 192
+  const dx = (bounds.max.x - bounds.min.x) / nx, dy = (bounds.max.y - bounds.min.y) / ny
+  if (dx <= 0 || dy <= 0 || parts.length > 24 || parts.some(p => p.is_negative || p.has_mixed_polarity)) return
+  const exposure = parts.map(p => ({ name: p.name, projected: 0, visible: 0, left: 0, right: 0 }))
+  const joins = new Map<number, { angles: number[]; jumps: number }>()
+  const heights = new Float64Array(nx * ny).fill(-Infinity), owners = new Int32Array(nx * ny).fill(-1)
+  const local = new Float64Array(ny)
+  let budget = 2_000_000
+  for (let i = 0; i < nx; i++) {
+    const x = bounds.min.x + (i + 0.5) * dx
+    const depth = heights.subarray(i * ny, (i + 1) * ny)
+    const owner = owners.subarray(i * ny, (i + 1) * ny)
+    for (const [id, p] of parts.entries()) {
+      if (x < p.box.min.x || x > p.box.max.x) continue
+      const segs = sliceTrianglesAtX(p.verts, p.tris, x)
+      local.fill(-Infinity)
+      for (let k = 0; k < segs.length; k += 4) {
+        const y0 = segs[k], z0 = segs[k + 1], y1 = segs[k + 2], z1 = segs[k + 3]
+        const lo = Math.max(0, Math.ceil((Math.min(y0, y1) - bounds.min.y) / dy - 0.5))
+        const hi = Math.min(ny, Math.ceil((Math.max(y0, y1) - bounds.min.y) / dy - 0.5))
+        budget -= hi - lo
+        if (budget < 0) return
+        for (let j = lo; j < hi; j++) {
+          const t = (bounds.min.y + (j + 0.5) * dy - y0) / (y1 - y0)
+          local[j] = Math.max(local[j], z0 + t * (z1 - z0))
+        }
+      }
+      for (let j = 0; j < ny; j++) {
+        if (!Number.isFinite(local[j])) continue
+        exposure[id].projected++
+        if (local[j] > depth[j]) {
+          depth[j] = local[j]
+          owner[j] = id
+        } else if (local[j] === depth[j]) owner[j] = -1 // coincident: no unique winner
+      }
+    }
+    for (let j = 0; j < ny; j++) {
+      const a = owner[j]
+      if (a < 0) continue
+      exposure[a].visible++
+      if (bounds.min.y + (j + 0.5) * dy < 0) exposure[a].left++
+      else exposure[a].right++
+    }
+  }
+  // Two samples of the same patch on each side. Separate depth jumps from slope estimates.
+  function crossing(k: number, stride: number, pitch: number) {
+    const a = owners[k], b = owners[k + stride]
+    if (a < 0 || b < 0 || a === b || owners[k - stride] !== a || owners[k + 2 * stride] !== b) return
+    const key = (Math.min(a, b) * parts.length + Math.max(a, b)) * 2 + Number(stride === 1)
+    const row = joins.get(key) ?? { angles: [] as number[], jumps: 0 }
+    if (Math.abs(heights[k + stride] - heights[k]) > pitch) row.jumps++
+    else {
+      const before = Math.atan2(heights[k] - heights[k - stride], pitch)
+      const after = Math.atan2(heights[k + 2 * stride] - heights[k + stride], pitch)
+      row.angles.push(Math.abs(before - after) * 180 / Math.PI)
+    }
+    joins.set(key, row)
+  }
+  for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+    if (j > 0 && j + 2 < ny) crossing(i * ny + j, 1, dy)
+    if (i > 0 && i + 2 < nx) crossing(i * ny + j, ny, dx)
+  }
+  const boundaries = [...joins].map(([key, { angles, jumps }]) => ({
+    parts: [parts[Math.floor(key / 2 / parts.length)].name, parts[Math.floor(key / 2) % parts.length].name],
+    axis: key % 2 ? 'y' : 'x', samples: angles.length, jumps,
+    p90_slope_change_deg: angles.length >= 4 ? roundN(angles.sort((a, b) => a - b)[Math.ceil(0.9 * angles.length) - 1], 1) : null,
+  })).filter(r => r.samples + r.jumps >= 4)
+    .sort((a, b) => b.samples + b.jumps - a.samples - a.jumps).slice(0, 16)
+  return { nx, ny, exposure, boundaries }
 }
 
 function scanlineEvenOddFill(
