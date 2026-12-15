@@ -449,7 +449,8 @@ def _install_audit_hook(work_dir: Path | None, tmp_dir: Path, allow_work_write: 
         if _is_under(path, resolved_tmp):
             return True
         if allow_work_write and resolved_work is not None and _is_under(path, resolved_work):
-            return True
+            # Model persistence needs a separate save/overwrite decision.
+            return path.suffix.lower() != '.vsp3'
         return False
 
     def _audit(event: str, args: tuple[Any, ...]) -> None:

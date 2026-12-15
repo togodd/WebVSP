@@ -1,26 +1,22 @@
-"""Direct OpenAI-compatible streaming client with cooperative cancellation and zero LangChain.
-
-Replaces LangChain's ChatOpenAI + ModelRetryMiddleware with a transparent, cancellable
-`openai.OpenAI` client over `_CancelTransport(httpx.HTTPTransport)`. Preserves DeepSeek
-`reasoning_content`, streamed `tool_calls` assembly, `cached_tokens` telemetry, and
-clean cancellation without ever retrying on a closed client.
-"""
+"""OpenAI-compatible streaming and summary requests for the synchronous Agent worker."""
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import wraps
 from typing import Any
 
 import httpx
 from openai import (
     APIConnectionError,
     APITimeoutError,
+    AsyncOpenAI,
     BadRequestError,
     InternalServerError,
-    OpenAI,
     RateLimitError,
 )
 
@@ -35,41 +31,6 @@ from app.models.reasoning import (
 _CLIENTS_LOCK = threading.Lock()
 
 
-class _CancelStream(httpx.SyncByteStream):
-    """Yield the response body, refusing to continue once the run is stopped."""
-
-    def __init__(self, inner: Any, token: threading.Event | None):
-        self._inner = inner
-        self._token = token
-
-    def __iter__(self):
-        for chunk in self._inner:
-            if self._token is not None and self._token.is_set():
-                raise Cancelled("cancelled mid-stream")
-            yield chunk
-
-    def close(self) -> None:
-        self._inner.close()
-
-
-class _CancelTransport(httpx.BaseTransport):
-    """Wrap the real transport so every request/stream checks the run's cancel token."""
-
-    def __init__(self, inner: httpx.BaseTransport, token: threading.Event | None):
-        self._inner = inner
-        self._token = token
-
-    def handle_request(self, request: httpx.Request) -> httpx.Response:
-        if self._token is not None and self._token.is_set():
-            raise Cancelled("cancelled before requesting the model")
-        response = self._inner.handle_request(request)
-        response.stream = _CancelStream(response.stream, self._token)
-        return response
-
-    def close(self) -> None:
-        self._inner.close()
-
-
 @dataclass
 class ModelResponse:
     content: str = ""
@@ -80,72 +41,97 @@ class ModelResponse:
     model: str = ""
 
 
-def _register_client(state: Any, client: httpx.Client, run_id: str | None) -> None:
-    if not run_id:
-        return
-    with _CLIENTS_LOCK:
-        clients = state.__dict__.setdefault("a3clients", {})
-        old = clients.get(run_id)
-        clients[run_id] = client
-    if old is not None and old is not client:
-        try:
-            old.close()
-        except Exception:  # noqa: BLE001
-            pass
-
-
-def _unregister_client(state: Any, client: httpx.Client, run_id: str | None) -> None:
-    if run_id:
-        with _CLIENTS_LOCK:
-            clients = getattr(state, "a3clients", None)
-            if isinstance(clients, dict) and clients.get(run_id) is client:
-                clients.pop(run_id, None)
-    try:
-        client.close()
-    except Exception:  # noqa: BLE001
-        pass
-
-
 def cancel_run(state: Any, run_id: str) -> bool:
-    """Abort an in-flight model request by closing its HTTP client."""
+    """Wake a provider operation from the thread that owns the stop request."""
     with _CLIENTS_LOCK:
-        clients = getattr(state, "a3clients", None)
-        client = clients.pop(run_id, None) if isinstance(clients, dict) else None
-    if client is None:
+        operation = getattr(state, "a3clients", {}).get(run_id)
+    if operation is None:
         return False
+    loop, task = operation
+    def interrupt():
+        if not task.cancelling():
+            task.cancel()
+
     try:
-        client.close()
-        return True
-    except Exception:  # noqa: BLE001
+        loop.call_soon_threadsafe(interrupt)
+    except RuntimeError:  # The worker already closed its loop.
         return False
+    return True
 
 
-def _build_openai_client(
-    state: Any,
-    token: threading.Event | None,
-    run_id: str | None,
-) -> tuple[OpenAI, httpx.Client, Any]:
+def _interruptible(operation):
+    @wraps(operation)
+    def run(state, *args, token=None, run_id=None, **kwargs):
+        async def requested():
+            if token is not None and token.is_set():
+                raise Cancelled("provider request cancelled before dispatch")
+            loop = asyncio.get_running_loop()
+            task = asyncio.current_task()
+            registration = (loop, task)
+            if run_id:
+                with _CLIENTS_LOCK:
+                    state.__dict__.setdefault("a3clients", {})[run_id] = registration
+
+            stop = getattr(token, "parent", token)
+
+            async def watch_stop():
+                while not stop.is_set():
+                    await asyncio.sleep(0.05)
+                if not task.cancelling():
+                    task.cancel()
+
+            watcher = asyncio.create_task(watch_stop()) if stop is not None else None
+            limit = token.remaining() if hasattr(token, "remaining") else None
+            try:
+                # The absolute window covers connect, headers, body, and retry delays.
+                async with asyncio.timeout(limit):
+                    result = await operation(state, *args, token=token, run_id=run_id, **kwargs)
+                    if token is not None and token.is_set():
+                        raise Cancelled("provider response arrived after cancellation")
+                    return result
+            except (asyncio.CancelledError, TimeoutError) as exc:
+                raise Cancelled("provider operation interrupted") from exc
+            finally:
+                if run_id:
+                    with _CLIENTS_LOCK:
+                        if state.a3clients.get(run_id) is registration:
+                            state.a3clients.pop(run_id, None)
+                if watcher is not None:
+                    watcher.cancel()
+                    await asyncio.gather(watcher, return_exceptions=True)
+
+        # The caller is a synchronous worker. Closing the loop after network cleanup
+        # avoids waiting for an OS DNS lookup that may outlive the cancelled request.
+        loop = asyncio.new_event_loop()
+        try:
+            return loop.run_until_complete(requested())
+        finally:
+            loop.run_until_complete(loop.shutdown_asyncgens())
+            loop.close()
+
+    return run
+
+
+def _build_openai_client(state: Any) -> tuple[AsyncOpenAI, Any]:
     config = state.llm.config
     proxy = proxy_for(httpx.URL(f"{config.base_url}/chat/completions").host)
-    inner = httpx.HTTPTransport(proxy=proxy) if proxy else httpx.HTTPTransport()
-    http_client = httpx.Client(
+    http_client = httpx.AsyncClient(
         timeout=httpx.Timeout(180.0, connect=10.0),
-        transport=_CancelTransport(inner, token),
+        proxy=proxy,
         trust_env=False,
     )
-    _register_client(state, http_client, run_id)
-    client = OpenAI(
+    client = AsyncOpenAI(
         api_key=config.api_key or "not-required",
         base_url=config.base_url,
         http_client=http_client,
         max_retries=0,
-        timeout=180.0,
+        timeout=httpx.Timeout(180.0, connect=10.0),
         default_headers={
             "x-opencode-session": config.session,
             "user-agent": "webvsp-agent/0.5",
         },
     )
-    return client, http_client, config
+    return client, config
 
 
 def _extract_usage(raw_usage: Any) -> dict[str, int]:
@@ -262,7 +248,8 @@ def _record_usage_call(
         pass
 
 
-def stream_chat_completion(
+@_interruptible
+async def stream_chat_completion(
     state: Any,
     messages: list[dict[str, Any]],
     tools: list[dict[str, Any]] | None = None,
@@ -308,7 +295,7 @@ def stream_chat_completion(
         if token is not None and token.is_set():
             raise Cancelled("cancelled before model attempt")
 
-        client, http_client, config = _build_openai_client(state, token, run_id)
+        client, config = _build_openai_client(state)
         yielded_any = False
         t0 = time.perf_counter()
         try:
@@ -354,8 +341,8 @@ def stream_chat_completion(
             usage: dict[str, int] = {}
             model_name = str(config.model or "")
 
-            stream = client.chat.completions.create(**kwargs)
-            for chunk in stream:
+            stream = await client.chat.completions.create(**kwargs)
+            async for chunk in stream:
                 if token is not None and token.is_set():
                     raise Cancelled("cancelled mid-stream")
                 if getattr(chunk, "model", None):
@@ -454,11 +441,7 @@ def stream_chat_completion(
             if not yielded_any and attempt < retries and _retryable_error(exc, token):
                 attempt += 1
                 backoff = min(4.0, 0.8 * (2 ** (attempt - 1)))
-                if token is not None:
-                    if token.wait(backoff):
-                        raise Cancelled("cancelled during retry backoff") from exc
-                else:
-                    time.sleep(backoff)
+                await asyncio.sleep(backoff)
                 continue
             _record_usage_call(
                 state,
@@ -471,10 +454,11 @@ def stream_chat_completion(
             )
             raise
         finally:
-            _unregister_client(state, http_client, run_id)
+            await client.close()
 
 
-def complete_text(
+@_interruptible
+async def complete_text(
     state: Any,
     system_prompt: str,
     user_prompt: str,
@@ -506,7 +490,7 @@ def complete_text(
     while True:
         if token is not None and token.is_set():
             raise Cancelled("cancelled before compaction attempt")
-        client, http_client, config = _build_openai_client(state, token, run_id)
+        client, config = _build_openai_client(state)
         t0 = time.perf_counter()
         try:
             _, output_field = configured_output_token_limit()
@@ -531,7 +515,7 @@ def complete_text(
                 kwargs["max_tokens"] = max_tokens
             else:
                 kwargs["max_completion_tokens"] = max_tokens
-            resp = client.chat.completions.create(**kwargs)
+            resp = await client.chat.completions.create(**kwargs)
             usage = _extract_usage(getattr(resp, "usage", None))
             _record_usage_call(
                 state,
@@ -565,8 +549,7 @@ def complete_text(
                 raise Cancelled("cancelled during compaction") from exc
             if attempt < retries and _retryable_error(exc, token):
                 attempt += 1
-                if token is not None and token.wait(1.0):
-                    raise Cancelled("cancelled during compaction backoff") from exc
+                await asyncio.sleep(1.0)
                 continue
             _record_usage_call(
                 state,
@@ -579,4 +562,4 @@ def complete_text(
             )
             raise
         finally:
-            _unregister_client(state, http_client, run_id)
+            await client.close()

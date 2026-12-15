@@ -1,3 +1,4 @@
+import { effectGuard } from './effectGuard'
 import { create } from 'zustand'
 import { WasmEngineError } from '../api/engineTypes'
 import type { ModelTree } from '../api/types'
@@ -126,6 +127,7 @@ async function applyNative(base: ApplyBase, bytes: Uint8Array<ArrayBuffer>, mode
 export async function applyGuardedCandidate(
   base: ApplyBase, bytes: Uint8Array<ArrayBuffer>,
   candidate: Pick<CandidateSnapshot, 'snapshot_sha256' | 'candidate_ref' | 'applyMode'>,
+  check = effectGuard(), runId?: string,
 ) {
   return transact(async () => {
     const service = createBrowserModelingService()
@@ -149,6 +151,7 @@ export async function applyGuardedCandidate(
       const preserveName =
         candidate.applyMode === 'patch_edit' ||
         (undoStillContiguous && existingUndo!.digest === candidate.snapshot_sha256)
+      await check('apply_live', runId)
       const { result, after } = await applyNative(base, bytes, preserveName ? undefined : 'Untitled.vsp3')
       useCandidateApply.setState({
         undo: {
@@ -184,8 +187,9 @@ export async function applyCandidateToLive(snapshot: CandidateSnapshot, replacem
   const base = snapshot.applyMode === 'patch_edit' ? snapshot.applyBase : replacement
   if (!base) throw new CandidateConflict('patch', 'The original live baseline is unavailable.')
   try {
+    const check = effectGuard()
     const bytes = await resolveCandidateBytes(snapshot, useAgent.getState().projectId)
-    await applyGuardedCandidate(base, bytes, snapshot)
+    await applyGuardedCandidate(base, bytes, snapshot, check)
   } catch (error) {
     if (classifyRuntimeErrorCode(error) === 'LIVE_APPLY_REQUIRES_NATIVE_OPEN') {
       useCandidateView.getState().markHasAdvLinks(snapshot.snapshot_sha256)

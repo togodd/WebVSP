@@ -40,6 +40,7 @@ DOMAINS = {
 
 TOOL_DOMAINS = {
     "fs_read": "readonly_compute",
+    "inspect_live": "readonly_compute",
     "vsp_render": "readonly_compute",
     "ask_user": "readonly_compute",
     "run_python": "isolated_modeling",

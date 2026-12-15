@@ -379,3 +379,39 @@ class TradeoffInput(Strict):
         if self.study is None and not self.candidates:
             raise ValueError("Provide study (AeroSandbox AD/Pareto) and/or candidates (OpenVSP 3D verification)")
         return self
+
+
+class BriefItem(Strict):
+    """A user clause, not a numerical DesignSpec or permission to execute a tool."""
+    id: str
+    revision: int
+    source: Literal['request', 'clarification', 'correction']
+    quote: str
+    subject: str
+    object_key: str | None = None
+    condition: str
+    direction: str
+    method: str
+    kind: Literal['hard', 'evaluation', 'preference', 'prohibition', 'delivery', 'authorization']
+    value: float | None = None
+    unit: str | None = None
+    superseded_by: str | None = None
+    review_quotes: list[str] = Field(default_factory=list)
+    excluded_targets: list[str] = Field(default_factory=list)
+
+
+class BriefDiscussion(Strict):
+    revision: int
+    intent: Literal['question', 'hypothesis', 'hold']
+    quote: str
+
+
+class DesignBrief(Strict):
+    revision: int = 0
+    inputs: list[str] = Field(default_factory=list)
+    run_ids: list[str] = Field(default_factory=list)
+    scope: Literal['specified_candidate', 'authorized_design', 'unspecified'] = 'unspecified'
+    discussions: list[BriefDiscussion] = Field(default_factory=list)
+    items: list[BriefItem] = Field(default_factory=list)
+    unmapped: list[str] = Field(default_factory=list)
+    clarify: list[str] = Field(default_factory=list)

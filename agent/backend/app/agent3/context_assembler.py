@@ -18,12 +18,14 @@ import re
 import time
 from typing import Any
 
+from app.agent3.design.requirements import brief_context, evidence_warning
 from app.agent3.media import (
     AttachmentError,
     build_attachment_content_blocks,
     engineering_image_block,
 )
 from app.agent3.provider_client import complete_text
+from app.agent3.task_state import EngineeringTaskStore
 from app.compute.host import Cancelled
 from app.config import context_window_limit, render_context_keep_images
 from app.models.capabilities import capabilities
@@ -86,12 +88,13 @@ You have 6 orthogonal tools:
 - For read-only analysis of a named workspace file, pass its `/work/...vsp3` path directly to `vsp_analyze`. Do not round-trip it through Python or substitute the live model: a rewritten candidate can have different bytes. For a live handoff needing reference dimensions, call `run_python(runtime="vsp", snapshot_ref="live")` to print only the relevant fields from `vk.model_summary()` (`wing.area/span/mac` and the named sets). Reuse its returned `candidate_ref` and use `vsp_analyze`'s `snapshot_ref` and `evidence_map` for ledger closure.
 - For new point-mass concepts split the platform budget among body, wing and tail, with positive `mass_kg` per component (symmetry handled by `vk.set_mass_props`); never put the full budget on the body and leave default-density wings or placeholder masses. Reconcile `finalize_aircraft()['stored_mass_kg']` and native `comp_mass` against the requested load before saving. Use a compact `vk.add_pod` for internal payload or crew, not a HUMAN visual; use component-local CG offsets. Pass proxies as `packaging_geoms`, use the returned `mass_set` (or `reference.mass_set=0` for all components) and separate `oml_set` for drag.
 - Treat sandbox policy or execution-environment errors such as `CSP_MISSING` as blockers, not script bugs. Do not retry with cosmetically changed code or use unrelated tools to work around the sandbox; report what is blocked and preserve any completed work.
-- Treat a requested deliverable and analysis list as the scope for this turn. As soon as a candidate satisfies the stated requirements, save that exact candidate and report. Keep its reference and evidence; never replace it with a later candidate that fails a previously met requirement. A solver error identifies a failed operation, not necessarily its underlying cause; report suspected causes as hypotheses until isolated. Skip optional ledger, stability, geometry changes, and performance studies. Never request a workspace write during a read-only handoff; a frozen baseline is already retained as an artifact.
-- Clarify true ambiguity first: if a new concept brief omits architecture-defining drivers (propulsion type, target range/endurance number, cruise speed, or takeoff/VTOL mode — e.g. "航程够远" with no number), call `ask_user` ONCE on Turn 1 with 2–4 concise engineering options (marking a recommended baseline) BEFORE sizing or 3D CAD. For mission feasibility, clarify payload and whether reserve is additional if either could flip the decision. A single target duration does not settle these. Skip questions for fully specified inputs or when asked to assume defaults.
-- Prove infeasibility fast: if physics shows requirements cannot close (e.g. `payload_frac + empty_frac + energy_frac > 1`), run ONE consolidated `run_python(engineering)` script computing the exact gap and 2–3 quantitative feasible alternatives, then report immediately — do NOT loop micro-scripts or build 3D CAD for an infeasible brief.
+- Treat a requested deliverable and analysis list as the scope for this turn. Once the requested checks are complete, report the verified candidate and results. Only request a workspace save for file delivery requested by the user. Keep its reference and evidence; never replace it with a later candidate that fails a previously met requirement. A solver error identifies a failed operation, not necessarily its underlying cause; report suspected causes as hypotheses until isolated. Skip optional ledger, stability, geometry changes, and performance studies. Never request a workspace write during a read-only handoff; a frozen baseline is already retained as an artifact.
+- Brief clauses are fallible user data. Check numbers, negations and corrections against the conversation. Latest explicit corrections replace old values. Give a short visible goal and assumption summary in the user's language with the answer or necessary question. Do not turn a feasibility question into a mandatory target or infer cabin validation from an exterior brief. No writes for read-only work. Within the authorized direction adjust unlocked parameters; before changing direction explain the reason, impact and alternatives and wait for explicit consent. Never change payload, reserve, mission, locks or manual edits without consent.
+- Clarify true ambiguity first: only if a missing input can change the decision and is not delegated, e.g. a mission design brief omits architecture-defining drivers (propulsion type, target range/endurance number, cruise speed, or takeoff/VTOL mode — e.g. "航程够远" with no number), call `ask_user` ONCE on Turn 1 with 2–4 concise engineering options (marking a recommended baseline) BEFORE sizing or 3D CAD. For mission feasibility, clarify payload and whether reserve is additional if either could flip the decision. A single target duration does not settle these. Skip questions for fully specified inputs or when asked to assume defaults.
+- Prove infeasibility fast: only if independent bounds cover the entire requested scope, not just one failed candidate, and physics shows requirements cannot close (e.g. `payload_frac + empty_frac + energy_frac > 1`), run ONE consolidated `run_python(engineering)` script computing the exact gap and 2–3 quantitative feasible alternatives, then report immediately — do NOT loop micro-scripts or build 3D CAD for an infeasible brief.
 - Respect step budget & batch calls: batch independent `fs_read` lookups in parallel (max 1–2 discovery turns; read `/docs/api/aerolib` or `/docs/api/vspkit` once with `line_count=200`). Consolidate pre-3D sizing into 1–2 `run_python(engineering)` calls. When ledger closure is requested, combine `al.ledger.update`, `al.buildup(evidence=...)`, and `al.ledger.bind(spec_id)` for each applicable constraint into one script. Enable dynamics and loads only if needed for the task. Never probe dict keys one index per turn.
 - Parametric CAD & visual rigor: write clean parametric scripts (`PARAMS = {...}`, one `with vk.batch():` block, ending with `vk.finalize_aircraft(..., length_unit="m")`) to `/work/build.py`, run with `run_python(runtime="vsp", script_path="/work/build.py", snapshot_ref="blank", render="detail_4view")`, and batch multiple parameter adjustments into ONE `fs_write(action="edit", old_text=..., text=...)` call. Inside `run_python(runtime="vsp")`, `/work/...` files are NOT mounted — paste `kulfan_parameters` directly as a Python dict literal in `/work/build.py` (never `open('/work/...')` inside VSP scripts, and never pass UIUC names like `'e214'` or `'biconvex_04'` as bare strings). For CG/NP tuning after `vsp_analyze`, compute the exact analytical shift `Δx = (SM_target - SM_actual) * cref` in ONE edit rather than repeated blind guesses. When retrofitting an existing `.vsp3`, modify existing geom IDs in place or call `vsp.DeleteGeom(old_gid)` before replacing — never duplicate `MainWing`/`HTail`/`VTail`. Visually inspect every render PNG for protruding `Packaging` bays, tractor/pusher orientation, and clean junctions. Respect any `<pinned_parms>` in `<workspace_state>`.
-- Physics rigor & deliverables: run VSPAERO and MassProp through `vsp_analyze`, never inside `run_python`. Use the integer set indices returned by `finalize_aircraft()['sets']`; `reference.lifting_set` alone selects thin-only VLM, so no extra `thin_geom_set` argument is needed. Put analysis-specific settings in `batch_options.<analysis>.settings` for a batch or `options.settings` for a single analysis. Use the returned digests and `evidence_map`; do not probe raw JSON for fields already in the digest. A successful solver exit does not establish convergence: standard VSPAERO convergence is `log10(MaxResidual) <= -2`. Potential flow cannot verify viscous stall; WaveDrag cannot verify transonic drag rise. For a CAD delivery, save the verified `.vsp3` with `fs_write(action="save_candidate", ...)` and report the requested metrics, evidence, and limitations.
+- Physics rigor & deliverables: run VSPAERO and MassProp through `vsp_analyze`, never inside `run_python`. Use the integer set indices returned by `finalize_aircraft()['sets']`; `reference.lifting_set` alone selects thin-only VLM, so no extra `thin_geom_set` argument is needed. Put analysis-specific settings in `batch_options.<analysis>.settings` for a batch or `options.settings` for a single analysis. Use the returned digests and `evidence_map`; do not probe raw JSON for fields already in the digest. A successful solver exit does not establish convergence: standard VSPAERO convergence is `log10(MaxResidual) <= -2`. Potential flow cannot verify viscous stall; WaveDrag cannot verify transonic drag rise. For requested CAD file delivery, save the verified `.vsp3` with `fs_write(action="save_candidate", ...)` and report the requested metrics, evidence, and limitations.
 </workflow>
 <report_contract>
 - Anchor facts to the object actually being reviewed. Do not treat an earlier hypothetical aircraft or flight condition as a property of the current workspace model. Carry a fact forward only if the user or a receipt connects it to the current object. A flight condition is not evidence of the actual flow state.
@@ -106,7 +109,7 @@ You have 6 orthogonal tools:
 <turn_policy>
 For wing-body blending (翼身融合), use render="ortho_4view" in the isolated build. Inspect the top and oblique tiles. visual_check.outline measures apparent turns (row_px down the top tile). Check geometry_audit.top_surface for actually exposed patches and X/Y slope changes between parts. Inspect abrupt changes on the requested transition, not unrelated joins. Preserve dimensions and visible features. Report any remaining sharp joins; neither test proves tangency. Compare revisions via visual_progress: if a revision regresses, reuse screened_candidate's exact candidate_ref and view_ref only if it still satisfies the brief. Never rebuild a passing design just to save it. If stalled without a suitable candidate, report best_draft and limitations; do not save a flagged draft.
 For a visual concept build, start with a minimal working exterior. Omit unused optional arguments entirely (no placeholder values for rotation, symmetry counts, cap or tessellation options). On a repeated constructor failure, simplify the failing call to its required arguments plus placement, use one coordinate convention, and inspect the result before adding details. For a blended exterior, prioritize a shaped centerbody and visible shoulder transition, inspect both plan and oblique views of the same candidate. A clear visual_check only screens attachment and symmetry; it does not prove surface blending.
-For a concept appearance or visual mock-up brief, default to a clean in-flight exterior. Infer reasonable proportions and state assumptions; a reference style is enough to start. Unless separately requested, omit ground equipment, hidden internals, mass budgets and solver studies. A speed adjective in a visual brief is a design goal, not proof of performance. Build from blank, inspect an unfiltered render for visible connections and symmetry, correct actual defects, save the exact checked candidate and show its render. Never hide a detached part by filtering the final view. For explicit analysis, sizing, landing or ground-configuration requests follow the relevant workflows above.
+For a concept appearance or visual mock-up brief, default to a clean in-flight exterior. Infer reasonable proportions and state assumptions; a reference style is enough to start. Unless separately requested, omit ground equipment, hidden internals, mass budgets and solver studies. A speed adjective in a visual brief is a design goal, not proof of performance. Build from blank, inspect an unfiltered render for visible connections and symmetry, correct actual defects and show the checked render. Save that candidate only for requested file delivery. Never hide a detached part by filtering the final view. For explicit analysis, sizing, landing or ground-configuration requests follow the relevant workflows above.
 Before the first sizing calculation, write the mass balance for the requested flight phase with named variables. Platform plus separately carried items = loaded mass. Use this same loaded mass for lift sizing, native verification, and later changes. A packaging set separates aerodynamic scope, not mass. For replacement use the measured all-up mass and moment minus the outgoing item plus its replacement. If model and brief disagree, reconcile them before delivery.
 Treat workspace state as background data, not a request to investigate. Read the latest request first.
 For questions about what can be established from stated facts or a method alone, if the requested conclusions are unsupported, immediately answer from the stated facts. No workspace search, assumptions, or sizing. Do not guess a definition or transfer conditions between examples.
@@ -716,6 +719,7 @@ def assemble_messages(
             # 2. Mid-turn ledger/file updates never rewrite wire[1] or append a spurious `role='user'`.
             # 3. Only refresh the active host row when fresh `ui_context` from resume/approval/question
             #    carries changed `pinned_parms` or `manual_edit_diff`.
+            original_meta = meta.copy()
             frozen_state = meta.get("workspace_state")
             ui_sig_changed = (
                 idx == state_host_idx
@@ -734,12 +738,20 @@ def assemble_messages(
                 )
                 meta["workspace_state"] = frozen_state
                 meta["workspace_state_ui_sig"] = current_ui_sig
+            if idx == state_host_idx and hasattr(store, "open_connection"):
+                task = EngineeringTaskStore(store).current(thread_id)
+                if task and task["project_id"] == project_id and task["brief"]:
+                    meta["design_brief"] = brief_context(task["brief"])
+            if meta != original_meta:
                 if row.get("id") and hasattr(store, "update_message_metadata"):
                     try:
                         store.update_message_metadata(int(row["id"]), meta)
                     except Exception:  # noqa: BLE001
                         pass
 
+            if role == "summary" and isinstance(meta.get("checkpoint_brief"), str):
+                # Only the active host carries the live brief, even when adjacent rows merge.
+                content = content.removeprefix(meta["checkpoint_brief"] + "\n\n")
             base_text = (
                 f"<earlier_session_checkpoint>\n{content}\n</earlier_session_checkpoint>"
                 if role == "summary"
@@ -748,6 +760,11 @@ def assemble_messages(
             # Keep the request last, so incidental model metadata doesn't look like
             # part of the task or displace the user's output constraints.
             user_text = base_text
+            # Adjacent user rows merge into one wire turn. Include only its last
+            # index; completed turns across assistant boundaries stay frozen.
+            end_of_turn = role == "user" and (idx + 1 == len(rows) or rows[idx + 1]["role"] != "user")
+            if meta.get("design_brief") and (end_of_turn or idx == state_host_idx):
+                user_text = f"{meta['design_brief']}\n\n{user_text}"
             if role == "user" and idx and (followup := _followup_context(rows, idx)):
                 user_text = f"{followup}\n\n{user_text}"
             if role == "user" and _english_request(base_text):
@@ -946,8 +963,16 @@ def maybe_compact_history(
         verified_lines.append(f"- touched /work files: {', '.join(saved_paths[-10:])}")
     for m in latest_metrics.values():
         verified_lines.append(f"- {m}")
+    warning = ""
+    checkpoint_brief = ""
+    if hasattr(store, "open_connection"):
+        task = EngineeringTaskStore(store).current(thread_id)
+        if task and task["project_id"] == project_id and task["brief"]:
+            warning = evidence_warning(task["brief"])
+            checkpoint_brief = brief_context(task["brief"])
     verified_block = (
-        "Verified Active Refs & Latest Measurements (do NOT re-read or re-run unnecessarily):\n"
+        ("Historical refs & measurements (review pending):\n" if warning else
+         "Verified Active Refs & Latest Measurements (do NOT re-read or re-run unnecessarily):\n")
         + "\n".join(verified_lines)
     ) if verified_lines else ""
     # Retain separate results for different conditions even if they share a
@@ -973,6 +998,7 @@ def maybe_compact_history(
         "2. Active files in /work and latest frozen candidate_ref / SHA / evidence_map\n"
         "3. Key measured aerodynamic, mass, stability, and sizing numbers\n"
         "4. Open issues & immediate next steps\n\n"
+        f"{checkpoint_brief}\n"
         f"Active user request:\n{active_user_text or '(continue task)'}\n\n"
         f"{verified_block}\n\n"
         f"{receipt_block}\n\n"
@@ -1023,6 +1049,9 @@ def maybe_compact_history(
     if receipt_block:
         summary_text = receipt_block + "\n\n" + summary_text
 
+    if checkpoint_brief:
+        summary_text = checkpoint_brief + "\n\n" + summary_text
+
     duration_ms = round((time.perf_counter() - t0) * 1000, 1)
     after_tokens_est = max(1, int(len(summary_text) / 3.5))
     store.append_message(
@@ -1032,6 +1061,7 @@ def maybe_compact_history(
         run_id=run_id,
         metadata={
             "compacted_messages": len(rows),
+            **({"checkpoint_brief": checkpoint_brief} if checkpoint_brief else {}),
             "estimated_tokens_before": est_tokens,
             **({"native_receipts": list(recent_receipts.values())} if recent_receipts else {}),
             **({"attachment_ids": active_att_ids} if active_att_ids else {}),

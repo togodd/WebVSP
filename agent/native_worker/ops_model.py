@@ -227,6 +227,10 @@ def run_python(snapshot_path: Path, args: dict[str, Any], workdir: Path) -> dict
     vsp.ClearVSPModel()
     vsp.ReadVSPFile(str(snapshot_path))
     vsp.Update()
+    base_path = workdir / "python-baseline.vsp3"
+    vsp.WriteVSPFile(str(base_path), vsp.SET_ALL)
+    serialized_base_sha256 = sha256_bytes(base_path.read_bytes())
+    base_path.unlink()
     stdout_buf = io.StringIO()
     code = str(args.get("code") or "")
     import vspkit as vk
@@ -365,6 +369,7 @@ def run_python(snapshot_path: Path, args: dict[str, Any], workdir: Path) -> dict
         "geometry_count": len(geoms),
         "geometry_types": list(vsp.GetGeomTypes()),
         "geometries": geoms,
+        "serialized_base_sha256": serialized_base_sha256,
         "stdout": stdout_buf.getvalue()[:64000],
         "value": "",
         "profile": None,

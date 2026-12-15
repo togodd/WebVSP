@@ -487,3 +487,38 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as zf:
 `], { input: zipBuf, encoding: 'utf-8', maxBuffer: 64 * 1024 * 1024 })
   return JSON.parse(out.trim())
 }
+
+// Wait for the connected composer, then submit once. A previous thread id is not an acknowledgement.
+export async function submitTurn(page, prompt, timeout = 15_000) {
+  const input = page.locator('[data-testid="copilot-input"]')
+  const send = page.locator('[data-testid="copilot-send-btn"]')
+  try {
+    await input.fill(prompt, {timeout})
+    const response = page.waitForResponse(r => r.request().method() === 'POST' &&
+      /\/api\/agent3\/threads\/[^/]+\/turns$/.test(new URL(r.url()).pathname), {timeout})
+    const [ack] = await Promise.all([response, send.click({timeout})])
+    if (!ack.ok()) throw Error(`HTTP ${ack.status()}`)
+    return decodeURIComponent(new URL(ack.url()).pathname.split('/').at(-2))
+  } catch (err) {
+    throw Error(`submission: ${err.message.split('\n')[0]}; no automatic retry`)
+  }
+}
+
+export async function inspectAeroDeck(page) {
+  const tab = page.locator('[data-testid="deck-tab-aero"]')
+  const pane = page.locator('[data-testid="aero-performance-pane"]')
+  try {
+    if (await tab.getAttribute('aria-selected', {timeout: 1500}) !== 'true') await tab.click({timeout: 1500})
+    await pane.waitFor({state:'visible', timeout:1500})
+  } catch {
+    return {issue:'ui_locator', polarCircles:0, charts:[]}
+  }
+  const points = pane.locator('.deck-card:not(.is-stale) > svg circle:visible').filter({hasText:/CL=.*CD=/})
+  await points.nth(1).waitFor({state:'visible', timeout:1500}).catch(() => {})
+  const polarCircles = await points.count()
+  const charts = await pane.locator('.deck-card:not(.is-stale) svg[data-testid]:visible').evaluateAll(nodes =>
+    nodes.filter(n => n.querySelector('path[d],polyline[points]')).map(n => n.dataset.testid))
+  const stale = await pane.locator('.aero-sync-pill.is-stale').isVisible()
+  const synced = await pane.locator('.aero-sync-pill.is-synced').isVisible()
+  return {polarCircles, charts, issue:stale ? 'stale' : !synced ? 'not_synced' : polarCircles < 2 ? 'missing_polar' : null}
+}

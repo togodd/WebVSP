@@ -230,6 +230,21 @@ class ResourcesRepo:
             ).fetchone()
         return Approval.model_validate(json.loads(row["payload"])) if row else None
 
+    def consume_approval(self, approval: Approval) -> bool:
+        """Consume a claimed approval once, before invoking its handler, including after restart."""
+        with closing(self._connect(load_vec=False)) as connection, connection:
+            row = connection.execute(
+                "UPDATE a3_approvals SET payload=json_set(payload, '$.dispatched_at', ?) "
+                "WHERE id=? AND status='approved' AND thread_id=? AND run_id=? "
+                "AND payload=? AND json_extract(payload, '$.dispatched_at') IS NULL "
+                "AND EXISTS (SELECT 1 FROM a3_runs r JOIN a3_threads t ON t.id=r.thread_id "
+                "WHERE r.id=a3_approvals.run_id AND r.status='running' "
+                "AND (t.active_run_id IS NULL OR t.active_run_id=r.id))",
+                (utcnow().isoformat(), approval.id, approval.thread_id, approval.run_id,
+                 _json(approval.model_dump(mode='json'))),
+            )
+            return row.rowcount == 1
+
     def claim_approval(self, approval_id: str, approved: bool) -> Approval | None:
         """Atomically move a pending approval to decided; returns None if already used.
 

@@ -155,6 +155,8 @@ export const COPILOT_EN = {
   'card.candidate.defaultTitle': 'Candidate',
   'card.candidate.convergence': 'Convergence',
   'card.candidate.focusTooltip': 'Click to focus this component in 3D',
+  'card.candidate.sourceUnknown': 'Source unverified',
+  'card.candidate.nativeUnits': 'model units',
   'card.candidate.cascadeBadge': 'Link',
   'card.candidate.openConstraints': 'Open Aero & Performance',
 

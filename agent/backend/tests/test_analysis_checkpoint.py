@@ -4,9 +4,10 @@ import json
 from unittest.mock import Mock
 
 from app.agent3 import context_assembler as context
+from app.agent3.store import AgentStore
 
 
-def test_same_snapshot_receipts_survive_successive_checkpoints(monkeypatch):
+def test_same_snapshot_receipts_survive_successive_checkpoints(monkeypatch, tmp_path):
     sha = "a" * 64
     refs = ["b" * 32, "c" * 32]
     tools = []
@@ -31,6 +32,7 @@ def test_same_snapshot_receipts_survive_successive_checkpoints(monkeypatch):
     monkeypatch.setattr(context, "_ledger_brief", lambda *_: None)
     monkeypatch.setattr(context, "complete_text", lambda *args, **kwargs: "Review is ready.")
     store = Mock()
+    store.open_connection = AgentStore(tmp_path / "agent.db").open_connection
     store.dangling_tool_calls.return_value = []
     padding = [{"role": "user", "content": "Continue the review."}] * 12
     store.list_messages_since_summary.return_value = tools + padding

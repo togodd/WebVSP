@@ -155,6 +155,8 @@ export const COPILOT_ZH: Record<keyof typeof COPILOT_EN, string> = {
   'card.candidate.defaultTitle': '候选方案',
   'card.candidate.convergence': '收敛性',
   'card.candidate.focusTooltip': '点击在 3D 视口高亮定位该部件',
+  'card.candidate.sourceUnknown': '来源待核',
+  'card.candidate.nativeUnits': '模型单位',
   'card.candidate.cascadeBadge': '联动',
   'card.candidate.openConstraints': '查看气动与性能',
 

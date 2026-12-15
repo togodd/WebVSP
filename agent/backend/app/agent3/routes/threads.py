@@ -56,6 +56,17 @@ def build_router() -> APIRouter:
             ],
         }
 
+    @router.get("/threads/{thread_id}/effect")
+    def effect(thread_id: str, project_id: str, action: str, request: Request,
+               run_id: str = "", automatic: bool = False, event_seq: int = 0,
+               candidate_ref: str = "", snapshot_sha256: str = "") -> dict[str, bool]:
+        from app.agent3.governance import browser_effect_allowed
+        _, store = ctx(request)
+        allowed = browser_effect_allowed(store, project_id, thread_id, action, run_id, automatic)
+        if allowed and automatic:
+            allowed = store.current_candidate(thread_id, run_id, event_seq, candidate_ref, snapshot_sha256)
+        return {"allowed": allowed}
+
     @router.get("/threads/{thread_id}/export.md")
     def export_thread_markdown(thread_id: str, request: Request) -> Response:
         _, store = ctx(request)

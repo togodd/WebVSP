@@ -3,6 +3,21 @@
 > **Harness**: [`web/frontend/scripts/e2e/e2e-agent-real-llm-suite.mjs`](../../web/frontend/scripts/e2e/e2e-agent-real-llm-suite.mjs) (all 12 cases run natively in a single self-contained runner)  
 > **Zero-Mock Policy**: Every case runs end-to-end against a live Chromium browser (WebGL + OpenVSP 3.55.0 WASM), a real FastAPI Native-v5 Agent backend (`NativeRuntime`), and a real configured LLM provider (`WEBVSP_AGENT_LLM_*`). No mocked model responses, no scripted tool traces, and no synthetic solver numbers.
 
+## Aircraft review diagnostics (separate from live scores)
+
+A3, B1–B3, C1 and concept briefs add `review` alongside the technical `passed` and `checks`. `runEnded` includes terminal failure, not a paused thread. `modelSaved` requires a successful candidate save receipt, not a live edit. `evidenceComplete` checks scenario-specific requirements. `designMet` requires independent assessment, not a successful process exit. `null` means unverified. `taskConclusion: infeasible` requires a reviewed proof covering the requested scope and never implies `qualifiedDelivery`.
+
+Inspect the prompt, saved and target hashes, `sources`, `solverErrors`, `firstDeviation` and `uiIssue` separately. `finalCoverage` may span calls. `singleBatch` cannot. Coarse polar results are exploratory, not standard convergence. A missing current chart does not waive the legacy chart gates. Submission requires a fresh successful POST and is not retried automatically.
+
+The following checks **do not run the real-provider suite**. They read archived receipts, reopen the archived glider candidate in Chromium/WASM, exercise a local DOM fixture, and use disposable task databases. Run from the repository root with the frontend dependencies, browser, WASM build and backend test environment available.
+
+```sh
+node --test agent/evals/aircraft-loop.test.mjs agent/evals/aircraft-browser.test.mjs
+(cd agent/backend && .venv/bin/python -m pytest -q ../evals/test_aircraft_requirements.py tests/test_p2d_cowork_skills.py tests/test_governance_ag05_persistence_render.py tests/test_governance_p0_integrity.py)
+```
+
+See the [offline handoff](../agent-evolution/aircraft-loop-phase1-20261213/PR01.md) for the historical failure classifications and limits.
+
 ## 1. Capability Matrix (12 Orthogonal Cases)
 
 The suite evaluates the Agent across four orthogonal dimensions, unifying the proven `R1–R5` Studio bakeoff cases with seven new Phase A / M2–M4 engineering capabilities:

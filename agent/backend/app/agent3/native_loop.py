@@ -15,8 +15,10 @@ from collections import deque
 from contextlib import contextmanager
 from typing import Any
 
+from app.agent3 import delivery
 from app.agent3.context_assembler import assemble_messages, maybe_compact_history
 from app.agent3.design.visual_delivery import duplicate_build_feedback
+from app.agent3.effects import Effect, task_limits
 from app.agent3.engine_executor import EngineExecutor, build_engine_executor
 from app.agent3.engineering_python import detect_python_runtime
 from app.agent3.fs_tools import checked_candidate
@@ -455,7 +457,7 @@ class _DeltaBuffer:
         self._floor_seq: int | None = None
 
     def flush(self) -> None:
-        if not any(self._pending.values()):
+        if self._token.is_set() or not any(self._pending.values()):
             return
         for ev_type, piece in self._pending.items():
             if piece:
@@ -590,7 +592,7 @@ class NativeRuntime(Runtime):
         return True
 
     def _stash_pending_pinned_result(self, thread_id: str, project_id: str, tc_id: str, result: ToolResult) -> None:
-        task = self.tasks.ensure_task(thread_id, project_id, getattr(self, "_request_text", "design"))
+        task = self.tasks.ensure_task(thread_id, project_id, getattr(self, "_request_text", "design"), run_id=self._run_id)
         self.tasks.save_kv_receipt(
             task["id"],
             f"pinned_pending:{tc_id}",
@@ -731,7 +733,7 @@ class NativeRuntime(Runtime):
             text = "继续上一轮未完成的任务。先核对已有的文件和状态。"
         self._request_text = text
 
-        task = self.tasks.ensure_task(thread.id, thread.project_id, text)
+        task = self.tasks.ensure_task(thread.id, thread.project_id, text, run_id=run.id)
         if task["status"] in {"paused", "waiting_browser", "blocked", "completed"}:
             task = self.tasks.update(task["id"], status="active")
         self.store.append_event(thread.id, "task_progress", {"task": task}, run.id)
@@ -897,7 +899,22 @@ class NativeRuntime(Runtime):
                 self.registry = registry
 
                 call = approval.call
+                cp = delivery.checkpoint(self, thread, run)
+                refusal_code = "USER_DENIED"
+                if approved and cp and (
+                    cp["remaining_s"] == 0
+                    or (
+                        call.name in ("run_python", "vsp_analyze")
+                        and delivery.closing(cp, call.name)
+                    )
+                ):
+                    approved, reason = False, "Delivery window exhausted. The action was not executed."
+                    refusal_code = "DELIVERY_EXPIRED"
                 is_pinned_override = isinstance(call.arguments, dict) and "pinned_conflicts" in call.arguments
+                decision, denial = evaluate_policy(self.store, thread.project_id, thread.id, call.name, call.arguments)
+                if approved and decision == "deny":
+                    approved, reason = False, denial
+                    refusal_code = "POLICY_DENIED"
                 if approved:
                     if is_pinned_override:
                         restored = self._pop_pending_pinned_result(thread.id, call.id)
@@ -916,7 +933,7 @@ class NativeRuntime(Runtime):
                     else:
                         tool_ctx_tok = active_tool_call.set((call.id, call.name))
                         try:
-                            result = registry.execute(call, thread.id)
+                            result = registry.execute(call, thread.id, approval=approval)
                         finally:
                             active_tool_call.reset(tool_ctx_tok)
                         if token.is_set() or not self.store.can_dispatch(thread.id, run.id):
@@ -934,14 +951,15 @@ class NativeRuntime(Runtime):
                 else:
                     if is_pinned_override:
                         self._pop_pending_pinned_result(thread.id, call.id)
+                        code = "PINNED_PARM_REJECTED" if refusal_code == "USER_DENIED" else refusal_code
                         deny_msg = reason or "User rejected modification of pinned parameter(s). Keep locked parameters intact."
                         result = ToolResult(
                             call_id=call.id,
                             ok=False,
-                            error=f"PINNED_PARM_REJECTED: {deny_msg}",
+                            error=f"{code}: {deny_msg}",
                             summary=deny_msg,
                             data={
-                                "code": "PINNED_PARM_REJECTED",
+                                "code": code,
                                 "pinned_conflicts": call.arguments.get("pinned_conflicts"),
                             },
                         )
@@ -950,9 +968,9 @@ class NativeRuntime(Runtime):
                         result = ToolResult(
                             call_id=call.id,
                             ok=False,
-                            error=f"USER_DENIED: {deny_msg}",
+                            error=f"{refusal_code}: {deny_msg}",
                             summary=deny_msg,
-                            data={"code": "USER_DENIED"},
+                            data={"code": refusal_code, "effect_state": "no_change"},
                         )
 
                 if token.is_set() or not self.store.can_dispatch(thread.id, run.id):
@@ -990,6 +1008,54 @@ class NativeRuntime(Runtime):
 
     # ------------------------------------------------------------ core loop
 
+    def _deliver(self, thread, run, registry, token, cp):
+        if token.is_set() or not self.store.can_dispatch(thread.id, run.id):
+            raise Cancelled("stopped before delivery")
+        call = delivery.delivery_call(
+            cp, self.store.run_user_message(thread.id, run.id) or ""
+        )
+        if call:
+            self.store.append_message(
+                thread.id,
+                "assistant",
+                "",
+                run_id=run.id,
+                tool_calls=[call],
+                metadata={"origin": "delivery"},
+            )
+            if self._execute_dangling_tools(
+                thread, run, registry, token, ui_context=None, recent_errors=[]
+            ):
+                return
+            cp = delivery.checkpoint(self, thread, run)
+        previous = (cp.get("previous") or {}).get("saved")
+        previous_status = "unverified"
+        if previous and evaluate_policy(
+            self.store, thread.project_id, thread.id, "fs_read", {"path": previous["path"]}
+        )[0] == "allow":
+            previous_status = delivery.saved_file_status(self, thread.project_id, previous)
+        if token.is_set() or not self.store.can_dispatch(thread.id, run.id):
+            raise Cancelled("stopped before delivery reply")
+        text = delivery.report(cp, previous_status)
+        self.store.append_message(
+            thread.id, "assistant", text, run_id=run.id, metadata={"origin": "delivery"}
+        )
+        self.store.append_event(
+            thread.id,
+            "assistant_message",
+            {"content": text, "origin": "delivery"},
+            run.id,
+        )
+        if cp["remaining_s"] == 0:
+            self._reset_draft(thread, run, "delivery_expired")
+            self.store.finish_execution(
+                thread.id, run.id, "cancelled", "paused",
+                reason="Delivery window exhausted.", task_status="paused",
+                failure_details={"code": "DELIVERY_EXPIRED"},
+            )
+        else:
+            self._finish_completed(thread, run, "idle")
+
     def _drive_turn(
         self,
         thread: Any,
@@ -1011,6 +1077,7 @@ class NativeRuntime(Runtime):
         dup_streak: list[int] = [0]
         last_prompt_tokens = 0
 
+        window = token
         audit_tok = active_audit_sink.set(
             lambda kind, payload: self.store.append_audit(thread.id, run.id, kind, payload)
         )
@@ -1045,13 +1112,24 @@ class NativeRuntime(Runtime):
                 if token.is_set() or not self.store.can_dispatch(thread.id, run.id):
                     raise Cancelled("run cancelled")
 
-                compacted = maybe_compact_history(
+                cp = delivery.checkpoint(self, thread, run)
+                if delivery.closing(cp) or (
+                    cp and str(cp.get("save_call", "")).startswith("draft_")
+                ):
+                    return self._deliver(thread, run, registry, token, cp)
+                remaining = cp and cp["remaining_s"]
+                window = (
+                    delivery.RequestWindow(token, remaining - delivery.RESERVE)
+                    if remaining
+                    else token
+                )
+                compacted = (not remaining or remaining > delivery.RESERVE + 2*cp['request_s']) and maybe_compact_history(
                     self.state,
                     self.store,
                     thread.id,
                     thread.project_id,
                     run.id,
-                    token=token,
+                    token=window,
                     last_prompt_tokens=last_prompt_tokens,
                 )
                 if compacted:
@@ -1093,9 +1171,41 @@ class NativeRuntime(Runtime):
                 if dup_streak[0] and wire_messages:
                     _fold_duplicate_scripts(wire_messages)
 
+                cp = delivery.checkpoint(self, thread, run)
+                if delivery.closing(cp) or (
+                    cp and str(cp.get("save_call", "")).startswith("draft_")
+                ):
+                    return self._deliver(thread, run, registry, token, cp)
+                if cp and (cp["remaining_s"] or cp.get("previous")):
+                    note = {
+                        k: cp[k]
+                        for k in (
+                            "remaining_s",
+                            "left",
+                            "latest",
+                            "editable",
+                            "analysis",
+                            "saved",
+                            "save_status",
+                            "unconfirmed_saves",
+                            "evidence",
+                            "previous",
+                            "pending",
+                        )
+                        if k in cp
+                    }
+                    wire_messages.append(
+                        {
+                            "role": "system",
+                            "content": "Steps left "
+                            + str(max_steps - cur_step)
+                            + ". Stay within the requested deliverables. A frozen candidate needs no workspace save unless the user requested a file. Retry failed analysis only with corrected inputs. Reuse receipts only for matching inputs. "
+                            + json.dumps(note, ensure_ascii=False),
+                        }
+                    )
                 step_num = self.store.increment_run_step(run.id)
                 cur_step = step_num
-                deltas = _DeltaBuffer(self.store, thread.id, run.id, token)
+                deltas = _DeltaBuffer(self.store, thread.id, run.id, window)
 
                 t0 = time.perf_counter()
                 try:
@@ -1103,7 +1213,7 @@ class NativeRuntime(Runtime):
                         self.state,
                         wire_messages,
                         tool_schemas,
-                        token=token,
+                        token=window,
                         run_id=run.id,
                         project_id=thread.project_id,
                         reasoning_effort=reasoning_effort,
@@ -1113,7 +1223,18 @@ class NativeRuntime(Runtime):
                         on_delta=deltas.on_delta,
                     )
                 except Cancelled:
-                    deltas.flush()
+                    if not token.is_set() and window.is_set():
+                        self.store.append_event(
+                            thread.id,
+                            "model_step",
+                            {
+                                "step": step_num,
+                                "status": "error",
+                                "error": "delivery reserve",
+                                "duration_ms": round((time.perf_counter() - t0) * 1000),
+                            },
+                            run.id,
+                        )
                     raise
                 except Exception as llm_err:  # noqa: BLE001
                     deltas.flush()
@@ -1134,7 +1255,7 @@ class NativeRuntime(Runtime):
                 deltas.flush()
                 elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
 
-                if token.is_set() or not self.store.can_dispatch(thread.id, run.id):
+                if window.is_set() or not self.store.can_dispatch(thread.id, run.id):
                     raise Cancelled("run cancelled after model response")
 
                 usage = response.usage or {}
@@ -1211,6 +1332,19 @@ class NativeRuntime(Runtime):
                     )
 
                 if not response.tool_calls:
+                    cp = delivery.checkpoint(self, thread, run)
+                    if cp and cp.get("save_error_code") == "DESIGN_NOT_FOUND" and not cp.get("saved") and (
+                        cp["editable"] or cp.get("previous", {}).get("editable")
+                    ):
+                        return self._deliver(thread, run, registry, token, cp)
+                    if (
+                        cp
+                        and cp["remaining_s"]
+                        and delivery.delivery_call(
+                            cp, self.store.run_user_message(thread.id, run.id) or ""
+                        )
+                    ):
+                        return self._deliver(thread, run, registry, token, cp)
                     self._finish_completed(thread, run, "idle")
                     return
 
@@ -1231,6 +1365,9 @@ class NativeRuntime(Runtime):
                 if paused:
                     return
 
+            cp = delivery.checkpoint(self, thread, run)
+            if cp and cp['editable'] and cp['remaining_s'] is not None:
+                return self._deliver(thread, run, registry, token, cp)
             self._reset_draft(thread, run, "max_steps")
             self.store.finish_execution(
                 thread.id,
@@ -1241,7 +1378,18 @@ class NativeRuntime(Runtime):
                 task_status="paused",
             )
         except Cancelled:
-            self._finish_cancelled(thread, run)
+            if (
+                not token.is_set()
+                and self.store.can_dispatch(thread.id, run.id)
+                and isinstance(window, delivery.RequestWindow)
+                and window.is_set()
+            ):
+                self._reset_draft(thread, run, "delivery")
+                self._deliver(
+                    thread, run, registry, token, delivery.checkpoint(self, thread, run)
+                )
+            else:
+                self._finish_cancelled(thread, run)
         except Exception as error:  # noqa: BLE001
             self._fail_run(thread, run, error)
         finally:
@@ -1279,11 +1427,49 @@ class NativeRuntime(Runtime):
             tc_name = str(tc.get("name") or "")
             tc_args = tc.get("arguments") if isinstance(tc.get("arguments"), dict) else {}
             parse_error = tc.get("parse_error")
+            cp = delivery.checkpoint(self, thread, run)
+            save = tc_name == "fs_write" and tc_args.get("action") == "save_candidate"
+            # An explicit save-as destination only needs atomic creation. Keep
+            # the provider proposal in message history, approve the narrower call.
+            previous = (cp or {}).get("saved") or (cp or {}).get("previous", {}).get("saved")
+            save_path = delivery.canonical_path(tc_args.get("path")) if save else None
+            same_path = save_path and previous and save_path == previous["path"]
+            no_overwrite = save and not task_limits(self.store, thread.id).get(Effect.OVERWRITE)
+            narrow = (
+                no_overwrite
+                and tc_args.get("overwrite") is True
+                and save_path
+                and save_path == delivery.requested_path(
+                    self.store.run_user_message(thread.id, run.id) or ""
+                )
+            )
+            if narrow:
+                tc_args = {**tc_args, "overwrite": False}
+            if (
+                cp
+                and tc_name == "vsp_analyze"
+                and isinstance(tc_args.get("analyses"), list)
+                and len(tc_args["analyses"]) > cp["left"]["analysis"]
+            ):
+                parse_error = "Batch exceeds remaining analysis budget."
+            if cp and (
+                cp["remaining_s"] == 0
+                or cp["left"]["tool"] <= 0
+                or (not save and delivery.closing(cp, tc_name))
+            ):
+                parse_error = (
+                    "Delivery reserve reached. Stop exploration and report gaps."
+                )
 
             self.store.append_event(
                 thread.id,
                 "tool_call",
-                {"tool": tc_name, "args": tc_args, "reason": "model", "call_id": tc_id},
+                {
+                    "tool": tc_name,
+                    "args": tc_args,
+                    "reason": "delivery" if tc_id.startswith("draft_") else "model",
+                    "call_id": tc_id,
+                },
                 run.id,
             )
 
@@ -1305,7 +1491,7 @@ class NativeRuntime(Runtime):
                     )
                     self._record_tool_result(thread, run, tc_name, err_res, pacing_note=step_pacing)
                     continue
-                task = self.tasks.ensure_task(thread.id, thread.project_id, getattr(self, "_request_text", thread.title))
+                task = self.tasks.ensure_task(thread.id, thread.project_id, getattr(self, "_request_text", thread.title), run_id=run.id)
                 if task["status"] != "waiting_question":
                     task = self.tasks.update(task["id"], status="waiting_question")
                 question = self.tasks.create_question(thread.id, run.id, tc_id, parsed_q)
@@ -1315,6 +1501,53 @@ class NativeRuntime(Runtime):
                 self.store.append_event(thread.id, "task_progress", {"task": task}, run.id)
                 self.store.append_event(thread.id, "run_state", {"status": "waiting_question"}, run.id)
                 return True
+
+            unconfirmed = (cp or {}).get("unconfirmed_saves", {})
+            if save_path in unconfirmed:
+                expected = unconfirmed[save_path]
+                can_read = evaluate_policy(
+                    self.store, thread.project_id, thread.id, "fs_read", {"path": save_path}
+                )[0] == "allow"
+                status = (
+                    delivery.saved_file_status(self, thread.project_id, {"path": save_path, "sha": expected})
+                    if expected and can_read else "unverified"
+                )
+                message = f"Prior save outcome needs review ({status}). No write performed."
+                self._record_tool_result(
+                    thread, run, tc_name,
+                    ToolResult(call_id=tc_id, ok=False, error=message, summary=message, data={
+                        "code": "SAVE_OUTCOME_UNCONFIRMED", "effect_state": "no_change", "file_status": status,
+                    }), pacing_note=step_pacing,
+                )
+                continue
+
+            if same_path and no_overwrite:
+                can_read = evaluate_policy(
+                    self.store, thread.project_id, thread.id, "fs_read", {"path": previous["path"]}
+                )[0] == "allow"
+                ref = tc_args.get("candidate_ref")
+                item = self.state.database.get_artifact(ref) if isinstance(ref, str) else None
+                same = bool(
+                    item and item.id == previous["ref"] and item.project_id == thread.project_id
+                    and item.content_hash == previous["sha"]
+                )
+                status = delivery.saved_file_status(self, thread.project_id, previous) if can_read else "unverified"
+                ok = same and status == "verified"
+                message = (
+                    "Previous draft verified. No write performed."
+                    if ok else f"Previously delivered path is protected ({status}). Confirm a new destination."
+                )
+                result = ToolResult(
+                    call_id=tc_id, ok=ok, summary=message, error=None if ok else message,
+                    data={
+                        "code": "ALREADY_SAVED" if ok else "PREVIOUS_DESTINATION_PROTECTED",
+                        "effect_state": "no_change",
+                        "file_status": status,
+                        "previous_delivery": previous,
+                    },
+                )
+                self._record_tool_result(thread, run, tc_name, result, pacing_note=step_pacing)
+                continue
 
             # Permission policy (`allow` / `ask` / `deny`)
             decision, reason = evaluate_policy(self.store, thread.project_id, thread.id, tc_name, tc_args)
@@ -1334,6 +1567,11 @@ class NativeRuntime(Runtime):
                 )
                 self._record_tool_result(thread, run, tc_name, denied_res, pacing_note=step_pacing)
                 continue
+            if save and (narrow or tc_id.startswith("draft_")):
+                decision, reason = (
+                    "ask",
+                    "Confirm saving this draft copy without overwrite.",
+                )
             if decision == "ask":
                 # Avoid asking the user to approve a draft we already know cannot be saved.
                 # The write handler rechecks the exact ref after approval.
@@ -1353,6 +1591,7 @@ class NativeRuntime(Runtime):
                     project_id=thread.project_id,
                 )
                 approval.interrupt_id = tc_id
+                delivery.checkpoint(self, thread, run)
                 if not self.store.publish_approval(approval):
                     raise Cancelled("run stopped before approval pause")
                 self.store.append_event(thread.id, "run_state", {"status": "waiting_approval"}, run.id)

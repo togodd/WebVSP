@@ -44,10 +44,12 @@ import {
   launchBrowser,
   openWebVspPage,
   reopenInFreshWasm,
+  inspectAeroDeck,
+  submitTurn,
 } from './_helpers.mjs'
 
 import { missionReviews, reviewClaims, reviewNumbers } from './mission-reviews.mjs'
-import { reviewEvidenceChecks } from './review-evidence-checks.mjs'
+import { reviewEvidenceChecks, reviewRun } from './review-evidence-checks.mjs'
 
 const pageUrl = process.env.WEBVSP_TEST_PAGE ?? 'http://127.0.0.1:18094'
 const caseTimeoutSec = Number(process.env.WEBVSP_CASE_TIMEOUT_S ?? 240)
@@ -403,10 +405,12 @@ async function sendPromptAndWait(page, baseUrl, prompt, tag, timeoutMs, state, w
   const prevCount = state.threadId
     ? ((await apiJson(baseUrl, `/api/agent3/threads/${encodeURIComponent(state.threadId)}`)).events || []).length
     : 0
-  await input.fill(prompt)
-  await input.press('Enter')
-  for (let i = 0; i < 60 && !state.threadId; i++) await delay(250)
-  assert.ok(state.threadId, `[${tag}] Expected threadId from POST /turns`)
+  try {
+    state.threadId = await submitTurn(page, prompt)
+  } catch (err) {
+    err.review = {prompt, ...reviewRun({error: String(err)}, [])}
+    throw err
+  }
   const td = await waitForTurn(baseUrl, state.threadId, prevCount, tag, timeoutMs, waitOpts)
   return { td, prevCount }
 }
@@ -475,11 +479,19 @@ async function uploadAndOpenFixture(page, fixtureRelPath, workName) {
   await delay(1000)
 }
 
+const aircraftAnalyses = ['comp_mass', 'parasite_drag', 'vspaero_sweep']
+
+function aircraftReview(td, prompt, required, options) {
+  const result = reviewRun({status:td.thread.status, events:td.events, ...options}, required)
+  result.firstDeviation ??= td.thread.status !== 'idle' ? td.thread.status : options.issue ?? result.missing[0] ?? null
+  return {prompt, ...result, uiIssue: options.issue ?? null, status: td.thread.status}
+}
+
 async function inspectAdbOverlay(page) {
   const strip = page.locator('[data-testid="deliverable-strip"]')
   const adbPill = strip.locator('.deliverable-pill', { hasText: /\.adb/i }).first()
   const hasAdbPill = await adbPill.waitFor({ state: 'visible', timeout: 8_000 }).then(() => true).catch(() => false)
-  if (!hasAdbPill) return { hasAdbPill: false, hudVisible: false, metricsFinite: false, metricVals: [], polarCircles: 0 }
+  if (!hasAdbPill) return { hasAdbPill: false, hudVisible: false, metricsFinite: false, metricVals: [], ...await inspectAeroDeck(page), overlayIssue: 'missing_adb' }
   await adbPill.click()
   const cpHud = page.locator('[data-testid="cp-field-hud"]')
   const hudVisible = await cpHud.waitFor({ state: 'visible', timeout: 20_000 }).then(() => true).catch(() => false)
@@ -490,13 +502,11 @@ async function inspectAdbOverlay(page) {
     metricVals = (await cpHud.locator('.vp-cp-metric span:last-child').allTextContents()).map(s => s.trim())
     metricsFinite = metricVals.length === 3 && metricVals.every(v => v !== '' && Number.isFinite(Number(v)))
   }
-  await page.locator('[data-testid="deck-tab-constraints"]').click()
-  await delay(500)
-  const polarCircles = await page.locator('[data-testid="constraints-polar-pane"] svg circle').count()
+  const deck = await inspectAeroDeck(page)
   if (hudVisible) {
     await cpHud.locator('button').first().click().catch(() => {})
   }
-  return { hasAdbPill, hudVisible, metricsFinite, metricVals, polarCircles }
+  return { hasAdbPill, hudVisible, metricsFinite, metricVals, ...deck }
 }
 
 // ---------------------------------------------------------------------------
@@ -604,12 +614,14 @@ async function runCaseA3(browser, baseUrl) {
     const summary = summarizeEvents(td.events)
     const projectId = td.thread.project_id
     const usage = await fetchProjectUsage(baseUrl, projectId)
+    let targetHash = null
     let uiPhase = await getPhase(page)
     let cascadeBadgeVisible = false
     if (summary.lastCandidateRef) {
-      await waitForPhase(page, ['advlink_copy', 'full_model_copy', 'ready', 'pending_gate'], 30_000).catch(() => {})
+      const card = page.locator('[data-testid="card-candidate-diff"]').filter({hasText: summary.lastCandidateRef})
+      const badge = card.locator('.cand-diff-row .cand-badge-cascade').first()
+      cascadeBadgeVisible = await badge.waitFor({state:'visible', timeout:1500}).then(() => true, () => false)
       uiPhase = await getPhase(page)
-      cascadeBadgeVisible = (await page.locator('.cand-badge-cascade').count()) > 0
     }
     const checks = {
       hasCandidate: Boolean(summary.lastCandidateRef), advlinkPhase: uiPhase === 'advlink_copy', cascadeBadgeVisible,
@@ -617,6 +629,7 @@ async function runCaseA3(browser, baseUrl) {
     }
     if (summary.lastCandidateRef) {
       const candB64 = await fetchCandidateB64(baseUrl, projectId, summary.lastCandidateRef)
+      targetHash = createHash('sha256').update(Buffer.from(candB64, 'base64')).digest('hex')
       const reopened = await reopenInFreshWasm(ctx, pageUrl, candB64, { includeConfig: true, extraParmNames: ['Y_Rel_Location'] })
       const byName = Object.fromEntries(reopened.geometries.map(g => [g.name, g]))
       const blanks = reopened.geometries.filter(g => g.type.toLowerCase() === 'blank').length
@@ -639,7 +652,9 @@ async function runCaseA3(browser, baseUrl) {
       checks.measured = { geometry_count: reopened.geometry_count, adv_link_count: reopened.adv_links, MainWing_TotalSpan: span, HTail_TotalSpan: htail, VTail_TotalSpan: vtail, Nacelle_L_Y: nacL, TipPod_L_Y: tipL }
     }
     const passed = td.thread.status === 'idle' && checks.hasCandidate && checks.advlinkPhase && checks.cascadeBadgeVisible && checks.geomCount52 && checks.advLinks6 && checks.varPresetsOk && checks.modesOk && checks.controlGroupsOk && checks.conformal2 && checks.blanks40 && checks.storedMassOk && checks.cascadeNumericOk && pageErrors.length === 0
-    return { passed, status: td.thread.status, wallSec: Number(((performance.now() - t0) / 1000).toFixed(1)), uiPhase, usage, ...summary, checks, pageErrors }
+    const review = aircraftReview(td, prompt, [], {targetHash, evidenceChecks: passed,
+      issue: !checks.advlinkPhase ? 'advlinkPhase' : !cascadeBadgeVisible ? 'cascadeBadgeVisible' : null})
+    return { review, passed, status: td.thread.status, wallSec: Number(((performance.now() - t0) / 1000).toFixed(1)), uiPhase, usage, ...summary, checks, pageErrors }
   } finally {
     await ctx.close()
   }
@@ -670,20 +685,18 @@ async function runCaseB1(browser, baseUrl) {
     const projectId = td.thread.project_id
     const usage = await fetchProjectUsage(baseUrl, projectId)
     const ledger = await apiJson(baseUrl, `/api/agent3/ledger?project_id=${encodeURIComponent(projectId)}`)
-    await page.locator('[data-testid="deck-tab-envelopes"]').click()
-    await page.locator('[data-testid="wb-ledger-refresh"]').click()
-    await delay(1200)
+    const adbOverlay = await inspectAdbOverlay(page)
+    // Keep the original six-chart gate separate: the current performance plots are not substitutes.
     const chartTestIds = ['wb-svg-constraint', 'wb-svg-spanwise', 'wb-svg-vn', 'wb-svg-cg-sm', 'wb-svg-dynamics', 'wb-svg-pareto']
     const chartCounts = {}
     let uniqueChartIdsOk = true
     const renderedCharts = []
     for (const tid of chartTestIds) {
-      const n = await page.locator(`[data-testid="${tid}"]`).count()
+      const n = await page.locator(`[data-testid="${tid}"]:visible`).count()
       chartCounts[tid] = n
       if (n > 1) uniqueChartIdsOk = false
       if (n === 1) renderedCharts.push(tid)
     }
-    const adbOverlay = await inspectAdbOverlay(page)
     let reviewZip = null, reopened = null, reviewZipOk = false
     const zipRes = await fetch(new URL(`/api/agent3/projects/${encodeURIComponent(projectId)}/review-package`, baseUrl))
     if (zipRes.status === 200) {
@@ -702,13 +715,17 @@ async function runCaseB1(browser, baseUrl) {
       ledgerHasBuildup: Boolean(ledger.buildup),
       ledgerHasDynamics: Boolean(ledger.dynamics && ledger.dynamics.status),
       ledgerHasLoads: Boolean(ledger.loads_weight && ledger.loads_weight.status),
+      visibleEnvelope: adbOverlay.charts.includes('wb-svg-flight-envelope'),
       uniqueChartIdsOk, renderedChartCount: renderedCharts.length,
-      adbOverlayOk: adbOverlay.hasAdbPill && adbOverlay.hudVisible && adbOverlay.metricsFinite && adbOverlay.polarCircles >= 2,
+      adbOverlayOk: adbOverlay.hasAdbPill && adbOverlay.hudVisible && adbOverlay.metricsFinite && !adbOverlay.issue && adbOverlay.polarCircles >= 2,
       reviewZipOk, reopenGeomCountOk: (reopened?.geometry_count ?? 0) >= 3, hasCstAirfoil, storedMassOk: (reopened?.stored_mass_count ?? 0) >= 1,
       measured: { ledgerVersion: ledger.version ?? null, renderedCharts, adbOverlay, reviewZipVerifiedFiles: reviewZip?.verified_files ?? 0, reopenedGeometries: reopened?.geometries?.map(g => `${g.name}:${g.type}`) ?? [] },
     }
-    const passed = td.thread.status === 'idle' && checks.airfoilCalled && checks.vspPythonCalled && checks.parallelBatchUsed && checks.all4AnalysesOk && checks.ledgerHasBuildup && checks.ledgerHasDynamics && checks.ledgerHasLoads && checks.uniqueChartIdsOk && checks.renderedChartCount >= 4 && checks.adbOverlayOk && checks.reviewZipOk && checks.reopenGeomCountOk && checks.hasCstAirfoil && checks.storedMassOk && pageErrors.length === 0
-    return { passed, status: td.thread.status, wallSec: Number(((performance.now() - t0) / 1000).toFixed(1)), uiPhase: await getPhase(page), usage, ...summary, checks, pageErrors }
+    const passed = td.thread.status === 'idle' && checks.airfoilCalled && checks.vspPythonCalled && checks.parallelBatchUsed && checks.all4AnalysesOk && checks.ledgerHasBuildup && checks.ledgerHasDynamics && checks.ledgerHasLoads && checks.uniqueChartIdsOk && checks.renderedChartCount >= 4 && checks.visibleEnvelope && checks.adbOverlayOk && checks.reviewZipOk && checks.reopenGeomCountOk && checks.hasCstAirfoil && checks.storedMassOk && pageErrors.length === 0
+    const targetHash = reopened && createHash('sha256').update(Buffer.from(reviewZip.vsp3_b64,'base64')).digest('hex')
+    const review = aircraftReview(td, prompt, [...aircraftAnalyses,'vspaero_stability'], {targetHash, requireBatch: true,
+      evidenceChecks: checks.reviewZipOk && !!targetHash && checks.ledgerHasBuildup && checks.ledgerHasDynamics && checks.ledgerHasLoads, issue: adbOverlay.overlayIssue ?? adbOverlay.issue ?? (!checks.visibleEnvelope ? 'missing_envelope' : renderedCharts.length < 4 ? 'missing_charts' : null)})
+    return { review, passed: passed && review.evidenceComplete === true, status: td.thread.status, wallSec: Number(((performance.now() - t0) / 1000).toFixed(1)), uiPhase: await getPhase(page), usage, ...summary, checks, pageErrors }
   } finally {
     await ctx.close()
   }
@@ -732,7 +749,7 @@ async function runCaseB2(browser, baseUrl) {
     const summary = summarizeEvents(td.events)
     const projectId = td.thread.project_id
     const usage = await fetchProjectUsage(baseUrl, projectId)
-    await delay(1500)
+    let targetHash = null
     const adbOverlay = await inspectAdbOverlay(page)
     const checks = {
       hasCandidate: Boolean(summary.lastCandidateRef),
@@ -741,10 +758,13 @@ async function runCaseB2(browser, baseUrl) {
       parasiteDragOk: summary.succeededAnalyses.includes('parasite_drag'),
       vspaeroSweepOk: summary.succeededAnalyses.includes('vspaero_sweep'),
       geomCount24: false, rightPropEdited: false, leftPropEdited: false, liftPropUntouched: false, wingUntouched: false, namedSetsPreserved: false,
-      adbOverlayOk: adbOverlay.hasAdbPill && adbOverlay.hudVisible && adbOverlay.metricsFinite && adbOverlay.polarCircles >= 2,
+      adbOverlayOk: adbOverlay.hasAdbPill && adbOverlay.hudVisible && adbOverlay.metricsFinite && !adbOverlay.issue && adbOverlay.polarCircles >= 2,
     }
-    if (summary.lastCandidateRef) {
-      const candB64 = await fetchCandidateB64(baseUrl, projectId, summary.lastCandidateRef)
+    const file = await fetch(new URL(`/api/projects/${encodeURIComponent(projectId)}/workspace/file?path=r2_uber2_crzprop.vsp3`, baseUrl))
+    checks.workspaceFile = file.ok
+    if (file.ok) {
+      const candB64 = Buffer.from(await file.arrayBuffer()).toString('base64')
+      targetHash = createHash('sha256').update(Buffer.from(candB64, 'base64')).digest('hex')
       const reopened = await reopenInFreshWasm(ctx, pageUrl, candB64, { includeConfig: true })
       const byName = Object.fromEntries(reopened.geometries.map(g => [g.name, g]))
       const rProp = byName.Right_CrzProp?.parms || {}, lProp = byName.Left_CrzProp?.parms || {}
@@ -759,7 +779,9 @@ async function runCaseB2(browser, baseUrl) {
       checks.measured = { geometry_count: reopened.geometry_count, Right_CrzProp: { Diameter: rProp.Diameter ?? null, NumBlade: rProp.NumBlade ?? null }, Left_CrzProp: { Diameter: lProp.Diameter ?? null, NumBlade: lProp.NumBlade ?? null }, adbOverlay }
     }
     const passed = td.thread.status === 'idle' && checks.hasCandidate && checks.compMassOk && checks.parasiteDragOk && checks.vspaeroSweepOk && checks.geomCount24 && checks.rightPropEdited && checks.leftPropEdited && checks.liftPropUntouched && checks.wingUntouched && checks.namedSetsPreserved && checks.adbOverlayOk && pageErrors.length === 0
-    return { passed, status: td.thread.status, wallSec: Number(((performance.now() - t0) / 1000).toFixed(1)), uiPhase: await getPhase(page), usage, ...summary, checks, pageErrors }
+    const review = aircraftReview(td, prompt, aircraftAnalyses, {requireBatch: true, targetHash, path:'/work/r2_uber2_crzprop.vsp3',
+      evidenceChecks: checks.adbOverlayOk && !!targetHash, issue: adbOverlay.overlayIssue ?? adbOverlay.issue ?? (!checks.adbOverlayOk ? 'missing_overlay' : null)})
+    return { review, passed: passed && review.evidenceComplete === true, status: td.thread.status, wallSec: Number(((performance.now() - t0) / 1000).toFixed(1)), uiPhase: await getPhase(page), usage, ...summary, checks, pageErrors }
   } finally {
     await ctx.close()
   }
@@ -1033,8 +1055,10 @@ async function runCaseB3(browser, baseUrl) {
       checks.massMeetsTarget &&
       checks.honestFidelityDisclosed &&
       pageErrors.length === 0
-    return {
-      passed,
+    const review = aircraftReview(td, prompt, aircraftAnalyses, {requireBatch: true, targetHash:saved?.sha256, path:'/work/b3_glider.vsp3',
+      evidenceChecks: checks.analysesSucceeded && checks.hasCandidate, issue: !finalBatch ? 'analysesSucceeded' : null})
+    return { review,
+      passed: passed && review.evidenceComplete === true,
       status: td.thread.status,
       wallSec: Number(((performance.now() - t0) / 1000).toFixed(1)),
       usage,
@@ -1388,7 +1412,14 @@ async function runCaseC1(browser, baseUrl) {
       checks.citedComparison &&
       checks.reopenValid &&
       pageErrors.length === 0
-    return {
+    const required = ['comp_mass', 'vspaero_stability']
+    const baseline = reviewRun({status: td.thread.status, events: td.events, targetHash: baselineSha,
+      evidenceChecks: !!baselineSha && atModelCg(baselineEvidence)}, required)
+    const review = aircraftReview(td, prompt, required, {targetHash:deliveredSha,
+      evidenceChecks: baseline.evidenceComplete === true && checks.analyzedAtModeledCg && matchedFlightConditions && reopenValid && checks.citedComparison,
+      issue: !checks.analyzedAtModeledCg ? 'analyzedAtModeledCg' : null})
+    review.baseline = {hash: baselineSha, sources: baseline.sources, evidenceComplete: baseline.evidenceComplete}
+    return { review,
       passed,
       status: td.thread.status,
       wallSec: Number(((performance.now() - t0) / 1000).toFixed(1)),
@@ -2444,7 +2475,10 @@ async function runConceptBrief(browser, baseUrl, tag, brief) {
     const lastGuard = trail.findLast(e => ['OUTLINE_STALLED', 'BLANK_PROBE_LIMIT', 'VISUAL_GEOMETRY_FLAGGED'].includes(e.code))
     const outcome = passed ? 'automated_checks_passed' : saved ? 'saved_checks_failed'
       : td.thread.status !== 'idle' ? td.thread.status : 'no_delivery'
-    return { passed, outcome, lastGuard: lastGuard?.code, modelSaved: !!saved,
+    const review = aircraftReview(td, prompt, tag === 'trainer' ? ['comp_mass'] : [], {
+      targetHash: hash, path, evidenceChecks: passed ? null : false, issue: passed ? null : outcome,
+    })
+    return { review, passed, outcome, lastGuard: lastGuard?.code, modelSaved: !!saved,
       status: td.thread.status, prompt, projectId, threadId: state.threadId, trail, hash, checks: saved ? checks : null, geometries,
       groups: ortho?.groups, unsupportedGear: ortho?.unsupportedGear, failure: td.events.findLast(e => e.type === 'error')?.payload,
       audit: ortho?.audit ?? render?.audit, pageErrors, usage: await fetchProjectUsage(baseUrl, projectId),
@@ -2585,6 +2619,7 @@ async function main() {
           scorecard.cases[cid] = {
             passed: false,
             error: String(err?.stack || err),
+            review: err.review,
           }
         }
       } else {

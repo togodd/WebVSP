@@ -1,4 +1,4 @@
-"""Clean single-layer atomic toolset (v5): 6 orthogonal primitives, zero dual-layer facades.
+"""Clean single-layer atomic toolset (v5): 7 orthogonal primitives, zero dual-layer facades.
 
 Tools:
   1. run_python   — Execute Python (`openvsp`/`vspkit` on Native/WASM OR `aerolib` multi-physics+ledger on backend)
@@ -7,6 +7,7 @@ Tools:
   4. fs_read      — Paginated line-numbered reads & directory listing over /work, /skills, /priors, /docs/api
   5. fs_write     — Workspace CRUD, deterministic line-range edits, candidate save, model open & live apply
   6. ask_user     — Unconstrained human clarification when requirements are ambiguous
+  7. inspect_live — Native read without a model snapshot
 """
 from __future__ import annotations
 
@@ -48,6 +49,13 @@ from app.agent3.fs_tools import (
 from app.agent3.models import ToolResult, ToolSpec
 from app.agent3.tools import Registry, ToolError
 from app.primitives import CadExportFormat, NativeAnalysisName
+
+
+class LiveRead(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    geometry: str | None = Field(default=None, min_length=1, max_length=512)
+    parameter_names: list[str] = Field(default_factory=list, max_length=48)
+    version: str | None = None
 
 
 class RunPythonInput(BaseModel):
@@ -323,8 +331,13 @@ def _resolve_snapshot_ref(
 
 
 def build_v5_registry(runtime: Any, project_id: str) -> Registry:
-    """Register the 6 clean single-layer atomic primitives directly onto Registry."""
-    registry = Registry()
+    """Register the clean single-layer atomic primitives directly onto Registry."""
+    from .governance import authorize_dispatch
+
+    def authorize(call, thread_id, approval):
+        authorize_dispatch(runtime, project_id, thread_id, call, approval)
+
+    registry = Registry(authorize)
     design_ctx = DesignTools(registry, runtime, project_id)
 
     def handle_run_python(raw_args: dict[str, Any]) -> ToolResult:
@@ -469,7 +482,13 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
         parsed = AskUserInput.model_validate(raw_args)
         return ToolResult(call_id="", ok=True, summary="Asked user for clarification", data=parsed.model_dump(mode="json"))
 
+    def inspect_live(raw_args):
+        return design_ctx.inspect_live(**LiveRead.model_validate(raw_args).model_dump())
+
     specs: list[tuple[ToolSpec, Any, Any]] = [
+        (ToolSpec(name="inspect_live", family="compute", effect="read", approval="auto",
+                  description="Read the current live native model without writes or snapshots: geometries, sets, modes, AdvLink names/count. Pass geometry (unique name or ID) and parameter_names for native parameter values. Reuse returned version on subsequent reads.",
+                  parameters=_clean_json_schema(LiveRead), timeout_s=60), inspect_live, LiveRead.model_validate),
         (
             ToolSpec(
                 name="run_python",

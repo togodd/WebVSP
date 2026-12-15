@@ -1,3 +1,4 @@
+import { useAgentStore } from '../domain/agent/agentStore'
 /**
  * Real-Time AI-to-Live-WASM & Workspace Sync Coordinator:
  * - Serializes incoming AI modeling snapshots (`run_python`) straight into
@@ -90,7 +91,12 @@ export const useLiveSyncStore = create<LiveSyncState>((set, get) => ({
     }),
 }))
 
+import { effectGuard } from './effectGuard'
+
 interface PendingSyncJob {
+  eventSeq: number
+  threadId: string
+  runId: string | null
   gen: number
   projectId: string
   candidateRef: string
@@ -158,6 +164,10 @@ async function fetchCandidateBytesCached(
 
 async function runLiveSyncJob(job: PendingSyncJob): Promise<void> {
   if (job.gen !== syncGen || useAgent.getState().projectId !== job.projectId) return
+  const current = () => job.gen === syncGen && useAgent.getState().projectId === job.projectId && useAgentStore.getState().activeThreadId === job.threadId
+  if (!job.runId || !current()) return
+  const check = effectGuard(job.projectId, job.threadId)
+  const runId = job.runId
   const curSync = useLiveSyncStore.getState()
   if (curSync.syncedSha === job.sha && curSync.syncedProjectId === job.projectId) {
     return
@@ -170,6 +180,8 @@ async function runLiveSyncJob(job: PendingSyncJob): Promise<void> {
 
     let fallbackToPreview = false
     await runWithApplyTransaction(async () => {
+      await check('apply_live', runId, job)
+      if (!current()) return
       const base = await captureLiveBase()
       // Last safe cancellation point BEFORE mutating the live WASM engine!
       if (job.gen !== syncGen || useAgent.getState().projectId !== job.projectId) return
@@ -225,6 +237,8 @@ async function runLiveSyncJob(job: PendingSyncJob): Promise<void> {
             : job.label
               ? `${job.label.replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 48)}.vsp3`
               : undefined
+        await check('apply_live', runId, job)
+        if (!current()) return
         const result = await applyAgentDesignSnapshot(
           base.bytes,
           bytes,
@@ -278,13 +292,13 @@ async function runLiveSyncJob(job: PendingSyncJob): Promise<void> {
       }
     })
     // Run preview fallback OUTSIDE runWithApplyTransaction so HTTP/isolated WASM work never holds the apply lock.
-    if (fallbackToPreview && job.gen === syncGen && useAgent.getState().projectId === job.projectId) {
+    if (fallbackToPreview && current()) {
       await previewProjectCandidate(job.projectId, job.candidateRef, job.hints).catch(() => {})
     }
   } catch {
     if (job.gen !== syncGen || useAgent.getState().projectId !== job.projectId) return
     // Graceful fallback (e.g., AdvLink model requiring native open or NGon mesh)
-    await previewProjectCandidate(job.projectId, job.candidateRef, job.hints).catch(() => {})
+    if (current()) await previewProjectCandidate(job.projectId, job.candidateRef, job.hints).catch(() => {})
   }
 }
 
@@ -310,10 +324,11 @@ export function enqueueCandidateLiveSync(
   projectId: string,
   candidateRef: string,
   sha: string,
-  opts?: { label?: string; hints?: PreviewCandidateHints },
+  opts: { eventSeq: number; threadId: string; runId: string | null; label?: string; hints?: PreviewCandidateHints },
 ): void {
   const gen = ++syncGen
   pendingJob = {
+    eventSeq: opts.eventSeq, threadId: opts.threadId, runId: opts.runId,
     gen,
     projectId,
     candidateRef,

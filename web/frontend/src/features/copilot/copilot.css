@@ -880,6 +880,13 @@
 }
 
 /* Candidate Diff Table */
+.cand-diff-card .rt-card-head,
+.cand-diff-row {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+  row-gap: 3px;
+}
+
 .cand-diff-list {
   display: flex;
   flex-direction: column;
@@ -890,7 +897,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  column-gap: 6px;
   padding: 4px 6px;
   border-radius: var(--radius-sm);
   background: rgba(255, 255, 255, 0.02);
@@ -905,13 +912,15 @@
 }
 
 .cand-diff-vals {
+  margin-left: auto;
   font-family: var(--font-mono);
   font-size: 10.5px;
   color: var(--accent);
-  white-space: nowrap;
 }
 
 .cand-badge-cascade {
+  display: inline-block;
+  max-width: calc(100% - 4px);
   font-size: 9.5px;
   padding: 1px 5px;
   border-radius: var(--radius-pill);

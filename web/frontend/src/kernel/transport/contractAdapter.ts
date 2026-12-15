@@ -33,7 +33,8 @@ export interface CandidateParmDiffRow {
   old: number
   val: number
   unit?: string
-  source: 'direct' | 'link_cascade'
+  source: 'direct' | 'link_cascade' | 'unknown'
+  link?: string
 }
 
 export type ConvergenceGrade = 'standard' | 'exploratory' | 'unconverged' | 'invalid' | 'unknown'
@@ -211,11 +212,20 @@ export function normalizeParmDiff(raw: {
   adv_link_readback?: unknown
 }): CandidateParmDiffRow[] {
   const out: CandidateParmDiffRow[] = []
-  const seen = new Set<string>()
+  const seen = new Map<string, CandidateParmDiffRow>()
   const pushUnique = (row: CandidateParmDiffRow) => {
     const key = row.parm_id || `${row.geom_id}:${row.group}:${row.parm}`
-    if (seen.has(key)) return
-    seen.add(key)
+    if (!Number.isFinite(row.old) || !Number.isFinite(row.val) || row.old === row.val) return
+    const prior = seen.get(key)
+    if (prior) {
+      if (prior.source !== row.source || prior.old !== row.old || prior.val !== row.val ||
+        (prior.link && row.link && prior.link !== row.link)) {
+        prior.source = 'unknown'
+        delete prior.link
+      }
+      return
+    }
+    seen.set(key, row)
     out.push(row)
   }
 
@@ -233,10 +243,10 @@ export function normalizeParmDiff(raw: {
         old: row.old,
         val: row.val,
         ...(typeof row.unit === 'string' ? { unit: row.unit } : {}),
-        source: row.source === 'link_cascade' ? 'link_cascade' : 'direct',
+        source: row.source === 'link_cascade' || row.source === 'unknown' ? row.source : 'direct',
+        ...(typeof row.link === 'string' ? { link: row.link } : {}),
       })
     }
-    if (out.length) return out
   }
 
   if (Array.isArray(raw.readback)) {
@@ -283,7 +293,8 @@ export function normalizeParmDiff(raw: {
         ...(typeof rec.parameter_ref === 'string' ? { parm_id: rec.parameter_ref } : {}),
         old: prev,
         val,
-        source: 'link_cascade',
+        source: rec.source === 'unknown' ? 'unknown' : 'link_cascade',
+        ...(typeof rec.link === 'string' ? { link: rec.link } : {}),
       })
     }
   }

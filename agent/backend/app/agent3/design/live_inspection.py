@@ -11,7 +11,7 @@ from app.agent3.tools import ToolError
 from app.compute.host import Cancelled, HostError
 
 from .common import _ROUTE_ERRORS, ScopeError, _bind_model, _result
-from .live_contracts import BrowserModel, ModelOpen
+from .live_contracts import BrowserGeometryRead, BrowserModel, ModelOpen
 
 
 class LiveInspectionTools:
@@ -64,10 +64,10 @@ class LiveInspectionTools:
             ) from error
 
     def current_model(
-        self, model_ref: str | None = None, *, include_sets: bool = False
+        self, model_ref: str | None = None, *, include_sets: bool = False, include_links: bool = False
     ) -> tuple[BrowserModel, str]:
         model: BrowserModel = self.call_browser(
-            "engineering_model_inspect", {"include_sets": include_sets}, BrowserModel
+            "engineering_model_inspect", {"include_sets": include_sets, **({"include_links": True} if include_links else {})}, BrowserModel
         )
         ref = _bind_model(self.project_id, model.identity)
         ids = {geometry.id for geometry in model.geometries}
@@ -88,6 +88,32 @@ class LiveInspectionTools:
                 _ROUTE_ERRORS["STALE_MODEL"],
             )
         return model, ref
+
+    def inspect_live(self, geometry=None, parameter_names=None, version=None):
+        model, ref = self.current_model(include_sets=True, include_links=True)
+        token = f"{ref}:{model.context.engineRevision}"
+        if version and version != token:
+            raise ToolError("The requested model version is stale.", code="STALE_MODEL")
+        result = model.model_dump(exclude_none=True)
+        result.update(version=token, geometry_count=len(model.geometries),
+                      units="Native model units. Verify length convention before conversion.")
+        if model.adv_link_names is not None:
+            result['adv_link_count'] = len(model.adv_link_names)
+        if geometry:
+            matches = [g for g in model.geometries if geometry in (g.id, g.name)]
+            if len(matches) != 1:
+                raise ToolError("Select one geometry by unique name or ID.", code="INVALID_ARGUMENT")
+            row = self.call_browser('engineering_geometry_inspect', {
+                'identity': model.identity.model_dump(), 'geometry_id': matches[0].id,
+                'include': ['parameters'], 'parameter_names': parameter_names or [],
+            }, BrowserGeometryRead)
+            if row.identity != model.identity or row.context != model.context or row.geometry.id != matches[0].id:
+                raise ToolError("Geometry changed during read.", code="STALE_MODEL")
+            result['detail'] = row.model_dump(exclude_none=True)
+        after, _ = self.current_model(ref)
+        if after.context != model.context:
+            raise ToolError("Model changed during read.", code="STALE_MODEL")
+        return ToolResult(call_id="", ok=True, summary="Native live model read", data=result)
 
     def open_model(self, args: ModelOpen) -> ToolResult:
         if not str(args.path).lower().endswith(".vsp3"):

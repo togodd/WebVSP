@@ -4,6 +4,7 @@ import type { IsolatedEngine } from './engine'
 import type { ChildKind } from './childWorkers'
 import type { IsolatedPythonResult, WorkerRequest } from './types'
 import { createModelQueries } from './model'
+import { createAdvLinkReadback } from './advLinkReadback'
 
 const SAFE_COMPONENT_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/
 
@@ -42,6 +43,7 @@ function stageComponentsInFs(
 export function createIsolatedPython(engine: IsolatedEngine, create: (kind: ChildKind) => Worker) {
   let session: ConsoleSession | undefined
   let owner = ''
+  let trace: Awaited<ReturnType<typeof createAdvLinkReadback>> | undefined
   return {
     close() { session?.close(); session = undefined },
     async run(request: WorkerRequest & { kind: 'python' }): Promise<IsolatedPythonResult> {
@@ -54,41 +56,55 @@ export function createIsolatedPython(engine: IsolatedEngine, create: (kind: Chil
           if (['liveResultBinaryField', 'liveResultObject', 'liveResultObjects'].includes(op) && result instanceof Uint8Array)
             return result.slice().buffer as T
           return result
-        }, prepareNativeTrim: engine.prepareNativeTrim, workspace: async () => engine.fs,
+        }, observeMutation: (op, a, b, value) => trace ? trace.observe(op, a, b, value) : engine.call(op, a, b, value),
+        prepareNativeTrim: engine.prepareNativeTrim, workspace: async () => engine.fs,
         begin: () => () => {}, persist: async () => {},
         createWorker: () => create('python'), assets: new URL('pyodide/', request.assets).href, sandbox: true,
       }, 'console') as ConsoleSession
+      // Compare two native serializations of the same isolated instance. Never
+      // treat a file import's normalization as a user design change.
+      const path = '/work/python-candidate.vsp3'
+      await engine.call('liveUpdate')
+      await engine.call('snapshot', path)
+      const serializedBaseSha256 = await sha256Hex(new Uint8Array(engine.fs.readFile(path)))
+      engine.fs.unlink(path)
       const stagedPaths = request.components?.length ? stageComponentsInFs(engine.fs, request.components) : []
+      const readback = await createAdvLinkReadback(engine.call)
+      trace = readback
       let result
       try { result = await session.run(request.code, true) }
       catch (error) {
         if (session.isClosed()) { session.close(); session = undefined }
         throw error
       } finally {
+        trace = undefined
         for (const p of stagedPaths) {
           try { engine.fs.unlink(p) } catch { /* ignore */ }
         }
       }
       if (!result.ok) throw new Error(`${result.error ?? 'Python failed'}${result.stdout ? `\n${result.stdout}` : ''}`)
-      await engine.call('liveUpdate')
-      const path = '/work/python-candidate.vsp3'
+      await readback.observe('liveUpdate')
       await engine.call('snapshot', path)
       const bytes = new Uint8Array(engine.fs.readFile(path))
       if (!bytes.byteLength || bytes.byteLength > 32 * 1024 * 1024) throw new Error('Python candidate is empty or exceeds 32 MiB')
       const { geoms } = await createModelQueries(engine.call).geometryTreeWithOrigins()
+      const parameter_readback = await readback.finish(geoms)
       let model_summary: unknown = null
       let summary_error: string | undefined
       try {
-        const summary = await session.run('import json, vspkit; print(json.dumps(vspkit.model_summary(), allow_nan=False))')
+        // A returned value is independent of the console's per-line quota.
+        const summary = await session.run(`import json, vspkit
+_summary = json.dumps(vspkit.model_summary(), ensure_ascii=True, allow_nan=False)
+_summary if len(_summary) <= 60_000 else 'null'`)
         if (!summary.ok) throw new Error(summary.error)
-        const line = summary.stdout.trim().split('\n').pop()
-        if (line) model_summary = JSON.parse(line)
+        model_summary = JSON.parse(summary.value)
+        if (model_summary === null) summary_error = 'Native model summary exceeds 60,000 bytes.'
       } catch (error) {
         summary_error = error instanceof Error ? error.message : String(error)
         if (session.isClosed()) { session.close(); session = undefined }
       }
-      return { bytes, snapshotSha256: await sha256Hex(bytes), geometry_count: geoms.length, geometries: geoms,
-        solver_launches: engine.solverLaunches, model_summary, summary_error,
+      return { bytes, serializedBaseSha256, snapshotSha256: await sha256Hex(bytes), geometry_count: geoms.length, geometries: geoms,
+        solver_launches: engine.solverLaunches, model_summary, summary_error, parameter_readback,
         geometry_types: await engine.call<string[]>('geomTypes'), stdout: result.stdout, value: result.value, profile: result.profile }
     },
   }

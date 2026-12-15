@@ -230,6 +230,7 @@ export interface IsolatedDesignResult {
     name: string
     previous?: number | null
     value: number | null
+    source?: 'link_cascade' | 'unknown'
   }>
   /** Native configuration counts (including AdvLinks) for parity with Native Sidecar. */
   configuration_counts?: { geoms?: number; adv_links?: number; var_preset_groups?: number; modes?: number }
@@ -342,6 +343,7 @@ export interface IsolatedBlankBase {
 }
 
 export interface IsolatedPythonResult extends IsolatedBlankBase {
+  serializedBaseSha256: string
   solver_launches: number
   stdout: string
   value: string
@@ -349,6 +351,11 @@ export interface IsolatedPythonResult extends IsolatedBlankBase {
   geometries: DesignGeometry[]
   model_summary?: unknown
   summary_error?: string
+  parameter_readback: {
+    status: 'complete' | 'partial'
+    adv_link_count: number | null
+    rows: import('./advLinkReadback').ParameterChange[]
+  }
 }
 
 export interface CompMassOptions {

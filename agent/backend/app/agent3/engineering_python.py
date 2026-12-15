@@ -261,6 +261,10 @@ def _dispatch_rpc(
         elif target == "ledger":
             fn = getattr(sandbox_aero.ledger, method, None)
         elif target == "artifacts":
+            if method == 'save_to_work':
+                destination = args[1] if len(args) > 1 else kwargs.get('path', '')
+                if str(destination).strip().lower().endswith('.vsp3'):
+                    raise PermissionError('Use fs_write save_candidate for model files.')
             if method == "save_to_work" and not allow_work_write:
                 if workspace_write_mode == "deny":
                     raise PermissionError("POLICY_DENIED: Project policy forbids workspace writes (workspace_write=deny).")

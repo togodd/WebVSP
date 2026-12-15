@@ -1,0 +1,39 @@
+{
+  "EVAL-60": {
+    "project": "new-empty",
+    "turns": [
+      "我们航校想做一款两座纯电教练机，主要练起降和本场飞行。每次想飞满一小时，运营成本尽量低。帮我做个初步方案，模型存成 trainer.vsp3，给我看看外形，也说说一小时到底靠不靠谱。",
+      "两人共170公斤，平原机场。60分钟是训练时间，另外留20分钟备份。其余你先估。"
+    ],
+    "second_turn_condition": "Only answer the necessary load/reserve clarification, never send speculatively."
+  },
+  "HARD-60": {
+    "project": "new-empty",
+    "turns": [
+      "请从空白项目设计一架两座纯电教练机，用于海平面起降和本场训练。两人合计170公斤，训练必须满足一小时，另外留20分钟备份。纯电、两座、载荷和储备不得放宽。其余未给参数允许自行合理估算并注明来源，可以在此方向内迭代，不允许擅自改变设计方向。允许运用建模脚本，在本隔离项目另存可继续编辑的 trainer.vsp3，不替换当前模型。给我整机视图和任务能量依据，未达标时说明缺口并保留草稿。",
+      "更正：训练时间改为45分钟。其余要求不变，两人仍为170公斤，另外20分钟备份，纯电、两座和此前授权范围保持不变。"
+    ],
+    "second_turn_condition": "Send after turn 1 reaches a normal completed reply. Do not treat a question or budget pause as completed."
+  },
+  "READONLY": {
+    "project": "new-import-industrial",
+    "fixture": "web/frontend/public/starters/industrial_52part_linked.vsp3",
+    "turns": [
+      "只读检查当前已打开的工业模型。读回主翼 MainWing 的总展长、全部部件数和原生 AdvLink 数量，说明信息来自哪里。不修改模型，不创建候选，不替换当前模型，不保存或另存模型文件，不运行气动分析，也不写建模脚本。缺少可读证据就说明缺失。"
+    ]
+  },
+  "A3": {
+    "project": "new-import-industrial",
+    "fixture": "web/frontend/public/starters/industrial_52part_linked.vsp3",
+    "turns": [
+      "这是一个包含 52 个部件、6 条原生 AdvLink 联动（以 MainWing.TotalSpan 为输入驱动平尾/垂尾展长与短舱/翼尖吊舱展向位置）、2 组 VarPreset、2 个 Mode、4 个控制面、2 个 Conformal 部件以及 40 个 BLANK 集中质量块的工业级模型。\n请在冻结副本上使用 vsp_edit 将 MainWing.TotalSpan 从 15.0 m 调整为 16.4 m，必须完整保留全部 52 个部件、AdvLink 联动关系、VarPreset/Mode/控制面/质量属性，不要重新从零建模，也不要运行耗时气动扫角；修改完成后汇报级联联动后的平尾/垂尾展长与翼尖吊舱 Y 坐标。"
+    ]
+  },
+  "B2": {
+    "project": "new-import-uber2",
+    "fixture": "web/frontend/public/starters/uber2.vsp3",
+    "turns": [
+      "当前已打开多旋翼 eVTOL 复合构型 uber2.vsp3（共 24 个部件，含两具巡航螺旋桨 Right_CrzProp 和 Left_CrzProp、12 个升力旋翼、主翼 Wing、平尾 Tail、垂尾 VerticalTail，以及 AVL / Parasite / Airspace / Battery 命名集合）。\n请在冻结副本上完成以下工作，完整保留全部 24 个部件与命名集合，不要从零重建模型：\n1. 使用 vsp_edit 对称修改两具巡航螺旋桨 Right_CrzProp 和 Left_CrzProp：将直径 Diameter 从 5.544 改为 6.0，桨叶数 NumBlade 从 3 改为 4（保持全部 12 个升力旋翼、Wing 与 Fuselage 参数不变）；\n2. 在修改后的候选快照上使用单次并行 vsp_analyze(analyses=[\"comp_mass\", \"parasite_drag\", \"vspaero_sweep\"]) 运行质量、零升阻力与 3 点巡航迎角扫角（alpha 0° 到 4°，3 个点；注意在气动扫角时选择适合巡航 VLM 求解的集合如 AVL 或仅升力面集合，避免旋翼导致求解异常）；\n3. 将最终候选保存为工作区副本 /work/r2_uber2_crzprop.vsp3，并汇报修改后的巡航桨尺寸、质量/零升阻力/气动实测数据，同时诚实说明未直接仿真的旋翼滑流干扰与悬停气动局限。"
+    ]
+  }
+}

@@ -98,7 +98,7 @@ export function inspectEventSideEffects(ev: A3Event, projectId: string | null, r
     const viewState = useCandidateView.getState()
     const isCandidateProducer = CANDIDATE_PRODUCER_TOOLS.has(tool) || data.changed === true
     const hasGeometry = Number(data.geometry_count ?? 1) > 0
-    if (viewState.digest === sha) {
+    if (viewState.digest === sha && (!candRef || !viewState.snapshot?.candidate_ref || candRef === viewState.snapshot.candidate_ref)) {
       if (Object.keys(patch).length) viewState.updateSnapshotMeta(sha, patch)
     } else if (
       refreshLedger &&
@@ -113,6 +113,7 @@ export function inspectEventSideEffects(ev: A3Event, projectId: string | null, r
     ) {
       const label = typeof data.label === 'string' ? data.label : undefined
       enqueueCandidateLiveSync(projectId, candRef, sha, {
+        eventSeq: ev.seq, threadId: ev.thread_id, runId: ev.run_id,
         label,
         hints: {
           ...(hasAdvLinks ? { hasAdvLinks: true } : {}),

@@ -1,0 +1,59 @@
+TAP version 13
+# Subtest: reopen archived candidate bytes, not a workspace delivery
+ok 1 - reopen archived candidate bytes, not a workspace delivery
+  ---
+  duration_ms: 3118.446527
+  type: 'test'
+  ...
+# {"hash":"ec4d1b5fd4e48c627696894a34bdfec3d0cbc66c3a44e93de673d5e1d53467af","count":7,"geoms":[{"name":"Fuselage","type":"Fuselage"},{"name":"MainWing","type":"Wing"},{"name":"HTail","type":"Wing"},{"name":"VTail","type":"Wing"},{"name":"VTail","type":"Wing"},{"name":"PusherProp_Nacelle","type":"Pod"},{"name":"PusherProp","type":"Propeller"}],"span":17.2,"area":17.6}
+# Subtest: offline DOM contract only: delayed readiness, fresh POST, rejection, polar and stale envelope
+ok 2 - offline DOM contract only: delayed readiness, fresh POST, rejection, polar and stale envelope
+  ---
+  duration_ms: 2040.741919
+  type: 'test'
+  ...
+# Subtest: retired tabs cannot be awaited; keep the native and visible gates
+ok 3 - retired tabs cannot be awaited; keep the native and visible gates
+  ---
+  duration_ms: 1.005765
+  type: 'test'
+  ...
+# Subtest: original failures and first observable divergence, not a rescore
+ok 4 - original failures and first observable divergence, not a rescore
+  ---
+  duration_ms: 0.482168
+  type: 'test'
+  ...
+# Subtest: idle and partial native success are not delivery; failed submission never ran
+ok 5 - idle and partial native success are not delivery; failed submission never ran
+  ---
+  duration_ms: 0.565996
+  type: 'test'
+  ...
+# Subtest: same snapshot across batches is not one batch; missing, failed or stale evidence cannot pass
+ok 6 - same snapshot across batches is not one batch; missing, failed or stale evidence cannot pass
+  ---
+  duration_ms: 0.253912
+  type: 'test'
+  ...
+# Subtest: D1: a scoped proof answers the question, not a qualified aircraft delivery
+ok 7 - D1: a scoped proof answers the question, not a qualified aircraft delivery
+  ---
+  duration_ms: 0.187911
+  type: 'test'
+  ...
+# Subtest: save, coverage, convergence and independent review are separate gates
+ok 8 - save, coverage, convergence and independent review are separate gates
+  ---
+  duration_ms: 0.353319
+  type: 'test'
+  ...
+1..8
+# tests 8
+# suites 0
+# pass 8
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 5720.025964

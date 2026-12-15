@@ -1,3 +1,4 @@
+import { effectGuard } from './effectGuard'
 import { solverBuild } from '../api/solverBuild'
 import { readVspaeroCase } from '../api/vspaeroRunFiles'
 import { captureAgentDesignSnapshot, saveWorkspaceModel, WasmEngineError, workspaceEngineFs } from '../api/wasmEngine'
@@ -199,9 +200,10 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
             components,
             timeoutMs: api === 'engineering_design_study' ? 290_000 : 120_000,
           })
-        return { ...await encode(result.bytes, inputSha), geometry_count: result.geometry_count, geometry_types: result.geometry_types,
+        return { ...await encode(result.bytes, inputSha), serialized_base_sha256: result.serializedBaseSha256, geometry_count: result.geometry_count, geometry_types: result.geometry_types,
           geometries: result.geometries, stdout: result.stdout, value: result.value, profile: result.profile,
-          model_summary: result.model_summary, summary_error: result.summary_error, solver_launches: result.solver_launches }
+          model_summary: result.model_summary, summary_error: result.summary_error, parameter_readback: result.parameter_readback,
+          solver_launches: result.solver_launches }
       }
 
       if (api === 'engineering_design_candidate_create') {
@@ -312,7 +314,7 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
       snapshot_sha256: String(args.snapshot_sha256),
       candidate_ref: typeof args.candidate_ref === 'string' ? args.candidate_ref : undefined,
       applyMode: mode,
-    })
+    }, effectGuard(target.project_id), target.run_id)
   } catch (error) {
     if (error instanceof CandidateConflict || error instanceof ModelingError) return fail('STALE_BASE', error.message)
     if (error instanceof WasmEngineError && error.outcome === 'not_written') {
@@ -328,6 +330,7 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
  * the user's live model in the canvas.
  */
 export async function saveCandidateCopyOnly(): Promise<{ ok: boolean; path?: string; message?: string; code?: string }> {
+  const check = effectGuard()
   const state = useCandidateView.getState()
   if (!state.snapshot || !state.label) return { ok: false, message: 'No candidate is being shown.' }
   let bytes: Uint8Array<ArrayBuffer>
@@ -338,6 +341,7 @@ export async function saveCandidateCopyOnly(): Promise<{ ok: boolean; path?: str
     throw error
   }
   try {
+    await check('save_candidate')
     const path = await saveDesignCopy(bytes, state.label)
     return { ok: true, path }
   } catch (error) {
@@ -353,6 +357,7 @@ export async function saveCandidateCopyOnly(): Promise<{ ok: boolean; path?: str
  * user can keep editing and save with Ctrl+S; nothing overwrites an existing file.
  */
 export async function openCandidateAsModel(): Promise<{ ok: boolean; path?: string; message?: string; code?: string }> {
+  const check = effectGuard()
   const state = useCandidateView.getState()
   if (!state.snapshot || !state.label) return { ok: false, message: 'No candidate is being shown.' }
   let bytes: Uint8Array<ArrayBuffer>
@@ -363,7 +368,10 @@ export async function openCandidateAsModel(): Promise<{ ok: boolean; path?: stri
     throw error
   }
   try {
+    await check('open_model')
+    await check('save_candidate')
     const path = await saveDesignCopy(bytes, state.label)
+    await check('open_model')
     await openWorkspaceModel(path)
     useCandidateApply.getState().clearUndo()
     useCandidateView.getState().markOpened(path)
@@ -376,6 +384,7 @@ export async function openCandidateAsModel(): Promise<{ ok: boolean; path?: stri
 /** Save the live model back to the file the candidate was opened from. */
 export async function saveCandidateModel(path: string): Promise<{ ok: boolean; path?: string; message?: string }> {
   try {
+    await effectGuard()('overwrite')
     await saveWorkspaceModel(path)
     return { ok: true, path }
   } catch (error) {

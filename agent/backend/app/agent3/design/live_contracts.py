@@ -47,6 +47,9 @@ class BrowserSet(Strict):
 
 
 class BrowserModel(Strict):
+    adv_link_names: list[str] | None = None
+    preset_groups: list[str] | None = None
+    modes: list[str] | None = None
     identity: BrowserIdentity
     context: BrowserContext
     fileName: str

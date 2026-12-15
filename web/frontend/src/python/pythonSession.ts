@@ -88,6 +88,7 @@ export interface ConsoleSession {
  */
 export interface PythonSessionEffects {
   call(op: string, a?: string, b?: string, value?: number): Promise<unknown>
+  observeMutation?(op: string, a?: string, b?: string, value?: number): Promise<unknown>
   prepareNativeTrim?(configuration: string): boolean
   workspace(): Promise<unknown>
   begin(): () => void
@@ -156,6 +157,7 @@ export async function runPythonSession(effects: PythonSessionEffects, mode: 'scr
       )
     }
     const timer = setTimeout(() => finish(new Error(dispatchedWrite ? 'Synchronous probe timed out after a write was dispatched; its outcome may be unknown. Do not retry automatically.' : 'Synchronous probe timed out before a model write was dispatched.')), 120_000)
+    const mutate = effects.observeMutation ?? pythonEngineCall
     async function dispatch(op: string, args: Record<string, unknown>): Promise<unknown> {
       const textArg = (key: string) => {
         const v = args[key]
@@ -180,7 +182,7 @@ export async function runPythonSession(effects: PythonSessionEffects, mode: 'scr
         if (finished || poisoned) throw new WasmEngineError(400, 'Probe stopped', 'not_written')
         dispatchedWrite = currentWriteIssued = true
         if (engineOp !== 'newModel') workspaceDirty = true
-        return pythonEngineCall(engineOp, a, b, value).finally(() => {
+        return mutate(engineOp, a, b, value).finally(() => {
           // Reset/timeout cannot cancel a native request already dispatched.
           if (finished && engineOp !== 'newModel') {
             workspaceDirty = true
@@ -226,7 +228,9 @@ export async function runPythonSession(effects: PythonSessionEffects, mode: 'scr
             dispatchedWrite = true
             currentWriteIssued = true
           }
-          return pythonEngineCall(engineOp, a, b, value)
+          const batchRead = op === 'live_api_batch' && Array.isArray(args.calls) &&
+            args.calls.every(entry => entry && typeof entry.op === 'string' && !isWrite(entry.op))
+          return (isWrite(op) && !batchRead ? mutate : pythonEngineCall)(engineOp, a, b, value)
         }
         const text = (key: string) => {
           const v = args[key]

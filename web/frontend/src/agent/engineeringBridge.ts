@@ -1,5 +1,6 @@
+import { effectGuard } from './effectGuard'
 import { openWorkspaceModel } from '../workspace/openWorkspaceModel'
-import { workspaceEngineFs } from '../api/wasmEngine'
+import { pythonEngineCall, workspaceEngineFs } from '../api/wasmEngine'
 import { checkedWorkspacePath, workspacePath } from '../api/workspacePath'
 import { useHistoryStore } from '../domain/history/historyStore'
 import { createBrowserModelingService, type ModelIdentity } from '../modeling'
@@ -24,14 +25,25 @@ export async function runEngineeringRead(api: string, target: BrowserRunTarget, 
           : typeof service.sets === 'function'
             ? await service.sets(info.identity)
             : []
-      return { ...info, sets }
+      if (!args.include_links) return { ...info, sets }
+      const names = async (method: string) => {
+        const result = await pythonEngineCall('liveApi', method, 'V0\x1f0;')
+        if (!Array.isArray(result) || !result.every(v => typeof v === 'string')) throw new Error(`Invalid ${method} result`)
+        return result
+      }
+      const adv_link_names = await names('GetAdvLinkNames')
+      const preset_groups = await names('GetVarPresetGroups')
+      const modes = await names('GetAllModes')
+      return { ...info, sets, adv_link_names, preset_groups, modes }
     }
     if (api === 'engineering_model_open') {
       // Replacing the live model discards unsaved edits, so the tool that reaches
       // this asks for explicit approval and the path must be an existing /work file.
-      let target: string
+      const check = effectGuard(target.project_id)
+      const runId = target.run_id
+      let path: string
       try {
-        target = checkedWorkspacePath(await workspaceEngineFs(), workspacePath(String(args.path ?? '')),
+        path = checkedWorkspacePath(await workspaceEngineFs(), workspacePath(String(args.path ?? '')),
           { allowRoot: false })
       } catch (error) {
         return { ok: false, code: 'OPEN_FAILED', effect_state: 'no_change',
@@ -40,7 +52,8 @@ export async function runEngineeringRead(api: string, target: BrowserRunTarget, 
       try {
         cancelPendingCandidateLiveSync()
         return await runWithApplyTransaction(async () => {
-          await openWorkspaceModel(target)
+          await check('open_model', runId)
+          await openWorkspaceModel(path)
           useCandidateApply.getState().clearUndo()
           useCandidateView.getState().clear()
           useViewer.getState().close()

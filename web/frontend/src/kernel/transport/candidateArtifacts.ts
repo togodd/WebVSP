@@ -103,10 +103,8 @@ export async function previewProjectCandidate(
       advLinkCount > 0 ||
       (Array.isArray(advReadback) && advReadback.length > 0),
   )
-  const parmDiff = hints?.parmDiff?.length
-    ? hints.parmDiff
-    : normalizeParmDiff({
-        parm_diff: meta.metadata.parm_diff,
+  const parmDiff = normalizeParmDiff({
+        parm_diff: meta.metadata.parm_diff ?? hints?.parmDiff,
         readback: meta.metadata.readback,
         adv_link_readback: advReadback,
       })

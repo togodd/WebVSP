@@ -357,8 +357,16 @@ def atomic_write_verified(
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(tmp_path, target)
-        tmp_path = None
+        if overwrite:
+            os.replace(tmp_path, target)
+            tmp_path = None
+        else:
+            # Atomic create-only publication, even if another writer won after the check.
+            try:
+                os.link(tmp_path, target)
+            except FileExistsError:
+                return ToolResult(call_id="", ok=False, error="Destination exists.",
+                                  data={"code": "FILE_EXISTS", "effect_state": "no_change"})
         readback_sha = hashlib.sha256(target.read_bytes()).hexdigest()
         if readback_sha != sha256:
             return ToolResult(

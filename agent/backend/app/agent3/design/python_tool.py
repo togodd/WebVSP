@@ -40,9 +40,33 @@ class PythonInput(Strict):
     )
 
 
+class ParameterChange(Strict):
+    parm_id: Identifier
+    geom_id: str = Field(max_length=160)
+    geom_name: str = Field(max_length=256)
+    group: str = Field(max_length=256)
+    parm: str = Field(max_length=256)
+    old: float = Field(allow_inf_nan=False)
+    val: float = Field(allow_inf_nan=False)
+    unit: Literal["native"]
+    source: Literal["direct", "link_cascade", "unknown"]
+    link: str | None = Field(default=None, max_length=256)
+
+
+class ParameterReadback(Strict):
+    status: Literal["complete", "partial"]
+    adv_link_count: int | None = Field(ge=0)
+    rows: list[ParameterChange] = Field(max_length=64)
+
+
 class PythonReceipt(Strict):
     solver_launches: int | None = Field(default=None, ge=0, le=40)
+    serialized_base_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     snapshot_sha256: str
+
+    def unchanged_from(self, source_hash: str) -> bool:
+        return self.snapshot_sha256 in (source_hash, self.serialized_base_sha256)
+
     snapshot_base64: str | None = None
     snapshot_size: int | None = Field(default=None, ge=1)
     geometry_count: int = Field(ge=0, le=4096)
@@ -53,6 +77,7 @@ class PythonReceipt(Strict):
     profile: dict | None = None
     model_summary: dict[str, Any] | None = None
     summary_error: str | None = Field(default=None, max_length=4000)
+    parameter_readback: ParameterReadback | None = None
 
 
 def _extract_bbox(raw: Any) -> tuple[list[float], list[float]] | None:
@@ -335,6 +360,13 @@ def compact_python_data(data: dict[str, Any]) -> dict[str, Any]:
         result["anomalies"] = result["anomalies"][:6]
     while size() > _PYTHON_COMPACT_BUDGET_BYTES and len(result["stdout"]) > 160:
         result["stdout"] = result["stdout"][: max(160, len(result["stdout"]) - 160)]
+    diffs = result.get("parm_diff")
+    if isinstance(diffs, list) and size() > _PYTHON_COMPACT_BUDGET_BYTES:
+        shown = len(diffs)
+        while shown > 0 and size() > _PYTHON_COMPACT_BUDGET_BYTES:
+            shown -= 1
+            result["parm_diff"] = diffs[:shown]
+            result["parameter_diff_rows_omitted"] = len(diffs) - shown
     result["stdout_truncated"] = len(result["stdout"]) < len(data["stdout"])
     if result["stdout_truncated"]:
         result["next_action"] = (
@@ -534,9 +566,17 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
             metadata["configuration"] = {"modes": receipt.model_summary["modes"]}
         if receipt.model_summary.get("adv_links"):
             metadata["has_adv_links"] = True
+    if receipt.parameter_readback is not None:
+        readback = receipt.parameter_readback
+        metadata["parameter_readback_status"] = readback.status
+        metadata["parm_diff"] = [row.model_dump(exclude_none=True) for row in readback.rows]
+        if readback.adv_link_count is not None:
+            metadata["configuration_counts"] = {"adv_links": readback.adv_link_count}
+            metadata["has_adv_links"] = readback.adv_link_count > 0
+        metadata["parameter_diff_base"] = {"ref": source.id, "sha256": source.content_hash}
     model_receipt = _build_model_receipt(receipt.model_summary, geom_dicts)
     anomalies = _detect_anomalies(receipt.model_summary, geom_dicts)
-    unchanged = receipt.snapshot_sha256 == source.content_hash
+    unchanged = receipt.unchanged_from(source.content_hash)
     if unchanged:
         # Read-only script: do NOT mint a duplicate candidate artifact or hijack latest_script_ref.
         candidate = source
@@ -567,6 +607,9 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
             if (not unchanged and args.code is not None and len(effective_code) >= 2500)
             else {}
         ),
+        "source_sha256": source.content_hash,
+        "serialized_base_sha256": receipt.serialized_base_sha256,
+        "serialized_result_sha256": receipt.snapshot_sha256,
         "snapshot_sha256": candidate.content_hash,
         "label": effective_label,
         "geometry_count": receipt.geometry_count,
@@ -574,7 +617,13 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
         "model_receipt": model_receipt,
         **({"anomalies": anomalies} if anomalies else {}),
         "apply_mode": "full_model",
-        **({"has_adv_links": True} if metadata.get("has_adv_links") else {}),
+        **(
+            {key: metadata[key] for key in (
+                "has_adv_links", "configuration_counts", "parameter_readback_status",
+                "parm_diff", "parameter_diff_base",
+            ) if key in metadata}
+            if not unchanged else {}
+        ),
         "stdout": receipt.stdout,
         "value": receipt.value,
         "profile": receipt.profile,

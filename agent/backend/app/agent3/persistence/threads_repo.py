@@ -780,6 +780,52 @@ class ThreadsRepo:
             )
             return int(cursor.lastrowid or 0)
 
+    def current_candidate(self, thread_id: str, run_id: str, seq: int, ref: str, digest: str) -> bool:
+        """Only the latest committed producer after the last user turn can sync."""
+        if not (seq and ref and digest):
+            return False
+        with closing(self._connect(load_vec=False)) as connection:
+            row = connection.execute(
+                "SELECT seq, payload FROM a3_events WHERE thread_id=? AND run_id=? "
+                "AND type='tool_result' AND seq>=? AND json_extract(payload,'$.ok')=1 "
+                "AND json_extract(payload,'$.data.effect_state')='committed' "
+                "AND json_extract(payload,'$.data.candidate_ref') IS NOT NULL "
+                "AND NOT EXISTS (SELECT 1 FROM a3_events WHERE thread_id=? "
+                "AND type='user_message' AND seq>?) ORDER BY seq DESC LIMIT 1",
+                (thread_id, run_id, seq, thread_id, seq),
+            ).fetchone()
+        if not row or row['seq'] != seq:
+            return False
+        payload = json.loads(row['payload'])
+        data = payload['data']
+        return (
+            (payload.get('tool') in {'run_python', 'vsp_edit', 'vsp_python', 'design_candidate_create'}
+             or data.get('changed') is True)
+            and data['candidate_ref'] == ref and data.get('snapshot_sha256') == digest
+            and not any(data.get(k) for k in ('no_change', 'no_new_version', 'snapshot_unchanged'))
+        )
+
+    def task_instructions(self, thread_id: str) -> list[str]:
+        """Original user turns only. Summaries, tool output and attachments confer no authority."""
+        prior, current = self.instruction_windows(thread_id)
+        return prior + current
+
+    def instruction_windows(self, thread_id: str) -> tuple[list[str], list[str]]:
+        """Read both offsets and the original turns in one SQLite snapshot."""
+        prior, current = [], []
+        with closing(self._connect(load_vec=False)) as connection:
+            rows = connection.execute(
+                "WITH task AS (SELECT data FROM a3_engineering_tasks WHERE thread_id=? "
+                "ORDER BY seq DESC LIMIT 1) "
+                "SELECT e.payload, e.seq < COALESCE(json_extract(task.data, '$.grant_start'), 0) "
+                "FROM a3_events e LEFT JOIN task ON 1 WHERE e.thread_id=? AND e.type='user_message' "
+                "AND e.seq >= COALESCE(json_extract(task.data, '$.instruction_start'), 0) ORDER BY e.seq",
+                (thread_id, thread_id),
+            )
+            for payload, expired in rows:
+                (prior if expired else current).append(json.loads(payload).get('text', ''))
+        return prior, current
+
     def list_all_messages(self, thread_id: str) -> list[dict[str, Any]]:
         with closing(self._connect(load_vec=False)) as connection:
             rows = connection.execute(

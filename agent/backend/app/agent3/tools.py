@@ -23,7 +23,8 @@ class ToolError(RuntimeError):
 
 
 class Registry:
-    def __init__(self) -> None:
+    def __init__(self, authorize: Callable[[ToolCall, str, Approval | None], None] | None = None) -> None:
+        self._authorize = authorize
         self._specs: dict[str, ToolSpec] = {}
         self._handlers: dict[str, Callable[[dict[str, Any]], ToolResult]] = {}
 
@@ -37,13 +38,15 @@ class Registry:
     def get(self, name: str) -> ToolSpec | None:
         return self._specs.get(name)
 
-    def execute(self, call: ToolCall, thread_id: str) -> ToolResult:
+    def execute(self, call: ToolCall, thread_id: str, *, approval: Approval | None = None) -> ToolResult:
         spec = self._specs.get(call.name)
         if spec is None:
             return ToolResult(call_id=call.id, ok=False, error=f"unknown tool: {call.name}")
         handler = self._handlers[call.name]
         started = time.perf_counter()
         try:
+            if self._authorize is not None:
+                self._authorize(call, thread_id, approval)
             result = handler(call.arguments)
             result.call_id = call.id
             result.duration_ms = round((time.perf_counter() - started) * 1000, 1)

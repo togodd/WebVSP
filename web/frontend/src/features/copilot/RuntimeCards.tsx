@@ -372,7 +372,7 @@ export function RuntimeCards({ snapshot }: { snapshot: StudioSnapshot }) {
       {/* 7. Active SSOT Candidate Diff Card (when a candidate is in preview) */}
       {candSnapshot && !candOpened && snapshot.hasCandidate && (
         <div
-          className={`rt-card${
+          className={`rt-card cand-diff-card${
             snapshot.phase === 'unconverged' || snapshot.phase === 'blocked'
               ? ' tone-danger'
               : snapshot.phase === 'stale' || snapshot.phase === 'pending_gate'
@@ -402,7 +402,7 @@ export function RuntimeCards({ snapshot }: { snapshot: StudioSnapshot }) {
 
           {candSnapshot.parmDiff && candSnapshot.parmDiff.length > 0 && (
             <div className="cand-diff-list">
-              {candSnapshot.parmDiff.slice(0, 8).map((row, idx) => (
+              {candSnapshot.parmDiff.map((row, idx) => (
                 <div
                   key={`${row.geom_id}:${row.parm}:${idx}`}
                   className="cand-diff-row"
@@ -414,12 +414,13 @@ export function RuntimeCards({ snapshot }: { snapshot: StudioSnapshot }) {
                   <span>
                     {row.geom_name || row.geom_id}.{row.parm}
                     {row.source === 'link_cascade' && (
-                      <span className="cand-badge-cascade">{t('card.candidate.cascadeBadge')}</span>
+                      <span className="cand-badge-cascade">{t('card.candidate.cascadeBadge')}{row.link ? ` · ${row.link}` : ''}</span>
                     )}
+                    {row.source === 'unknown' && <span> · {t('card.candidate.sourceUnknown')}</span>}
                   </span>
                   <span className="cand-diff-vals">
                     {Number(row.old.toPrecision(4))} → {Number(row.val.toPrecision(4))}
-                    {row.unit ?? ''}
+                    {row.unit === 'native' ? ` ${t('card.candidate.nativeUnits')}` : row.unit ? ` ${row.unit}` : ''}
                   </span>
                 </div>
               ))}
