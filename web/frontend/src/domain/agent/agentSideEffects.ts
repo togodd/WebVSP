@@ -76,7 +76,7 @@ export function inspectEventSideEffects(ev: A3Event, projectId: string | null, r
       (typeof cfgCounts.adv_links === 'number' && cfgCounts.adv_links > 0) ||
       (Array.isArray(data.adv_link_readback) && data.adv_link_readback.length > 0),
   )
-  const parmDiff = normalizeParmDiff({
+  const parmDiff = tool === 'run_python' || 'parameter_diff_base' in data || 'parameter_readback_status' in data ? [] : normalizeParmDiff({
     parm_diff: data.parm_diff,
     readback: data.readback,
     adv_link_readback: data.adv_link_readback,
@@ -91,7 +91,7 @@ export function inspectEventSideEffects(ev: A3Event, projectId: string | null, r
     const patch: Parameters<ReturnType<typeof useCandidateView.getState>['updateSnapshotMeta']>[1] = {}
     if (candRef) patch.candidate_ref = candRef
     if (hasAdvLinks) patch.hasAdvLinks = true
-    if (parmDiff.length) patch.parmDiff = parmDiff
+    if (parmDiff.length && p.ok !== false) patch.parmDiff = parmDiff
     const effectiveConv = convergence ?? convergenceBySha.get(sha)
     if (effectiveConv) patch.convergence = effectiveConv
 

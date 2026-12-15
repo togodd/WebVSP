@@ -176,6 +176,7 @@ async function waitForTurn(baseUrl, threadId, prevCount, tag, timeoutMs, opts = 
     }
     const fresh = events.slice(prevCount)
     const status = data.thread.status
+    if (status === 'waiting_question' && opts.stopOnQuestion) return data
     if (status === 'waiting_question') {
       const qEv = [...fresh].reverse().find(e => e.type === 'question_requested' && !answered.has(e.payload?.id))
       if (qEv) {
@@ -197,7 +198,7 @@ async function waitForTurn(baseUrl, threadId, prevCount, tag, timeoutMs, opts = 
     if (!opts.stopOnApproval && status === 'waiting_approval') {
       const aEv = [...fresh].reverse().find(e => e.type === 'approval_requested' && !answered.has(e.payload?.approval_id))
       const approved = opts.approve ?? (({ tool }) => ['workspace_save_candidate', 'design_candidate_apply'].includes(tool))
-      if (aEv && approved(aEv.payload)) {
+      if (aEv && approved(aEv.payload, fresh)) {
         answered.add(aEv.payload.approval_id)
         console.log(`[${tag}] Auto-approving ${aEv.payload.tool} (${aEv.payload.approval_id})`)
         await apiJson(baseUrl, `/api/agent3/approvals/${encodeURIComponent(aEv.payload.approval_id)}`, {
@@ -487,7 +488,7 @@ function aircraftReview(td, prompt, required, options) {
   return {prompt, ...result, uiIssue: options.issue ?? null, status: td.thread.status}
 }
 
-async function inspectAdbOverlay(page) {
+async function inspectAdbOverlay(page, { candidateEvidence = false, evidenceDir } = {}) {
   const strip = page.locator('[data-testid="deliverable-strip"]')
   const adbPill = strip.locator('.deliverable-pill', { hasText: /\.adb/i }).first()
   const hasAdbPill = await adbPill.waitFor({ state: 'visible', timeout: 8_000 }).then(() => true).catch(() => false)
@@ -503,6 +504,14 @@ async function inspectAdbOverlay(page) {
     metricsFinite = metricVals.length === 3 && metricVals.every(v => v !== '' && Number.isFinite(Number(v)))
   }
   const deck = await inspectAeroDeck(page)
+  if (candidateEvidence) {
+    const marker = page.getByTestId('aero-candidate-snapshot')
+    const titles = await page.locator('[data-testid="aero-performance-pane"] .deck-card > svg circle title').allTextContents()
+    deck.candidateSha = await marker.getAttribute('data-snapshot-sha256', {timeout: 1000}).catch(() => null)
+    deck.alphas = titles.map(label => Number(label.match(/α=([-+\d.]+)°/)?.[1]))
+    if (deck.candidateSha && deck.polarCircles === 3 && JSON.stringify(deck.alphas) === '[0,2,4]') deck.issue = null
+  }
+  if (evidenceDir) await page.screenshot({path: `${evidenceDir}/aero.png`, timeout: 8000}).catch(() => {})
   if (hudVisible) {
     await cpHud.locator('button').first().click().catch(() => {})
   }
@@ -738,19 +747,42 @@ async function runCaseB2(browser, baseUrl) {
   const { page, pageErrors } = await openIsolatedCasePage(ctx, baseUrl, 'B2')
   const state = { threadId: null, lastBody: null }
   await createTurnInterceptor(page, state)
+  const evidenceDir = process.env.WEBVSP_B2_EVIDENCE_DIR
+  const capture = async (name, value) => {
+    if (evidenceDir) await writeFile(`${evidenceDir}/${name}.json`, JSON.stringify(value, null, 2))
+  }
+  const liveState = () => page.evaluate(async () => {
+    const {rawFileName, modelEpoch, rev, dirty, geoms} = await window.__webvspEngine.request('GET','/model')
+    return {rawFileName, modelEpoch, rev, dirty, geoms: geoms.map(({id,name,type}) => ({id,name,type}))}
+  })
   try {
     await uploadAndOpenFixture(page, '../../public/starters/uber2.vsp3', 'r2_uber2.vsp3')
+    await capture('live-before', await liveState())
     const prompt = `当前已打开多旋翼 eVTOL 复合构型 uber2.vsp3（共 24 个部件，含两具巡航螺旋桨 Right_CrzProp 和 Left_CrzProp、12 个升力旋翼、主翼 Wing、平尾 Tail、垂尾 VerticalTail，以及 AVL / Parasite / Airspace / Battery 命名集合）。
 请在冻结副本上完成以下工作，完整保留全部 24 个部件与命名集合，不要从零重建模型：
 1. 使用 vsp_edit 对称修改两具巡航螺旋桨 Right_CrzProp 和 Left_CrzProp：将直径 Diameter 从 5.544 改为 6.0，桨叶数 NumBlade 从 3 改为 4（保持全部 12 个升力旋翼、Wing 与 Fuselage 参数不变）；
 2. 在修改后的候选快照上使用单次并行 vsp_analyze(analyses=["comp_mass", "parasite_drag", "vspaero_sweep"]) 运行质量、零升阻力与 3 点巡航迎角扫角（alpha 0° 到 4°，3 个点；注意在气动扫角时选择适合巡航 VLM 求解的集合如 AVL 或仅升力面集合，避免旋翼导致求解异常）；
 3. 将最终候选保存为工作区副本 /work/r2_uber2_crzprop.vsp3，并汇报修改后的巡航桨尺寸、质量/零升阻力/气动实测数据，同时诚实说明未直接仿真的旋翼滑流干扰与悬停气动局限。`
-    const { td } = await sendPromptAndWait(page, baseUrl, prompt, 'B2', caseTimeoutSec * 1000, state, isolatedDesignWrites({ modelPath: '/work/r2_uber2_crzprop.vsp3' }))
+    await capture('prompt-identity', {sha256: createHash('sha256').update(prompt).digest('hex')})
+    let saveApproved = false
+    const { td } = await sendPromptAndWait(page, baseUrl, prompt, 'B2', caseTimeoutSec * 1000, state, {
+      ...isolatedDesignWrites({ modelPath: '/work/r2_uber2_crzprop.vsp3' }),
+      stopOnQuestion: true,
+      approve: ({tool,args}, events) => {
+        const ref = summarizeEvents(events).lastCandidateRef
+        if (saveApproved || tool !== 'fs_write' || args?.action !== 'save_candidate' ||
+            args.path !== '/work/r2_uber2_crzprop.vsp3' || args.overwrite !== false || !ref || args.candidate_ref !== ref) return false
+        saveApproved = true
+        return true
+      },
+    })
+    await capture('events', td.events)
+    await capture('live-after', await liveState())
     const summary = summarizeEvents(td.events)
     const projectId = td.thread.project_id
     const usage = await fetchProjectUsage(baseUrl, projectId)
     let targetHash = null
-    const adbOverlay = await inspectAdbOverlay(page)
+    const adbOverlay = await inspectAdbOverlay(page, { candidateEvidence: true, evidenceDir })
     const checks = {
       hasCandidate: Boolean(summary.lastCandidateRef),
       parallelBatchUsed: summary.parallelAnalyzeBatches >= 1,
@@ -766,6 +798,7 @@ async function runCaseB2(browser, baseUrl) {
       const candB64 = Buffer.from(await file.arrayBuffer()).toString('base64')
       targetHash = createHash('sha256').update(Buffer.from(candB64, 'base64')).digest('hex')
       const reopened = await reopenInFreshWasm(ctx, pageUrl, candB64, { includeConfig: true })
+      await capture('reopened', reopened)
       const byName = Object.fromEntries(reopened.geometries.map(g => [g.name, g]))
       const rProp = byName.Right_CrzProp?.parms || {}, lProp = byName.Left_CrzProp?.parms || {}
       const liftProp = byName['RightInner_LiftProp-1']?.parms || {}, wing = byName.Wing?.parms || {}
@@ -778,9 +811,10 @@ async function runCaseB2(browser, baseUrl) {
       checks.namedSetsPreserved = ['AVL', 'Parasite', 'Airspace', 'Battery'].every(n => setNames.has(n))
       checks.measured = { geometry_count: reopened.geometry_count, Right_CrzProp: { Diameter: rProp.Diameter ?? null, NumBlade: rProp.NumBlade ?? null }, Left_CrzProp: { Diameter: lProp.Diameter ?? null, NumBlade: lProp.NumBlade ?? null }, adbOverlay }
     }
+    if (evidenceDir) await page.screenshot({path: `${evidenceDir}/final.png`, timeout: 8000}).catch(() => {})
     const passed = td.thread.status === 'idle' && checks.hasCandidate && checks.compMassOk && checks.parasiteDragOk && checks.vspaeroSweepOk && checks.geomCount24 && checks.rightPropEdited && checks.leftPropEdited && checks.liftPropUntouched && checks.wingUntouched && checks.namedSetsPreserved && checks.adbOverlayOk && pageErrors.length === 0
     const review = aircraftReview(td, prompt, aircraftAnalyses, {requireBatch: true, targetHash, path:'/work/r2_uber2_crzprop.vsp3',
-      evidenceChecks: checks.adbOverlayOk && !!targetHash, issue: adbOverlay.overlayIssue ?? adbOverlay.issue ?? (!checks.adbOverlayOk ? 'missing_overlay' : null)})
+      evidenceChecks: checks.adbOverlayOk && !!targetHash && adbOverlay.candidateSha === targetHash, issue: adbOverlay.overlayIssue ?? adbOverlay.issue ?? (!checks.adbOverlayOk ? 'missing_overlay' : null)})
     return { review, passed: passed && review.evidenceComplete === true, status: td.thread.status, wallSec: Number(((performance.now() - t0) / 1000).toFixed(1)), uiPhase: await getPhase(page), usage, ...summary, checks, pageErrors }
   } finally {
     await ctx.close()

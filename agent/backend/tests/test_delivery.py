@@ -478,6 +478,33 @@ def test_frozen_closeout(case):
     '是否可以另存 demo.vsp3？',
     '假设另存 demo.vsp3 呢？',
     '另存 a.vsp3 或 b.vsp3。',
+    '另存 a.vsp3、b.vsp3。',
+    '当前已打开 base.vsp3。可以另存 a.vsp3 吗？',
+    '当前已打开 base.vsp3。另存 a.vsp3。另存 b.vsp3。',
+    '保存 base.vsp3 为 a.vsp3。',
 ])
 def test_no_automatic_destination_for_non_requests(request_text):
     assert loop.delivery.requested_path(request_text) is None
+
+
+def test_requested_destination_distinguishes_open_input_from_output():
+    text = (
+        '当前已打开多旋翼 eVTOL 复合构型 uber2.vsp3（共 24 个部件）。'
+        '请在冻结副本上编辑和分析。'
+        '将最终候选保存为工作区副本 /work/r2_uber2_crzprop.vsp3，并汇报结果。'
+    )
+    assert loop.delivery.requested_path(text) == '/work/r2_uber2_crzprop.vsp3'
+
+    checkpoint = {
+        'editable': {'ref': 'verified-candidate'},
+        'requested_file': '/work/r2_uber2_crzprop.vsp3',
+        'left': {'tool': 1},
+        'remaining_s': 15,
+    }
+    call = loop.delivery.delivery_call(checkpoint, text)
+    assert call['arguments'] == {
+        'action': 'save_candidate',
+        'path': '/work/r2_uber2_crzprop.vsp3',
+        'candidate_ref': 'verified-candidate',
+        'overwrite': False,
+    }

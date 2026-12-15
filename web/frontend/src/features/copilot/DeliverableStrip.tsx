@@ -32,6 +32,7 @@ interface DeliverableItem {
   ref?: string
   casesRef?: string
   polarRef?: string
+  snapshotSha?: string
   ownPolar?: boolean
   code?: string
   scriptPath?: string
@@ -67,20 +68,6 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
     const failedCallIds = new Set<string>()
     const completedCallIds = new Set<string>()
     const engineeringCallIds = new Set<string>()
-    const polarBySnapshot = new Map<string, string>()
-    const recordPolar = (container: Record<string, unknown>, fallbackSnap: string) => {
-      const snap = typeof container.snapshot_sha256 === 'string' && container.snapshot_sha256 ? container.snapshot_sha256 : fallbackSnap
-      if (!snap) return
-      const products = Array.isArray(container.products) ? container.products : []
-      for (const rawProd of products) {
-        const prod = asRecord(rawProd)
-        const ref = typeof prod.artifact_ref === 'string' ? prod.artifact_ref : ''
-        const name = typeof prod.name === 'string' ? prod.name : ''
-        if (ref && /\.polar$/i.test(name)) {
-          polarBySnapshot.set(snap, ref)
-        }
-      }
-    }
     for (const ev of events) {
       if (ev.type === 'tool_result') {
         const p = asRecord(ev.payload)
@@ -93,11 +80,7 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
           if (cid && d.runtime === 'engineering') {
             engineeringCallIds.add(cid)
           }
-          const topSnap = typeof d.snapshot_sha256 === 'string' ? d.snapshot_sha256 : ''
-          recordPolar(d, topSnap)
-          if (Array.isArray(d.batch)) {
-            for (const rawItem of d.batch) recordPolar(asRecord(rawItem), topSnap)
-          }
+
         }
       }
     }
@@ -144,6 +127,7 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
             ref: adbRef,
             casesRef: typeof data.cases_artifact_ref === 'string' ? data.cases_artifact_ref : undefined,
             polarRef: typeof data.polar_artifact_ref === 'string' ? data.polar_artifact_ref : undefined,
+            snapshotSha: typeof data.snapshot_sha256 === 'string' ? data.snapshot_sha256 : undefined,
           })
         }
         const pushProductsAdb = (container: Record<string, unknown>) => {
@@ -171,7 +155,6 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
                 : typeof data.snapshot_sha256 === 'string'
                   ? data.snapshot_sha256
                   : ''
-            const matchedPolar = polarRef ?? (snapSha ? polarBySnapshot.get(snapSha) : undefined)
             const snapLabel =
               typeof container.snapshot_label === 'string' && container.snapshot_label
                 ? `${container.snapshot_label}.adb`
@@ -184,7 +167,8 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
               label: snapLabel,
               ref: foundAdb.ref,
               casesRef,
-              polarRef: matchedPolar,
+              polarRef,
+              snapshotSha: snapSha || undefined,
               ownPolar: Boolean(polarRef),
             })
           }
@@ -342,6 +326,7 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
           adbRef: item.ref,
           casesRef: item.casesRef,
           polarRef: item.polarRef,
+          expectedSnapshotSha: item.snapshotSha,
           name: item.label,
         })
       }

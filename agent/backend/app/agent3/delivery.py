@@ -349,17 +349,22 @@ def delivery_call(cp, text):
 
 def requested_path(text):
     # Propose only a single named destination. A proposal always needs an explicit approval.
-    names = re.findall(r"(?<![\w./-])(?:/work/)?([\w-]+\.vsp3)\b", text, re.I)
-    if len(names) != 1 or not any(
-        not intent
-        and not _DENY.search(part)
-        and not re.search(r"无需|不(?:另存|保存)|\b(?:not|never|don't)\b", part, re.I)
-        and re.search(r"另存|保存|\bsave\b", part, re.I)
-        and names[0] in part
-        for part, intent in _scoped_clauses(text, True)
-    ):
-        return None
-    return "/work/" + names[0]
+    names = []
+    destinations = []
+    for part, intent in _scoped_clauses(text, True):
+        files = re.findall(r"(?<![\w./-])(?:/work/)?([\w-]+\.vsp3)\b", part, re.I)
+        save_intent = re.search(r"另存|保存|\bsave\b", part, re.I)
+        if not save_intent and re.match(r"^(?:当前已打开|currently open(?:ed)?\b)", part, re.I):
+            continue
+        names.extend(files)
+        if (
+            files and save_intent and not intent and not _DENY.search(part)
+            and not re.search(r"无需|不(?:另存|保存)|\b(?:not|never|don't)\b", part, re.I)
+        ):
+            destinations.extend(files)
+    if len(names) == 1 and names == destinations:
+        return "/work/" + names[0]
+    return None
 
 
 def canonical_path(path):
@@ -386,7 +391,7 @@ def saved_file_status(runtime, project_id, saved):
         return "unverified"
 
 
-def report(cp, previous_status="unverified"):
+def report(cp, previous_status="unverified", *, brief=None):
     saved = cp.get("saved")
     previous = cp.get("previous") or {}
     previous_saved = previous.get("saved")
@@ -429,6 +434,18 @@ def report(cp, previous_status="unverified"):
         )
     elif prior := previous.get("analysis"):
         lines.append(f"历史分析版本 {prior['ref']}，本轮需求变更后的适用性待核对。")
+    inputs = (brief or {}).get("inputs") or []
+    if any(re.search(r"任务能量|能量依据|mission energy", text, re.I) for text in inputs):
+        rows = [row for row in brief.get("items", []) if not row.get("superseded_by")]
+        duration = next((row for row in reversed(rows) if row.get("subject") == "duration"), None)
+        if duration and isinstance(duration.get("value"), (int, float)) and duration.get("unit") == "min":
+            lines.append(f"当前训练时长要求为 {duration['value']:g} 分钟。")
+        receipts = (a or {}).get("receipts") or {}
+        if not receipts.get("parasite_drag"):
+            lines.append("寄生阻力缺少本轮有效回执。")
+        if not receipts.get("vspaero_sweep"):
+            lines.append("扫角收敛缺少本轮有效回执。")
+        lines.append("任务分段能量与额外储备尚未在本交付回执中核验。")
     if a or previous.get("analysis"):
         lines.append("设计尚未验证达标，现有证据不足以判定整个设计方向不可行。")
     return "\n".join(lines)

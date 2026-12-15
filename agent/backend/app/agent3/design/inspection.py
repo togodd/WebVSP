@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from xml.etree import ElementTree
+
 from app.agent3.models import ToolResult
 
 from .common import ScopeError, _bind_model, _result
@@ -9,6 +11,41 @@ from .limits import _ANALYSIS_READBACK_KEYS, _BASE_TYPE, _CANDIDATE_TYPE
 from .receipt_schemas import ApplyReceipt, InspectionReceipt
 from .request_schemas import ApplyCandidate, InspectCandidate
 from .validation import _invalid_host
+
+
+_LENGTH = {0: "mm", 1: "cm", 2: "m", 3: "in", 4: "ft", 5: "yd", 6: "unitless"}
+_UNIT_SELECTORS = {
+    "ParasiteDrag.LengthUnit": "ParasiteDragMgr/ParmContainer/ParasiteDrag/LengthUnit",
+    "Vehicle.STEPSettings.LenUnit": "Vehicle/ParmContainer/STEPSettings/LenUnit",
+    "Vehicle.IGESSettings.LenUnit": "Vehicle/ParmContainer/IGESSettings/LenUnit",
+    "Vehicle.Measure.LenUnit": "Vehicle/ParmContainer/Measure/LenUnit",
+}
+
+
+def model_unit_evidence(data: bytes) -> dict:
+    """Read scoped selectors, retaining the distinction between settings and model scale."""
+    hints = {}
+    try:
+        root = ElementTree.fromstring(data)
+    except ElementTree.ParseError:
+        root = None
+    if root is not None:
+        for source, path in _UNIT_SELECTORS.items():
+            element = root.find(path)
+            if element is None:
+                continue
+            try:
+                code = float(element.get("Value", ""))
+            except ValueError:
+                continue
+            if code in _LENGTH:
+                hints[source] = _LENGTH[code]
+    return {
+        "model_length_unit": None,
+        "source": "Frozen VSP3 settings. OpenVSP geometry coordinates are unitless.",
+        "settings": hints,
+        "status": "conflicting_settings" if len(set(hints.values()) - {"unitless"}) > 1 else "unconfirmed",
+    }
 
 
 class InspectionTools:
@@ -23,6 +60,8 @@ class InspectionTools:
             },
             InspectionReceipt,
         )
+        if reply.snapshot_sha256 != item.content_hash:
+            raise _invalid_host(detail="Native inspection did not match the frozen candidate")
         if (reply.sets is not None) != ("sets" in (args.include or [])):
             raise _invalid_host(detail="Native named-set inspection did not match the request")
         if any(geom.summary and geom.summary.type.casefold() != geom.type.casefold() for geom in reply.geometries or []):

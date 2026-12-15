@@ -61,7 +61,7 @@ def evaluate_policy(
     limits = task_limits(store, thread_id)
     if any(limits.get(effect) is False for effect in effects):
         return "deny", "Task prohibits this side effect. For live model reads use inspect_live without a snapshot."
-    if tool_name in {"inspect_live", "vsp_render", "fs_read"} and policy.get("readonly_compute") == "deny":
+    if tool_name in {"inspect_live", "vsp_inspect", "vsp_render", "fs_read"} and policy.get("readonly_compute") == "deny":
         return "deny", "Project forbids read access."
     if Effect.OVERWRITE in effects and not limits.get(Effect.OVERWRITE):
         if policy.get('workspace_write') == 'deny':

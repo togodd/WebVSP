@@ -10,6 +10,7 @@ export const DECK_EN = {
   'aeroDeck.geomsUnit': 'parts',
   'aeroDeck.statusEmpty': 'No model',
   'aeroDeck.statusSynced': 'Synced to model',
+  'aeroDeck.candidatePolar': 'Frozen candidate {sha} · preview',
   'aeroDeck.statusStale': 'Model changed · recalc needed',
   'aeroDeck.flightConditions': 'Flight conditions',
   'aeroDeck.fieldClass': 'Aircraft class',

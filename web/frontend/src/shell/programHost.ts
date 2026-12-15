@@ -5,6 +5,7 @@
 import { createVspaeroProgressTracker } from '../agent/workbench/solverProgress'
 import type { VspModule } from '../api/engineTypes'
 import { registerProgramHostHooks } from '../api/wasmEngine'
+import { useStore } from '../store'
 import { useViewer } from '../viewer/store'
 import { useTaskStore } from './taskStore'
 
@@ -25,7 +26,11 @@ function openViewer(vsp: VspModule, id: number, args: string[], exit: (code: num
   }
   const name = base.split('/').pop() || base
   const text = (b: Uint8Array | null) => (b ? new TextDecoder().decode(b) : '')
-  useViewer.getState().show(name, adb.buffer, text(cases), text(polar), () => exit(0))
+  const model = useStore.getState().tree
+  const version = model?.modelEpochValid && model.modelEpoch && !model.dirty
+    ? { epoch: model.modelEpoch, revision: model.rev }
+    : undefined
+  useViewer.getState().show(name, adb.buffer, text(cases), text(polar), () => exit(0), 0, version)
 }
 
 let installed = false

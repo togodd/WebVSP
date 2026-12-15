@@ -12,6 +12,7 @@ export const DECK_ZH: Record<keyof typeof DECK_EN, string> = {
   'aeroDeck.geomsUnit': '构件',
   'aeroDeck.statusEmpty': '暂无模型',
   'aeroDeck.statusSynced': '已同步当前模型',
+  'aeroDeck.candidatePolar': '冻结候选 {sha} · 预览',
   'aeroDeck.statusStale': '模型已变更 · 需重算',
   'aeroDeck.flightConditions': '工况参数',
   'aeroDeck.fieldClass': '飞行器类型',

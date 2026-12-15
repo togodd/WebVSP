@@ -68,6 +68,8 @@ export function AeroPerformancePane() {
   const tree = useStore((s) => s.tree)
   const bounds = useStore((s) => s.bounds)
   const viewerPolar = useViewer((s) => s.polar)
+  const viewerCandidateVersion = useViewer((s) => s.candidateVersion)
+  const viewerVersion = useViewer((s) => s.modelVersion)
   const projectId = useAgent((s) => s.projectId)
   const agentConnected = useAgent((s) => s.connected)
   const ledger = useLedgerStore((s) => s.ledger)
@@ -124,7 +126,10 @@ export function AeroPerformancePane() {
       (!buildup?.snapshot_sha256 || perf.snapshot_sha256 === buildup.snapshot_sha256),
   )
 
-  const viewerPolarAligned = Boolean(viewerPolar && manualEditCount === 0 && !tree?.dirty)
+  const viewerPolarAligned = Boolean(
+    viewerPolar && viewerVersion && manualEditCount === 0 && tree?.dirty === false &&
+      tree.modelEpochValid && tree.modelEpoch === viewerVersion.epoch && tree.rev === viewerVersion.revision,
+  )
 
   const polarRef = buildupAligned ? (buildup?.polar_artifact_ref ?? null) : null
   const histRef = buildupAligned ? (buildup?.history_artifact_ref ?? null) : null
@@ -224,13 +229,15 @@ export function AeroPerformancePane() {
     }))
   }
 
-  const activePolar = viewerPolarAligned ? viewerPolar : sidecarPolar
-  const polarHasTotalDrag = Boolean(activePolar && activePolar.columns.includes('CDtot'))
+  const candidatePolarSha = viewerCandidateVersion && viewerCandidateVersion.projectId === projectId && viewerPolar
+    ? viewerCandidateVersion.sha256 : null
+  const activePolar = viewerPolarAligned || candidatePolarSha ? viewerPolar : viewerCandidateVersion ? null : sidecarPolar
+  const polarHasTotalDrag = Boolean(!candidatePolarSha && activePolar?.columns.includes('CDtot'))
   const polarPts = useMemo(() => {
     if (!activePolar || activePolar.rows.length < 2) return []
     const cols = activePolar.columns
     const iAoa = cols.indexOf('AoA')
-    const iCl = cols.indexOf('CL')
+    const iCl = cols.includes('CLtot') ? cols.indexOf('CLtot') : cols.indexOf('CL')
     const iCd = cols.indexOf('CDtot') >= 0 ? cols.indexOf('CDtot') : cols.indexOf('CDi')
     if (iCl < 0 || iCd < 0) return []
     const out: Array<{ cl: number; cd: number; alpha: number }> = []
@@ -296,13 +303,11 @@ export function AeroPerformancePane() {
   }
 
   const lenU = displayUnit('m', unitSystem)
-  const areaU = displayUnit('m²', unitSystem)
   const spdU = displayUnit('m/s', unitSystem)
   const massU = displayUnit('kg', unitSystem)
   const pwrU = displayUnit('kW', unitSystem)
   const rngU = displayUnit('km', unitSystem)
   const cLen = (m: number | null | undefined) => (typeof m === 'number' ? convertFromSi(m, 'm', unitSystem).value : null)
-  const cArea = (m2: number | null | undefined) => (typeof m2 === 'number' ? convertFromSi(m2, 'm²', unitSystem).value : null)
   const cSpd = (v: number | null | undefined) => (typeof v === 'number' ? convertFromSi(v, 'm/s', unitSystem).value : null)
   const cMass = (kg: number | null | undefined) => (typeof kg === 'number' ? convertFromSi(kg, 'kg', unitSystem).value : null)
   const cPwr = (kw: number | null | undefined) => (typeof kw === 'number' ? convertFromSi(kw, 'kw', unitSystem).value : null)
@@ -324,9 +329,10 @@ export function AeroPerformancePane() {
           </span>
           <span className="aero-deck-model-meta">
             {geoms.length} {t('aeroDeck.geomsUnit')}
-            {liveBref ? ` · b=${fmt(cLen(liveBref), 3)} ${lenU}` : ''}
-            {liveSref ? ` · S=${fmt(cArea(liveSref), 3)} ${areaU}` : ''}
-            {liveCref ? ` · c=${fmt(cLen(liveCref), 3)} ${lenU}` : ''}
+            {liveBref ? ` · b=${fmt(liveBref, 3)}` : ''}
+            {liveSref ? ` · S=${fmt(liveSref, 3)}` : ''}
+            {liveCref ? ` · c=${fmt(liveCref, 3)}` : ''}
+            {(liveBref || liveSref || liveCref) ? ' (model units)' : ''}
             {liveMassKg ? ` · MTOW=${fmt(cMass(liveMassKg), 4)} ${massU}` : ''}
           </span>
           <span
@@ -484,6 +490,11 @@ export function AeroPerformancePane() {
               </div>
             </div>
 
+            {candidatePolarSha && (
+              <div data-testid="aero-candidate-snapshot" data-snapshot-sha256={candidatePolarSha} title={candidatePolarSha}>
+                {t('aeroDeck.candidatePolar', { sha: candidatePolarSha.slice(0, 12) })}
+              </div>
+            )}
             {polarPts.length >= 2 ? (
               <PolarSvg points={polarPts} />
             ) : (

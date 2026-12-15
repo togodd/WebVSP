@@ -1,10 +1,12 @@
 import { create } from 'zustand'
-import { onEngineEvent, restoreModel, snapshotModel, wasmRequest } from '../api/wasmEngine'
+import type { ModelTree } from '../api/types'
+import { engineStatFile, onEngineEvent, restoreModel, snapshotModel, wasmRequest } from '../api/wasmEngine'
 import { useStore } from '../store'
 
 /**
  * Autosave of the unsaved model in this browser (IndexedDB, one record). After each change the
- * model is copied out; a model with no geoms clears the copy. A reload of an empty session puts
+ * unsaved model is copied out. A clean model with a workspace file needs no recovery copy.
+ * A reload of an empty session puts
  * the copy straight back: the page reopens with the model as it was, with no dialog.
  *
  * Also requests persistent browser storage (navigator.storage.persist) and surfaces
@@ -94,11 +96,14 @@ let queue: Promise<void> = Promise.resolve()
 
 async function save() {
   if (!enabled) return
-  const model = (await wasmRequest('GET', '/model')) as { geoms: unknown[] }
+  const model = (await wasmRequest('GET', '/model')) as ModelTree
   if (!enabled) return
-  if (!model.geoms.length) {
-    await deleteRecord()
-    useAutosaveStatus.setState({ quotaExceeded: false, error: null })
+  const path = model.rawFileName
+  const onDisk = model.dirty === false && path?.startsWith('/work/') &&
+    await engineStatFile(path).catch(() => null)
+  if (!model.geoms.length || onDisk) {
+    if (await readRecord()) await deleteRecord()
+    useAutosaveStatus.setState({ quotaExceeded: false, error: null, lastSavedAt: null })
     return
   }
   const snap = await snapshotModel()
@@ -166,7 +171,7 @@ export function startAutosave() {
   }
 
   onEngineEvent((e) => {
-    if (e.type === 'model_changed') requestSave()
+    if (e.type === 'model_changed' || e.type === 'saved') requestSave()
   })
   void (async () => {
     // Until the restored model is in place, nothing may be written over the copy.

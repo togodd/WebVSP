@@ -1036,7 +1036,8 @@ class NativeRuntime(Runtime):
             previous_status = delivery.saved_file_status(self, thread.project_id, previous)
         if token.is_set() or not self.store.can_dispatch(thread.id, run.id):
             raise Cancelled("stopped before delivery reply")
-        text = delivery.report(cp, previous_status)
+        task = self.tasks.current(thread.id) or {}
+        text = delivery.report(cp, previous_status, brief=task.get("brief"))
         self.store.append_message(
             thread.id, "assistant", text, run_id=run.id, metadata={"origin": "delivery"}
         )

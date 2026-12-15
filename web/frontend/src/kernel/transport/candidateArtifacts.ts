@@ -6,7 +6,8 @@ import { agentFetch, fetchBoundedBytes } from '../../agent/httpClient'
 import { previewIsolatedDesign } from '../../agent/isolatedSweep'
 import { candidateSnapshots, SnapshotCacheMiss } from '../../agent/snapshotStore'
 import { useCandidateView, type CandidateSnapshot } from '../../agent/candidateView'
-import { base64ToBytes } from '../../lib/crypto'
+import { readEngineFile } from '../../api/wasmEngine'
+import { base64ToBytes, sha256Hex } from '../../lib/crypto'
 import { asRecord } from '../../lib/records'
 import { useStore } from '../../store'
 import { useViewer } from '../../viewer/store'
@@ -76,6 +77,34 @@ export interface PreviewCandidateHints {
   convergence?: CandidateConvergence
 }
 
+async function candidateParmDiff(
+  projectId: string,
+  meta: Awaited<ReturnType<typeof fetchArtifactMeta>>,
+  hints?: PreviewCandidateHints,
+): Promise<CandidateParmDiffRow[]> {
+  const data = meta.metadata
+  if (data.source !== 'isolated_python' && !('parameter_diff_base' in data) && !('parameter_readback_status' in data)) {
+    return normalizeParmDiff({
+      parm_diff: data.parm_diff ?? hints?.parmDiff,
+      readback: data.readback,
+      adv_link_readback: data.adv_link_readback,
+    })
+  }
+  const base = asRecord(data.parameter_diff_base)
+  if (data.parameter_readback_status !== 'complete' || !Array.isArray(data.parm_diff) ||
+      typeof base.ref !== 'string' || base.ref === meta.ref ||
+      base.ref !== data.derived_from || base.ref !== data.parent_candidate_id ||
+      typeof base.sha256 !== 'string') return []
+  const rows = normalizeParmDiff({ parm_diff: data.parm_diff })
+  if (rows.length !== data.parm_diff.length || rows.some((row) => !row.parm_id)) return []
+  try {
+    const parent = await fetchArtifactMeta(projectId, base.ref)
+    return parent.digest === base.sha256 ? rows : []
+  } catch {
+    return []
+  }
+}
+
 let previewSeq = 0
 
 /** Cancel any in-flight async candidate preview (e.g. on thread switch). */
@@ -103,11 +132,7 @@ export async function previewProjectCandidate(
       advLinkCount > 0 ||
       (Array.isArray(advReadback) && advReadback.length > 0),
   )
-  const parmDiff = normalizeParmDiff({
-        parm_diff: meta.metadata.parm_diff ?? hints?.parmDiff,
-        readback: meta.metadata.readback,
-        adv_link_readback: advReadback,
-      })
+  const parmDiff = await candidateParmDiff(projectId, meta, hints)
 
   const currentView = useCandidateView.getState()
   const preservedConvergence =
@@ -211,20 +236,55 @@ export async function openProjectAdbArtifact(args: {
   adbRef: string
   casesRef?: string | null
   polarRef?: string | null
+  expectedSnapshotSha?: string
   name?: string
 }): Promise<void> {
-  const { projectId, adbRef, casesRef, polarRef, name } = args
-  const [adbBytes, casesBytes, polarBytes] = await Promise.all([
-    fetchArtifactBytes(artifactRawPath(projectId, adbRef)),
-    casesRef ? fetchArtifactBytes(artifactRawPath(projectId, casesRef)).catch(() => null) : null,
-    polarRef ? fetchArtifactBytes(artifactRawPath(projectId, polarRef)).catch(() => null) : null,
+  const { projectId, adbRef, casesRef, polarRef, expectedSnapshotSha, name } = args
+  const model = useStore.getState().tree
+  const [adbMeta, casesMeta, polarMeta] = await Promise.all([
+    fetchArtifactMeta(projectId, adbRef),
+    casesRef ? fetchArtifactMeta(projectId, casesRef) : null,
+    polarRef ? fetchArtifactMeta(projectId, polarRef) : null,
   ])
+  const sha = adbMeta.metadata.snapshot_sha256
+  const sourceRef = adbMeta.metadata.source_ref
+  const matches = (meta: Awaited<ReturnType<typeof fetchArtifactMeta>>) =>
+    meta.metadata.snapshot_sha256 === sha && meta.metadata.source_ref === sourceRef &&
+    meta.metadata.analysis === adbMeta.metadata.analysis
+  if ((expectedSnapshotSha && expectedSnapshotSha !== sha) ||
+      (casesMeta && !matches(casesMeta)) || (polarMeta && !matches(polarMeta))) {
+    useViewer.getState().close()
+    throw new Error('Aerodynamic artifacts do not match the analysis snapshot.')
+  }
+  const matchingPolar = !!polarMeta && typeof sha === 'string' && /^[a-f0-9]{64}$/.test(sha)
+  const source = matchingPolar && typeof sourceRef === 'string'
+    ? await fetchArtifactMeta(projectId, sourceRef).catch(() => null) : null
+  if (source && source.digest !== sha) {
+    useViewer.getState().close()
+    throw new Error('Aerodynamic artifacts do not match the source snapshot checksum.')
+  }
+  const candidateVersion = source?.type === 'design_candidate_vsp3' && typeof sha === 'string'
+    ? { projectId, sha256: sha } : undefined
+  const [adbBytes, casesBytes, polarBytes, diskSha] = await Promise.all([
+    fetchArtifactBytes(`${adbMeta.path}/raw`, adbMeta.digest),
+    casesMeta ? fetchArtifactBytes(`${casesMeta.path}/raw`, casesMeta.digest) : null,
+    polarMeta ? fetchArtifactBytes(`${polarMeta.path}/raw`, polarMeta.digest) : null,
+    matchingPolar && model?.dirty === false && model.rawFileName?.startsWith('/work/')
+      ? readEngineFile(model.rawFileName).then(sha256Hex).catch(() => null) : null,
+  ])
+  const version = matchingPolar && diskSha === sha && model?.modelEpochValid && model.modelEpoch
+    ? { epoch: model.modelEpoch, revision: model.rev }
+    : undefined
   const dec = new TextDecoder()
   const buf = adbBytes.buffer.slice(adbBytes.byteOffset, adbBytes.byteOffset + adbBytes.byteLength) as ArrayBuffer
   useViewer.getState().show(
     name || 'VSPAERO.adb',
     buf,
     casesBytes ? dec.decode(casesBytes) : '',
-    polarBytes ? dec.decode(polarBytes) : '',
+    polarBytes && (matchingPolar || !sha) ? dec.decode(polarBytes) : '',
+    undefined,
+    0,
+    version,
+    version ? undefined : candidateVersion,
   )
 }

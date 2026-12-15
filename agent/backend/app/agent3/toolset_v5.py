@@ -1,4 +1,4 @@
-"""Clean single-layer atomic toolset (v5): 7 orthogonal primitives, zero dual-layer facades.
+"""Clean single-layer atomic toolset (v5): 8 orthogonal primitives, zero dual-layer facades.
 
 Tools:
   1. run_python   — Execute Python (`openvsp`/`vspkit` on Native/WASM OR `aerolib` multi-physics+ledger on backend)
@@ -8,6 +8,7 @@ Tools:
   5. fs_write     — Workspace CRUD, deterministic line-range edits, candidate save, model open & live apply
   6. ask_user     — Unconstrained human clarification when requirements are ambiguous
   7. inspect_live — Native read without a model snapshot
+  8. vsp_inspect — Read the exact frozen candidate
 """
 from __future__ import annotations
 
@@ -23,6 +24,8 @@ from app.agent3.design.analysis_options import AnalyzeInput, FlowSpec, Reference
 from app.agent3.design.analysis_tool import execute as run_native_analysis
 from app.agent3.design.common import Number, ScopeError, _failure
 from app.agent3.design.limits import _BASE_TYPE
+from app.agent3.design.inspection import model_unit_evidence
+from app.agent3.design.request_schemas import InspectCandidate
 from app.agent3.design.operation_schemas import Snapshot
 from app.agent3.design.python_tool import PythonInput
 from app.agent3.design.python_tool import execute as run_vsp_python
@@ -54,7 +57,7 @@ from app.primitives import CadExportFormat, NativeAnalysisName
 class LiveRead(BaseModel):
     model_config = ConfigDict(extra="forbid")
     geometry: str | None = Field(default=None, min_length=1, max_length=512)
-    parameter_names: list[str] = Field(default_factory=list, max_length=48)
+    parameter_names: list[str] | None = Field(default=None, max_length=48)
     version: str | None = None
 
 
@@ -485,9 +488,29 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
     def inspect_live(raw_args):
         return design_ctx.inspect_live(**LiveRead.model_validate(raw_args).model_dump())
 
+    def inspect_candidate(raw_args):
+        args = InspectCandidate.model_validate(raw_args)
+        try:
+            item = design_ctx.project_snapshot(args.candidate_ref)
+            result = design_ctx.inspect(args)
+            if result.ok and result.data:
+                result.data["unit_evidence"] = model_unit_evidence(
+                    design_ctx.state.artifacts.read_bytes(item.content_hash)
+                )
+            return result
+        except ScopeError as err:
+            return _failure(err)
+
     specs: list[tuple[ToolSpec, Any, Any]] = [
+        (ToolSpec(name="vsp_inspect", family="compute", effect="read", approval="auto",
+                  description="Read frozen candidate_ref and SHA-256, native geometry IDs/types/values and unit evidence. "
+                  "Before planning a VLM solve, request include=['sets','summary'], limit=50 and include_analysis_settings=true "
+                  "to see exact set members and stored reference quantities. OpenVSP has no global GetLengthUnit. "
+                  "Saved native analysis and CAD export unit selectors can disagree or be defaults. "
+                  "Use a supported scale with a cited source or clarify an uncertain scale.",
+                  parameters=_clean_json_schema(InspectCandidate), timeout_s=60), inspect_candidate, InspectCandidate.model_validate),
         (ToolSpec(name="inspect_live", family="compute", effect="read", approval="auto",
-                  description="Read the current live native model without writes or snapshots: geometries, sets, modes, AdvLink names/count. Pass geometry (unique name or ID) and parameter_names for native parameter values. Reuse returned version on subsequent reads.",
+                  description="Read the current live native model without writes or snapshots: geometries, sets, modes, AdvLink names/count. Pass geometry (unique name or ID) and parameter_names for native parameter values. Pin version across reads of the same open model in this turn. After a reopen or stale version, omit version to read the current model.",
                   parameters=_clean_json_schema(LiveRead), timeout_s=60), inspect_live, LiveRead.model_validate),
         (
             ToolSpec(
@@ -514,6 +537,11 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
                 description=(
                     "Run one or more native OpenVSP analyses in parallel on a frozen snapshot "
                     "(comp_mass, parasite_drag, vspaero_sweep, vspaero_stability, wave_drag, blade_element, export_cad, etc.). "
+                    "Use vsp_inspect first on the frozen candidate to check the model scale and actual set membership. "
+                    "For thin-only VLM select a wing/tail-only user set. If needed add a new set with "
+                    "vk.geometry_set(name, wing_ids) in run_python on the candidate, preserving existing sets. "
+                    "Freeze the final edited candidate before running a single batch on it. "
+                    "Flow uses SI and reference dimensions use the declared native length unit. "
                     "Use the returned metrics (results_by_analysis for a batch) and evidence artifact_refs in your report. "
                     "Read the full artifact via aero.artifacts.read_json(ref) only for required details absent from the receipt."
                 ),

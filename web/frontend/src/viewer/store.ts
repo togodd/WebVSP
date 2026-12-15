@@ -1,6 +1,16 @@
 import { create } from 'zustand'
 import { AdbFile, parseCases, parsePolar, type AdbCaseInfo, type Polar } from './adb'
 
+export interface ViewerModelVersion {
+  epoch: string
+  revision: number
+}
+
+interface ViewerCandidateVersion {
+  projectId: string
+  sha256: string
+}
+
 export type AdbQuantity = 'cp' | 'cpSteady' | 'cpUnsteady' | 'gamma' | 'shaded'
 
 export interface ViewerDisplayOptions {
@@ -23,6 +33,8 @@ interface ViewerState extends ViewerDisplayOptions {
   cases: AdbCaseInfo[]
   /** Coefficients per case, from <model>.polar (if there is one) */
   polar: Polar | null
+  modelVersion: ViewerModelVersion | null
+  candidateVersion: ViewerCandidateVersion | null
   error: string | null
   onClose: (() => void) | null
   /** Active solution case index (0-based). */
@@ -31,7 +43,7 @@ interface ViewerState extends ViewerDisplayOptions {
   setQuantity: (quantity: AdbQuantity) => void
   setDisplayOption: <K extends keyof ViewerDisplayOptions>(key: K, value: ViewerDisplayOptions[K]) => void
   /** Show results: the .adb bytes, and the .adb.cases and .polar text. */
-  show: (name: string, adb: ArrayBuffer, casesText: string, polarText: string, onClose?: () => void, initialCase?: number) => void
+  show: (name: string, adb: ArrayBuffer, casesText: string, polarText: string, onClose?: () => void, initialCase?: number, modelVersion?: ViewerModelVersion, candidateVersion?: ViewerCandidateVersion) => void
   close: () => void
 }
 
@@ -53,6 +65,8 @@ export const useViewer = create<ViewerState>((set, get) => ({
   adb: null,
   cases: [],
   polar: null,
+  modelVersion: null,
+  candidateVersion: null,
   error: null,
   onClose: null,
   caseIndex: 0,
@@ -65,7 +79,7 @@ export const useViewer = create<ViewerState>((set, get) => ({
   },
   setQuantity: (quantity) => set({ quantity, manualRange: null }),
   setDisplayOption: (key, value) => set({ [key]: value } as Partial<ViewerState>),
-  show: (name, adb, casesText, polarText, onClose, initialCase = 0) => {
+  show: (name, adb, casesText, polarText, onClose, initialCase = 0, modelVersion, candidateVersion) => {
     get().onClose?.()
     try {
       const adbFile = new AdbFile(adb)
@@ -78,6 +92,8 @@ export const useViewer = create<ViewerState>((set, get) => ({
         adb: adbFile,
         cases,
         polar: parsePolar(polarText),
+        modelVersion: modelVersion ?? null,
+        candidateVersion: candidateVersion ?? null,
         caseIndex: index,
         error: null,
         onClose: onClose ?? null,
@@ -91,6 +107,8 @@ export const useViewer = create<ViewerState>((set, get) => ({
         adb: null,
         cases: [],
         polar: null,
+        modelVersion: null,
+        candidateVersion: null,
         caseIndex: 0,
         error: err instanceof Error ? err.message : String(err),
         onClose: onClose ?? null,
@@ -105,6 +123,8 @@ export const useViewer = create<ViewerState>((set, get) => ({
       adb: null,
       cases: [],
       polar: null,
+      modelVersion: null,
+      candidateVersion: null,
       caseIndex: 0,
       error: null,
       onClose: null,

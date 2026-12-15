@@ -337,7 +337,10 @@ class ReferenceSpec(Strict):
     parasite_drag_set: int | None = Field(default=None, ge=0, le=999, description="OpenVSP set for parasite drag only. Does not select geometry for CompGeom, MassProp, WaveDrag or VSPAERO.")
     mass_set: int | None = Field(default=None, ge=0, le=999, description="OpenVSP MassProp set; 0 selects all geometries. Does not override the separate CompGeom set.")
     lifting_set: int | None = Field(default=None, ge=0, le=999, description="Integer OpenVSP thin lifting set index.")
-    length_unit: Literal["m", "ft", "native"] = "m"
+    length_unit: Literal["m", "ft", "native"] = Field(
+        default="m", description="Physical scale of native geometry. Explicit m or ft is required for coupled mass, "
+        "parasite drag and VSPAERO. sref is in this unit squared and bref/cref in this unit. FlowSpec is SI."
+    )
     mass_mode: Literal["stored", "effective_solid"] = "stored"
     stored_mass_unit: Literal["kg", "lbm", "slug"] = "kg"
     densities_kg_m3: dict[str, float] | None = None
@@ -402,6 +405,9 @@ def _apply_declarative_flow_and_reference(
     bopts = {k: dict(v) for k, v in batch_opts.items()}
     requested = list(analyses) if analyses else ([opts["analysis"]] if opts.get("analysis") else [])
 
+    uses_feet = ref is not None and ref.length_unit == "ft"
+    meters_per_unit = 0.3048 if uses_feet else 1.0
+
     # Derive ISA atmospheric state once via SSOT ambiance + Sutherland's law.
     derived_vinf: float | None = None
     derived_mach: float | None = None
@@ -460,18 +466,26 @@ def _apply_declarative_flow_and_reference(
             or existing.get("FreestreamPropChoice") == 5
             or shared_settings_raw.get("FreestreamPropChoice") == 5
         )
-        pd_defaults: dict[str, Any] = {"LengthUnit": 2, "AltLengthUnit": 1, "FreestreamPropChoice": 0}
+        pd_defaults: dict[str, Any] = {
+            "LengthUnit": 4 if uses_feet else 2,
+            "AltLengthUnit": 0 if uses_feet else 1,
+            "FreestreamPropChoice": 0,
+        }
         if not caller_uses_mach_or_rel:
-            pd_defaults["VelocityUnit"] = 1
+            pd_defaults["VelocityUnit"] = 0 if uses_feet else 1
         if flow is not None:
             flow_has_explicit_alt = isinstance(flow_raw, dict) and "altitude_m" in flow_raw
             if flow_has_explicit_alt or not ({"Altitude", "Alt", "alt", "altitude", "altitude_m", "alt_m", "Hinf"} & explicit_pd_keys):
-                pd_defaults["Altitude"] = float(flow.altitude_m)
+                pd_alt_unit = existing.get("AltLengthUnit", shared_settings_raw.get("AltLengthUnit", pd_defaults["AltLengthUnit"]))
+                pd_defaults["Altitude"] = float(flow.altitude_m) / (0.3048 if pd_alt_unit == 0 else 1.0)
             if derived_vinf is not None and not caller_uses_mach_or_rel and not ({"Vinf", "vinf"} & explicit_pd_keys):
-                pd_defaults["Vinf"] = round(derived_vinf, 6)
+                pd_speed_unit = existing.get("VelocityUnit", shared_settings_raw.get("VelocityUnit", pd_defaults["VelocityUnit"]))
+                pd_defaults["Vinf"] = round(derived_vinf / (0.3048 if pd_speed_unit == 0 else 1.0), 6)
         if ref is not None:
             if ref.sref is not None and not ({"Sref", "sref", "ref_area", "RefArea", "S_ref"} & explicit_pd_keys):
-                pd_defaults["Sref"] = float(ref.sref)
+                pd_length_unit = existing.get("LengthUnit", shared_settings_raw.get("LengthUnit", pd_defaults["LengthUnit"]))
+                pd_meters_per_unit = {0: 0.001, 1: 0.01, 2: 1.0, 3: 0.0254, 4: 0.3048, 5: 0.9144}.get(pd_length_unit, meters_per_unit) if type(pd_length_unit) is int else meters_per_unit
+                pd_defaults["Sref"] = float(ref.sref) * (meters_per_unit / pd_meters_per_unit) ** 2
                 pd_defaults["RefFlag"] = 0
             pd_set = ref.parasite_drag_set if ref.parasite_drag_set is not None else ref.oml_set
             if pd_set is not None and not ({"GeomSet", "geom_set"} & explicit_pd_keys):
@@ -521,19 +535,21 @@ def _apply_declarative_flow_and_reference(
     # 4) Populate VSPAERO settings + conditions from flow + reference
     if any(a in _VSPAERO_ANALYSES for a in requested):
         vs_defaults: dict[str, Any] = {}
+        # VSPAERO takes unlabelled dimensional inputs in the model's length units.
+        density_scale = meters_per_unit**3 / 14.5939029372 if uses_feet else 1.0
         if flow is not None:
             if derived_vinf is not None:
-                vs_defaults["Vinf"] = round(derived_vinf, 6)
+                vs_defaults["Vinf"] = round(derived_vinf / meters_per_unit, 6)
             if derived_mach is not None:
                 vs_defaults["MachStart"] = round(derived_mach, 6)
             if derived_rho is not None:
-                vs_defaults["Rho"] = round(derived_rho, 6)
+                vs_defaults["Rho"] = round(derived_rho * density_scale, 9 if uses_feet else 6)
             if flow.beta_deg != 0.0:
                 vs_defaults["BetaStart"] = float(flow.beta_deg)
             if flow.re_cref is not None:
                 vs_defaults["ReCref"] = float(flow.re_cref)
             elif derived_re_l is not None and ref is not None and ref.cref is not None:
-                vs_defaults["ReCref"] = round(derived_re_l * float(ref.cref), 2)
+                vs_defaults["ReCref"] = round(derived_re_l * float(ref.cref) * meters_per_unit, 2)
             if flow.wake_iter is not None:
                 vs_defaults["WakeNumIter"] = int(flow.wake_iter)
         if ref is not None:
@@ -604,6 +620,15 @@ class AnalyzeInput(Strict):
             {k: normalize_option_entry(v, k) for k, v in out["batch_options"].items() if isinstance(v, dict)}
             if isinstance(out.get("batch_options"), dict) else {}
         )
+        if isinstance(analyses, list) and {"comp_mass", "parasite_drag", "vspaero_sweep"}.issubset(
+            name for name in analyses if isinstance(name, str)
+        ):
+            reference = out.get("reference")
+            if not isinstance(reference, dict) or reference.get("length_unit") not in ("m", "ft"):
+                raise ValueError(
+                    "Coupled mass, parasite drag and VSPAERO require explicit reference.length_unit (m or ft). "
+                    "Read the frozen model's unit evidence with vsp_inspect. Clarify the scale if it is unknown."
+                )
         options, batch_opts = _apply_declarative_flow_and_reference(
             analyses if isinstance(analyses, list) else None,
             options,

@@ -134,6 +134,7 @@ export function BranchFilesList({ filter }: { filter: string }) {
     }
     if (file.ext === 'adb') {
       void run(async () => {
+        const model = useStore.getState().tree
         const bytes = await readEngineFile(file.path)
         const base = file.path.replace(/\.adb$/i, '')
         const casesBytes = await readEngineFile(`${base}.adb.cases`).catch(() => null)
@@ -145,6 +146,11 @@ export function BranchFilesList({ filter }: { filter: string }) {
           buf,
           casesBytes ? dec.decode(casesBytes) : '',
           polarBytes ? dec.decode(polarBytes) : '',
+          undefined,
+          0,
+          model?.modelEpochValid && model.modelEpoch && !model.dirty
+            ? { epoch: model.modelEpoch, revision: model.rev }
+            : undefined,
         )
       })
       return

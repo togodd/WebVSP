@@ -11,7 +11,7 @@ import { create } from 'zustand'
 import { registerApplyHistorySyncHook, undoCandidateApply, useCandidateApply } from '../../agent/candidateApply'
 import { api } from '../../api/client'
 import type { ModelTree, NativeUndoStep } from '../../api/types'
-import { restoreCheckpointModel, snapshotModel } from '../../api/wasmEngine'
+import { readEngineFile, restoreCheckpointModel, snapshotModel } from '../../api/wasmEngine'
 import { useStore } from '../../store'
 import { rebindPinnedEpoch } from '../relay/relayStore'
 
@@ -165,7 +165,11 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
     const gen = historyGen
     captureInFlight = true
     try {
-      const snap = await snapshotModel()
+      const path = tree.rawFileName
+      const savedBytes = kind === 'baseline' && tree.dirty === false && path?.startsWith('/work/')
+        ? await readEngineFile(path).catch(() => null)
+        : null
+      const snap = savedBytes ? { bytes: savedBytes, name: path } : await snapshotModel()
       if (gen !== historyGen) return null
       const ckpt: HistoryCheckpoint = {
         id: `ckpt_${nextCheckpointSeq++}`,

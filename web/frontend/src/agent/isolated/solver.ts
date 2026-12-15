@@ -26,7 +26,7 @@ export async function validateGeometrySets(model: ModelQueries, geomSet: number,
   const overlap = (members.get(geomSet) ?? []).filter(id => thinIds.has(id))
   const invalid = requested.filter(index => index !== -1 && !valid(index))
   const empty = requested.filter(index => index !== -1 && members.get(index)?.length === 0)
-  const code = invalid.length ? 'INVALID_GEOM_SET'
+  const setError = invalid.length ? 'INVALID_GEOM_SET'
     : empty.length || requested.every(index => index === -1) ? 'EMPTY_GEOM_SET'
     : overlap.length ? 'OVERLAPPING_GEOM_SETS' : undefined
   const { geoms } = thin.length || overlap.length ? await model.geometryTree() : { geoms: [] }
@@ -39,6 +39,7 @@ export async function validateGeometrySets(model: ModelQueries, geomSet: number,
     geometry: describe(thickBodies.map(part => part.id)),
     next_action: 'Check the surface representation. Move thick bodies to a disjoint GeomSet if they should be panelled.',
   } : undefined
+  const code = setError ?? (geomSet === -1 && thickBodies.length ? 'THICK_BODY_IN_THIN_SET' : undefined)
   if (!code) return {
     ...diagnostic,
     thick_members: members.get(geomSet) ?? [],
@@ -56,6 +57,7 @@ export async function validateGeometrySets(model: ModelQueries, geomSet: number,
   const setSummary = nonempty_sets.map(s => `${s.index}:${s.name}(${s.member_count})`).join(', ') || 'none'
   const message = code === 'INVALID_GEOM_SET' ? `Native geometry set index out of range: ${invalid.join(', ')}. Nonempty sets on this snapshot: [${setSummary}].`
     : code === 'OVERLAPPING_GEOM_SETS' ? `Thick set GeomSet=${geomSet} and thin set ThinGeomSet=${thinSet} share ${overlap.length} part(s). Nonempty sets on this snapshot: [${setSummary}]. To disable the thick set for thin VLM, explicitly pass settings.GeomSet=-1 alongside settings.ThinGeomSet=<lifting-only set index> (do NOT leave GeomSet=0/All).`
+    : code === 'THICK_BODY_IN_THIN_SET' ? `Thin-only VLM set ${thinSet} contains thick bodies: ${thickBodies.map(g => g.name).join(', ')}.`
     : empty.length ? `Requested native set(s) ${empty.join(', ')} contain no geometry. Nonempty sets on this snapshot: [${setSummary}].`
     : 'Both GeomSet and ThinGeomSet are -1 (disabled).'
   throw geometryFailure(code, 'preflight', message,
