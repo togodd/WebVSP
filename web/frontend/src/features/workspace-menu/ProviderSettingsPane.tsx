@@ -22,6 +22,14 @@ import { Button } from '../../design-system/primitives'
 import { useAgentStore } from '../../domain/agent/agentStore'
 import { useT } from '../../i18n'
 import { randomUuid } from '../../lib/crypto'
+import {
+  createProviderDraftGuard,
+  mergeFetchedModelsIntoDraft,
+  nextDraftRowKey,
+  normalizeDraftModel,
+  toDraftRow,
+  type DraftModelRow,
+} from './providerDraftGuard'
 
 interface ProviderSettingsPaneProps {
   busy: boolean
@@ -34,17 +42,6 @@ interface ModelProbeState {
   result?: ModelTestResult
   errorCode?: string
   errorMessage?: string
-}
-
-interface DraftModelRow extends CatalogModel {
-  _rowKey: string
-}
-
-let draftRowCounter = 1
-
-function nextDraftRowKey(): string {
-  draftRowCounter += 1
-  return `mrow_${draftRowCounter}`
 }
 
 function formatHeadersText(headers: Record<string, string> | undefined): string {
@@ -77,27 +74,6 @@ function makeGatewayId(existing: ProviderCatalogItem[]): string {
   return `gw_${Date.now().toString(36)}`
 }
 
-function normalizeDraftModel(m: CatalogModel): CatalogModel {
-  return {
-    id: m.id.trim(),
-    label: (m.label || m.id).trim(),
-    context_window: typeof m.context_window === 'number' && m.context_window >= 8192 ? Math.round(m.context_window) : 131_072,
-    max_output_tokens: m.max_output_tokens ?? null,
-    capabilities: Array.isArray(m.capabilities) ? m.capabilities : [],
-    vision: m.vision ?? 'auto',
-    enabled: m.enabled !== false,
-    context_window_manual: Boolean(m.context_window_manual),
-    supported_reasoning_efforts: m.supported_reasoning_efforts,
-  }
-}
-
-function toDraftRow(m: CatalogModel, existingKey?: string): DraftModelRow {
-  return {
-    ...normalizeDraftModel(m),
-    _rowKey: existingKey ?? nextDraftRowKey(),
-  }
-}
-
 export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSettingsPaneProps) {
   const t = useT()
   const loadStoreProviders = useAgentStore((s) => s.loadProviders)
@@ -125,8 +101,7 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
   const [expandedModelKey, setExpandedModelKey] = useState<string | null>(null)
   const [probes, setProbes] = useState<Record<string, ModelProbeState>>({})
   const [expandedDiagKey, setExpandedDiagKey] = useState<string | null>(null)
-  const probeEpochRef = useRef(0)
-  const activeGatewayRef = useRef('')
+  const guardRef = useRef(createProviderDraftGuard())
 
   // Embedder state (collapsed at bottom)
   const [embedder, setEmbedder] = useState<EmbedderConfig | null>(null)
@@ -135,8 +110,7 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
   const [embModel, setEmbModel] = useState('')
 
   const loadGatewayIntoDraft = (item: ProviderCatalogItem) => {
-    probeEpochRef.current += 1
-    activeGatewayRef.current = item.id
+    guardRef.current.switchGateway(item.id)
     setIsCreating(false)
     setSelectedId(item.id)
     setName(item.name)
@@ -156,8 +130,7 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
 
   const openBlankGatewayForm = (existingList: ProviderCatalogItem[]) => {
     const freshId = makeGatewayId(existingList)
-    probeEpochRef.current += 1
-    activeGatewayRef.current = freshId
+    guardRef.current.switchGateway(freshId)
     setIsCreating(true)
     setSelectedId(freshId)
     setName('')
@@ -209,7 +182,7 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
   const isFixed = Boolean(activeProvider?.fixed)
 
   const invalidateAllProbes = () => {
-    probeEpochRef.current += 1
+    guardRef.current.invalidateConnection()
     setProbes({})
     setExpandedDiagKey(null)
   }
@@ -223,12 +196,14 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
     if (item.id === selectedId && !isCreating) return
     if (!confirmDiscardIfDirty()) return
     loadGatewayIntoDraft(item)
+    setBusy(false)
   }
 
   const startNewGateway = () => {
     if (isFixed) return
     if (!confirmDiscardIfDirty()) return
     openBlankGatewayForm(providers)
+    setBusy(false)
   }
 
   const parseDraftTimeout = (): number | null => {
@@ -259,6 +234,7 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
         : cleanModels.find((m) => m.enabled !== false)?.id ?? cleanModels[0]?.id ?? ''
 
     setBusy(true)
+    const saveToken = guardRef.current.beginFetch()
     try {
       const updated = await agent3.saveNamedProvider(targetId, {
         name: name.trim() || activeProvider?.name || targetId,
@@ -282,15 +258,22 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
         const exists = list.some((p) => p.id === updated.id)
         return exists ? list.map((p) => (p.id === updated.id ? updated : p)) : [updated, ...list]
       })
-      loadGatewayIntoDraft(updated)
+      if (guardRef.current.isFetchCurrent(saveToken)) {
+        loadGatewayIntoDraft(updated)
+        setBusy(false)
+        setStatus(t('settings.providerSaved', { name: updated.name }))
+      }
       void loadStoreProviders()
-      setStatus(t('settings.providerSaved', { name: updated.name }))
       return updated
     } catch (err) {
-      setStatus(err instanceof Error ? err.message : String(err))
+      if (guardRef.current.isFetchCurrent(saveToken)) {
+        setStatus(err instanceof Error ? err.message : String(err))
+      }
       return null
     } finally {
-      setBusy(false)
+      if (guardRef.current.isFetchCurrent(saveToken)) {
+        setBusy(false)
+      }
     }
   }
 
@@ -327,6 +310,7 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
       setStatus(t('settings.provider.invalidHeader', { line: parsedHeaders.invalidLine }))
       return
     }
+    const fetchToken = guardRef.current.beginFetch()
     setBusy(true)
     try {
       const res = await agent3.fetchModels({
@@ -337,38 +321,18 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
         verify_tls: !skipTls,
         extra_headers: parsedHeaders.headers,
       })
-      // Merge into current unsaved draft while preserving any edited model fields & stable row keys.
-      const existingById = new Map(models.map((m) => [m.id, m]))
-      const merged: DraftModelRow[] = []
-      const seen = new Set<string>()
-      for (const raw of res.models) {
-        const norm = normalizeDraftModel(raw)
-        if (!norm.id || seen.has(norm.id)) continue
-        seen.add(norm.id)
-        const prev = existingById.get(norm.id)
-        if (prev) {
-          merged.push({
-            ...prev,
-            context_window:
-              prev.context_window_manual || prev.context_window !== 131_072
-                ? prev.context_window
-                : norm.context_window,
-            supported_reasoning_efforts: norm.supported_reasoning_efforts,
-          })
-        } else {
-          merged.push(toDraftRow(norm))
-        }
-      }
-      for (const prev of models) {
-        if (prev.id && !seen.has(prev.id)) merged.push(prev)
-      }
-      setModels(merged)
+      // Drop stale responses if user switched gateways, edited connection fields, or started a newer fetch.
+      if (!guardRef.current.isFetchCurrent(fetchToken)) return
+      setModels((prevModels) => mergeFetchedModelsIntoDraft(prevModels, res.models))
       setDirty(true)
       setStatus(t('settings.modelsFetched', { count: res.fetched_count ?? res.models.length }))
     } catch (err) {
+      if (!guardRef.current.isFetchCurrent(fetchToken)) return
       setStatus(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusy(false)
+      if (guardRef.current.isFetchCurrent(fetchToken)) {
+        setBusy(false)
+      }
     }
   }
 
@@ -393,7 +357,7 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
     const target = models[idx]
     if (!target) return
     if (invalidateProbe) {
-      probeEpochRef.current += 1
+      guardRef.current.invalidateRowProbe(target._rowKey)
       setProbes((p) => {
         if (!(target._rowKey in p)) return p
         const copy = { ...p }
@@ -410,6 +374,7 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
     const target = models[idx]
     setModels((prev) => prev.filter((_, i) => i !== idx))
     if (target) {
+      guardRef.current.invalidateRowProbe(target._rowKey)
       setExpandedModelKey((cur) => (cur === target._rowKey ? null : cur))
       setExpandedDiagKey((cur) => (cur === target._rowKey ? null : cur))
       setProbes((p) => {
@@ -431,8 +396,7 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
       return
     }
     const rowKey = model._rowKey
-    const reqEpoch = probeEpochRef.current
-    const reqGateway = activeGatewayRef.current
+    const probeToken = guardRef.current.beginRowProbe(rowKey)
     setProbes((prev) => ({ ...prev, [rowKey]: { running: true } }))
     try {
       const res = await agent3.testProvider({
@@ -446,10 +410,10 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
         extra_headers: parsedHeaders.headers,
         thinking_protocol: protocol,
       })
-      if (probeEpochRef.current !== reqEpoch || activeGatewayRef.current !== reqGateway) return
+      if (!guardRef.current.isRowProbeCurrent(probeToken)) return
       setProbes((prev) => ({ ...prev, [rowKey]: { running: false, result: res } }))
     } catch (err) {
-      if (probeEpochRef.current !== reqEpoch || activeGatewayRef.current !== reqGateway) return
+      if (!guardRef.current.isRowProbeCurrent(probeToken)) return
       let errorCode = 'PROVIDER_TEST_FAILED'
       let errorMessage = err instanceof Error ? err.message : String(err)
       if (err instanceof AgentHttpError) {
