@@ -6,6 +6,7 @@ import asyncio
 import json
 import re
 from collections.abc import AsyncIterator
+from types import SimpleNamespace
 from typing import Any
 
 from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
@@ -55,39 +56,53 @@ def _serialize_thread(state, store, thread) -> dict[str, Any]:
     return data
 
 
-def _prepare_run_snapshot(
+def _prepare_run_snapshot_in_tx(
     state,
     store,
-    thread,
+    connection,
+    thread_row: dict[str, Any],
     *,
     requested_effort: str | None = None,
-) -> dict[str, Any] | None:
-    cfg, err_code, err_msg = resolve_thread_binding(state, store, thread)
+) -> tuple[dict[str, Any] | None, tuple[str, str] | None, str | None]:
+    """Resolve thread model binding, optional first-use latch, and frozen snapshot inside `BEGIN IMMEDIATE`."""
+    fresh_thread = SimpleNamespace(
+        id=thread_row["id"],
+        provider_id=thread_row.get("provider_id"),
+        model_id=thread_row.get("model_id"),
+        reasoning_effort=thread_row.get("reasoning_effort"),
+    )
+
+    def _lookup_provider(pid: str) -> dict[str, Any] | None:
+        row = connection.execute("SELECT * FROM a3_providers WHERE id = ?", (pid,)).fetchone()
+        return dict(row) if row else None
+
+    cfg, err_code, err_msg = resolve_thread_binding(
+        state, store, fresh_thread, provider_lookup=_lookup_provider
+    )
     if err_code is not None:
         if err_code == "NO_MODEL_CONFIGURED" and callable(getattr(state, "a3native_client_override", None)):
-            return None
+            return None, None, requested_effort or fresh_thread.reasoning_effort
         status = 409 if err_code in {"MODEL_BINDING_UNAVAILABLE", "MODEL_BINDING_IMPORTED"} else 422
         raise HTTPException(
             status_code=status,
             detail={"code": err_code, "message": err_msg or "请先选择可用模型。"},
         )
     assert cfg is not None
-    # Latch an unbound thread (created on empty DB or pre-migration) to its first resolved model
-    # so subsequent global default changes never silently hijack the conversation.
+    latch_binding: tuple[str, str] | None = None
     if (
         not getattr(state, "a3provider_fixed", False)
-        and not getattr(thread, "provider_id", None)
-        and not getattr(thread, "model_id", None)
+        and not fresh_thread.provider_id
+        and not fresh_thread.model_id
         and cfg.provider_id
         and cfg.model
     ):
-        store.bind_thread_model_if_unset(thread.id, cfg.provider_id, cfg.model)
+        latch_binding = (cfg.provider_id, cfg.model)
     effort = clamp_reasoning_effort(
-        requested_effort or getattr(thread, "reasoning_effort", None),
+        requested_effort or fresh_thread.reasoning_effort,
         cfg.model,
         cfg.thinking_protocol,
     )
-    return build_run_llm_snapshot(cfg, reasoning_effort=effort)
+    return build_run_llm_snapshot(cfg, reasoning_effort=effort), latch_binding, effort
 
 
 def build_router() -> APIRouter:
@@ -398,18 +413,20 @@ def build_router() -> APIRouter:
                     status_code=error.status_code, detail=error.as_detail()
                 )
 
-        run_snapshot = _prepare_run_snapshot(
-            state,
-            store,
-            thread,
-            requested_effort=body.reasoning_effort,
-        )
-
         def validate_new_message() -> None:
             # The media store may initialize its own schema, so validate outside the
             # write lock but apply the result only to a new, otherwise eligible turn.
             if attachment_error is not None:
                 raise attachment_error
+
+        def prepare_execution(connection, thread_row: dict[str, Any]):
+            return _prepare_run_snapshot_in_tx(
+                state,
+                store,
+                connection,
+                thread_row,
+                requested_effort=body.reasoning_effort,
+            )
 
         payload = {"text": body.text, "attachment_ids": body.attachment_ids}
         if body.browser_context is not None:
@@ -428,7 +445,7 @@ def build_router() -> APIRouter:
                 body.browser_session_id,
                 message=payload,
                 validate=validate_new_message,
-                llm_snapshot=run_snapshot,
+                prepare_execution=prepare_execution,
             )
         except KeyError as error:
             raise HTTPException(status_code=404, detail="thread not found") from error
@@ -584,12 +601,13 @@ def build_router() -> APIRouter:
         thread = store.get_thread(thread_id)
         if thread is None:
             raise HTTPException(status_code=404, detail="thread not found")
-        run_snapshot = _prepare_run_snapshot(state, store, thread)
         try:
             run, _, _ = store.enqueue_run(
                 thread_id,
                 body.browser_session_id if body else None,
-                llm_snapshot=run_snapshot,
+                prepare_execution=lambda conn, row: _prepare_run_snapshot_in_tx(
+                    state, store, conn, row
+                ),
             )
         except KeyError as error:
             raise HTTPException(status_code=404, detail="thread not found") from error

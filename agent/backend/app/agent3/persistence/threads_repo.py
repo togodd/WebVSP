@@ -141,23 +141,6 @@ class ThreadsRepo:
             )
         return self.get_thread(thread_id)
 
-    def bind_thread_model_if_unset(
-        self,
-        thread_id: str,
-        provider_id: str,
-        model_id: str,
-    ) -> bool:
-        """Atomically latch an unbound thread to `(provider_id, model_id)` on first use."""
-        if not provider_id or not model_id:
-            return False
-        with closing(self._connect(load_vec=False)) as connection, connection:
-            cursor = connection.execute(
-                "UPDATE a3_threads SET provider_id = ?, model_id = ?, updated_at = ? "
-                "WHERE id = ? AND (provider_id IS NULL OR provider_id = '') AND (model_id IS NULL OR model_id = '')",
-                (provider_id, model_id, utcnow().isoformat(), thread_id),
-            )
-            return cursor.rowcount > 0
-
     def delete_thread(self, thread_id: str) -> None:
         with closing(self._connect(load_vec=False)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -332,16 +315,26 @@ class ThreadsRepo:
         message: dict[str, Any] | None = None,
         validate: Callable[[], None] | None = None,
         llm_snapshot: dict[str, Any] | None = None,
+        prepare_execution: Callable[
+            [sqlite3.Connection, dict[str, Any]],
+            tuple[dict[str, Any] | None, tuple[str, str] | None, str | None],
+        ]
+        | None = None,
     ) -> tuple[Run, Event | None, bool]:
         """Reserve the thread, persisting the run and its receipt before publishing to the queue.
 
-        A retry of an accepted message returns that run and event without publishing again.
-        `validate` may report a previously collected input error; it must not open a writer.
+        Order inside a single `BEGIN IMMEDIATE` transaction:
+        1. Idempotent `client_message_id` lookup (returns original receipt even if gateway changed later).
+        2. Thread busy/phase eligibility checks.
+        3. Caller input validation (`validate`, e.g. attachments).
+        4. Fresh model binding resolution, optional first-use latch, and frozen snapshot (`prepare_execution`).
+        5. Atomic Run insert, thread state/latch update, and event receipt append.
         """
         with closing(self._connect(load_vec=False)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             thread = connection.execute(
-                "SELECT status, active_run_id FROM a3_threads WHERE id = ?",
+                "SELECT id, status, active_run_id, provider_id, model_id, reasoning_effort"
+                " FROM a3_threads WHERE id = ?",
                 (thread_id,),
             ).fetchone()
             if thread is None:
@@ -402,12 +395,27 @@ class ThreadsRepo:
             if validate is not None:
                 validate()
 
-            run = Run(thread_id=thread_id, status="queued", llm_snapshot=llm_snapshot)
+            resolved_snapshot = llm_snapshot
+            latch_binding: tuple[str, str] | None = None
+            effective_effort: str | None = None
+            if prepare_execution is not None:
+                resolved_snapshot, latch_binding, effective_effort = prepare_execution(
+                    connection, dict(thread)
+                )
+
+            run = Run(thread_id=thread_id, status="queued", llm_snapshot=resolved_snapshot)
             self._insert_run(connection, run, browser_session_id)
-            connection.execute(
-                "UPDATE a3_threads SET status = 'queued', active_run_id = ? WHERE id = ?",
-                (run.id, thread_id),
-            )
+            if latch_binding is not None:
+                connection.execute(
+                    "UPDATE a3_threads SET status = 'queued', active_run_id = ?, "
+                    "provider_id = ?, model_id = ?, updated_at = ? WHERE id = ?",
+                    (run.id, latch_binding[0], latch_binding[1], utcnow().isoformat(), thread_id),
+                )
+            else:
+                connection.execute(
+                    "UPDATE a3_threads SET status = 'queued', active_run_id = ? WHERE id = ?",
+                    (run.id, thread_id),
+                )
             self._append_event(
                 connection,
                 thread_id,
@@ -415,11 +423,16 @@ class ThreadsRepo:
                 {"status": "resumed" if message is None else "queued"},
                 run.id,
             )
+            final_message = (
+                {**message, "reasoning_effort": effective_effort}
+                if (message is not None and effective_effort is not None)
+                else message
+            )
             receipt = (
                 self._append_event(
-                    connection, thread_id, "user_message", message, run.id
+                    connection, thread_id, "user_message", final_message, run.id
                 )
-                if message is not None
+                if final_message is not None
                 else None
             )
         self.event_bus.notify_persisted(thread_id)

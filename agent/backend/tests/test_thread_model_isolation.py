@@ -715,3 +715,130 @@ def test_env_gateway_persists_real_identity_and_isolates_threads_across_new_defa
         gw_a.server_close()
         gw_b.shutdown()
         gw_b.server_close()
+
+
+def test_turn_enqueue_transaction_atomicity_idempotency_and_concurrent_switch(tmp_path: Path, monkeypatch):
+    """P1-4: Verify transactional ordering for idempotency, invalid attachments, and concurrent model switch."""
+    _clear_llm_env(monkeypatch)
+    gw_a, seen_a = _start_sse_gateway("TX_A")
+    gw_b, seen_b = _start_sse_gateway("TX_B")
+    url_a = f"http://127.0.0.1:{gw_a.server_port}/v1"
+    url_b = f"http://127.0.0.1:{gw_b.server_port}/v1"
+    try:
+        root = tmp_path / "tx_atomicity"
+        app = create_app(Settings(root))
+        with TestClient(app) as client:
+            store = app.state.agent.a3store
+            pid = client.post("/api/projects", json={"name": "TX Proj"}).json()["id"]
+
+            # 1) Create unbound thread on blank DB, then configure gw_a & gw_b.
+            unbound = client.post("/api/agent3/threads", json={"project_id": pid, "title": "Unbound"}).json()
+            assert unbound["provider_id"] is None and unbound["model_id"] is None
+            tid_unbound = unbound["id"]
+
+            assert client.put(
+                "/api/agent3/providers/gw_a",
+                json={
+                    "name": "GW A",
+                    "base_url": url_a,
+                    "default_model": "model-a",
+                    "enabled": True,
+                    "activate": True,
+                    "models": [{"id": "model-a", "context_window": 131072}],
+                },
+            ).status_code == 200
+            assert client.put(
+                "/api/agent3/providers/gw_b",
+                json={
+                    "name": "GW B",
+                    "base_url": url_b,
+                    "default_model": "model-b",
+                    "enabled": True,
+                    "activate": False,
+                    "models": [{"id": "model-b", "context_window": 32768}],
+                },
+            ).status_code == 200
+
+            # 2) Sub-bug #2: Invalid attachment on first turn returns 404 AND leaves thread UNBOUND!
+            bad_att = client.post(
+                f"/api/agent3/threads/{tid_unbound}/turns",
+                json={"text": "with missing att", "attachment_ids": ["nonexistent_att_id"]},
+            )
+            assert bad_att.status_code == 404, bad_att.text
+            th_after_bad = store.get_thread(tid_unbound)
+            assert th_after_bad is not None
+            assert th_after_bad.provider_id is None and th_after_bad.model_id is None
+
+            # 3) Sub-bug #1: Concurrent PATCH switching A -> B between pre-read and enqueue_run's BEGIN IMMEDIATE:
+            #    Run snapshot & actual wire request MUST use B (matching DB thread binding), NEVER stale A!
+            tid_race = client.post("/api/agent3/threads", json={"project_id": pid, "title": "Race"}).json()["id"]
+            assert store.get_thread(tid_race).provider_id == "gw_a"
+
+            orig_enqueue = store.enqueue_run
+            switched_once = {"done": False}
+
+            def _interleaving_enqueue(*args, **kwargs):
+                if not switched_once["done"] and args and args[0] == tid_race:
+                    switched_once["done"] = True
+                    # Simulate concurrent PATCH /threads/{id} committing right before BEGIN IMMEDIATE.
+                    patch_res = client.patch(
+                        f"/api/agent3/threads/{tid_race}",
+                        json={"provider_id": "gw_b", "model_id": "model-b"},
+                    )
+                    assert patch_res.status_code == 200, patch_res.text
+                return orig_enqueue(*args, **kwargs)
+
+            monkeypatch.setattr(store, "enqueue_run", _interleaving_enqueue)
+            seen_a.clear()
+            seen_b.clear()
+            r_race = client.post(f"/api/agent3/threads/{tid_race}/turns", json={"text": "race turn"})
+            assert r_race.status_code == 202, r_race.text
+            run_id_race = r_race.json()["run"]["id"]
+            assert _wait_thread_idle(client, tid_race)["thread"]["status"] == "idle"
+            saved_run = store.get_run(run_id_race)
+            assert saved_run is not None and saved_run.llm_snapshot is not None
+            assert saved_run.llm_snapshot["provider_id"] == "gw_b"
+            assert saved_run.llm_snapshot["model"] == "model-b"
+            assert len(seen_b) >= 1 and seen_b[-1]["body"]["model"] == "model-b"
+            assert len(seen_a) == 0
+            monkeypatch.setattr(store, "enqueue_run", orig_enqueue)
+
+            # 4) Sub-bug #3: Idempotent client_message_id retry AFTER bound gateway is deleted
+            #    returns original 202 receipt instead of 409 MODEL_BINDING_UNAVAILABLE!
+            tid_idem = client.post("/api/agent3/threads", json={"project_id": pid, "title": "Idem"}).json()["id"]
+            assert client.patch(
+                f"/api/agent3/threads/{tid_idem}",
+                json={"provider_id": "gw_b", "model_id": "model-b"},
+            ).status_code == 200
+            cid_1 = "11111111-1111-4111-8111-111111111111"
+            cid_2 = "22222222-2222-4222-8222-222222222222"
+            first = client.post(
+                f"/api/agent3/threads/{tid_idem}/turns",
+                json={"text": "idempotent msg", "client_message_id": cid_1},
+            )
+            assert first.status_code == 202, first.text
+            first_run_id = first.json()["run"]["id"]
+            first_msg_seq = first.json()["message"]["seq"]
+            assert _wait_thread_idle(client, tid_idem)["thread"]["status"] == "idle"
+
+            # Delete gw_b (not active default, so deletion succeeds and detaches tid_idem to __deleted__).
+            assert client.delete("/api/agent3/providers/gw_b").status_code == 200
+            retry = client.post(
+                f"/api/agent3/threads/{tid_idem}/turns",
+                json={"text": "idempotent msg", "client_message_id": cid_1},
+            )
+            assert retry.status_code == 202, retry.text
+            assert retry.json()["run"]["id"] == first_run_id
+            assert retry.json()["message"]["seq"] == first_msg_seq
+            # A brand-new message on the same detached thread still fails with 409.
+            fresh = client.post(
+                f"/api/agent3/threads/{tid_idem}/turns",
+                json={"text": "new msg after delete", "client_message_id": cid_2},
+            )
+            assert fresh.status_code == 409
+            assert fresh.json()["detail"]["code"] == "MODEL_BINDING_UNAVAILABLE"
+    finally:
+        gw_a.shutdown()
+        gw_a.server_close()
+        gw_b.shutdown()
+        gw_b.server_close()
