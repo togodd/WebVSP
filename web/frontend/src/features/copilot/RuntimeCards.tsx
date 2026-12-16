@@ -18,6 +18,7 @@ import type { StudioSnapshot } from '../../domain/projection/selectStudioState'
 import { useLocale, useT, type I18nKey } from '../../i18n'
 import { useLayoutStore } from '../../shell/layoutStore'
 import { useStore } from '../../store'
+import { approvalCandidateInfo } from './approvalCandidate'
 
 const CONVERGENCE_KEYS: Record<string, I18nKey> = {
   standard: 'conv.standard',
@@ -30,6 +31,7 @@ export function RuntimeCards({ snapshot }: { snapshot: StudioSnapshot }) {
   const t = useT()
   const locale = useLocale((s) => s.locale)
   const pendingApprovals = useAgentStore((s) => s.pendingApprovals)
+  const events = useAgentStore((s) => s.events)
   const pendingQuestions = useAgentStore((s) => s.pendingQuestions)
   const decideApproval = useAgentStore((s) => s.decideApproval)
   const answerQuestion = useAgentStore((s) => s.answerQuestion)
@@ -138,7 +140,7 @@ export function RuntimeCards({ snapshot }: { snapshot: StudioSnapshot }) {
       )}
 
       {/* 3. Recoverable error card */}
-      {lastError && lastError.kind !== 'OUTCOME_UNKNOWN' && snapshot.phase !== 'offline' && (
+      {lastError && snapshot.phase === 'error_recoverable' && (
         <div className="rt-card tone-warning" data-testid="card-error">
           <div className="rt-card-head">
             <span className="rt-card-title">{t('card.error.title')}</span>
@@ -162,16 +164,30 @@ export function RuntimeCards({ snapshot }: { snapshot: StudioSnapshot }) {
           ? (approval.args.pinned_conflicts as Record<string, unknown>[])
           : []
         const isPinned = rawConflicts.length > 0
-        const toolMetaLabel = describeTool(approval.tool, locale, approval.args).title
-        const argsPreview = !isPinned && approval.args && Object.keys(approval.args).length > 0
+        const isApplyLive = approval.tool === 'fs_write' && approval.args?.action === 'apply_live'
+        const candidateRef = typeof approval.args?.candidate_ref === 'string' ? approval.args.candidate_ref : null
+        const candidateMatchesPreview = Boolean(candidateRef && candSnapshot?.candidate_ref === candidateRef)
+        const recordedCandidate = approvalCandidateInfo(events, candidateRef)
+        const hasHumanCandidateName = typeof candLabel === 'string'
+          && candLabel.trim().length > 0
+          && !/^(?:[0-9a-f]{32}|[0-9a-f-]{36})$/i.test(candLabel.trim())
+        const previewCandidateName = candidateMatchesPreview && hasHumanCandidateName ? candLabel : null
+        const candidateName = previewCandidateName
+          ?? recordedCandidate?.label
+          ?? (isApplyLive ? t('card.approval.applyLive.candidateFallback') : null)
+        const candidateDiff = candidateMatchesPreview ? (candSnapshot?.parmDiff ?? []) : []
+        const applyMode = candidateMatchesPreview ? candSnapshot?.applyMode : recordedCandidate?.applyMode
+        const changedGeometryCount = new Set(candidateDiff.map((row) => row.geom_id)).size
+        const toolMetaLabel = isApplyLive
+          ? t('card.approval.applyLive.label')
+          : describeTool(approval.tool, locale, approval.args).title
+        const argsPreview = !isPinned && !isApplyLive && approval.args && Object.keys(approval.args).length > 0
           ? (() => {
               const a = approval.args
               if (approval.tool === 'fs_write') {
                 const lines: string[] = []
-                if (typeof a.action === 'string') lines.push(`action: ${a.action}`)
                 if (typeof a.path === 'string') lines.push(`path: ${a.path}`)
                 if (typeof a.new_path === 'string') lines.push(`new_path: ${a.new_path}`)
-                if (typeof a.candidate_ref === 'string') lines.push(`candidate_ref: ${a.candidate_ref}`)
                 if (typeof a.overwrite === 'boolean') lines.push(`overwrite: ${String(a.overwrite)}`)
                 if (typeof a.line_start === 'number' && typeof a.line_end === 'number') {
                   lines.push(`lines: L${a.line_start}–L${a.line_end}`)
@@ -183,7 +199,10 @@ export function RuntimeCards({ snapshot }: { snapshot: StudioSnapshot }) {
                 if (lines.length) return lines.join('\n')
               }
               try {
-                const raw = JSON.stringify(a, null, 2)
+                const raw = JSON.stringify(a, (key, value) =>
+                  /(?:^|_)(?:id|ref)$/i.test(key) ? undefined : value,
+                  2,
+                )
                 return raw.length > 600 ? `${raw.slice(0, 600)}…` : raw
               } catch {
                 return ''
@@ -194,11 +213,36 @@ export function RuntimeCards({ snapshot }: { snapshot: StudioSnapshot }) {
           <div className="rt-card tone-warning" data-testid="card-approval">
             <div className="rt-card-head">
               <span className="rt-card-title">
-                {isPinned ? t('card.approval.pinnedTitle') : t('card.approval.title')}
+                {isPinned
+                  ? t('card.approval.pinnedTitle')
+                  : isApplyLive
+                    ? t('card.approval.applyLive.title')
+                    : t('card.approval.title')}
               </span>
-              <span className="rt-card-meta">{toolMetaLabel}</span>
+              {!isApplyLive && <span className="rt-card-meta">{toolMetaLabel}</span>}
             </div>
-            {approval.reason && <div className="rt-card-body">{approval.reason}</div>}
+            {isApplyLive ? (
+              <>
+                <div className="rt-card-body">
+                  {t(
+                    applyMode === 'patch_edit'
+                      ? 'card.approval.applyLive.patchBody'
+                      : applyMode === 'full_model'
+                        ? 'card.approval.applyLive.fullBody'
+                        : 'card.approval.applyLive.body',
+                  )}
+                </div>
+                {candidateName && <div className="rt-card-body">{t('card.approval.applyLive.candidate', { name: candidateName })}</div>}
+                {candidateDiff.length > 0 && (
+                  <div className="rt-card-body">
+                    {t('card.approval.applyLive.changes', {
+                      parameters: candidateDiff.length,
+                      components: changedGeometryCount,
+                    })}
+                  </div>
+                )}
+              </>
+            ) : approval.reason ? <div className="rt-card-body">{approval.reason}</div> : null}
             {argsPreview && (
               <pre
                 className="rt-card-meta"
@@ -277,9 +321,14 @@ export function RuntimeCards({ snapshot }: { snapshot: StudioSnapshot }) {
                   void decideApproval(approval.id, true, 'once')
                 }}
               >
-                {t('card.approval.approve')}
+                {t(isApplyLive ? 'card.approval.applyLive.approve' : 'card.approval.approve')}
               </Button>
             </div>
+            {!isPinned && (
+              <div className="rt-card-meta">
+                {t(isApplyLive ? 'card.approval.applyLive.scopeHint' : 'card.approval.scopeHint')}
+              </div>
+            )}
           </div>
         )
       })()}
@@ -418,8 +467,8 @@ export function RuntimeCards({ snapshot }: { snapshot: StudioSnapshot }) {
                     )}
                     {row.source === 'unknown' && <span> · {t('card.candidate.sourceUnknown')}</span>}
                   </span>
-                  <span className="cand-diff-vals">
-                    {Number(row.old.toPrecision(4))} → {Number(row.val.toPrecision(4))}
+                  <span className="cand-diff-vals" title={`${row.old} → ${row.val}`}>
+                    {Number(row.old.toPrecision(8))} → {Number(row.val.toPrecision(8))}
                     {row.unit === 'native' ? ` ${t('card.candidate.nativeUnits')}` : row.unit ? ` ${row.unit}` : ''}
                   </span>
                 </div>
