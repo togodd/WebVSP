@@ -351,9 +351,11 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
         })
         if (get().activeThreadId !== tid) return true
         const prevThread = prevThreads.find((item) => item.id === tid)
-        const modelChanged =
-          (prevThread?.resolved_model_id ?? prevThread?.model_id) !==
-          (updated.resolved_model_id ?? updated.model_id)
+        const prevPid = prevThread?.resolved_provider_id ?? prevThread?.provider_id ?? null
+        const nextPid = updated.resolved_provider_id ?? updated.provider_id ?? null
+        const prevMid = prevThread?.resolved_model_id ?? prevThread?.model_id ?? null
+        const nextMid = updated.resolved_model_id ?? updated.model_id ?? null
+        const modelChanged = prevPid !== nextPid || prevMid !== nextMid
         set((s) => ({
           threads: s.threads.map((item) => (item.id === tid ? updated : item)),
           telemetry: {

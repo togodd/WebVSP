@@ -759,19 +759,41 @@ class ThreadsRepo:
         )
 
     def latest_thread_prompt_tokens(
-        self, thread_id: str, *, expected_model: str | None = None
+        self,
+        thread_id: str,
+        *,
+        expected_model: str | None = None,
+        expected_provider_id: str | None = None,
+        expected_connection_uid: str | None = None,
     ) -> int:
         """Return latest assistant input token count since last compaction for this thread only.
 
-        Returns 0 when the thread switched to a different model so stale token counts
-        from another model never trigger spurious compaction or skew the UI progress bar.
+        Matches full model identity `(provider_id, connection_uid, model)` — falling back to
+        the owning Run's frozen snapshot when an older assistant row lacks provider metadata —
+        so switching between same-named models on different gateways never reuses stale token
+        counts or triggers spurious compaction.
         """
-        target = (expected_model or "").strip()
+        target_model = (expected_model or "").strip()
+        target_pid = (expected_provider_id or "").strip()
+        target_uid = (expected_connection_uid or "").strip()
         for row in reversed(self.list_messages_since_summary(thread_id)):
             if row.get("role") == "assistant":
                 meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
-                row_model = str(meta.get("model") or "").strip()
-                if target and row_model and row_model != target:
+                row_model = str(meta.get("requested_model") or meta.get("model") or "").strip()
+                row_pid = str(meta.get("provider_id") or "").strip()
+                row_uid = str(meta.get("connection_uid") or "").strip()
+                if (not row_pid or not row_uid) and row.get("run_id"):
+                    run = self.get_run(str(row["run_id"]))
+                    snap = run.llm_snapshot if run and isinstance(run.llm_snapshot, dict) else None
+                    if snap:
+                        row_pid = row_pid or str(snap.get("provider_id") or "").strip()
+                        row_uid = row_uid or str(snap.get("connection_uid") or "").strip()
+                        row_model = row_model or str(snap.get("model") or "").strip()
+                if target_model and row_model and row_model != target_model:
+                    return 0
+                if target_pid and row_pid and row_pid != target_pid:
+                    return 0
+                if target_uid and row_uid and row_uid != target_uid:
                     return 0
                 usage = meta.get("usage") if isinstance(meta.get("usage"), dict) else {}
                 val = int(usage.get("input_tokens") or 0)

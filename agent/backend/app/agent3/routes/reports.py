@@ -57,6 +57,8 @@ def build_router() -> APIRouter:
                 store.latest_thread_prompt_tokens(
                     thread_id,
                     expected_model=cfg.model if cfg is not None else None,
+                    expected_provider_id=cfg.provider_id if cfg is not None else None,
+                    expected_connection_uid=cfg.connection_uid if cfg is not None else None,
                 )
                 if thread is not None
                 else 0

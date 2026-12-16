@@ -191,6 +191,29 @@ describe('agentStore thread model & reasoning isolation', () => {
     expect(st.lastError?.code).toBe('THREAD_RUNNING')
   })
 
+  it('resets lastPromptTokens when switching to a same-named model on a different gateway', async () => {
+    mockUpdateThread.mockResolvedValueOnce({
+      id: 'th-1',
+      project_id: 'proj-1',
+      title: 'Thread 1',
+      status: 'idle',
+      last_seq: 0,
+      provider_id: 'gw-b',
+      model_id: 'model-a',
+      resolved_provider_id: 'gw-b',
+      resolved_model_id: 'model-a',
+      reasoning_effort: 'default',
+      context_budget: 16_384,
+      supported_reasoning_efforts: [],
+    })
+
+    const ok = await useAgentStore.getState().updateThreadModel('gw-b', 'model-a')
+    expect(ok).toBe(true)
+    expect(useAgentStore.getState().telemetry.lastPromptTokens).toBe(0)
+    expect(useAgentStore.getState().telemetry.contextBudget).toBe(16_384)
+    expect(useAgentStore.getState().threads[0]?.provider_id).toBe('gw-b')
+  })
+
   it('rolls back reasoning effort on PATCH failure and preserves draft', async () => {
     mockUpdateThread.mockRejectedValueOnce(
       new AgentHttpError(409, { code: 'THREAD_RUNNING', message: 'Busy' }, 'Conflict'),

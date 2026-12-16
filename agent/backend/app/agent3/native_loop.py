@@ -688,6 +688,8 @@ class NativeRuntime(Runtime):
             last_prompt_tokens = self.store.latest_thread_prompt_tokens(
                 thread.id,
                 expected_model=run_llm_cfg.model,
+                expected_provider_id=run_llm_cfg.provider_id,
+                expected_connection_uid=run_llm_cfg.connection_uid,
             )
             if resume_pending_tools:
                 paused = self._execute_dangling_tools(
@@ -803,7 +805,14 @@ class NativeRuntime(Runtime):
                     run_id=run.id,
                     reasoning_content=response.reasoning_content or None,
                     tool_calls=response.tool_calls or None,
-                    metadata={"model": response.model, "finish_reason": response.finish_reason, "usage": usage},
+                    metadata={
+                        "model": response.model,
+                        "requested_model": run_llm_cfg.model,
+                        "provider_id": run_llm_cfg.provider_id,
+                        "connection_uid": run_llm_cfg.connection_uid,
+                        "finish_reason": response.finish_reason,
+                        "usage": usage,
+                    },
                 )
                 self.store.append_event(
                     thread.id,

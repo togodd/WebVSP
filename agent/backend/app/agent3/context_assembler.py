@@ -889,8 +889,7 @@ def maybe_compact_history(
     last_row = rows[-1]
     if last_row.get("role") == "user":
         last_meta = last_row.get("metadata") if isinstance(last_row.get("metadata"), dict) else {}
-        last_text = str(last_row.get("content") or "").strip()
-        if not last_meta.get("is_resume_prompt") and not last_text.startswith("Continue the unfinished task."):
+        if not last_meta.get("is_resume_prompt"):
             preserved_user = last_row
 
     history_rows = rows[:-1] if preserved_user is not None else rows
@@ -905,7 +904,7 @@ def maybe_compact_history(
             rmeta = r.get("metadata") if isinstance(r.get("metadata"), dict) else {}
             if not active_att_ids and isinstance(rmeta.get("attachment_ids"), list):
                 active_att_ids = [str(a) for a in rmeta["attachment_ids"] if isinstance(a, str)]
-            if rmeta.get("is_resume_prompt") or candidate_text.startswith("Continue the unfinished task."):
+            if rmeta.get("is_resume_prompt"):
                 continue
             active_user_text = candidate_text
             break

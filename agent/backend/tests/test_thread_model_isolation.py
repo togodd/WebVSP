@@ -842,3 +842,134 @@ def test_turn_enqueue_transaction_atomicity_idempotency_and_concurrent_switch(tm
         gw_a.server_close()
         gw_b.shutdown()
         gw_b.server_close()
+
+
+def test_same_model_name_across_gateways_resets_prompt_tokens_and_avoids_spurious_compaction(
+    tmp_path: Path, monkeypatch
+):
+    """P1-6: Switching gw_a/qwen3 (128K, 24k prompt tokens) -> gw_b/qwen3 (16K) resets token baseline."""
+    _clear_llm_env(monkeypatch)
+    gw_a, seen_a = _start_sse_gateway("A_QWEN", prompt_tokens=24_000)
+    gw_b, seen_b = _start_sse_gateway("B_QWEN", prompt_tokens=900)
+    url_a = f"http://127.0.0.1:{gw_a.server_port}/v1"
+    url_b = f"http://127.0.0.1:{gw_b.server_port}/v1"
+    try:
+        root = tmp_path / "same_name_cross_gw"
+        app = create_app(Settings(root))
+        with TestClient(app) as client:
+            pid = client.post("/api/projects", json={"name": "Same Model Pair"}).json()["id"]
+            assert client.put(
+                "/api/agent3/providers/gw_a",
+                json={
+                    "name": "GW A",
+                    "base_url": url_a,
+                    "default_model": "qwen3",
+                    "enabled": True,
+                    "activate": True,
+                    "models": [{"id": "qwen3", "context_window": 131072}],
+                },
+            ).status_code == 200
+            assert client.put(
+                "/api/agent3/providers/gw_b",
+                json={
+                    "name": "GW B",
+                    "base_url": url_b,
+                    "default_model": "qwen3",
+                    "enabled": True,
+                    "activate": False,
+                    "models": [{"id": "qwen3", "context_window": 16384}],
+                },
+            ).status_code == 200
+
+            tid = client.post("/api/agent3/threads", json={"project_id": pid, "title": "Pair"}).json()["id"]
+            # Turn 1 on gw_a/qwen3 reports 24,000 prompt tokens on a tiny history.
+            assert client.post(f"/api/agent3/threads/{tid}/turns", json={"text": "First short turn"}).status_code == 202
+            assert _wait_thread_idle(client, tid)["thread"]["status"] == "idle"
+            u_a = client.get("/api/agent3/usage", params={"project_id": pid, "thread_id": tid}).json()
+            assert u_a["last_prompt_tokens"] == 24_000
+
+            # Switch to gw_b/qwen3 (SAME model_id, DIFFERENT gateway, 16K window).
+            assert client.patch(
+                f"/api/agent3/threads/{tid}",
+                json={"provider_id": "gw_b", "model_id": "qwen3"},
+            ).status_code == 200
+            u_b = client.get("/api/agent3/usage", params={"project_id": pid, "thread_id": tid}).json()
+            assert u_b["last_prompt_tokens"] == 0
+            assert u_b["context_budget"] == 16384
+
+            # Turn 2 on gw_b/qwen3 MUST NOT spuriously compact the tiny history!
+            seen_b.clear()
+            assert client.post(f"/api/agent3/threads/{tid}/turns", json={"text": "Second short turn"}).status_code == 202
+            res = _wait_thread_idle(client, tid)
+            assert res["thread"]["status"] == "idle"
+            assert not any(e["type"] == "checkpoint" for e in res["events"])
+            assert len(seen_b) >= 1 and len(seen_a) >= 1
+
+        # Reopen DB -> original uncompacted history preserved intact (no summary row).
+        reopened = create_app(Settings(root))
+        with TestClient(reopened):
+            rows = reopened.state.agent.a3store.list_messages_since_summary(tid)
+            assert all(r["role"] != "summary" for r in rows)
+            assert [r["role"] for r in rows] == ["user", "assistant", "user", "assistant"]
+    finally:
+        gw_a.shutdown()
+        gw_a.server_close()
+        gw_b.shutdown()
+        gw_b.server_close()
+
+
+def test_compaction_preserves_user_message_starting_with_continue_unfinished_task(
+    tmp_path: Path, monkeypatch
+):
+    """P2-7: Real user prompt starting with 'Continue the unfinished task.' is NEVER dropped during compaction."""
+    _clear_llm_env(monkeypatch)
+    gw_a, seen_a = _start_sse_gateway("PREFIX_OK")
+    url_a = f"http://127.0.0.1:{gw_a.server_port}/v1"
+    try:
+        root = tmp_path / "prefix_verbatim"
+        app = create_app(Settings(root))
+        unique_tail = "UNIQUE-CONSTRAINT-CLMAX-2.15"
+        tricky_user_prompt = (
+            "Continue the unfinished task. "
+            + ("Keep fuselage length fixed at 11.4m and verify trim margin. " * 60)
+            + f" {unique_tail}"
+        )
+        with TestClient(app) as client:
+            store = app.state.agent.a3store
+            pid = client.post("/api/projects", json={"name": "Prefix Verbatim"}).json()["id"]
+            assert client.put(
+                "/api/agent3/providers/gw_p",
+                json={
+                    "name": "GW P",
+                    "base_url": url_a,
+                    "default_model": "small-16k",
+                    "enabled": True,
+                    "activate": True,
+                    "models": [{"id": "small-16k", "context_window": 16384}],
+                },
+            ).status_code == 200
+            tid = client.post("/api/agent3/threads", json={"project_id": pid, "title": "Prefix"}).json()["id"]
+            store.append_message(tid, "user", "Old turn " + ("wing chord sweep " * 1200))
+            store.append_message(tid, "assistant", "Old reply " + ("polar summary " * 1200))
+
+            seen_a.clear()
+            assert client.post(
+                f"/api/agent3/threads/{tid}/turns",
+                json={"text": tricky_user_prompt},
+            ).status_code == 202
+            res = _wait_thread_idle(client, tid)
+            assert res["thread"]["status"] == "idle"
+            assert any(e["type"] == "checkpoint" for e in res["events"])
+            stream_reqs = [r for r in seen_a if r["body"].get("stream") is True]
+            assert len(stream_reqs) >= 1
+            sent_payload = json.dumps(stream_reqs[-1]["body"]["messages"], ensure_ascii=False)
+            assert tricky_user_prompt in sent_payload and unique_tail in sent_payload
+
+        reopened = create_app(Settings(root))
+        with TestClient(reopened):
+            rows = reopened.state.agent.a3store.list_messages_since_summary(tid)
+            assert [r["role"] for r in rows] == ["summary", "user", "assistant"]
+            assert rows[1]["content"] == tricky_user_prompt
+    finally:
+        gw_a.shutdown()
+        gw_a.server_close()
