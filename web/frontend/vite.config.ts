@@ -43,7 +43,14 @@ export default defineConfig({
       })
     },
   }],
-  build: { rollupOptions: { output: { manualChunks: vendorChunk } } },
+  // Windows 7 caps Chrome at version 109; pin JS and CSS targets explicitly
+  // because Vite 8 otherwise targets Chrome 111.
+  build: {
+    target: 'chrome109',
+    cssTarget: 'chrome109',
+    cssCodeSplit: false,
+    rollupOptions: { output: { manualChunks: vendorChunk } },
+  },
   preview: { headers: ISOLATION },
   server: { headers: ISOLATION },
 })

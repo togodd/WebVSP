@@ -12,8 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 DEFAULT_HOME = Path(__file__).resolve().parents[2] / ".data"
-DEFAULT_LLM_BASE_URL = "https://api.deepseek.com"
-DEFAULT_LLM_MODEL = "deepseek-flash"
+DEFAULT_LLM_BASE_URL = ""
+DEFAULT_LLM_MODEL = ""
 DEFAULT_EMBED_BASE_URL = "http://127.0.0.1:11434"
 DEFAULT_EMBED_MODEL = "bge-m3"
 
@@ -107,16 +107,8 @@ def _int_env(name: str, default: int, *, minimum: int = 1) -> int:
     return value
 
 
-def context_tokens() -> int:
-    return _int_env("WEBVSP_CONTEXT_TOKENS", 88000, minimum=1000)
-
-
 def task_prompt_token_limit() -> int:
     return _int_env("WEBVSP_TASK_PROMPT_TOKEN_LIMIT", 8_000_000, minimum=10_000)
-
-
-def trace_audit_enabled() -> bool:
-    return os.environ.get("WEBVSP_AGENT_TRACE_AUDIT") == "1"
 
 
 def auto_memory_disabled() -> bool:
@@ -134,20 +126,33 @@ def native_worker_config() -> tuple[str, str]:
 def embed_config() -> tuple[str, str, str]:
     base_url = os.environ.get("WEBVSP_EMBED_BASE_URL", DEFAULT_EMBED_BASE_URL)
     model = os.environ.get("WEBVSP_EMBED_MODEL", DEFAULT_EMBED_MODEL)
-    provider = os.environ.get("WEBVSP_EMBED_PROVIDER", "ollama")
+    provider = os.environ.get("WEBVSP_EMBED_PROVIDER", "lexical")
     return base_url, model, provider
 
 
-def embed_provider_label(default: str = "configured") -> str:
-    return os.environ.get("WEBVSP_EMBED_PROVIDER", default)
+def static_dir() -> Path | None:
+    """Optional directory containing a prebuilt frontend dist/ for single-container hosting."""
+    raw = (os.environ.get("WEBVSP_STATIC_DIR") or "").strip()
+    if not raw:
+        return None
+    path = Path(raw)
+    return path if path.is_dir() else None
 
 
-def eval_case_id() -> str:
-    return os.environ.get("WEBVSP_EVAL_CASE_ID", "")
+def llm_verify_tls_env() -> bool:
+    raw = (os.environ.get("WEBVSP_AGENT_LLM_VERIFY_TLS") or "1").strip().lower()
+    return raw not in {"0", "false", "no", "off"}
 
 
-def eval_run_id() -> str:
-    return os.environ.get("WEBVSP_LANGSMITH_EVAL_RUN_ID", "")
+def llm_timeout_s_env() -> float:
+    raw = (os.environ.get("WEBVSP_AGENT_LLM_TIMEOUT_S") or "180").strip()
+    try:
+        value = float(raw)
+    except ValueError:
+        return 180.0
+    if not math.isfinite(value):
+        return 180.0
+    return max(5.0, min(600.0, value))
 
 
 def render_context_keep_images() -> int:
@@ -158,18 +163,10 @@ def render_context_keep_images() -> int:
         return 2
 
 
-def vision_max_rounds() -> int:
-    raw = os.environ.get("WEBVSP_VISION_MAX_ROUNDS", "6").strip()
-    try:
-        return max(1, min(10, int(raw)))
-    except ValueError:
-        return 6
-
-
 def llm_env_values() -> tuple[str, str, str, str | None]:
-    base_url = os.environ.get("WEBVSP_AGENT_LLM_BASE_URL", DEFAULT_LLM_BASE_URL).rstrip("/")
-    api_key = os.environ.get("WEBVSP_AGENT_LLM_API_KEY", "")
-    model = os.environ.get("WEBVSP_AGENT_LLM_MODEL", DEFAULT_LLM_MODEL)
+    base_url = (os.environ.get("WEBVSP_AGENT_LLM_BASE_URL") or "").strip().rstrip("/")
+    api_key = (os.environ.get("WEBVSP_AGENT_LLM_API_KEY") or "").strip()
+    model = (os.environ.get("WEBVSP_AGENT_LLM_MODEL") or "").strip()
     session = os.environ.get("WEBVSP_AGENT_LLM_SESSION")
     return base_url, api_key, model, session
 
@@ -178,14 +175,6 @@ def model_capabilities_env() -> tuple[str, str | None]:
     return (
         os.environ.get("WEBVSP_AGENT_MODEL_CAPABILITIES", "{}"),
         os.environ.get("WEBVSP_AGENT_VISION"),
-    )
-
-
-def vision_override_env() -> tuple[str, str | None, str | None]:
-    return (
-        os.environ.get("WEBVSP_VISION_MODEL", "").strip(),
-        os.environ.get("WEBVSP_VISION_BASE_URL"),
-        os.environ.get("WEBVSP_VISION_API_KEY"),
     )
 
 

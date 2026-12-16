@@ -15,18 +15,11 @@ inst/
 node_modules/
 web/frontend/dist/
 *.tsbuildinfo
-.smyw/
-demo-video/
 
 # Local build logs (the tracked upstream CHARM test.log is under src/)
 /*.log
 agent/**/*.log
 deploy/**/*.log
-
-# Demo media; its build scripts and script text are source
-demo-video/*
-!demo-video/*.py
-!demo-video/*.md
 
 # Python / Agent backend
 **/.venv/
@@ -45,7 +38,6 @@ agent/.data/
 **/.env
 **/.env.*
 !**/.env.example
-deploy/docker/agent-local-ollama.env
 
 # OpenVSP test output written beside its tests
 examples/scripts/python_scripts/*_files/*

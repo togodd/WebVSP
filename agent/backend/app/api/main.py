@@ -20,8 +20,9 @@ from app.api.routers import (
     tasks,
     workspace_files,
 )
+from app.api.static_frontend import IsolationHeadersMiddleware, mount_static_frontend
 from app.bootstrap import AppState
-from app.config import Settings, load_env_file, load_settings
+from app.config import Settings, load_env_file, load_settings, static_dir
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -61,4 +62,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(artifacts.build_router())
     app.include_router(blueprints.build_router())
     app.include_router(tasks.build_router())
+
+    frontend_dir = static_dir()
+    if frontend_dir is not None:
+        app.add_middleware(IsolationHeadersMiddleware)
+        mount_static_frontend(app, frontend_dir)
     return app

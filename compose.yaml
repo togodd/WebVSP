@@ -1,55 +1,37 @@
+# Idiot-proof default: 1 all-in-one container (`webvsp`, FastAPI + Chrome-109 SPA + OpenVSP WASM + Pyodide).
+# Start with zero required env vars:
+#   docker compose up -d --build
+#
+# Optional native multi-core OpenMP VSPAERO + STEP AP203 sidecar:
+#   WEBVSP_NATIVE_WORKER_URL=http://vsp-worker:8099 docker compose --profile worker up -d --build
 name: webvsp
 
 services:
-  web:
-    image: ${WEBVSP_WEB_IMAGE:-webvsp:local}
+  webvsp:
+    image: ${WEBVSP_IMAGE:-webvsp:local}
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: ${WEBVSP_DOCKERFILE:-deploy/docker/Dockerfile}
       args:
         BUILD_JOBS: ${WEBVSP_BUILD_JOBS:-2}
+        HTTP_PROXY: ${WEBVSP_DOCKER_PROXY:-${HTTP_PROXY:-}}
+        HTTPS_PROXY: ${WEBVSP_DOCKER_PROXY:-${HTTPS_PROXY:-}}
+        NO_PROXY: ${WEBVSP_DOCKER_NO_PROXY:-${NO_PROXY:-}}
     ports:
-      - "127.0.0.1:${WEBVSP_PORT:-8090}:80"
-    mem_limit: 256m
-    memswap_limit: 256m
-    pids_limit: 128
-    depends_on:
-      agent:
-        condition: service_healthy
-    restart: unless-stopped
-    stop_grace_period: 20s
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
-
-  agent:
-    image: ${WEBVSP_AGENT_IMAGE:-webvsp-agent:local}
-    build:
-      context: .
-      dockerfile: deploy/docker/agent.Dockerfile
-      args:
-        UV_IMAGE: ${WEBVSP_UV_IMAGE:-ghcr.io/astral-sh/uv:0.11.10}
-    # Match the host account that owns the bind-mounted data directory so the
-    # container does not leave root-owned SQLite files behind.
-    user: "${WEBVSP_UID:-1000}:${WEBVSP_GID:-1000}"
-    mem_limit: 2g
-    memswap_limit: 2g
-    pids_limit: 256
+      - "${WEBVSP_BIND:-0.0.0.0}:${WEBVSP_PORT:-8090}:8000"
     env_file:
       - path: ${WEBVSP_AGENT_ENV_FILE:-./agent/.env}
         required: false
     environment:
-      WEBVSP_AGENT_HOME: ${WEBVSP_AGENT_CONTAINER_HOME:-/data}
-      WEBVSP_NATIVE_WORKER_URL: ${WEBVSP_NATIVE_WORKER_URL:-http://vsp-worker:8099}
-      WEBVSP_ENGINE_EXECUTOR: ${WEBVSP_ENGINE_EXECUTOR:-auto}
+      WEBVSP_AGENT_HOME: /data
+      WEBVSP_STATIC_DIR: /app/static
+      WEBVSP_EMBED_PROVIDER: ${WEBVSP_EMBED_PROVIDER:-lexical}
+      WEBVSP_NATIVE_WORKER_URL: ${WEBVSP_NATIVE_WORKER_URL:-}
+      WEBVSP_ENGINE_EXECUTOR: ${WEBVSP_ENGINE_EXECUTOR:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
-      - type: bind
-        source: ${WEBVSP_AGENT_DATA_DIR:-./agent/.data}
-        target: ${WEBVSP_AGENT_CONTAINER_HOME:-/data}
+      - webvsp-data:/data
     restart: unless-stopped
     stop_grace_period: 20s
     logging:
@@ -59,22 +41,19 @@ services:
         max-file: "3"
 
   vsp-worker:
-    image: ${WEBVSP_NATIVE_WORKER_IMAGE:-webvsp-native-worker:local}
+    profiles: ["worker"]
+    image: ${WEBVSP_NATIVE_WORKER_IMAGE:-webvsp-worker:local}
     build:
       context: .
       dockerfile: deploy/docker/vsp-worker.Dockerfile
       args:
         BUILD_JOBS: ${WEBVSP_BUILD_JOBS:-4}
-        HTTP_PROXY: ${HTTP_PROXY:-}
-        HTTPS_PROXY: ${HTTPS_PROXY:-}
-        NO_PROXY: ${NO_PROXY:-}
+        HTTP_PROXY: ${WEBVSP_DOCKER_PROXY:-${HTTP_PROXY:-}}
+        HTTPS_PROXY: ${WEBVSP_DOCKER_PROXY:-${HTTPS_PROXY:-}}
+        NO_PROXY: ${WEBVSP_DOCKER_NO_PROXY:-${NO_PROXY:-}}
     environment:
       WEBVSP_NATIVE_NCPU: ${WEBVSP_NATIVE_NCPU:-8}
       WEBVSP_NATIVE_MAX_CONCURRENCY: ${WEBVSP_NATIVE_MAX_CONCURRENCY:-2}
-      WEBVSP_NATIVE_CACHE_MAX_BYTES: ${WEBVSP_NATIVE_CACHE_MAX_BYTES:-1073741824}
-    mem_limit: 4g
-    memswap_limit: 4g
-    pids_limit: 256
     read_only: true
     cap_drop:
       - ALL
@@ -89,3 +68,7 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+volumes:
+  webvsp-data:
+    name: ${WEBVSP_DATA_VOLUME:-webvsp-data}

@@ -1,7 +1,10 @@
-# Linux native headless OpenVSP 3.55.0 + OpenMP multi-core VSPAERO + STEPCode Sidecar.
-# Implements the isolated compute backend for NativeOpenVspExecutor and native CAD export.
+# Optional native headless OpenVSP 3.55.0 + OpenMP VSPAERO + STEPCode Sidecar.
+# Not required for basic deployment (browser WASM handles OpenVSP/VSPAERO/Pyodide).
+# Deploy separately and set WEBVSP_NATIVE_WORKER_URL=http://<worker-service>:8099 when
+# multi-core OpenMP VSPAERO or STEP AP203 export is needed.
+ARG PYTHON_BASE_IMAGE=python:3.12-slim-bookworm
 
-FROM python:3.12-slim AS builder
+FROM ${PYTHON_BASE_IMAGE} AS builder
 
 ARG BUILD_JOBS=4
 ARG HTTP_PROXY
@@ -17,7 +20,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        build-essential cmake ninja-build swig ccache \
+        build-essential cmake ninja-build swig ccache binutils \
         libgomp1 libxml2-dev python3-dev python3-numpy \
     && rm -rf /var/lib/apt/lists/*
 
@@ -64,7 +67,7 @@ RUN --mount=type=cache,target=/root/.cache/ccache \
         -DWEBVSP_PRODUCTION_BUILD=ON \
     && cmake --build /build/vsp --target copy_api vspaero vsploads -j ${BUILD_JOBS}
 
-# Build the native Python 3.12 openvsp extension (_vsp.so + vsp.py) via SWIG against the exact same libraries.
+# Build the native Python 3.12 openvsp extension (_vsp.so + vsp.py) via SWIG.
 RUN --mount=type=cache,target=/root/.cache/ccache \
     set -eu; \
     pip install --no-cache-dir "numpy>=2.1,<3" "six>=1.16,<2"; \
@@ -97,6 +100,7 @@ RUN --mount=type=cache,target=/root/.cache/ccache \
     cp /build/vsp/vsp_aero/Solver/vspaero /usr/local/bin/vspaero; \
     cp /build/vsp/vsp_aero/Adb2Load/vsploads /usr/local/bin/vsploads; \
     chmod 0755 /usr/local/bin/vspaero /usr/local/bin/vsploads; \
+    strip --strip-unneeded /opt/openvsp/openvsp/_vsp.so /usr/local/bin/vspaero /usr/local/bin/vsploads; \
     ldd /usr/local/bin/vspaero | grep -i gomp; \
     PYTHONPATH=/opt/openvsp python3 -c "import pathlib, openvsp as vsp, degen_geom, utilities; \
 assert hasattr(vsp, 'parse_results_object') and hasattr(vsp, 'parse_degen_geom') and hasattr(vsp, 'get_wing_reference_quantities'); \
@@ -110,7 +114,7 @@ p.unlink(); \
 pathlib.Path('/opt/openvsp/.step_enabled').write_text('ap203\n', encoding='utf-8'); \
 print('Verified native STEP AP203 export:', len(txt), 'bytes')"
 
-FROM python:3.12-slim AS runtime
+FROM ${PYTHON_BASE_IMAGE} AS runtime
 
 ARG HTTP_PROXY
 ARG HTTPS_PROXY
@@ -127,13 +131,14 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 COPY agent/native_worker/requirements.txt /tmp/native-worker-requirements.txt
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libgomp1 libxml2 \
+    && apt-get install -y --no-install-recommends libgomp1 libxml2 fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/* \
     && pip install --no-cache-dir -r /tmp/native-worker-requirements.txt \
     && rm -f /tmp/native-worker-requirements.txt \
-    && python3 -c "import importlib.util, pathlib; from PIL import Image, ImageFont; spec = importlib.util.find_spec('matplotlib'); ttf_dir = pathlib.Path(spec.origin).parent / 'mpl-data' / 'fonts' / 'ttf'; [ImageFont.truetype(str(ttf_dir / f), 12) for f in ('DejaVuSans.ttf', 'DejaVuSansMono.ttf')]" \
-    && groupadd --gid 1000 webvsp \
-    && useradd --uid 1000 --gid 1000 --no-create-home --shell /usr/sbin/nologin webvsp
+    && find /usr/local/lib/python3.12/site-packages -type d \( -name '__pycache__' -o -name 'tests' \) -prune -exec rm -rf {} + \
+    && python3 -c "from pathlib import Path; from PIL import ImageFont; d = Path('/usr/share/fonts/truetype/dejavu'); [ImageFont.truetype(str(d / f), 12) for f in ('DejaVuSans.ttf', 'DejaVuSansMono.ttf')]" \
+    && groupadd --system --gid 10001 app \
+    && useradd --system --uid 10001 --gid app --no-create-home --shell /usr/sbin/nologin app
 
 COPY --from=builder /usr/local/bin/vspaero /usr/local/bin/vspaero
 COPY --from=builder /usr/local/bin/vsploads /usr/local/bin/vsploads
@@ -144,17 +149,17 @@ COPY web/frontend/src/python/python/vspkit*.py /opt/vspkit/
 COPY examples/scripts/python_scripts/Constants.py /opt/vspkit/Constants.py
 COPY agent/native_worker/ /app/native_worker/
 
-# Keep code/binaries root-owned and read-only for webvsp; only temp cache and per-job runs are writable.
+# Keep code/binaries read-only for app (UID/GID 10001); only temp cache and per-job runs are writable.
 RUN mkdir -p /tmp/vsp-worker-cache /tmp/vsp-worker-runs \
     && chown -R root:root /app /opt/openvsp /opt/vspkit \
     && chmod -R a+rX,go-w /app /opt/openvsp /opt/vspkit \
-    && chown -R webvsp:webvsp /tmp/vsp-worker-cache /tmp/vsp-worker-runs \
+    && chown -R app:app /tmp/vsp-worker-cache /tmp/vsp-worker-runs \
     && chmod 0700 /tmp/vsp-worker-cache /tmp/vsp-worker-runs
 
-USER webvsp
+USER app
 EXPOSE 8099
 
-HEALTHCHECK --interval=10s --timeout=5s --start-period=5s --retries=3 \
-    CMD python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8099/healthz', timeout=3)"
+HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
+    CMD ["python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8099/healthz', timeout=3)"]
 
-CMD ["uvicorn", "native_worker.server:app", "--host", "0.0.0.0", "--port", "8099"]
+ENTRYPOINT ["uvicorn", "native_worker.server:app", "--host", "0.0.0.0", "--port", "8099"]

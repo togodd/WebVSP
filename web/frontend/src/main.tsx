@@ -11,6 +11,7 @@ import {
 } from './api/wasmEngine'
 import './index.css'
 import { base64ToBytes, bytesToBase64 } from './lib/crypto'
+import { IsolationWarningBanner } from './IsolationWarningBanner'
 import { installBrowserReadApi } from './modeling/browserReadApi'
 import { PartialImportNotice } from './PartialImportNotice'
 import { runSyncScript } from './python/pythonBridge'
@@ -63,6 +64,7 @@ void isolate().then((ok) => {
   if (!ok) console.error('WebVSP: this page is not cross-origin isolated; OpenVSP cannot start')
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
+      {!ok && <IsolationWarningBanner />}
       <StudioApp />
       <PartialImportNotice />
     </StrictMode>,

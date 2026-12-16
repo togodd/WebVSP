@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { AgentHttpError, fetchBoundedBytes } from '../agent/httpClient'
+import { AgentHttpError, fetchBoundedBytes, upload } from '../agent/httpClient'
+
+vi.mock('../api/wasmEngine', () => ({ getEngineSessionId: () => 'sess-test' }))
+import { agent3 } from '../agent/workbench/api3'
 import { normalizeImportName } from '../api/importStaging'
 import { checkedWorkspacePath, FS_ERRNO, WORKSPACE_ROOT, workspacePath } from '../api/workspacePath'
 import { base64ToBytes, bytesToBase64, sha256Hex } from './crypto'
@@ -184,6 +187,29 @@ describe('canonical frontend lib & workspacePath primitives', () => {
     }) as unknown as Response))
     await expect(fetchBoundedBytes('/api/x', 5, undefined, 'Too big')).rejects.toThrow('Too big')
     expect(cancel).toHaveBeenCalledTimes(1)
+  })
+
+  it('upload joins query parameters cleanly without double-? and uploadSkill builds a valid URL', async () => {
+    const fetchMock = vi.fn<(...args: [string, RequestInit?]) => Promise<Response>>(async () => new Response(JSON.stringify({ id: 'skill-1' }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const file = new File(['# skill'], 'demo.md', { type: 'text/markdown' })
+    await upload('/api/test/upload?existing=1', file, { project_id: 'p1' })
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      expect.stringMatching(/\/api\/test\/upload\?existing=1&project_id=p1$/),
+      expect.objectContaining({ method: 'POST' }),
+    )
+
+    await agent3.uploadSkill('proj-1', file, false)
+    const calledUrl = String(fetchMock.mock.calls.at(-1)?.[0] ?? '')
+    expect(calledUrl.split('?')).toHaveLength(2)
+    const parsed = new URL(calledUrl)
+    expect(parsed.pathname).toBe('/api/agent3/skills/upload')
+    expect(parsed.searchParams.get('project_id')).toBe('proj-1')
+    expect(parsed.searchParams.get('auto_enable')).toBe('false')
   })
 
   it('labelText/parseSymbol and normalizeImportName handle mnemonics, escapes, and control chars cleanly', () => {
