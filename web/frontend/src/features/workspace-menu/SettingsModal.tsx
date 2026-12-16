@@ -5,31 +5,16 @@ import {
   type A3Grant,
   type A3Memory,
   type A3Skill,
-  type EmbedderConfig,
-  type EmbedderMode,
   type PermissionDomain,
   type PermissionPolicy,
   type PolicyChoice,
-  type ProviderCatalogItem,
 } from '../../agent/workbench/api3'
-import { REASONING_EFFORTS, type ReasoningEffort } from '../../agent/workbench/reasoning'
 import { Button } from '../../design-system/primitives'
-import { useAgentStore } from '../../domain/agent/agentStore'
 import { useUnitStore, type UnitSystem } from '../../domain/units/unitSystem'
 import { pickLocale, useLocale, useT, type I18nKey, type Locale } from '../../i18n'
 import { useLayoutStore, type KeymapScheme } from '../../shell/layoutStore'
+import { ProviderSettingsPane } from './ProviderSettingsPane'
 import './menu.css'
-
-type SettingsTab = 'local' | 'provider' | 'permissions' | 'knowledge' | 'skills_memory'
-
-const REASONING_LABEL_KEYS: Record<string, I18nKey> = {
-  none: 'settings.reasoning.none',
-  minimal: 'settings.reasoning.minimal',
-  low: 'settings.reasoning.low',
-  medium: 'settings.reasoning.medium',
-  high: 'settings.reasoning.high',
-  xhigh: 'settings.reasoning.xhigh',
-}
 
 const GRANT_SCOPE_KEYS: Record<string, I18nKey> = {
   once: 'settings.perm.scopeOnce',
@@ -47,6 +32,8 @@ const MEMORY_KIND_KEYS: Record<string, I18nKey> = {
 export function SettingsModal() {
   const open = useLayoutStore((s) => s.settingsOpen)
   const setOpen = useLayoutStore((s) => s.setSettingsOpen)
+  const tab = useLayoutStore((s) => s.settingsTab)
+  const setTab = useLayoutStore((s) => s.setSettingsTab)
   const keymap = useLayoutStore((s) => s.keymap)
   const setKeymap = useLayoutStore((s) => s.setKeymap)
   const resetLayout = useLayoutStore((s) => s.resetLayout)
@@ -59,25 +46,11 @@ export function SettingsModal() {
   const unitSystem = useUnitStore((s) => s.system)
   const setProjectUnitSystem = useAgent((s) => s.setProjectUnitSystem)
   const connectAgent = useAgent((s) => s.connect)
-  const reasoningEffort = useAgentStore((s) => s.reasoningEffort)
-  const setReasoningEffort = useAgentStore((s) => s.setReasoningEffort)
   const projectId = useAgent((s) => s.projectId)
   const connected = useAgent((s) => s.connected)
 
-  const [tab, setTab] = useState<SettingsTab>('local')
   const [status, setStatus] = useState('')
   const [busy, setBusy] = useState(false)
-
-  // Provider & Embedder state
-  const [providers, setProviders] = useState<ProviderCatalogItem[]>([])
-  const [selectedProvId, setSelectedProvId] = useState('')
-  const [provBaseUrl, setProvBaseUrl] = useState('')
-  const [provModel, setProvModel] = useState('')
-  const [provApiKey, setProvApiKey] = useState('')
-  const [embedder, setEmbedder] = useState<EmbedderConfig | null>(null)
-  const [embMode, setEmbMode] = useState<EmbedderMode>('lexical')
-  const [embBaseUrl, setEmbBaseUrl] = useState('')
-  const [embModel, setEmbModel] = useState('')
 
   // Permissions & Grants state
   const [policy, setPolicy] = useState<PermissionPolicy | null>(null)
@@ -91,17 +64,10 @@ export function SettingsModal() {
 
   // Skills & Memory state
   const [skills, setSkills] = useState<A3Skill[]>([])
+  const [expandedSkillId, setExpandedSkillId] = useState<string | null>(null)
   const [memories, setMemories] = useState<A3Memory[]>([])
   const [newMemText, setNewMemText] = useState('')
   const skillFileRef = useRef<HTMLInputElement>(null)
-
-  const syncProviderDraft = (item?: ProviderCatalogItem) => {
-    if (!item) return
-    setSelectedProvId(item.id)
-    setProvBaseUrl(item.base_url)
-    setProvModel(item.default_model)
-    setProvApiKey('')
-  }
 
   const [statusScope, setStatusScope] = useState(`${open}:${connected}:${projectId ?? ''}`)
   const nextScope = `${open}:${connected}:${projectId ?? ''}`
@@ -111,33 +77,13 @@ export function SettingsModal() {
   }
 
   useEffect(() => {
-    if (!open || !connected) return
+    if (!open || !connected || !projectId) return
     let active = true
-    void agent3
-      .providers()
-      .then((list) => {
-        if (!active) return
-        setProviders(list)
-        syncProviderDraft(list.find((p) => p.active) ?? list[0])
-      })
-      .catch(() => {})
-    void agent3
-      .embedderConfig()
-      .then((cfg) => {
-        if (!active) return
-        setEmbedder(cfg)
-        setEmbMode(cfg.mode)
-        setEmbBaseUrl(cfg.base_url)
-        setEmbModel(cfg.model)
-      })
-      .catch(() => {})
-    if (projectId) {
-      void agent3.permissions(projectId).then((p) => active && setPolicy(p)).catch(() => {})
-      void agent3.grants(projectId).then((g) => active && setGrants(g)).catch(() => {})
-      void agent3.sources(projectId).then((s) => active && setSources(s)).catch(() => {})
-      void agent3.skills(projectId).then((s) => active && setSkills(s)).catch(() => {})
-      void agent3.memory(projectId).then((m) => active && setMemories(m)).catch(() => {})
-    }
+    void agent3.permissions(projectId).then((p) => active && setPolicy(p)).catch(() => {})
+    void agent3.grants(projectId).then((g) => active && setGrants(g)).catch(() => {})
+    void agent3.sources(projectId).then((s) => active && setSources(s)).catch(() => {})
+    void agent3.skills(projectId).then((s) => active && setSkills(s)).catch(() => {})
+    void agent3.memory(projectId).then((m) => active && setMemories(m)).catch(() => {})
     return () => {
       active = false
     }
@@ -153,89 +99,6 @@ export function SettingsModal() {
   }, [open, setOpen])
 
   if (!open) return null
-
-  const activeProv = providers.find((p) => p.id === selectedProvId)
-
-  const saveAndActivateProvider = async () => {
-    if (!activeProv) return
-    setBusy(true)
-    try {
-      const updated = await agent3.saveNamedProvider(activeProv.id, {
-        name: activeProv.name,
-        kind: activeProv.kind,
-        base_url: provBaseUrl.trim(),
-        default_model: provModel.trim(),
-        enabled: true,
-        activate: true,
-        ...(provApiKey.trim() ? { api_key: provApiKey.trim() } : {}),
-      })
-      setProviders((list) =>
-        list.map((p) => (p.id === updated.id ? updated : { ...p, active: false })),
-      )
-      setProvApiKey('')
-      setStatus(t('settings.providerSaved', { name: updated.name, model: updated.default_model }))
-    } catch (err) {
-      setStatus(err instanceof Error ? err.message : String(err))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const fetchProviderModels = async () => {
-    if (!activeProv) return
-    setBusy(true)
-    try {
-      const res = await agent3.fetchModels({
-        provider_id: activeProv.id,
-        base_url: provBaseUrl.trim() || undefined,
-        api_key: provApiKey.trim() || undefined,
-      })
-      setProviders((list) =>
-        list.map((p) => (p.id === activeProv.id ? { ...p, models: res.models } : p)),
-      )
-      setStatus(t('settings.modelsFetched', { count: res.models.length }))
-    } catch (err) {
-      setStatus(err instanceof Error ? err.message : String(err))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const testActiveProvider = async () => {
-    setBusy(true)
-    setStatus(t('settings.testingProvider'))
-    try {
-      const res = await agent3.testProvider({
-        provider_id: selectedProvId || undefined,
-        base_url: provBaseUrl.trim() || undefined,
-        model: provModel.trim() || undefined,
-        api_key: provApiKey.trim() || undefined,
-        reasoning_effort: reasoningEffort,
-      })
-      setStatus(t('settings.providerConnected', { model: res.model, ms: res.latency_ms }))
-    } catch (err) {
-      setStatus(err instanceof Error ? err.message : String(err))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const saveEmbedder = async () => {
-    setBusy(true)
-    try {
-      const saved = await agent3.saveEmbedder({
-        mode: embMode,
-        base_url: embBaseUrl.trim(),
-        model: embModel.trim(),
-      })
-      setEmbedder(saved)
-      setStatus(t('settings.embedderSaved', { mode: saved.mode }))
-    } catch (err) {
-      setStatus(err instanceof Error ? err.message : String(err))
-    } finally {
-      setBusy(false)
-    }
-  }
 
   const updatePolicy = async (domain: PermissionDomain, value: PolicyChoice) => {
     if (!policy || domain === 'readonly_compute') return
@@ -274,7 +137,7 @@ export function SettingsModal() {
   return (
     <div className="studio-modal-backdrop" onPointerDown={() => setOpen(false)}>
       <div
-        className="studio-modal"
+        className={`studio-modal${tab === 'provider' ? ' is-wide' : ''}`}
         role="dialog"
         aria-modal="true"
         aria-label={t('studio.settings.title')}
@@ -316,10 +179,7 @@ export function SettingsModal() {
           {tab === 'local' ? (
             <div data-testid="settings-local-panel" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div className="settings-row">
-                <div className="settings-row-info">
-                  <span className="settings-row-title">{t('settings.lang.title')}</span>
-                  <span className="settings-row-sub">{t('settings.lang.sub')}</span>
-                </div>
+                <span className="settings-row-title">{t('settings.lang.title')}</span>
                 <select
                   className="settings-select"
                   data-testid="settings-locale-select"
@@ -332,10 +192,7 @@ export function SettingsModal() {
               </div>
 
               <div className="settings-row">
-                <div className="settings-row-info">
-                  <span className="settings-row-title">{t('settings.units.title')}</span>
-                  <span className="settings-row-sub">{t('settings.units.sub')}</span>
-                </div>
+                <span className="settings-row-title">{t('settings.units.title')}</span>
                 <select
                   className="settings-select"
                   data-testid="settings-unit-select"
@@ -348,10 +205,7 @@ export function SettingsModal() {
               </div>
 
               <div className="settings-row">
-                <div className="settings-row-info">
-                  <span className="settings-row-title">{t('studio.keymap.label')}</span>
-                  <span className="settings-row-sub">{t('settings.keymap.sub')}</span>
-                </div>
+                <span className="settings-row-title">{t('studio.keymap.label')}</span>
                 <select
                   className="settings-select"
                   data-testid="settings-keymap-select"
@@ -366,9 +220,6 @@ export function SettingsModal() {
 
               <div className="settings-card">
                 <span className="settings-row-title">{t('settings.pricing.title')}</span>
-                <span className="settings-row-sub">
-                  {t('settings.pricing.sub')}
-                </span>
                 <div className="settings-grid">
                   <label className="settings-field">
                     <span>{t('settings.pricing.input')}</span>
@@ -377,6 +228,7 @@ export function SettingsModal() {
                       type="number"
                       step="0.1"
                       min="0"
+                      placeholder="0"
                       data-testid="settings-price-in"
                       value={tokenPriceInputPerM}
                       onChange={(e) => setTokenPricing(Number(e.target.value) || 0, tokenPriceOutputPerM)}
@@ -389,6 +241,7 @@ export function SettingsModal() {
                       type="number"
                       step="0.1"
                       min="0"
+                      placeholder="0"
                       data-testid="settings-price-out"
                       value={tokenPriceOutputPerM}
                       onChange={(e) => setTokenPricing(tokenPriceInputPerM, Number(e.target.value) || 0)}
@@ -398,10 +251,7 @@ export function SettingsModal() {
               </div>
 
               <div className="settings-row">
-                <div className="settings-row-info">
-                  <span className="settings-row-title">{t('settings.layout.title')}</span>
-                  <span className="settings-row-sub">{t('settings.layout.sub')}</span>
-                </div>
+                <span className="settings-row-title">{t('settings.layout.title')}</span>
                 <Button variant="ghost" size="xs" data-testid="settings-reset-layout" onClick={resetLayout}>
                   {t('settings.layout.resetBtn')}
                 </Button>
@@ -409,145 +259,21 @@ export function SettingsModal() {
             </div>
           ) : !connected ? (
             <div className="settings-status" data-testid="settings-backend-offline">
-              <div style={{ marginBottom: 8 }}>
-                {t('settings.offlineNotice')}
-              </div>
+              <div style={{ marginBottom: 8 }}>{t('settings.offlineNotice')}</div>
               <Button variant="subtle" size="xs" onClick={() => void connectAgent()}>
                 {t('studio.reconnect')}
               </Button>
             </div>
           ) : tab === 'provider' ? (
-            <>
-              <div className="settings-row">
-                <div className="settings-row-info">
-                  <span className="settings-row-title">{t('settings.reasoning.title')}</span>
-                  <span className="settings-row-sub">
-                    {t('settings.reasoning.sub')}
-                  </span>
-                </div>
-                <select
-                  className="settings-select"
-                  value={reasoningEffort}
-                  onChange={(e) => setReasoningEffort(e.target.value as ReasoningEffort)}
-                >
-                  {REASONING_EFFORTS.map((e) => (
-                    <option key={e} value={e}>
-                      {REASONING_LABEL_KEYS[e] ? t(REASONING_LABEL_KEYS[e]) : e}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {providers.length > 0 && (
-                <div className="settings-card">
-                  <div className="settings-inline" style={{ justifyContent: 'space-between' }}>
-                    <span className="settings-row-title">{t('settings.provider.title')}</span>
-                    <select
-                      className="settings-select"
-                      value={selectedProvId}
-                      onChange={(e) => syncProviderDraft(providers.find((p) => p.id === e.target.value))}
-                    >
-                      {providers.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}{p.active ? t('settings.provider.activeSuffix') : ''}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="settings-grid">
-                    <label className="settings-field">
-                      <span>{t('settings.provider.baseUrl')}</span>
-                      <input className="settings-input" value={provBaseUrl} onChange={(e) => setProvBaseUrl(e.target.value)} />
-                    </label>
-                    <label className="settings-field">
-                      <span>{t('settings.provider.defaultModel')}</span>
-                      <input
-                        className="settings-input"
-                        list="studio-provider-models"
-                        value={provModel}
-                        onChange={(e) => setProvModel(e.target.value)}
-                      />
-                      <datalist id="studio-provider-models">
-                        {(activeProv?.models ?? []).map((m) => (
-                          <option key={m.id} value={m.id}>{m.label}</option>
-                        ))}
-                      </datalist>
-                    </label>
-                  </div>
-
-                  <label className="settings-field">
-                    <span>
-                      {t('settings.provider.apiKey')}{' '}
-                      {activeProv?.key_present ? `(${activeProv.key_hint || t('settings.provider.configured')})` : ''}
-                    </span>
-                    <input
-                      className="settings-input"
-                      type="password"
-                      value={provApiKey}
-                      onChange={(e) => setProvApiKey(e.target.value)}
-                      placeholder={t('settings.provider.apiKeyPlaceholder')}
-                    />
-                  </label>
-
-                  <div className="settings-inline" style={{ justifyContent: 'flex-end' }}>
-                    <Button variant="ghost" size="xs" disabled={busy} onClick={() => void fetchProviderModels()}>
-                      {t('settings.provider.fetchModels')}
-                    </Button>
-                    <Button variant="subtle" size="xs" disabled={busy} onClick={() => void testActiveProvider()}>
-                      {t('settings.provider.test')}
-                    </Button>
-                    <Button variant="primary" size="xs" disabled={busy} onClick={() => void saveAndActivateProvider()}>
-                      {t('settings.provider.saveActivate')}
-                    </Button>
-                  </div>
-                </div>
-              )}
-
-              {embedder && (
-                <div className="settings-card">
-                  <span className="settings-row-title">{t('settings.embedder.title')}</span>
-                  <div className="settings-grid">
-                    <label className="settings-field">
-                      <span>{t('settings.embedder.mode')}</span>
-                      <select className="settings-select" value={embMode} onChange={(e) => setEmbMode(e.target.value as EmbedderMode)}>
-                        <option value="lexical">{t('settings.embedder.lexical')}</option>
-                        <option value="openai_compat">{t('settings.embedder.openaiCompat')}</option>
-                        <option value="ollama">{t('settings.embedder.ollama')}</option>
-                      </select>
-                    </label>
-                    <label className="settings-field">
-                      <span>{t('settings.embedder.model')}</span>
-                      <input className="settings-input" value={embModel} onChange={(e) => setEmbModel(e.target.value)} />
-                    </label>
-                  </div>
-                  {embMode !== 'lexical' && (
-                    <label className="settings-field">
-                      <span>{t('settings.provider.baseUrl')}</span>
-                      <input className="settings-input" value={embBaseUrl} onChange={(e) => setEmbBaseUrl(e.target.value)} />
-                    </label>
-                  )}
-                  <div className="settings-inline" style={{ justifyContent: 'flex-end' }}>
-                    <Button variant="subtle" size="xs" disabled={busy} onClick={() => void saveEmbedder()}>
-                      {t('settings.embedder.save')}
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </>
+            <ProviderSettingsPane busy={busy} setBusy={setBusy} setStatus={setStatus} />
           ) : tab === 'permissions' ? (
             <>
               {policy ? (
                 (['isolated_modeling', 'workspace_write', 'live_model_edit'] as const).map((domain) => (
                   <div key={domain} className="settings-row">
-                    <div className="settings-row-info">
-                      <span className="settings-row-title">
-                        {pickLocale(policy.domains[domain], locale) || domain}
-                      </span>
-                      <span className="settings-row-sub">
-                        {(policy.domains[domain]?.capabilities?.[locale] ?? []).join(' · ')}
-                      </span>
-                    </div>
+                    <span className="settings-row-title">
+                      {pickLocale(policy.domains[domain], locale) || domain}
+                    </span>
                     <select
                       className="settings-select"
                       disabled={busy}
@@ -654,11 +380,9 @@ export function SettingsModal() {
 
               <div className="settings-card">
                 <span className="settings-row-title">{t('settings.kb.sourcesTitle', { count: sources.length })}</span>
-                <div className="settings-list">
-                  {sources.length === 0 ? (
-                    <span className="settings-row-sub">{t('settings.kb.empty')}</span>
-                  ) : (
-                    sources.map((src) => (
+                {sources.length > 0 && (
+                  <div className="settings-list">
+                    {sources.map((src) => (
                       <div key={src.id} className="settings-list-item">
                         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           {src.path} ({src.collection})
@@ -675,9 +399,9 @@ export function SettingsModal() {
                           {t('settings.kb.remove')}
                         </Button>
                       </div>
-                    ))
-                  )}
-                </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </>
           ) : (
@@ -710,32 +434,44 @@ export function SettingsModal() {
                     }}
                   />
                 </div>
-                <div className="settings-list">
-                  {skills.length === 0 ? (
-                    <span className="settings-row-sub">{t('settings.skills.empty')}</span>
-                  ) : (
-                    skills.map((sk) => (
-                      <div key={sk.id} className="settings-list-item">
-                        <div className="settings-row-info">
-                          <span>{sk.name} {sk.builtin ? t('settings.skills.builtin') : ''}</span>
-                          {sk.description && <span className="settings-row-sub">{sk.description}</span>}
+                {skills.length > 0 && (
+                  <div className="settings-list">
+                    {skills.map((sk) => {
+                      const isExpanded = expandedSkillId === sk.id
+                      return (
+                        <div key={sk.id} className="settings-skill-row">
+                          <div className="settings-list-item">
+                            <button
+                              type="button"
+                              className="settings-skill-toggle"
+                              aria-expanded={isExpanded}
+                              onClick={() => sk.description && setExpandedSkillId(isExpanded ? null : sk.id)}
+                            >
+                              <span>
+                                {sk.name} {sk.builtin ? t('settings.skills.builtin') : ''}
+                              </span>
+                            </button>
+                            <Button
+                              variant={sk.enabled ? 'accent' : 'ghost'}
+                              size="xs"
+                              onClick={() =>
+                                projectId &&
+                                void agent3.toggleSkill(projectId, sk.id, !sk.enabled).then((updated) =>
+                                  setSkills((list) => list.map((x) => (x.id === updated.id ? updated : x))),
+                                )
+                              }
+                            >
+                              {sk.enabled ? t('settings.skills.enabled') : t('settings.skills.disabled')}
+                            </Button>
+                          </div>
+                          {isExpanded && sk.description && (
+                            <div className="settings-skill-desc">{sk.description}</div>
+                          )}
                         </div>
-                        <Button
-                          variant={sk.enabled ? 'accent' : 'ghost'}
-                          size="xs"
-                          onClick={() =>
-                            projectId &&
-                            void agent3.toggleSkill(projectId, sk.id, !sk.enabled).then((updated) =>
-                              setSkills((list) => list.map((x) => (x.id === updated.id ? updated : x))),
-                            )
-                          }
-                        >
-                          {sk.enabled ? t('settings.skills.enabled') : t('settings.skills.disabled')}
-                        </Button>
-                      </div>
-                    ))
-                  )}
-                </div>
+                      )
+                    })}
+                  </div>
+                )}
               </div>
 
               <div className="settings-card">
@@ -764,11 +500,9 @@ export function SettingsModal() {
                     {t('settings.memory.add')}
                   </Button>
                 </div>
-                <div className="settings-list">
-                  {memories.length === 0 ? (
-                    <span className="settings-row-sub">{t('settings.memory.empty')}</span>
-                  ) : (
-                    memories.map((m) => (
+                {memories.length > 0 && (
+                  <div className="settings-list">
+                    {memories.map((m) => (
                       <div key={m.id} className="settings-list-item">
                         <span>
                           [{MEMORY_KIND_KEYS[m.kind] ? t(MEMORY_KIND_KEYS[m.kind]) : m.kind}] {m.text}
@@ -800,9 +534,9 @@ export function SettingsModal() {
                           </Button>
                         </div>
                       </div>
-                    ))
-                  )}
-                </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </>
           )}

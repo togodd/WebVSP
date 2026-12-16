@@ -212,16 +212,6 @@
   font-weight: 600;
 }
 
-.component-lib-card-desc {
-  display: -webkit-box;
-  overflow: hidden;
-  color: var(--text-tertiary);
-  font-size: var(--text-xs);
-  line-height: 1.45;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
 .component-lib-badges,
 .component-lib-card-actions {
   display: flex;
@@ -551,12 +541,6 @@
 .component-lib-save-row .component-lib-input {
   flex: 1;
   min-width: 0;
-}
-
-.component-lib-license {
-  color: var(--accent);
-  font-size: var(--text-xs);
-  text-decoration: underline;
 }
 
 .component-lib-busy {

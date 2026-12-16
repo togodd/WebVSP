@@ -2,7 +2,7 @@
 import { getEngineSessionId } from '../../api/wasmEngine'
 import { agentBase, request, upload } from '../httpClient'
 import type { UiContext } from './browserContext'
-import type { ReasoningEffort } from './reasoning'
+import type { ReasoningEffort, ThreadReasoningEffort } from './reasoning'
 
 export interface A3Event {
   thread_id: string
@@ -20,6 +20,15 @@ export interface A3Thread {
   status: string
   last_seq: number
   updated_at?: string
+  provider_id?: string | null
+  model_id?: string | null
+  reasoning_effort?: ThreadReasoningEffort | null
+  context_budget?: number
+  binding_invalid?: boolean
+  binding_error?: string | null
+  resolved_provider_id?: string | null
+  resolved_model_id?: string | null
+  supported_reasoning_efforts?: ThreadReasoningEffort[]
 }
 
 export type TaskStageStatus = 'pending' | 'in_progress' | 'completed'
@@ -173,9 +182,43 @@ export interface A3UsageReport {
   latency_p50_ms: number | null
   latency_p95_ms: number | null
   last_prompt_tokens: number | null
+  estimated_prompt_tokens?: number
   context_budget: number
 }
-export interface CatalogModel { id: string; label: string; capabilities: string[] }
+export type ProviderCapability = 'chat' | 'tools' | 'vision' | 'reasoning' | 'embedding'
+export type ProviderVisionMode = 'auto' | 'on' | 'off'
+export interface CatalogModel {
+  id: string
+  label: string
+  context_window?: number
+  max_output_tokens?: number | null
+  capabilities: ProviderCapability[]
+  vision?: ProviderVisionMode
+  enabled?: boolean
+  context_window_manual?: boolean
+  supported_reasoning_efforts?: ThreadReasoningEffort[]
+}
+export type ProviderThinkingMode = 'auto' | 'disabled' | 'enabled'
+export type ProviderThinkingProtocol = 'auto' | 'openai' | 'deepseek' | 'qwen'
+export type ModelTestStatus =
+  | 'passed'
+  | 'tools_unverified'
+  | 'stream_error'
+  | 'tool_call_error'
+  | 'chat_error'
+export interface ModelTestResult {
+  ok: boolean
+  status: ModelTestStatus
+  chat_ok: boolean
+  tools_ok: boolean
+  latency_ms: number
+  model: string
+  reasoning_effort: string
+  via_proxy: boolean
+  error_code?: string | null
+  detail?: string
+  supported_reasoning_efforts?: ThreadReasoningEffort[]
+}
 export interface ProviderCatalogItem {
   id: string
   name: string
@@ -184,13 +227,26 @@ export interface ProviderCatalogItem {
   default_model: string
   enabled: boolean
   active: boolean
+  builtin?: boolean
   key_present: boolean
   key_hint: string
+  verify_tls?: boolean
+  timeout_s?: number | null
+  extra_headers?: Record<string, string>
+  thinking_mode?: ProviderThinkingMode
+  thinking_protocol?: ProviderThinkingProtocol
+  connection_uid?: string
   models: CatalogModel[]
   fixed: boolean
 }
 export type NamedProviderDraft = Pick<ProviderCatalogItem, 'name' | 'kind' | 'base_url' | 'default_model' | 'enabled'> & {
   api_key?: string
+  clear_api_key?: boolean
+  verify_tls?: boolean
+  timeout_s?: number | null
+  extra_headers?: Record<string, string>
+  thinking_mode?: ProviderThinkingMode
+  thinking_protocol?: ProviderThinkingProtocol
   models?: CatalogModel[]
   activate?: boolean
 }
@@ -245,6 +301,18 @@ export const agent3 = {
     request<A3Thread>(`/api/agent3/threads/${threadId}`, {
       method: 'PATCH', body: JSON.stringify({ title }),
     }),
+  updateThread: (
+    threadId: string,
+    patch: {
+      title?: string
+      provider_id?: string
+      model_id?: string
+      reasoning_effort?: ThreadReasoningEffort
+    },
+  ) =>
+    request<A3Thread>(`/api/agent3/threads/${threadId}`, {
+      method: 'PATCH', body: JSON.stringify(patch),
+    }),
   remove: (threadId: string) =>
     request<{ deleted: string }>(`/api/agent3/threads/${threadId}`, { method: 'DELETE' }),
   resume: (threadId: string, uiContext?: UiContext) =>
@@ -277,8 +345,8 @@ export const agent3 = {
       '/api/agent3/knowledge/upload', file, { project_id: projectId, collection }),
   uploadSkill: (projectId: string, file: File, autoEnable = true) =>
     upload<A3Skill>(
-      `/api/agent3/skills/upload?auto_enable=${autoEnable ? 'true' : 'false'}`,
-      file, { project_id: projectId }),
+      '/api/agent3/skills/upload',
+      file, { project_id: projectId, auto_enable: autoEnable ? 'true' : 'false' }),
   attach: (threadId: string, file: File) =>
     upload<A3Attachment>(`/api/agent3/threads/${threadId}/attachments`, file),
   search: (projectId: string, query: string) =>
@@ -303,9 +371,26 @@ export const agent3 = {
     request<A3Skill>(`/api/agent3/skills/${encodeURIComponent(skillId)}/toggle`, {
       method: 'POST', body: JSON.stringify({ project_id: projectId, enabled }),
     }),
-  testProvider: (draft: { base_url?: string; model?: string; api_key?: string; reasoning_effort?: ReasoningEffort; provider_id?: string } = {}) =>
-    request<{ ok: boolean; latency_ms: number; model: string; reasoning_effort: string; via_proxy: boolean }>(
+  testProvider: (draft: {
+    base_url?: string
+    model?: string
+    api_key?: string
+    clear_api_key?: boolean
+    reasoning_effort?: ReasoningEffort
+    provider_id?: string
+    verify_tls?: boolean
+    timeout_s?: number | null
+    extra_headers?: Record<string, string>
+    thinking_mode?: ProviderThinkingMode
+    thinking_protocol?: ProviderThinkingProtocol
+  } = {}) =>
+    request<ModelTestResult>(
       '/api/agent3/provider/test', { method: 'POST', body: JSON.stringify(draft) }),
+  selectDefaultProvider: (providerId: string, modelId: string) =>
+    request<{ provider: ProviderCatalogItem; default_model: string; config: Record<string, unknown> }>(
+      '/api/agent3/provider/select',
+      { method: 'POST', body: JSON.stringify({ provider_id: providerId, model_id: modelId }) },
+    ),
   forgetMemory: (id: string) =>
     request<{ ok: boolean }>(`/api/agent3/memory/${id}/forget`, { method: 'POST' }),
   memory: (projectId: string) =>
@@ -322,13 +407,24 @@ export const agent3 = {
     }),
   trace: (threadId: string) =>
     request<ThreadTrace>(`/api/agent3/threads/${threadId}/trace`),
-  usage: (projectId: string) =>
-    request<A3UsageReport>(`/api/agent3/usage?project_id=${encodeURIComponent(projectId)}`),
+  usage: (projectId: string, threadId?: string) =>
+    request<A3UsageReport>(
+      `/api/agent3/usage?project_id=${encodeURIComponent(projectId)}${threadId ? `&thread_id=${encodeURIComponent(threadId)}` : ''}`,
+    ),
   providers: () => request<ProviderCatalogItem[]>('/api/agent3/providers'),
   saveNamedProvider: (id: string, input: NamedProviderDraft) =>
     request<ProviderCatalogItem>(`/api/agent3/providers/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(input) }),
-  fetchModels: (input: { provider_id?: string; base_url?: string; api_key?: string }) =>
-    request<{ models: CatalogModel[] }>('/api/agent3/provider/fetch-models', { method: 'POST', body: JSON.stringify(input) }),
+  deleteNamedProvider: (id: string) =>
+    request<{ deleted: string }>(`/api/agent3/providers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  fetchModels: (input: {
+    provider_id?: string
+    base_url?: string
+    api_key?: string
+    clear_api_key?: boolean
+    verify_tls?: boolean
+    extra_headers?: Record<string, string>
+  }) =>
+    request<{ models: CatalogModel[]; fetched_count?: number }>('/api/agent3/provider/fetch-models', { method: 'POST', body: JSON.stringify(input) }),
   embedderConfig: () => request<EmbedderConfig>('/api/agent3/embedder/config'),
   saveEmbedder: (input: EmbedderDraft) =>
     request<EmbedderConfig>('/api/agent3/embedder/config', { method: 'PUT', body: JSON.stringify(input) }),

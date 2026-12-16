@@ -41,9 +41,6 @@ export function PartialImportNotice() {
           <p style={{ margin: '6px 0' }}>
             {t('notice.partialImportBody')}
           </p>
-          <p style={{ margin: '6px 0', color: 'var(--s-fg-2)' }}>
-            {t('notice.partialImportMerged')}
-          </p>
           <button
             type="button"
             className="ds-btn soft-danger sm"

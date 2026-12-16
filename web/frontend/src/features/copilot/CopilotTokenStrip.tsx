@@ -27,8 +27,9 @@ export function CopilotTokenStrip() {
   if (!connected) return null
 
   const totalTokens = telemetry.promptTokens + telemetry.completionTokens
-  const budget = Math.max(1000, telemetry.contextBudget || 88_000)
-  const usedCtx = telemetry.lastPromptTokens > 0 ? telemetry.lastPromptTokens : telemetry.promptTokens
+  const budget = Math.max(1000, telemetry.contextBudget || 131_072)
+  // Never substitute cumulative promptTokens into current context-window fill.
+  const usedCtx = Math.max(0, telemetry.lastPromptTokens)
   const pct = Math.min(100, Math.round((usedCtx / budget) * 100))
   const ctxTone = pct >= 90 ? 'is-danger' : pct >= 70 ? 'is-warn' : 'is-ok'
   const cacheRate =

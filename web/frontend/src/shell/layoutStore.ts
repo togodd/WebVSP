@@ -12,6 +12,7 @@ import type { DeckPanelId, StudioMode } from './registry'
 export type RightTab = 'ai' | 'params'
 export type MobileDrawer = 'none' | 'left' | 'right'
 export type KeymapScheme = 'studio' | 'openvsp' | 'blender'
+export type SettingsTabId = 'local' | 'provider' | 'permissions' | 'knowledge' | 'skills_memory'
 
 export const MIN_LEFT_W = 196
 export const MAX_LEFT_W = 340
@@ -72,6 +73,7 @@ interface LayoutState extends PersistedLayout {
   splitRight: boolean
   deckOpen: boolean
   settingsOpen: boolean
+  settingsTab: SettingsTabId
   shortcutsOpen: boolean
   cadExportOpen: boolean
   starterLibraryOpen: boolean
@@ -94,7 +96,8 @@ interface LayoutState extends PersistedLayout {
   setKeymap: (keymap: KeymapScheme) => void
   setTokenPricing: (inputPerM: number, outputPerM: number) => void
   resetLayout: () => void
-  setSettingsOpen: (open: boolean) => void
+  setSettingsOpen: (open: boolean, tab?: SettingsTabId) => void
+  setSettingsTab: (tab: SettingsTabId) => void
   setShortcutsOpen: (open: boolean) => void
   setCadExportOpen: (open: boolean) => void
   setStarterLibraryOpen: (open: boolean) => void
@@ -140,6 +143,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     splitRight: false,
     deckOpen: false,
     settingsOpen: false,
+    settingsTab: 'local',
     shortcutsOpen: false,
     cadExportOpen: false,
     starterLibraryOpen: false,
@@ -233,7 +237,9 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       persist()
     },
 
-    setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+    setSettingsOpen: (settingsOpen, tab) =>
+      set((s) => ({ settingsOpen, ...(tab ? { settingsTab: tab } : s.settingsTab ? {} : {}) })),
+    setSettingsTab: (settingsTab) => set({ settingsTab }),
     setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),
     setCadExportOpen: (cadExportOpen) => set({ cadExportOpen }),
     setStarterLibraryOpen: (starterLibraryOpen) => set({ starterLibraryOpen }),

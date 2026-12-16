@@ -181,6 +181,10 @@
   overflow: hidden;
 }
 
+.studio-modal.is-wide {
+  width: min(860px, 94vw);
+}
+
 .studio-modal-head {
   display: flex;
   align-items: center;

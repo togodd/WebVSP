@@ -5,6 +5,8 @@
  * Delegates SSE lifecycle to `agentStream.ts` and side-effects/telemetry to `agentSideEffects.ts`.
  */
 import { create } from 'zustand'
+import { AgentHttpError } from '../../agent/httpClient'
+import { randomUuid } from '../../lib/crypto'
 import { saveConnection, storedConnection, THREAD_KEY, threadKeyForProject } from '../../agent/connectionStorage'
 import { useAgent } from '../../agent/store'
 import {
@@ -15,17 +17,17 @@ import {
   type A3QuestionAnswer,
   type A3Task,
   type A3Thread,
+  type ProviderCatalogItem,
 } from '../../agent/workbench/api3'
 import { captureBrowserContext } from '../../agent/workbench/browserContext'
 import {
-  parseReasoningEffort,
-  readStoredReasoningEffort,
-  writeReasoningEffort,
-  type ReasoningEffort,
+  parseThreadReasoningEffort,
+  type ThreadReasoningEffort,
 } from '../../agent/workbench/reasoning'
 import type { StreamingDraft } from '../../agent/workbench/streaming'
 import { t } from '../../i18n'
 import { asRecord } from '../../lib/records'
+import { bindEffectThread } from '../../agent/effectGuard'
 import { cancelPendingLiveSync, flushWorkspaceSync } from '../../agent/liveSync'
 import { cancelPendingCandidatePreview } from '../../kernel/transport/candidateArtifacts'
 import {
@@ -70,9 +72,24 @@ export type {
 
 const MAX_STORED_EVENTS = 600
 
+function toRuntimeError(err: unknown): AgentRuntimeError {
+  let code: string | undefined
+  if (err instanceof AgentHttpError && err.detail && typeof err.detail === 'object' && 'code' in err.detail) {
+    const raw = (err.detail as { code?: unknown }).code
+    if (typeof raw === 'string' && raw) code = raw
+  }
+  return {
+    code,
+    message: err instanceof Error ? err.message : String(err),
+    kind: classifyRuntimeErrorCode(err),
+  }
+}
+
 interface AgentStoreState {
   threads: A3Thread[]
   activeThreadId: string | null
+  composerDrafts: Record<string, string>
+  setComposerDraft: (thread: string, text: string) => void
   events: A3Event[]
   lastSeq: number
   optimisticUserText: string | null
@@ -92,12 +109,14 @@ interface AgentStoreState {
   pendingQuestions: A3Question[]
   lastError: AgentRuntimeError | null
   attachments: A3Attachment[]
-  reasoningEffort: ReasoningEffort
-  reasoningUserSelected: boolean
+  providers: ProviderCatalogItem[]
+  providersLoaded: boolean
+  modelSwitching: boolean
   telemetry: ThreadTelemetry
 
-  setReasoningEffort: (effort: ReasoningEffort) => void
-  syncServerReasoningDefault: (effort: unknown) => void
+  loadProviders: () => Promise<ProviderCatalogItem[]>
+  updateThreadModel: (providerId: string, modelId: string) => Promise<boolean>
+  updateThreadReasoning: (effort: ThreadReasoningEffort) => Promise<boolean>
   resetForProjectSwitch: () => void
   loadThreads: (projectId: string) => Promise<void>
   selectThread: (threadId: string) => Promise<void>
@@ -273,28 +292,114 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
     onStopReconcileError: () => set({ stopping: false }),
   })
 
-  const initialStoredReasoning = readStoredReasoningEffort()
-
   return {
     threads: [],
     activeThreadId: null,
+    composerDrafts: {},
+    setComposerDraft: (thread, text) => {
+      const composerDrafts = { ...get().composerDrafts }
+      if (text) composerDrafts[thread] = text
+      else delete composerDrafts[thread]
+      set({ composerDrafts })
+    },
     sseConnected: false,
     loadingThread: false,
-    reasoningEffort: initialStoredReasoning ?? 'none',
-    reasoningUserSelected: initialStoredReasoning !== null,
+    providers: [],
+    providersLoaded: false,
+    modelSwitching: false,
     telemetry: emptyTelemetry(),
     ...emptyThreadContent(),
 
-    setReasoningEffort: (reasoningEffort) => {
-      writeReasoningEffort(reasoningEffort)
-      set({ reasoningEffort, reasoningUserSelected: true })
+    loadProviders: async () => {
+      try {
+        const list = await agent3.providers()
+        set({ providers: list, providersLoaded: true })
+        // Refresh active thread metadata so newly deleted/edited gateways reflect immediately.
+        const tid = get().activeThreadId
+        if (tid) {
+          void agent3
+            .thread(tid)
+            .then(({ thread }) => {
+              if (get().activeThreadId !== tid) return
+              set((s) => ({
+                threads: s.threads.map((item) => (item.id === tid ? thread : item)),
+                telemetry: {
+                  ...s.telemetry,
+                  contextBudget: thread.context_budget || s.telemetry.contextBudget,
+                  model: thread.resolved_model_id || thread.model_id || s.telemetry.model,
+                },
+              }))
+            })
+            .catch(() => {})
+        }
+        return list
+      } catch {
+        return get().providers
+      }
     },
 
-    syncServerReasoningDefault: (effort) => {
-      if (get().reasoningUserSelected) return
-      const parsed = parseReasoningEffort(effort)
-      if (parsed && get().reasoningEffort !== parsed) {
-        set({ reasoningEffort: parsed })
+    updateThreadModel: async (providerId, modelId) => {
+      const tid = get().activeThreadId
+      if (!tid || get().runActive || get().stopping || get().modelSwitching) return false
+      const prevThreads = get().threads
+      const prevTelemetry = get().telemetry
+      set({ modelSwitching: true, lastError: null })
+      try {
+        const updated = await agent3.updateThread(tid, {
+          provider_id: providerId,
+          model_id: modelId,
+        })
+        if (get().activeThreadId !== tid) return true
+        const prevThread = prevThreads.find((item) => item.id === tid)
+        const modelChanged =
+          (prevThread?.resolved_model_id ?? prevThread?.model_id) !==
+          (updated.resolved_model_id ?? updated.model_id)
+        set((s) => ({
+          threads: s.threads.map((item) => (item.id === tid ? updated : item)),
+          telemetry: {
+            ...s.telemetry,
+            contextBudget: updated.context_budget || s.telemetry.contextBudget,
+            model: updated.resolved_model_id || updated.model_id || s.telemetry.model,
+            ...(modelChanged ? { lastPromptTokens: 0 } : {}),
+          },
+        }))
+        return true
+      } catch (err) {
+        if (get().activeThreadId === tid) {
+          set({
+            threads: prevThreads,
+            telemetry: prevTelemetry,
+            lastError: toRuntimeError(err),
+          })
+        }
+        return false
+      } finally {
+        set({ modelSwitching: false })
+      }
+    },
+
+    updateThreadReasoning: async (effort) => {
+      const tid = get().activeThreadId
+      if (!tid || get().runActive || get().stopping || get().modelSwitching) return false
+      const prevThreads = get().threads
+      set({ modelSwitching: true, lastError: null })
+      try {
+        const updated = await agent3.updateThread(tid, { reasoning_effort: effort })
+        if (get().activeThreadId !== tid) return true
+        set((s) => ({
+          threads: s.threads.map((item) => (item.id === tid ? updated : item)),
+        }))
+        return true
+      } catch (err) {
+        if (get().activeThreadId === tid) {
+          set({
+            threads: prevThreads,
+            lastError: toRuntimeError(err),
+          })
+        }
+        return false
+      } finally {
+        set({ modelSwitching: false })
       }
     },
 
@@ -309,6 +414,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
       cancelPendingLiveSync()
       set({
         threads: [],
+        composerDrafts: {},
         activeThreadId: null,
         loadingThread: false,
         ...emptyThreadContent(DEFAULT_CONTEXT_BUDGET),
@@ -350,18 +456,25 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
       const activeProjectId = useAgent.getState().projectId
       saveConnection(THREAD_KEY, threadId)
       if (activeProjectId) saveConnection(threadKeyForProject(activeProjectId), threadId)
+      // Carry text typed during startup into the first connected thread.
+      const composerDrafts = { ...get().composerDrafts }
+      if (composerDrafts[''] && !composerDrafts[threadId]) {
+        composerDrafts[threadId] = composerDrafts['']
+        delete composerDrafts['']
+      }
       set({
+        composerDrafts,
         activeThreadId: threadId,
         loadingThread: true,
         ...emptyThreadContent(get().telemetry.contextBudget),
       })
       try {
         const activePid = useAgent.getState().projectId
-        const [{ events }, taskRes, traceRes, usageRes] = await Promise.all([
+        const [{ thread, events }, taskRes, traceRes, usageRes] = await Promise.all([
           agent3.thread(threadId),
           agent3.engineeringTask(threadId).catch(() => ({ task: null })),
           agent3.trace(threadId).catch(() => null),
-          activePid ? agent3.usage(activePid).catch(() => null) : Promise.resolve(null),
+          activePid ? agent3.usage(activePid, threadId).catch(() => null) : Promise.resolve(null),
         ])
         if (gen !== selectThreadGen || get().activeThreadId !== threadId) return
         const sorted = [...events].sort((a, b) => a.seq - b.seq)
@@ -387,7 +500,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
           inspectEventSideEffects(ev, projectId, false)
         }
         const derived = deriveFromEvents(bounded, progressMap, {})
-        const budget = usageRes?.context_budget || DEFAULT_CONTEXT_BUDGET
+        const budget = thread.context_budget || usageRes?.context_budget || DEFAULT_CONTEXT_BUDGET
         const telemetry = mergeTelemetry(
           bounded,
           budget,
@@ -400,10 +513,15 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
               }
             : undefined,
         )
-        if (!telemetry.lastPromptTokens && usageRes?.last_prompt_tokens) {
+        // Thread-scoped `/usage?thread_id=...` guarantees 0 for empty or compacted threads.
+        if (typeof usageRes?.last_prompt_tokens === 'number') {
           telemetry.lastPromptTokens = usageRes.last_prompt_tokens
         }
-        set({
+        if (thread.resolved_model_id || thread.model_id) {
+          telemetry.model = thread.resolved_model_id || thread.model_id || telemetry.model
+        }
+        set((s) => ({
+          threads: s.threads.map((item) => (item.id === thread.id ? thread : item)),
           events: bounded,
           lastSeq: maxSeq,
           toolProgressByCallId: progressMap,
@@ -416,7 +534,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
           activeTool: derived.activeTool,
           telemetry,
           loadingThread: false,
-        })
+        }))
         stream.open(threadId, maxSeq)
       } catch (err) {
         if (gen !== selectThreadGen || get().activeThreadId !== threadId) return
@@ -456,6 +574,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
       try {
         await agent3.remove(threadId)
         const remaining = get().threads.filter((t) => t.id !== threadId)
+        get().setComposerDraft(threadId, '')
         set({ threads: remaining, lastError: null })
         if (get().activeThreadId === threadId) {
           if (remaining[0]) {
@@ -475,7 +594,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
 
     sendTurn: async (rawText) => {
       const trimmed = rawText.trim()
-      if (!trimmed || sendTurnInFlight || get().runActive || get().stopping) return false
+      if (!trimmed || sendTurnInFlight || get().runActive || get().stopping || get().modelSwitching) return false
       const myToken = ++sendTurnToken
       sendTurnInFlight = true
       try {
@@ -493,10 +612,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
         // Pinned parameters travel in structured `ui_context.pinned_parms` and are enforced by v5 governance.
         const finalText = trimmed
         const attachmentIds = get().attachments.map((a) => a.attachment_id)
-        const clientMessageId =
-          typeof crypto !== 'undefined' && 'randomUUID' in crypto
-            ? crypto.randomUUID()
-            : `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+        const clientMessageId = randomUuid()
 
         stream.clearStopReconcile()
         set({ runActive: true, stopping: false, lastError: null, optimisticUserText: trimmed })
@@ -508,13 +624,15 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
             flushWorkspaceSync(projectId, 3500).catch(() => {}),
           ])
           if (sendTurnToken !== myToken || get().activeThreadId !== threadId) return false
+          const activeThread = get().threads.find((item) => item.id === threadId)
+          const threadEffort = parseThreadReasoningEffort(activeThread?.reasoning_effort)
           const res = await agent3.turn(
             threadId,
             finalText,
             clientMessageId,
             attachmentIds,
             uiContext,
-            get().reasoningUserSelected ? get().reasoningEffort : undefined,
+            threadEffort,
           )
           if (
             uiContext &&
@@ -533,7 +651,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
             set({
               runActive: false,
               optimisticUserText: null,
-              lastError: { message: err instanceof Error ? err.message : String(err), kind: classifyRuntimeErrorCode(err) },
+              lastError: toRuntimeError(err),
             })
           }
           return false
@@ -554,7 +672,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
         stream.clearStopReconcile()
         set({
           stopping: false,
-          lastError: { message: err instanceof Error ? err.message : String(err), kind: classifyRuntimeErrorCode(err) },
+          lastError: toRuntimeError(err),
         })
       }
     },
@@ -583,7 +701,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
       } catch (err) {
         set({
           runActive: false,
-          lastError: { message: err instanceof Error ? err.message : String(err), kind: classifyRuntimeErrorCode(err) },
+          lastError: toRuntimeError(err),
         })
       }
     },
@@ -638,7 +756,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
               ? [...s.pendingApprovals, target]
               : s.pendingApprovals,
           runActive: false,
-          lastError: { message: err instanceof Error ? err.message : String(err), kind: classifyRuntimeErrorCode(err) },
+          lastError: toRuntimeError(err),
         }))
       }
     },
@@ -680,7 +798,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
                 : s.pendingQuestions,
             optimisticAnswers: nextOpt,
             runActive: false,
-            lastError: { message: err instanceof Error ? err.message : String(err), kind: classifyRuntimeErrorCode(err) },
+            lastError: toRuntimeError(err),
           }
         })
       }
@@ -716,11 +834,13 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
   }
 })
 
+bindEffectThread(useAgentStore.getState)
+
 useAgent.subscribe((state, prevState) => {
-  if (state.model?.reasoning_effort !== prevState.model?.reasoning_effort) {
-    useAgentStore.getState().syncServerReasoningDefault(state.model?.reasoning_effort)
+  if (state.connected && !prevState.connected) {
+    void useAgentStore.getState().loadProviders()
   }
 })
-if (useAgent.getState().model?.reasoning_effort) {
-  useAgentStore.getState().syncServerReasoningDefault(useAgent.getState().model?.reasoning_effort)
+if (useAgent.getState().connected) {
+  void useAgentStore.getState().loadProviders()
 }

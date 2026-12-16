@@ -515,7 +515,6 @@ function StarterLibraryModalBody({ setOpen }: { setOpen: (open: boolean) => void
       <div className="component-lib-card-body">
         <span className="component-lib-card-kicker">{t(DOMAIN_LABELS[definition.domain])} · {definition.provenance.split('+')[0].trim()}</span>
         <span className="component-lib-card-title">{pickLocale(definition.name, locale)}</span>
-        <span className="component-lib-card-desc">{pickLocale(definition.description, locale)}</span>
         {renderSetBadges(definition)}
         <div className="component-lib-key-params">
           {definition.params.slice(0, 4).map((param) => (
@@ -759,9 +758,6 @@ function StarterLibraryModalBody({ setOpen }: { setOpen: (open: boolean) => void
         <MetaItem label={t('starter.parts')} value={String(reference.parts)} />
         <MetaItem label={t('starter.license')} value={reference.license} />
       </div>
-      <a className="component-lib-license" href={reference.license_url} target="_blank" rel="noreferrer">
-        {t('starter.license')}
-      </a>
       <div className="component-lib-actions">
         <Button variant="accent" size="sm" disabled={busy} onClick={() => requestReferenceLoad(reference)}>
           {t('starter.loadReference')}
@@ -786,7 +782,6 @@ function StarterLibraryModalBody({ setOpen }: { setOpen: (open: boolean) => void
       <div className="component-lib-card-body">
         <span className="component-lib-card-kicker">{component.path ?? component.source}</span>
         <span className="component-lib-card-title">{component.name}</span>
-        {component.description && <span className="component-lib-card-desc">{component.description}</span>}
         <div className="component-lib-badges">
           <span className="component-lib-badge">{component.domain ? t(DOMAIN_LABELS[component.domain]) : component.source}</span>
           {component.scope && <span className="component-lib-badge">{t(component.scope === 'branch' ? 'starter.scopeBranch' : 'starter.scopeModel')}</span>}
@@ -845,7 +840,7 @@ function StarterLibraryModalBody({ setOpen }: { setOpen: (open: boolean) => void
       <ComponentSvgPreview svgKind={component.domain ?? 'vsp3'} domain={component.domain} />
       <div className="component-lib-detail-head">
         <h3 className="component-lib-detail-title">{component.name}</h3>
-        <p className="component-lib-detail-desc">{component.description ?? component.path ?? component.source}</p>
+        {component.description && <p className="component-lib-detail-desc">{component.description}</p>}
       </div>
       <div className="component-lib-detail-meta">
         <MetaItem label={t('starter.source')} value={t(component.source === 'personal' ? 'starter.savedSourcePersonal' : 'starter.savedSourceProject')} />
@@ -1062,18 +1057,10 @@ function StarterLibraryModalBody({ setOpen }: { setOpen: (open: boolean) => void
           </main>
 
           <aside className="component-lib-details" aria-label={t('starter.details')}>
-            {section === 'airfoils' && (selectedAirfoil
-              ? renderAirfoilDetails(selectedAirfoil)
-              : <div className="component-lib-empty">{t('starter.detailsEmpty')}</div>)}
-            {isDomain(section) && (selectedComponent
-              ? renderComponentDetails(selectedComponent)
-              : <div className="component-lib-empty">{t('starter.detailsEmpty')}</div>)}
-            {section === 'references' && (selectedReference
-              ? renderReferenceDetails(selectedReference)
-              : <div className="component-lib-empty">{t('starter.detailsEmpty')}</div>)}
-            {(section === 'project' || section === 'personal') && (selectedSaved
-              ? renderSavedDetails(selectedSaved)
-              : <div className="component-lib-empty">{t('starter.detailsEmpty')}</div>)}
+            {section === 'airfoils' && selectedAirfoil && renderAirfoilDetails(selectedAirfoil)}
+            {isDomain(section) && selectedComponent && renderComponentDetails(selectedComponent)}
+            {section === 'references' && selectedReference && renderReferenceDetails(selectedReference)}
+            {(section === 'project' || section === 'personal') && selectedSaved && renderSavedDetails(selectedSaved)}
           </aside>
         </div>
       </div>

@@ -164,13 +164,6 @@
   font-size: 11px;
 }
 
-.aero-deck-empty {
-  padding: 28px 16px;
-  text-align: center;
-  color: var(--text-muted);
-  font-size: 12px;
-}
-
 .aero-deck-grid {
   display: grid;
   grid-template-columns: minmax(280px, 1fr) minmax(320px, 1.35fr);

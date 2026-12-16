@@ -156,7 +156,7 @@ export const useWorkspaceFiles = create<WorkspaceState>((set, get) => ({
     try {
       const files = await listSerial(get().root)
       if (token !== seq || owner !== operation) return
-      set({ files, loaded: true, busy: false, message: preserveMessage ? priorMessage : (files.length ? '' : deferredMessage('workspace.empty')) })
+      set({ files, loaded: true, busy: false, message: preserveMessage ? priorMessage : '' })
     } catch (error) {
       if (token !== seq || owner !== operation) return
       set({ busy: false, message: deferredMessage('workspace.operationFailed', { error: error instanceof Error ? error.message : String(error) }) })

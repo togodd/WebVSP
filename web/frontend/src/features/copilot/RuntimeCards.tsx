@@ -36,6 +36,8 @@ export function RuntimeCards({ snapshot }: { snapshot: StudioSnapshot }) {
   const decideApproval = useAgentStore((s) => s.decideApproval)
   const answerQuestion = useAgentStore((s) => s.answerQuestion)
   const resumeRun = useAgentStore((s) => s.resumeRun)
+  const stopRun = useAgentStore((s) => s.stopRun)
+  const stopping = useAgentStore((s) => s.stopping)
   const task = useAgentStore((s) => s.task)
   const lastError = useAgentStore((s) => s.lastError)
   const clearError = useAgentStore((s) => s.clearError)
@@ -140,7 +142,7 @@ export function RuntimeCards({ snapshot }: { snapshot: StudioSnapshot }) {
       )}
 
       {/* 3. Recoverable error card */}
-      {lastError && snapshot.phase === 'error_recoverable' && (
+      {lastError && lastError.kind !== 'OUTCOME_UNKNOWN' && snapshot.phase !== 'offline' && (
         <div className="rt-card tone-warning" data-testid="card-error">
           <div className="rt-card-head">
             <span className="rt-card-title">{t('card.error.title')}</span>
@@ -151,9 +153,23 @@ export function RuntimeCards({ snapshot }: { snapshot: StudioSnapshot }) {
             <Button variant="ghost" size="xs" onClick={clearError}>
               {t('card.error.dismiss')}
             </Button>
-            <Button variant="soft-warn" size="xs" onClick={() => void resumeRun()}>
-              {t('card.error.resume')}
-            </Button>
+            {pendingApprovals.length > 0 || pendingQuestions.length > 0 ? (
+              <Button
+                variant="soft-danger"
+                size="xs"
+                disabled={stopping}
+                onClick={() => {
+                  clearError()
+                  void stopRun('stop')
+                }}
+              >
+                {t('studio.action.stop')}
+              </Button>
+            ) : snapshot.phase === 'error_recoverable' ? (
+              <Button variant="soft-warn" size="xs" onClick={() => void resumeRun()}>
+                {t('card.error.resume')}
+              </Button>
+            ) : null}
           </div>
         </div>
       )}
@@ -165,6 +181,9 @@ export function RuntimeCards({ snapshot }: { snapshot: StudioSnapshot }) {
           : []
         const isPinned = rawConflicts.length > 0
         const isApplyLive = approval.tool === 'fs_write' && approval.args?.action === 'apply_live'
+        const savePath = !isPinned && approval.tool === 'fs_write' && approval.args?.action === 'save_candidate'
+          && typeof approval.args.path === 'string' ? approval.args.path : ''
+        const overwrite = Boolean(savePath && approval.args?.overwrite)
         const candidateRef = typeof approval.args?.candidate_ref === 'string' ? approval.args.candidate_ref : null
         const candidateMatchesPreview = Boolean(candidateRef && candSnapshot?.candidate_ref === candidateRef)
         const recordedCandidate = approvalCandidateInfo(events, candidateRef)
@@ -181,7 +200,7 @@ export function RuntimeCards({ snapshot }: { snapshot: StudioSnapshot }) {
         const toolMetaLabel = isApplyLive
           ? t('card.approval.applyLive.label')
           : describeTool(approval.tool, locale, approval.args).title
-        const argsPreview = !isPinned && !isApplyLive && approval.args && Object.keys(approval.args).length > 0
+        const argsPreview = !isPinned && !isApplyLive && !savePath && approval.args && Object.keys(approval.args).length > 0
           ? (() => {
               const a = approval.args
               if (approval.tool === 'fs_write') {
@@ -212,26 +231,25 @@ export function RuntimeCards({ snapshot }: { snapshot: StudioSnapshot }) {
         return (
           <div className="rt-card tone-warning" data-testid="card-approval">
             <div className="rt-card-head">
-              <span className="rt-card-title">
+              <span className="rt-card-title" style={{ overflowWrap: 'anywhere' }}>
                 {isPinned
                   ? t('card.approval.pinnedTitle')
                   : isApplyLive
-                    ? t('card.approval.applyLive.title')
-                    : t('card.approval.title')}
+                    ? t(
+                        applyMode === 'full_model'
+                          ? 'card.approval.applyLive.fullTitle'
+                          : 'card.approval.applyLive.title',
+                      )
+                    : savePath
+                      ? t(overwrite ? 'card.approval.save.overwriteTitle' : 'card.approval.save.title', { path: savePath })
+                      : t('card.approval.title')}
               </span>
-              {!isApplyLive && <span className="rt-card-meta">{toolMetaLabel}</span>}
+              {!isApplyLive && !savePath && <span className="rt-card-meta">{toolMetaLabel}</span>}
             </div>
-            {isApplyLive ? (
+            {savePath ? (
+              candidateName ? <div className="rt-card-body">{t('card.approval.applyLive.candidate', { name: candidateName })}</div> : null
+            ) : isApplyLive ? (
               <>
-                <div className="rt-card-body">
-                  {t(
-                    applyMode === 'patch_edit'
-                      ? 'card.approval.applyLive.patchBody'
-                      : applyMode === 'full_model'
-                        ? 'card.approval.applyLive.fullBody'
-                        : 'card.approval.applyLive.body',
-                  )}
-                </div>
                 {candidateName && <div className="rt-card-body">{t('card.approval.applyLive.candidate', { name: candidateName })}</div>}
                 {candidateDiff.length > 0 && (
                   <div className="rt-card-body">
@@ -321,14 +339,10 @@ export function RuntimeCards({ snapshot }: { snapshot: StudioSnapshot }) {
                   void decideApproval(approval.id, true, 'once')
                 }}
               >
-                {t(isApplyLive ? 'card.approval.applyLive.approve' : 'card.approval.approve')}
+                {t(isApplyLive ? 'card.approval.applyLive.approve' : overwrite ? 'card.approval.save.overwrite'
+                  : savePath ? 'card.approval.save.approve' : 'card.approval.approve')}
               </Button>
             </div>
-            {!isPinned && (
-              <div className="rt-card-meta">
-                {t(isApplyLive ? 'card.approval.applyLive.scopeHint' : 'card.approval.scopeHint')}
-              </div>
-            )}
           </div>
         )
       })()}

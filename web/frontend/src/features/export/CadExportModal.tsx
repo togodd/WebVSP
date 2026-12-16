@@ -20,41 +20,14 @@ import {
 const FORMAT_OPTIONS: Array<{
   id: CadExportFormat
   labelKey: I18nKey
-  hintKey: I18nKey
   needsNative?: boolean
 }> = [
-  {
-    id: 'step',
-    labelKey: 'export.fmtStepLabel',
-    hintKey: 'export.fmtStepHint',
-    needsNative: true,
-  },
-  {
-    id: 'step_stitch',
-    labelKey: 'export.fmtStepStitchLabel',
-    hintKey: 'export.fmtStepStitchHint',
-    needsNative: true,
-  },
-  {
-    id: 'iges',
-    labelKey: 'export.fmtIgesLabel',
-    hintKey: 'export.fmtIgesHint',
-  },
-  {
-    id: 'iges_stitch',
-    labelKey: 'export.fmtIgesStitchLabel',
-    hintKey: 'export.fmtIgesStitchHint',
-  },
-  {
-    id: 'stl',
-    labelKey: 'export.fmtStlLabel',
-    hintKey: 'export.fmtStlHint',
-  },
-  {
-    id: 'degen_geom',
-    labelKey: 'export.fmtDegenGeomLabel',
-    hintKey: 'export.fmtDegenGeomHint',
-  },
+  { id: 'step', labelKey: 'export.fmtStepLabel', needsNative: true },
+  { id: 'step_stitch', labelKey: 'export.fmtStepStitchLabel', needsNative: true },
+  { id: 'iges', labelKey: 'export.fmtIgesLabel' },
+  { id: 'iges_stitch', labelKey: 'export.fmtIgesStitchLabel' },
+  { id: 'stl', labelKey: 'export.fmtStlLabel' },
+  { id: 'degen_geom', labelKey: 'export.fmtDegenGeomLabel' },
 ]
 
 export function CadExportModal() {
@@ -258,9 +231,6 @@ function CadExportModalBody({ setOpen }: { setOpen: (open: boolean) => void }) {
                   if (f) setFileStem(f.name.replace(/\.vsp3$/i, ''))
                 }}
               />
-              <small style={{ color: 'var(--text-muted)' }}>
-                {t('export.offlineHint')}
-              </small>
             </div>
           )}
 
@@ -303,13 +273,6 @@ function CadExportModalBody({ setOpen }: { setOpen: (open: boolean) => void }) {
                 <option value={4}>4 · Set 1</option>
               </select>
             </label>
-          </div>
-
-          <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-            {(() => {
-              const cur = FORMAT_OPTIONS.find((f) => f.id === format)
-              return cur ? t(cur.hintKey) : ''
-            })()}
           </div>
 
           {isStep && !stepReady && (

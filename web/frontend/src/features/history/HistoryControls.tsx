@@ -155,11 +155,7 @@ export function HistoryControls() {
                 {parmUndoSteps.length} / {parmRedoSteps.length}
               </span>
             </div>
-            {parmUndoSteps.length === 0 && parmRedoSteps.length === 0 ? (
-              <div style={{ color: 'var(--text-muted)', padding: '4px 0' }}>
-                {t('history.noParmEdits')}
-              </div>
-            ) : (
+            {(parmUndoSteps.length > 0 || parmRedoSteps.length > 0) && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
                 {parmRedoSteps
                   .slice()
@@ -241,11 +237,7 @@ export function HistoryControls() {
                 </Button>
               </div>
             )}
-            {checkpoints.length === 0 ? (
-              <div style={{ color: 'var(--text-muted)', padding: '4px 0' }}>
-                {t('history.noCheckpoints')}
-              </div>
-            ) : (
+            {checkpoints.length > 0 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
                 {checkpoints
                   .slice()

@@ -305,9 +305,7 @@ export function PythonDeckPane() {
               <span>{t('console.historyPopoverTitle', { count: history.length })}</span>
               <button type="button" className="studio-console-popover-close" onClick={() => setPopover(null)}>✕</button>
             </div>
-            {history.length === 0 ? (
-              <div className="studio-console-popover-empty">{t('console.historyEmpty')}</div>
-            ) : (
+            {history.length > 0 && (
               <div className="studio-console-popover-list">
                 {history.map((snippet, idx) => {
                   const firstLine = snippet.split(/\r?\n/).find((l) => l.trim()) ?? snippet
@@ -354,23 +352,17 @@ export function PythonDeckPane() {
           </Button>
         </div>
         <div ref={logRef} className="studio-console-log" data-testid="console-output">
-          {entries.length === 0 ? (
-            <div className="deck-empty">
-              {t('console.outputEmpty')}
-            </div>
-          ) : (
-            entries.map((entry) => (
-              <div key={entry.id} className={`console-entry${entry.ok ? '' : ' is-err'}`}>
-                <div className="console-entry-meta">
-                  <span>{entry.ok ? '✓' : '✕'}</span>
-                  <span>{entry.ms} ms</span>
-                </div>
-                {entry.stdout && <pre className="console-entry-pre">{entry.stdout}</pre>}
-                {entry.value && <pre className="console-entry-pre">{entry.value}</pre>}
-                {entry.error && <pre className="console-entry-err">{entry.error}</pre>}
+          {entries.map((entry) => (
+            <div key={entry.id} className={`console-entry${entry.ok ? '' : ' is-err'}`}>
+              <div className="console-entry-meta">
+                <span>{entry.ok ? '✓' : '✕'}</span>
+                <span>{entry.ms} ms</span>
               </div>
-            ))
-          )}
+              {entry.stdout && <pre className="console-entry-pre">{entry.stdout}</pre>}
+              {entry.value && <pre className="console-entry-pre">{entry.value}</pre>}
+              {entry.error && <pre className="console-entry-err">{entry.error}</pre>}
+            </div>
+          ))}
         </div>
       </div>
     </div>

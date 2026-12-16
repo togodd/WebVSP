@@ -688,7 +688,6 @@ export function WorkspaceMenu({
           }}
         >
           <span>{t('menu.shortcuts')}</span>
-          <span className="ws-menu-item-meta">?</span>
         </button>
         <button
           type="button"

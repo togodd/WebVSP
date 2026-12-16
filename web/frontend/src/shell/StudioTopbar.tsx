@@ -237,12 +237,16 @@ export function StudioTopbar({
       <Button
         variant="ghost"
         size="xs"
+        iconOnly
         data-testid="topbar-shortcuts-btn"
-        title={`${t('keys.title')} (?)`}
+        title={t('keys.title')}
         aria-label={t('keys.title')}
         onClick={() => setShortcutsOpen(true)}
       >
-        ?
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="1.5" y="3.5" width="13" height="9" rx="1.5" />
+          <path d="M4 6.5h1M7.5 6.5h1M11 6.5h1M4 9.5h8" />
+        </svg>
       </Button>
 
       <Button

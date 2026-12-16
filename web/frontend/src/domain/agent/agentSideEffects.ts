@@ -30,21 +30,8 @@ const MAX_REASONING_SNAPSHOTS = 64
 
 let ledgerRefreshTimer: number | null = null
 const convergenceBySha = new Map<string, CandidateConvergence>()
-const CANDIDATE_PRODUCER_TOOLS = new Set([
-  'run_python',
-  'vsp_edit',
-  'vsp_python',
-  'design_candidate_create',
-])
-const WORKSPACE_MUTATION_TOOLS = new Set([
-  'fs_write',
-  'workspace',
-  'workspace_save_candidate',
-  'workspace_write_text',
-  'workspace_mkdir',
-  'workspace_apply_change',
-  'workspace_restore',
-])
+const CANDIDATE_PRODUCER_TOOLS = new Set(['run_python'])
+const WORKSPACE_MUTATION_TOOLS = new Set(['fs_write'])
 
 export function clearLedgerRefresh() {
   if (ledgerRefreshTimer !== null) {
@@ -137,9 +124,7 @@ export function inspectEventSideEffects(ev: A3Event, projectId: string | null, r
       ? data.ledger_updated === true
       : tool === 'fs_write'
         ? data.action === 'apply_live' || data.action === 'open_model' || data.action === 'save_candidate'
-        : /(ledger|candidate|vspaero|compgeom|massprop|spec|evaluat|polar|analysis|study|vsp_analyze|vsp_edit|vsp_python)/i.test(
-            tool,
-          ))
+        : tool === 'vsp_analyze')
 
   if (shouldRefreshLedger && projectId) {
     if (ledgerRefreshTimer !== null) window.clearTimeout(ledgerRefreshTimer)
@@ -187,7 +172,10 @@ export function buildDraftCapturePatch(
   },
 ): { reasoningSnapshots?: ReasoningSnapshot[]; partialStopTexts?: PartialStopText[] } | null {
   if (trigger.kind === 'manual') return null
-  if (trigger.kind === 'stream_reset' && trigger.reason === 'malformed_tool_call') return null
+  if (
+    trigger.kind === 'stream_reset' &&
+    (trigger.reason === 'malformed_tool_call' || trigger.reason === 'provider_retry')
+  ) return null
 
   const now = Date.now()
   const anchorSeq =
@@ -248,7 +236,7 @@ export async function fetchHydratedTelemetry(
 ): Promise<ThreadTelemetry> {
   const [tr, usg] = await Promise.all([
     agent3.trace(threadId).catch(() => null),
-    projectId ? agent3.usage(projectId).catch(() => null) : Promise.resolve(null),
+    projectId ? agent3.usage(projectId, threadId).catch(() => null) : Promise.resolve(null),
   ])
   const budget = usg?.context_budget || fallbackBudget
   const hydrated = mergeTelemetry(
@@ -263,7 +251,8 @@ export async function fetchHydratedTelemetry(
         }
       : undefined,
   )
-  if (!hydrated.lastPromptTokens && usg?.last_prompt_tokens) {
+  // Thread-scoped `/usage?thread_id=...` returns 0 for empty or freshly compacted threads.
+  if (typeof usg?.last_prompt_tokens === 'number') {
     hydrated.lastPromptTokens = usg.last_prompt_tokens
   }
   return hydrated

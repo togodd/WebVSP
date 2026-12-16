@@ -76,12 +76,9 @@ export function FltkInspectorHost({ windows }: { windows: MWindow[] }) {
       ) : (
         <div className="fltk-inspector-scroll">
           <div className="fltk-inspector-empty">
-            <div>{t('inspector.emptyHint')}</div>
-            <div style={{ marginTop: 12 }}>
-              <Button variant="subtle" size="xs" onClick={() => openVehicleScreen()}>
-                {t('inspector.openVehicleSettings')}
-              </Button>
-            </div>
+            <Button variant="subtle" size="xs" onClick={() => openVehicleScreen()}>
+              {t('inspector.openVehicleSettings')}
+            </Button>
           </div>
         </div>
       )}

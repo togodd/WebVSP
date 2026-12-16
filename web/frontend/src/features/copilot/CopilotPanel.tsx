@@ -327,9 +327,6 @@ export function CopilotPanel({ snapshot }: { snapshot: StudioSnapshot }) {
               <div className="copilot-zero-title">
                 {t('copilot.offlineTitle')}
               </div>
-              <div className="copilot-zero-sub">
-                {t('copilot.offlineSub')}
-              </div>
               <div>
                 <Button variant="accent" size="xs" onClick={() => void connectAgent()}>
                   {t('copilot.connectBackendBtn')}
@@ -340,9 +337,6 @@ export function CopilotPanel({ snapshot }: { snapshot: StudioSnapshot }) {
             <div className="copilot-zero">
               <div className="copilot-zero-title">
                 {t('copilot.emptyTitle')}
-              </div>
-              <div className="copilot-zero-sub">
-                {t('copilot.emptySub')}
               </div>
               <div className="copilot-starters">
                 {STARTER_KEYS.map((key) => {

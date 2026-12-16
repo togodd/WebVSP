@@ -445,9 +445,7 @@ export function AeroPerformancePane() {
 
       {ledgerError && <div className="aero-deck-error">{ledgerError}</div>}
 
-      {!hasModel ? (
-        <div className="aero-deck-empty">{t('aeroDeck.emptyModelHint')}</div>
-      ) : (
+      {hasModel && (
         <div className="aero-deck-grid">
           {/* Column 1: Live Aerodynamic Polar & Stability */}
           <div className="deck-card">
@@ -513,7 +511,7 @@ export function AeroPerformancePane() {
             <div className="deck-card-head">
               <span>{t('aeroDeck.cardPerformance')}</span>
               {perf && !perfAligned && (
-                <span className="aero-stale-note">{t('aeroDeck.staleDataNote')}</span>
+                <span className="aero-stale-note">{t('aeroDeck.statusStale')}</span>
               )}
             </div>
 

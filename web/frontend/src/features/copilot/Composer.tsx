@@ -10,6 +10,7 @@ import { useAgent } from '../../agent/store'
 import { useAgentStore } from '../../domain/agent/agentStore'
 import { useT } from '../../i18n'
 import { useTransform } from '../../viewport/transformStore'
+import { ComposerModelBar } from './ComposerModelBar'
 import { PinParamPicker } from './PinParamPicker'
 
 const MIN_TEXTAREA_PX = 44
@@ -30,13 +31,17 @@ export function Composer() {
   const connectAgent = useAgent((s) => s.connect)
   const runActive = useAgentStore((s) => s.runActive)
   const stopping = useAgentStore((s) => s.stopping)
+  const modelSwitching = useAgentStore((s) => s.modelSwitching)
   const attachments = useAgentStore((s) => s.attachments)
   const sendTurn = useAgentStore((s) => s.sendTurn)
   const stopRun = useAgentStore((s) => s.stopRun)
   const attachFile = useAgentStore((s) => s.attachFile)
   const removeAttachment = useAgentStore((s) => s.removeAttachment)
 
-  const [text, setText] = useState('')
+  // Native tabs unmount the composer. Keep unsent text with its conversation.
+  const thread = useAgentStore((s) => s.activeThreadId ?? '')
+  const text = useAgentStore((s) => s.composerDrafts[thread] ?? '')
+  const setDraft = useAgentStore((s) => s.setComposerDraft)
   const [submitting, setSubmitting] = useState(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -84,13 +89,15 @@ export function Composer() {
   }, [runActive, stopping, stopRun])
 
   const submit = async () => {
-    if (!connected || !text.trim() || runActive || stopping || submitting) return
+    if (!connected || !text.trim() || runActive || stopping || submitting || modelSwitching) return
     const payload = text
     setSubmitting(true)
     try {
       const ok = await sendTurn(payload)
       // Preserve draft text whenever delivery fails, is rejected, or user started typing a follow-up!
-      if (ok) setText((cur) => (cur === payload ? '' : cur))
+      const state = useAgentStore.getState()
+      const sentThread = thread || state.activeThreadId || ''
+      if (ok && state.composerDrafts[sentThread] === payload) setDraft(sentThread, '')
     } finally {
       setSubmitting(false)
     }
@@ -161,7 +168,7 @@ export function Composer() {
           className="composer-textarea"
           rows={2}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => setDraft(thread, e.target.value)}
           onKeyDown={(e) => {
             const isComposing = e.nativeEvent.isComposing || e.keyCode === 229
             if (isComposing) return
@@ -175,7 +182,7 @@ export function Composer() {
 
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault()
-              if (connected && !runActive && !stopping && !submitting) void submit()
+              if (connected && !runActive && !stopping && !submitting && !modelSwitching) void submit()
             }
           }}
           placeholder={
@@ -203,6 +210,7 @@ export function Composer() {
               </svg>
             </button>
             <PinParamPicker />
+            <ComposerModelBar />
             <input
               ref={fileRef}
               type="file"
@@ -240,7 +248,7 @@ export function Composer() {
               <button
                 type="button"
                 className="composer-action-btn is-send"
-                disabled={!connected || !text.trim() || submitting}
+                disabled={!connected || !text.trim() || submitting || modelSwitching}
                 onClick={() => void submit()}
                 title={connected ? t('copilot.composer.sendTitle') : t('copilot.composer.offlineTitle')}
                 aria-label={t('copilot.composer.sendAria')}
