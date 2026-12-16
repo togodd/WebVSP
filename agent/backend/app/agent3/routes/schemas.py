@@ -11,7 +11,7 @@ from fastapi.routing import APIRoute
 from httpx import URL, InvalidURL
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.models.reasoning import TurnReasoningEffort
+from app.models.reasoning import ThreadReasoningEffort, TurnReasoningEffort
 
 # A decision is acknowledged quickly; the graph turn continues on a worker.
 _APPROVAL_WAIT_SECONDS = 2.0
@@ -258,7 +258,21 @@ class SkillInstallIn(BaseModel):
 
 
 class ThreadUpdate(BaseModel):
-    title: str = Field(min_length=1, max_length=120)
+    title: str | None = Field(default=None, min_length=1, max_length=120)
+    provider_id: str | None = Field(default=None, max_length=80)
+    model_id: str | None = Field(default=None, max_length=120)
+    reasoning_effort: ThreadReasoningEffort | None = None
+
+    @model_validator(mode="after")
+    def require_any_field(self):
+        if (
+            self.title is None
+            and self.provider_id is None
+            and self.model_id is None
+            and self.reasoning_effort is None
+        ):
+            raise ValueError("At least one thread field must be updated")
+        return self
 
 
 class SkillActionIn(BaseModel):
@@ -299,27 +313,80 @@ class ModelSwitchIn(BaseModel):
     api_key: str | None = None
 
 
+def sanitize_headers(raw: dict[str, str] | None) -> dict[str, str]:
+    if not raw:
+        return {}
+    if len(raw) > 16:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "TOO_MANY_HEADERS", "message": "自定义请求头最多支持 16 条。"},
+        )
+    cleaned: dict[str, str] = {}
+    for key, value in raw.items():
+        name = str(key).strip()
+        val = str(value).strip()
+        if not name or any(ch in name for ch in "\r\n: \t") or any(ch in val for ch in "\r\n"):
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "INVALID_HEADER", "message": f"无效的自定义请求头: {name!r}"},
+            )
+        if len(name) > 80 or len(val) > 1024:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "HEADER_TOO_LONG", "message": f"自定义请求头超长: {name}"},
+            )
+        cleaned[name] = val
+    return cleaned
+
+
+ThinkingMode = Literal["auto", "disabled", "enabled"]
+ThinkingProtocol = Literal["auto", "openai", "deepseek", "qwen"]
+VisionMode = Literal["auto", "on", "off"]
+
+
 class TestModelIn(BaseModel):
     reasoning_effort: TurnReasoningEffort | None = None
     prompt: str = "Reply with exactly: pong"
     base_url: str | None = None
     model: str | None = None
     api_key: str | None = None
+    clear_api_key: bool = False
     provider_id: str | None = Field(default=None, max_length=80)
+    verify_tls: bool | None = None
+    timeout_s: float | None = Field(default=None, ge=5.0, le=600.0)
+    extra_headers: dict[str, str] | None = None
+    thinking_mode: ThinkingMode | None = None
+    thinking_protocol: ThinkingProtocol | None = None
 
 
 class ProviderModelIn(BaseModel):
     id: str = Field(min_length=1, max_length=120)
     label: str = Field(default="", max_length=120)
+    context_window: int | None = Field(default=None, ge=8192, le=2_097_152)
+    max_output_tokens: int | None = Field(default=None, ge=64, le=524_288)
     capabilities: list[Literal['chat', 'vision', 'reasoning', 'embedding', 'tools']] = Field(default_factory=list)
+    vision: VisionMode | None = None
+    enabled: bool = True
+    context_window_manual: bool = False
 
 
 class ProviderIn(BaseModel):
     base_url: str = Field(min_length=1, max_length=500)
     model: str = Field(min_length=1, max_length=120)
     api_key: str | None = None
+    clear_api_key: bool = False
     retry: str = "default"
+    verify_tls: bool = True
+    timeout_s: float | None = Field(default=None, ge=5.0, le=600.0)
+    extra_headers: dict[str, str] = Field(default_factory=dict)
+    thinking_mode: ThinkingMode = "auto"
+    thinking_protocol: ThinkingProtocol = "auto"
     models: list[ProviderModelIn] = Field(default_factory=list)
+
+
+class ProviderSelectIn(BaseModel):
+    provider_id: str = Field(min_length=1, max_length=80)
+    model_id: str = Field(min_length=1, max_length=120)
 
 
 class MemoryIn(BaseModel):
@@ -334,8 +401,14 @@ class NamedProviderIn(BaseModel):
     kind: Literal['openai_compat', 'ollama'] | None = None
     base_url: str = Field(min_length=1, max_length=500)
     api_key: str | None = Field(default=None, max_length=4096)
+    clear_api_key: bool = False
     default_model: str = Field(default='', max_length=120)
     enabled: bool = True
+    verify_tls: bool | None = None
+    timeout_s: float | None = Field(default=None, ge=5.0, le=600.0)
+    extra_headers: dict[str, str] | None = None
+    thinking_mode: ThinkingMode | None = None
+    thinking_protocol: ThinkingProtocol | None = None
     models: list[ProviderModelIn] | None = Field(default=None, max_length=4000)
     activate: bool = False
 
@@ -344,6 +417,9 @@ class FetchModelsIn(BaseModel):
     provider_id: str | None = Field(default=None, max_length=80)
     base_url: str | None = Field(default=None, max_length=500)
     api_key: str | None = Field(default=None, max_length=4096)
+    clear_api_key: bool = False
+    verify_tls: bool | None = None
+    extra_headers: dict[str, str] | None = None
 
 
 class EmbedderIn(BaseModel):

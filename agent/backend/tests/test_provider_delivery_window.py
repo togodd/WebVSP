@@ -1,16 +1,15 @@
 """Loopback HTTP and TLS checks for the absolute provider request window."""
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import shutil
 import ssl
 import subprocess
-from threading import Event, Thread
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Event, Thread
 from types import SimpleNamespace
 
 import pytest
 
 from app.agent3 import provider_client
-from app.agent3.delivery import RequestWindow
 from app.compute.host import Cancelled
 
 
@@ -92,7 +91,7 @@ def test_provider_deadline_and_disconnect(case, monkeypatch, request):
     )
     state = SimpleNamespace(llm=SimpleNamespace(config=config))
     stop = Event()
-    token = RequestWindow(stop, 0.6 if case != "stop" else 10)
+    timeout_s = 0.6 if case != "stop" else 10
     stopper = None
     if case == "stop":
         def stop_when_connected():
@@ -106,11 +105,11 @@ def test_provider_deadline_and_disconnect(case, monkeypatch, request):
         start = time.monotonic()
         with pytest.raises(Cancelled):
             if case == "summary":
-                provider_client.complete_text(state, "summary", "fixture", token=token, run_id="run")
+                provider_client.complete_text(state, "summary", "fixture", token=stop, run_id="run", timeout_s=timeout_s)
             else:
                 provider_client.stream_chat_completion(
-                    state, [{"role": "user", "content": "fixture"}], [], token=token,
-                    run_id="run", max_retries=2, on_delta=lambda *_: pytest.fail("late delta"),
+                    state, [{"role": "user", "content": "fixture"}], [], token=stop,
+                    run_id="run", timeout_s=timeout_s, max_retries=2, on_delta=lambda *_: pytest.fail("late delta"),
                 )
         assert time.monotonic() - start < 1.3
         assert not state.a3clients
@@ -124,3 +123,77 @@ def test_provider_deadline_and_disconnect(case, monkeypatch, request):
         thread.join()
         if stopper is not None:
             stopper.join(2)
+
+
+@pytest.mark.parametrize("policy", ["default", "never"])
+def test_interrupted_body_restarts_only_the_incomplete_step(monkeypatch, policy):
+    import json
+
+    requests = []
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *_):
+            pass
+
+        def do_POST(self):
+            requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            failed = len(requests) == 1
+            delta = (
+                {"reasoning_content": "interrupted draft", "tool_calls": [{
+                    "index": 0, "id": "discard", "type": "function",
+                    "function": {"name": "fs_write", "arguments": '{"path":'},
+                }]}
+                if failed else {"content": "clean response"}
+            )
+            data = json.dumps({"choices": [{"index": 0, "delta": delta,
+                                           "finish_reason": None if failed else "stop"}]})
+            frame = f"data: {data}\n\n".encode()
+            self.wfile.write(f"{len(frame):x}\r\n".encode() + frame + b"\r\n")
+            if not failed:
+                self.wfile.write(b"0\r\n\r\n")
+            self.wfile.flush()
+            self.close_connection = True
+
+    monkeypatch.setattr(provider_client, "proxy_for", lambda _: None)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+    thread.start()
+    config = SimpleNamespace(base_url=f"http://127.0.0.1:{server.server_port}/v1",
+                             api_key="offline", model="fixture", session="fixture")
+    meter = []
+    state = SimpleNamespace(llm=SimpleNamespace(config=config), a3retry=policy,
+                            database=SimpleNamespace(save_model_call=lambda _, row: meter.append(row)))
+    draft = []
+
+    def complete():
+        return provider_client.stream_chat_completion(
+            state, [{"role": "user", "content": "Resume the engineering step"}],
+            token=Event(),
+            timeout_s=4,
+            on_delta=lambda text, reason: draft.append(text or reason),
+            on_retry=lambda: draft.clear(),
+        )
+
+    try:
+        if policy == "never":
+            with pytest.raises(provider_client.httpx.RemoteProtocolError):
+                complete()
+            assert len(requests) == 1
+            assert [row["ok"] for row in meter] == [False]
+        else:
+            result = complete()
+            assert result.content == "clean response"
+            assert not result.tool_calls and not result.reasoning_content
+            assert draft == ["clean response"]
+            assert len(requests) == 2 and requests[0] == requests[1]
+            assert [row["ok"] for row in meter] == [False, True]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)

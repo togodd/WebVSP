@@ -12,16 +12,9 @@ from .schema import _json
 
 
 class ResourcesRepo:
-    PROVIDER_PRESETS = {
-        "opencode_go": ("OpenCode Go", "openai_compat", "https://opencode.ai/inference/go/openai/v1"),
-        "deepseek": ("DeepSeek", "openai_compat", "https://api.deepseek.com/v1"),
-        "openai": ("OpenAI", "openai_compat", "https://api.openai.com/v1"),
-        "anthropic_compat": ("Anthropic 兼容", "openai_compat", ""),
-        "siliconflow": ("SiliconFlow", "openai_compat", "https://api.siliconflow.cn/v1"),
-        "openrouter": ("OpenRouter", "openai_compat", "https://openrouter.ai/api/v1"),
-        "ollama": ("Ollama", "ollama", "http://127.0.0.1:11434/v1"),
-        "custom": ("自定义", "openai_compat", ""),
-    }
+    # Pure intranet blank initialization: zero pre-filled public or fake company endpoints.
+    PROVIDER_PRESETS: dict[str, tuple[str, str, str]] = {}
+    PROVIDER_PRESET_MODELS: dict[str, tuple[str, ...]] = {}
 
     def list_providers(self) -> list[dict[str, Any]]:
         with self._connect() as connection:
@@ -33,19 +26,187 @@ class ResourcesRepo:
             row = connection.execute("SELECT * FROM a3_providers WHERE id=?", (provider_id,)).fetchone()
         return dict(row) if row else None
 
-    def save_named_provider(self, provider_id: str, name: str, kind: str, base_url: str,
-                            api_key: str, default_model: str, enabled: bool,
-                            models: list[dict[str, Any]], *, activate_retry: str | None = None) -> dict[str, Any]:
+    def delete_provider(self, provider_id: str) -> bool:
+        from app.agent3.provider_config import DELETED_PROVIDER_SENTINEL
+
+        with self._connect() as connection:
+            cursor = connection.execute("DELETE FROM a3_providers WHERE id=?", (provider_id,))
+            if cursor.rowcount > 0:
+                # Permanently detach threads bound to the deleted gateway so reusing the ID later
+                # can never silently route old conversations to a different endpoint.
+                connection.execute(
+                    "UPDATE a3_threads SET provider_id = ? WHERE provider_id = ?",
+                    (DELETED_PROVIDER_SENTINEL, provider_id),
+                )
+                active = connection.execute(
+                    "SELECT active_provider_id FROM a3_provider WHERE id = 1"
+                ).fetchone()
+                if active and active["active_provider_id"] == provider_id:
+                    connection.execute("DELETE FROM a3_provider WHERE id = 1")
+                    connection.execute("DELETE FROM a3_provider_models")
+        return cursor.rowcount > 0
+
+    def clear_active_provider(self) -> None:
+        with self._connect() as connection:
+            connection.execute("DELETE FROM a3_provider WHERE id = 1")
+            connection.execute("DELETE FROM a3_provider_models")
+
+    def set_active_default(
+        self,
+        provider_id: str,
+        model_id: str,
+        *,
+        retry: str = "default",
+    ) -> dict[str, Any]:
+        from app.agent3.provider_config import parse_models_json
+
+        row = self.get_provider(provider_id)
+        if row is None:
+            raise KeyError(provider_id)
+        proto = str(row.get("thinking_protocol") or "auto")
+        models = parse_models_json(row.get("models_json"), thinking_protocol=proto)
+        chosen = model_id.strip() or str(row.get("default_model") or "").strip()
+        if chosen and not any(item["id"] == chosen for item in models):
+            models.insert(0, {"id": chosen, "label": chosen})
         with self._connect() as connection:
             connection.execute(
-                "INSERT INTO a3_providers(id,name,kind,base_url,api_key,default_model,enabled,models_json,updated_at) "
-                "VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,kind=excluded.kind,"
-                "base_url=excluded.base_url,api_key=excluded.api_key,default_model=excluded.default_model,"
-                "enabled=excluded.enabled,models_json=excluded.models_json,updated_at=excluded.updated_at",
-                (provider_id, name, kind, base_url.rstrip("/"), api_key, default_model, int(enabled), _json(models), utcnow().isoformat()),
+                "UPDATE a3_providers SET default_model=?, models_json=?, updated_at=? WHERE id=?",
+                (chosen, _json(models), utcnow().isoformat(), provider_id),
             )
+            self._write_active_provider(
+                connection,
+                str(row["base_url"]).rstrip("/"),
+                str(row.get("api_key") or ""),
+                chosen,
+                retry,
+                models,
+                provider_id,
+                verify_tls=bool(row.get("verify_tls", 1)),
+                timeout_s=row.get("timeout_s"),
+                extra_headers_json=str(row.get("extra_headers_json") or "{}"),
+                thinking_mode=str(row.get("thinking_mode") or "auto"),
+                thinking_protocol=proto,
+            )
+        return self.get_provider(provider_id) or {}
+
+    def save_named_provider(
+        self,
+        provider_id: str,
+        name: str,
+        kind: str,
+        base_url: str,
+        api_key: str,
+        default_model: str,
+        enabled: bool,
+        models: list[dict[str, Any]],
+        *,
+        activate_retry: str | None = None,
+        verify_tls: bool = True,
+        timeout_s: float | None = None,
+        extra_headers: dict[str, str] | None = None,
+        thinking_mode: str = "auto",
+        thinking_protocol: str = "auto",
+    ) -> dict[str, Any]:
+        import uuid
+
+        from app.agent3.provider_config import normalize_model_entry
+        from app.models.client import normalize_thinking_protocol
+
+        norm_url = base_url.rstrip("/")
+        headers_json = _json(extra_headers or {})
+        mode = thinking_mode if thinking_mode in {"auto", "disabled", "enabled"} else "auto"
+        proto = normalize_thinking_protocol(thinking_protocol)
+        normalized_models = [
+            normalize_model_entry(item, thinking_protocol=proto)
+            for item in models
+            if isinstance(item, dict) and str(item.get("id") or item.get("model_id") or "").strip()
+        ]
+        with self._connect() as connection:
+            existing = connection.execute(
+                "SELECT base_url, connection_uid FROM a3_providers WHERE id = ?",
+                (provider_id,),
+            ).fetchone()
+            if existing and str(existing["base_url"]).rstrip("/") == norm_url and existing["connection_uid"]:
+                connection_uid = str(existing["connection_uid"])
+            else:
+                connection_uid = uuid.uuid4().hex
+            connection.execute(
+                "INSERT INTO a3_providers(id,name,kind,base_url,api_key,default_model,enabled,models_json,updated_at,"
+                "verify_tls,timeout_s,extra_headers_json,thinking_mode,thinking_protocol,connection_uid) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,kind=excluded.kind,"
+                "base_url=excluded.base_url,api_key=excluded.api_key,default_model=excluded.default_model,"
+                "enabled=excluded.enabled,models_json=excluded.models_json,updated_at=excluded.updated_at,"
+                "verify_tls=excluded.verify_tls,timeout_s=excluded.timeout_s,extra_headers_json=excluded.extra_headers_json,"
+                "thinking_mode=excluded.thinking_mode,thinking_protocol=excluded.thinking_protocol,"
+                "connection_uid=excluded.connection_uid",
+                (
+                    provider_id,
+                    name,
+                    kind,
+                    norm_url,
+                    api_key,
+                    default_model,
+                    int(enabled),
+                    _json(normalized_models),
+                    utcnow().isoformat(),
+                    int(bool(verify_tls)),
+                    timeout_s,
+                    headers_json,
+                    mode,
+                    proto,
+                    connection_uid,
+                ),
+            )
+            active_row = connection.execute(
+                "SELECT active_provider_id, model, retry FROM a3_provider WHERE id = 1"
+            ).fetchone()
+            is_active = bool(active_row and active_row["active_provider_id"] == provider_id)
             if activate_retry is not None:
-                self._write_active_provider(connection, base_url, api_key, default_model, activate_retry, models, provider_id)
+                self._write_active_provider(
+                    connection,
+                    norm_url,
+                    api_key,
+                    default_model,
+                    activate_retry,
+                    normalized_models,
+                    provider_id,
+                    verify_tls=verify_tls,
+                    timeout_s=timeout_s,
+                    extra_headers_json=headers_json,
+                    thinking_mode=mode,
+                    thinking_protocol=proto,
+                )
+            elif is_active:
+                enabled_ids = [m["id"] for m in normalized_models if m.get("enabled", True)]
+                current_active_model = str(active_row["model"] or "").strip()
+                if not enabled or not enabled_ids:
+                    connection.execute("DELETE FROM a3_provider WHERE id = 1")
+                    connection.execute("DELETE FROM a3_provider_models")
+                else:
+                    if current_active_model in enabled_ids:
+                        active_model = current_active_model
+                    elif default_model and default_model in enabled_ids:
+                        active_model = default_model
+                    else:
+                        active_model = ""
+                    if not active_model:
+                        connection.execute("DELETE FROM a3_provider WHERE id = 1")
+                        connection.execute("DELETE FROM a3_provider_models")
+                    else:
+                        self._write_active_provider(
+                            connection,
+                            norm_url,
+                            api_key,
+                            active_model,
+                            str(active_row["retry"] or "default"),
+                            normalized_models,
+                            provider_id,
+                            verify_tls=verify_tls,
+                            timeout_s=timeout_s,
+                            extra_headers_json=headers_json,
+                            thinking_mode=mode,
+                            thinking_protocol=proto,
+                        )
         return self.get_provider(provider_id) or {}
 
     def embedder_settings(self) -> dict[str, Any] | None:
@@ -129,23 +290,68 @@ class ResourcesRepo:
             ).fetchall()
         if row is None:
             return None
+        row_dict = dict(row)
+        raw_headers = row_dict.get("extra_headers_json") or "{}"
+        try:
+            parsed_headers = json.loads(raw_headers)
+            extra_headers = (
+                {str(k): str(v) for k, v in parsed_headers.items()}
+                if isinstance(parsed_headers, dict)
+                else {}
+            )
+        except ValueError:
+            extra_headers = {}
         return {
-            "base_url": row["base_url"],
-            "api_key": row["api_key"],
-            "model": row["model"],
-            "retry": row["retry"],
-            "active_provider_id": row["active_provider_id"],
+            "base_url": row_dict["base_url"],
+            "api_key": row_dict["api_key"],
+            "model": row_dict["model"],
+            "retry": row_dict["retry"],
+            "active_provider_id": row_dict["active_provider_id"],
+            "verify_tls": bool(row_dict.get("verify_tls", 1)),
+            "timeout_s": row_dict.get("timeout_s"),
+            "extra_headers": extra_headers,
+            "thinking_mode": row_dict.get("thinking_mode") or "auto",
+            "thinking_protocol": row_dict.get("thinking_protocol") or "auto",
             "models": [dict(item) for item in models],
         }
 
     @staticmethod
-    def _write_active_provider(connection, base_url, api_key, model, retry, models, provider_id):
+    def _write_active_provider(
+        connection,
+        base_url,
+        api_key,
+        model,
+        retry,
+        models,
+        provider_id,
+        *,
+        verify_tls: bool = True,
+        timeout_s: float | None = None,
+        extra_headers_json: str = "{}",
+        thinking_mode: str = "auto",
+        thinking_protocol: str = "auto",
+    ):
         connection.execute(
-            "INSERT INTO a3_provider (id, base_url, api_key, model, retry, updated_at, active_provider_id)"
-            " VALUES (1, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET"
+            "INSERT INTO a3_provider (id, base_url, api_key, model, retry, updated_at, active_provider_id,"
+            " verify_tls, timeout_s, extra_headers_json, thinking_mode, thinking_protocol)"
+            " VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET"
             " base_url=excluded.base_url, api_key=excluded.api_key, model=excluded.model,"
-            " retry=excluded.retry, updated_at=excluded.updated_at, active_provider_id=excluded.active_provider_id",
-            (base_url, api_key, model, retry, utcnow().isoformat(), provider_id),
+            " retry=excluded.retry, updated_at=excluded.updated_at, active_provider_id=excluded.active_provider_id,"
+            " verify_tls=excluded.verify_tls, timeout_s=excluded.timeout_s, extra_headers_json=excluded.extra_headers_json,"
+            " thinking_mode=excluded.thinking_mode, thinking_protocol=excluded.thinking_protocol",
+            (
+                base_url,
+                api_key,
+                model,
+                retry,
+                utcnow().isoformat(),
+                provider_id,
+                int(bool(verify_tls)),
+                timeout_s,
+                extra_headers_json,
+                thinking_mode,
+                thinking_protocol,
+            ),
         )
         connection.execute("DELETE FROM a3_provider_models")
         connection.executemany(

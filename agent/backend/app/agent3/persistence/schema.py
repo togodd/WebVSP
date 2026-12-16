@@ -7,7 +7,6 @@ and neither rewrites history.
 
 from __future__ import annotations
 
-import hashlib
 import json
 from typing import Any
 
@@ -15,12 +14,13 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS a3_threads (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL, title TEXT NOT NULL,
     status TEXT NOT NULL, last_seq INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL, updated_at TEXT NOT NULL, active_run_id TEXT
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL, active_run_id TEXT,
+    provider_id TEXT, model_id TEXT, reasoning_effort TEXT
 );
 CREATE TABLE IF NOT EXISTS a3_runs (
     id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, status TEXT NOT NULL,
     step INTEGER NOT NULL DEFAULT 0, error TEXT,
-    started_at TEXT NOT NULL, finished_at TEXT
+    started_at TEXT NOT NULL, finished_at TEXT, llm_snapshot_json TEXT
 );
 CREATE TABLE IF NOT EXISTS a3_run_hosts (run_id TEXT PRIMARY KEY, session_id TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS a3_run_audit (
@@ -61,7 +61,10 @@ CREATE TABLE IF NOT EXISTS a3_approvals (
 CREATE TABLE IF NOT EXISTS a3_provider (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     base_url TEXT NOT NULL, api_key TEXT NOT NULL, model TEXT NOT NULL,
-    retry TEXT NOT NULL DEFAULT 'default', updated_at TEXT NOT NULL, active_provider_id TEXT
+    retry TEXT NOT NULL DEFAULT 'default', updated_at TEXT NOT NULL, active_provider_id TEXT,
+    verify_tls INTEGER NOT NULL DEFAULT 1, timeout_s REAL, extra_headers_json TEXT NOT NULL DEFAULT '{}',
+    thinking_mode TEXT NOT NULL DEFAULT 'auto',
+    thinking_protocol TEXT NOT NULL DEFAULT 'auto'
 );
 CREATE TABLE IF NOT EXISTS a3_provider_models (
     model_id TEXT PRIMARY KEY, label TEXT NOT NULL, position INTEGER NOT NULL
@@ -105,7 +108,11 @@ CREATE TABLE IF NOT EXISTS a3_knowledge_chunks (
 CREATE TABLE IF NOT EXISTS a3_providers (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'openai_compat',
     base_url TEXT NOT NULL, api_key TEXT NOT NULL DEFAULT '', default_model TEXT NOT NULL DEFAULT '',
-    enabled INTEGER NOT NULL DEFAULT 1, models_json TEXT NOT NULL DEFAULT '[]', updated_at TEXT NOT NULL
+    enabled INTEGER NOT NULL DEFAULT 1, models_json TEXT NOT NULL DEFAULT '[]', updated_at TEXT NOT NULL,
+    verify_tls INTEGER NOT NULL DEFAULT 1, timeout_s REAL, extra_headers_json TEXT NOT NULL DEFAULT '{}',
+    thinking_mode TEXT NOT NULL DEFAULT 'auto',
+    thinking_protocol TEXT NOT NULL DEFAULT 'auto',
+    connection_uid TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS a3_embedder_settings (
     id INTEGER PRIMARY KEY CHECK (id = 1), mode TEXT NOT NULL DEFAULT 'lexical',
@@ -116,10 +123,6 @@ CREATE TABLE IF NOT EXISTS a3_permission_policy (
     project_id TEXT PRIMARY KEY, readonly_compute TEXT NOT NULL DEFAULT 'allow',
     isolated_modeling TEXT NOT NULL DEFAULT 'allow', workspace_write TEXT NOT NULL DEFAULT 'ask',
     live_model_edit TEXT NOT NULL DEFAULT 'ask', updated_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS a3_vision_rounds (
-    scope TEXT NOT NULL, iteration INTEGER NOT NULL, report TEXT,
-    PRIMARY KEY(scope, iteration)
 );
 CREATE TABLE IF NOT EXISTS a3_thread_attachments (
     id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, name TEXT NOT NULL,
@@ -135,10 +138,6 @@ CREATE TABLE IF NOT EXISTS a3_engineering_tasks (
 );
 CREATE INDEX IF NOT EXISTS a3_engineering_tasks_thread
     ON a3_engineering_tasks(thread_id, seq);
-CREATE TABLE IF NOT EXISTS a3_task_usage (
-    task_id TEXT NOT NULL, kind TEXT NOT NULL, call_key TEXT NOT NULL,
-    status TEXT NOT NULL, PRIMARY KEY(task_id, kind, call_key)
-);
 CREATE TABLE IF NOT EXISTS a3_task_receipts (
     task_id TEXT NOT NULL, receipt_key TEXT NOT NULL, data TEXT NOT NULL,
     PRIMARY KEY(task_id, receipt_key)
@@ -150,25 +149,7 @@ CREATE TABLE IF NOT EXISTS a3_task_questions (
 );
 CREATE INDEX IF NOT EXISTS a3_task_questions_queue
     ON a3_task_questions(run_id, status, seq);
-CREATE TABLE IF NOT EXISTS a3_prior_releases (
-    digest TEXT PRIMARY KEY, manifest TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS a3_prior_active (
-    id INTEGER PRIMARY KEY CHECK(id = 1), digest TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS a3_prior_cards (
-    release TEXT NOT NULL, card_id TEXT NOT NULL, source_id TEXT NOT NULL,
-    card TEXT NOT NULL, source TEXT NOT NULL, PRIMARY KEY(release, card_id)
-);
-CREATE VIRTUAL TABLE IF NOT EXISTS a3_prior_fts USING fts5(
-    release UNINDEXED, card_id UNINDEXED, text
-);
 """
-
-
-def vision_round_scope(project_id: str, spec_content_hash: str) -> str:
-    """Deterministic key tying visual-diff rounds to a project and frozen reference spec."""
-    return hashlib.sha256(f"{project_id}:{spec_content_hash}".encode()).hexdigest()
 
 
 def _vec_dim(table_sql: str) -> int | None:

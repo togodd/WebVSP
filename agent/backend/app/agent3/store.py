@@ -40,9 +40,49 @@ class AgentStore(ThreadsRepo, ResourcesRepo, AuditRepo):
         self.vec_mismatch: dict[str, Any] | None = None
         with self._connect(load_vec=self.vec_enabled) as connection:
             connection.executescript(SCHEMA)
-            columns = {row["name"] for row in connection.execute("PRAGMA table_info(a3_provider)")}
-            if "active_provider_id" not in columns:
-                connection.execute("ALTER TABLE a3_provider ADD COLUMN active_provider_id TEXT")
+            for table, col_defs in (
+                (
+                    "a3_provider",
+                    (
+                        ("active_provider_id", "TEXT"),
+                        ("verify_tls", "INTEGER NOT NULL DEFAULT 1"),
+                        ("timeout_s", "REAL"),
+                        ("extra_headers_json", "TEXT NOT NULL DEFAULT '{}'"),
+                        ("thinking_mode", "TEXT NOT NULL DEFAULT 'auto'"),
+                        ("thinking_protocol", "TEXT NOT NULL DEFAULT 'auto'"),
+                    ),
+                ),
+                (
+                    "a3_providers",
+                    (
+                        ("verify_tls", "INTEGER NOT NULL DEFAULT 1"),
+                        ("timeout_s", "REAL"),
+                        ("extra_headers_json", "TEXT NOT NULL DEFAULT '{}'"),
+                        ("thinking_mode", "TEXT NOT NULL DEFAULT 'auto'"),
+                        ("thinking_protocol", "TEXT NOT NULL DEFAULT 'auto'"),
+                        ("connection_uid", "TEXT NOT NULL DEFAULT ''"),
+                    ),
+                ),
+                (
+                    "a3_runs",
+                    (
+                        ("llm_snapshot_json", "TEXT"),
+                    ),
+                ),
+            ):
+                columns = {row["name"] for row in connection.execute(f"PRAGMA table_info({table})")}
+                for col_name, col_type in col_defs:
+                    if col_name not in columns:
+                        connection.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_type}")
+            import uuid
+
+            for row in connection.execute(
+                "SELECT id FROM a3_providers WHERE connection_uid IS NULL OR connection_uid = ''"
+            ).fetchall():
+                connection.execute(
+                    "UPDATE a3_providers SET connection_uid = ? WHERE id = ?",
+                    (uuid.uuid4().hex, row["id"]),
+                )
         saved_embedder = self.embedder_settings()
         self.embedder = embeddings.from_settings(saved_embedder) if saved_embedder else embeddings.current()
         if saved_embedder:
@@ -56,10 +96,14 @@ class AgentStore(ThreadsRepo, ResourcesRepo, AuditRepo):
                 row["name"]
                 for row in connection.execute("PRAGMA table_info(a3_threads)")
             }
-            if "active_run_id" not in columns:
-                connection.execute(
-                    "ALTER TABLE a3_threads ADD COLUMN active_run_id TEXT"
-                )
+            for col_name, col_type in (
+                ("active_run_id", "TEXT"),
+                ("provider_id", "TEXT"),
+                ("model_id", "TEXT"),
+                ("reasoning_effort", "TEXT"),
+            ):
+                if col_name not in columns:
+                    connection.execute(f"ALTER TABLE a3_threads ADD COLUMN {col_name} {col_type}")
 
     def apply_embedder(self, embedder) -> None:
         self.embedder = embedder

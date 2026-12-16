@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import threading
 import weakref
-from dataclasses import replace as dataclass_replace
 from typing import Any
 
 from app.agent3.evidence import ProjectEvidence
@@ -60,18 +59,15 @@ class AppState:
         self.a3provider_lock = threading.Lock()
         self.a3embedder_lock = threading.Lock()
         self.a3provider_fixed = fixed_provider_enabled()
-        saved_provider = (
-            None if self.a3provider_fixed else self.a3store.provider_settings()
+        from app.agent3.provider_config import resolve_active_default_config
+
+        resolved_cfg, _, resolved_retry = resolve_active_default_config(
+            self.a3store,
+            self.llm.config,
+            fixed=self.a3provider_fixed,
         )
-        if saved_provider:
-            self.llm.config = dataclass_replace(  # type: ignore[misc]
-                self.llm.config,
-                base_url=saved_provider["base_url"],
-                api_key=saved_provider["api_key"] or ("ollama" if saved_provider["active_provider_id"] else ""),
-                model=saved_provider["model"],
-            )
-            self.llm = ChatClient(self.llm.config, recorder=self._record_model_call)
-            self.a3retry = saved_provider["retry"]
+        self.llm = ChatClient(resolved_cfg, recorder=self._record_model_call)
+        self.a3retry = resolved_retry
         from app.agent3.runs import RunService
 
         def _factory(thread_id: str) -> Any:

@@ -6,9 +6,10 @@ from typing import Literal
 from app.config import output_token_limit_env, reasoning_effort_env
 
 DEFAULT_TEMPERATURE = 0.2
-DEFAULT_REASONING_EFFORT = "none"
-VALID_REASONING_EFFORTS = frozenset({"none", "minimal", "low", "medium", "high", "xhigh"})
-TurnReasoningEffort = Literal["none", "low", "medium"]
+DEFAULT_REASONING_EFFORT = "default"
+VALID_REASONING_EFFORTS = frozenset({"default", "off", "none", "minimal", "low", "medium", "high", "xhigh"})
+TurnReasoningEffort = Literal["default", "off", "none", "low", "medium"]
+ThreadReasoningEffort = Literal["default", "off", "low", "medium"]
 OutputTokenField = Literal["max_completion_tokens", "max_tokens"]
 
 
