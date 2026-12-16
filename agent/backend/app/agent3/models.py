@@ -32,14 +32,6 @@ EventType = Literal[
 
 Effect = Literal["read", "write", "execute", "network", "model", "artifact"]
 
-# Canonical circuit-breaker error tokens shared by tool_adapter and task_middleware.
-LOOP_BLOCK_TOKENS: tuple[str, ...] = (
-    "REPEATED_FAILURE_BLOCKED",
-    "DUPLICATE_CALL_LOOP",
-    "DUPLICATE_LOOKUP_LOOP",
-)
-BREAKER_CODES: tuple[str, ...] = (*LOOP_BLOCK_TOKENS, "TASK_BUDGET")
-
 
 class Thread(BaseModel):
     id: str = Field(default_factory=lambda: new_id("th_"))
@@ -49,6 +41,9 @@ class Thread(BaseModel):
     updated_at: datetime = Field(default_factory=utcnow)
     status: Literal["idle", "queued", "running", "waiting_approval", "waiting_question", "waiting_browser", "paused", "failed"] = "idle"
     last_seq: int = 0
+    provider_id: str | None = None
+    model_id: str | None = None
+    reasoning_effort: str | None = None
 
 
 class Run(BaseModel):
@@ -59,6 +54,7 @@ class Run(BaseModel):
     started_at: datetime = Field(default_factory=utcnow)
     finished_at: datetime | None = None
     error: str | None = None
+    llm_snapshot: dict[str, Any] | None = None
 
 
 class Event(BaseModel):

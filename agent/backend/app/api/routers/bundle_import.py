@@ -12,7 +12,6 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from app.agent3.persistence.schema import vision_round_scope
 from app.bootstrap import AppState
 from app.tasks.runner import new_id
 
@@ -91,13 +90,6 @@ def import_backend_state(
         "a3_thread_attachments", "a3_engineering_tasks", "a3_task_questions",
     ):
         map_table_ids(a3_tables, t)
-
-    vision_scope_map: dict[str, str] = {}
-    for art in domain_tables.get("artifacts", []):
-        sha = art.get("content_hash")
-        if art.get("type") == "reference_visual_spec_json" and isinstance(sha, str) and sha:
-            old_scope = vision_round_scope(source_project_id, sha)
-            vision_scope_map[old_scope] = vision_round_scope(new_project_id, sha)
 
     created_artifacts: list[Path] = []
     upload_root = state.settings.home / "uploads" / new_project_id
@@ -236,8 +228,8 @@ def import_backend_state(
                     "a3_threads", "a3_runs", "a3_run_audit", "a3_events", "a3_messages", "a3_approvals",
                     "a3_grants", "a3_memory", "a3_assets", "a3_skills",
                     "a3_knowledge_sources", "a3_knowledge_chunks", "a3_permission_policy",
-                    "a3_thread_attachments", "a3_engineering_tasks", "a3_task_usage",
-                    "a3_task_receipts", "a3_task_questions", "a3_vision_rounds",
+                    "a3_thread_attachments", "a3_engineering_tasks",
+                    "a3_task_receipts", "a3_task_questions",
                 )
                 autoincrement_seq_tables = {"a3_run_audit", "a3_engineering_tasks", "a3_task_questions"}
                 for table in ordered_a3:
@@ -253,15 +245,6 @@ def import_backend_state(
                             row.pop("seq", None)
                         if table == "a3_messages":
                             row.pop("id", None)
-                        if table == "a3_vision_rounds":
-                            raw_scope = row.get("scope")
-                            if not isinstance(raw_scope, str) or raw_scope not in vision_scope_map:
-                                logger.warning("Skipping unmapped a3_vision_rounds scope %r during bundle import", raw_scope)
-                                continue
-                            row["scope"] = vision_scope_map[raw_scope]
-                            _remap_json_column(row, table, "report", id_map, rewrite_upload_path)
-                            insert_row(conn, table, row, cols)
-                            continue
                         if "project_id" in row and row["project_id"] is not None:
                             row["project_id"] = new_project_id
                         if "id" in row and isinstance(row["id"], str):
@@ -271,8 +254,18 @@ def import_backend_state(
                                 row[fk] = remap_str(row[fk], id_map)
                         if "active_run_id" in row:
                             row["active_run_id"] = None
-                        if table == "a3_runs" and row.get("status") in {"queued", "running", "waiting_approval", "stopped"}:
-                            row["status"] = "cancelled"
+                        if table == "a3_threads":
+                            from app.agent3.provider_config import IMPORTED_PROVIDER_SENTINEL
+
+                            row["provider_id"] = IMPORTED_PROVIDER_SENTINEL
+                            row["model_id"] = None
+                        if table == "a3_runs":
+                            if row.get("status") in {"queued", "running", "waiting_approval", "stopped"}:
+                                row["status"] = "cancelled"
+                            if "llm_snapshot_json" in row:
+                                from app.agent3.provider_config import sanitize_run_snapshot_for_export
+
+                                row["llm_snapshot_json"] = sanitize_run_snapshot_for_export(row.get("llm_snapshot_json"))
                         if table in {"a3_skills", "a3_knowledge_sources"} and "path" in row:
                             row["path"] = rewrite_upload_path(row["path"], strict=True)
                         if table == "a3_knowledge_chunks" and "path" in row and isinstance(row["path"], str):
@@ -283,7 +276,15 @@ def import_backend_state(
                                 row["artifact_id"] = rewrite_upload_path(aid, strict=True)
                             else:
                                 row["artifact_id"] = remap_str(aid, id_map)
-                        if table in {"a3_engineering_tasks", "a3_events", "a3_messages", "a3_approvals", "a3_task_questions", "a3_run_audit"}:
+                        if table in {
+                            "a3_engineering_tasks",
+                            "a3_task_receipts",
+                            "a3_events",
+                            "a3_messages",
+                            "a3_approvals",
+                            "a3_task_questions",
+                            "a3_run_audit",
+                        }:
                             for jcol in ("data", "payload", "metadata", "metadata_json", "tool_calls_json"):
                                 _remap_json_column(row, table, jcol, id_map, rewrite_upload_path)
                         if table == "a3_messages":
@@ -324,6 +325,14 @@ def import_backend_state(
     except Exception:
         _cleanup_files()
         raise
+
+    if a3_tables.get("a3_knowledge_chunks") and getattr(state.a3store, "vec_available", False):
+        from app.agent3 import knowledge
+
+        try:
+            knowledge.reindex(state.a3store, new_project_id)
+        except Exception as exc:  # noqa: BLE001 - FTS5 index stays available if embedder is offline
+            logger.warning("Best-effort vec_chunks reindex skipped after bundle import: %s", exc)
 
     # Legacy LangGraph checkpoints in older bundles are intentionally ignored;
     # native v5 threads hydrate from `a3_messages` (or automatically from `a3_events`).

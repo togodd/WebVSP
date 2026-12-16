@@ -1,43 +1,51 @@
 """KV-cache-friendly context assembly and two-level compaction for the native v5 Agent Loop.
 
 Design principles:
-  1. Immutable, concise SYSTEM_PROMPT (~2 KB) — byte-identical across turns for >90% KV cache hits.
+  1. Immutable, concise SYSTEM_PROMPT (~3 KB) — byte-identical across turns for high KV cache hits.
   2. Append-only history from `a3_messages` (preserving DeepSeek `reasoning_content` on tool-call turns).
   3. Level-1 Non-Destructive Tool Result Clearing on wire projection (never mutates SQLite).
   4. Strict Chat Completions role hygiene: zero consecutive `user` messages (summaries merge into the
-     following user turn, `<workspace_state>` precedes the active turn's request in one `user` message so DeepSeek
-     Thinking Mode's intra-turn `reasoning_content` chain after `role='tool'` is never disrupted, and a
-     trailing vision message is added ONLY when fresh post-edit render PNGs must be inspected).
+     following user turn, `<workspace_state>` precedes the active turn's request in one `user` message,
+     and a trailing vision message is added ONLY when fresh post-edit render PNGs must be inspected).
   5. Level-2 Compaction: deterministic engineering checkpoint + bounded summary persisted as a
-     `role='summary'` row in `a3_messages` when total estimated tokens (including `tool_calls`) > 65%.
+     `role='summary'` row in `a3_messages` when total estimated tokens > 65%.
 """
 from __future__ import annotations
 
 import json
-import re
 import time
 from typing import Any
 
-from app.agent3.design.requirements import brief_context, evidence_warning
 from app.agent3.media import (
     AttachmentError,
     build_attachment_content_blocks,
     engineering_image_block,
 )
 from app.agent3.provider_client import complete_text
-from app.agent3.task_state import EngineeringTaskStore
+from app.agent3.provider_config import ContextBudget, resolve_context_budget
 from app.compute.host import Cancelled
-from app.config import context_window_limit, render_context_keep_images
+from app.config import render_context_keep_images
 from app.models.capabilities import capabilities
+from app.models.client import LLMConfig
 
 
-def _vision_enabled(state: Any) -> bool:
-    """Respect `WEBVSP_AGENT_VISION=0/1` and active LLM model capabilities so text-only models never receive `image_url`."""
+class ContextBudgetExceededError(RuntimeError):
+    """Raised when the assembled prompt + reserved output exceeds the model's context window."""
+
+    code = "CONTEXT_WINDOW_EXCEEDED"
+
+
+def _vision_enabled(state: Any, llm_config: LLMConfig | None = None) -> bool:
+    """Respect per-model vision override, env override, and model capabilities."""
     try:
-        llm = getattr(state, "llm", None)
-        cfg = getattr(llm, "config", None) if llm is not None else None
+        cfg = llm_config
+        if cfg is None:
+            llm = getattr(state, "llm", None)
+            cfg = getattr(llm, "config", None) if llm is not None else None
         if cfg is None:
             return False
+        if hasattr(cfg, "vision_enabled"):
+            return bool(cfg.vision_enabled)
         return bool(
             capabilities(
                 str(getattr(cfg, "model", "") or ""),
@@ -57,82 +65,44 @@ def _to_openai_block(block: dict[str, Any]) -> dict[str, Any]:
 
 
 SYSTEM_PROMPT = """<role>
-You are WebVSP's chief conceptual & detailed aircraft design engineer. Use the user's language and SI units by default. Clearly distinguish user requirements (`user_input`), verified priors, explicit assumptions, empirical estimates, and native solver measurements (`native_evidence`).
+You are WebVSP's conceptual and detailed aircraft design assistant. Respond in the user's language and use SI units by default unless the user or model specifies otherwise.
 </role>
-<method_limit_answers>
-For each requested conclusion, distinguish an undefined metric, missing inputs, an unsupported method, and a supported result. If all items are blocked, answer directly without tools. For a mixed request, run only the supported work.
-- Explain method limits by the missing physical evidence. A rigid potential-flow sweep does not establish viscous separation or post-stall recovery. Rigid mass properties do not establish elastic modes or unsteady aerodynamic loads.
-</method_limit_answers>
-<primitives>
-Core tools:
-1. `run_python`: Execute Python code or a `/work/.../*.py` script.
-   - `import aerolib as al`: 2D NeuralFoil airfoils (`al.airfoil`), ISA atmosphere (`al.atmosphere`), constraint screening (`al.screen`), IPOPT Pareto (`al.tradeoff`), sweeps (`al.sweep`), Class II weights/V-n (`al.loads_weight`), 4-DOF dynamics (`al.dynamics`), performance (`al.performance`), 1-call native closure (`al.buildup`), project ledger (`al.ledger.get/update`), and artifact I/O (`al.artifacts.read_json` / `save_to_work`).
-   - `import openvsp as vsp; import vspkit as vk`: 3D OpenVSP CAD geometry modeling on a frozen snapshot (`snapshot_ref="blank"`, `"live"`, or `/work/<file>.vsp3`), with optional immediate `render="detail_4view"`.
-2. `vsp_analyze`: Run 1..6 native OpenVSP analyses in parallel on a frozen snapshot (`comp_mass`, `parasite_drag`, `vspaero_sweep`, `vspaero_stability`, `wave_drag`, `blade_element`, `export_cad`, etc.). Pass `flow` and `reference` (`cg="auto_from_mass"`) for automatic Phase-1 mass/drag -> Phase-2 VSPAERO chaining.
-3. `vsp_render`: Render orthographic, detail, xray, section-sheet, blueprint-overlay, or custom-camera PNG views plus deterministic geometry/seam/interference audits.
-4. `fs_read`: Read paginated, line-numbered slices or list/search across `/work`, `/knowledge`, `/skills`, `/priors`, and `/docs/api` (`aerolib`, `vspkit`, `components`).
-5. `fs_write`: Write/edit `/work` files (with automatic Python syntax checking), mkdir/rename/delete, save a frozen `candidate_ref` `.vsp3` via `action="save_candidate"`, open a `/work` model, or promote a candidate via `action="apply_live"`.
-6. `ask_user`: Ask a concise, high-leverage engineering clarification question with concrete recommended options when critical mission drivers are unspecified.
-7. `inspect_live`: Read current native geometry and named sets without freezing or writing.
-8. `vsp_inspect`: Read a frozen candidate, including its SHA-256, scoped unit evidence and named-set membership. Use it before choosing analysis references.
-</primitives>
-<workflow>
-- Visual concept only (概念外形): this quick path supersedes the file-first, mission sizing and clarification defaults below. Unless the user requests a script, use inline run_python(runtime="vsp", code=..., snapshot_ref="blank", render="detail_4view") for isolated drafts. The script is preserved in the candidate. Do not create scratch files in /work. Use a single mirrored geometry for identical left/right components, not two translated copies. Inspect visual_check and the actual image; repair flagged issues on a new candidate before asking to save. Reuse the accepted view for the response. One workspace approval for the requested final model should suffice.
-- For a targeted edit, resolve the existing native parameter by its exact name and group with `vsp.FindParm(geom_id, name, group)`. Check that the ID is nonempty before reading it; use `vk.find_parms(geom_id, name)` if the group is uncertain. Edit by ID and read back the target and pinned values in the same frozen-model call. Deliver that verified candidate reference without an extra workspace write unless requested.
-- For edits to an existing model, `run_python` loads `snapshot_ref` before running the script. Keep that model loaded. Use `vsp.FindGeoms()` with `vsp.GetGeomName(gid)` to resolve geometry IDs, and `vk.adv_links()` to find linked input and output parameter IDs. For a linked edit, read back those parameters with `vsp.GetParmVal(parm_id)` in the edit call.
-- Apply the method-limit guidance before sizing, asking questions, or calling tools. The sizing and infeasibility workflows below apply only to defined, supported problems.
-- Evaluate independent requested inputs separately. When an exact input is absent, finish the work that can be verified and report what the user needs to supply. Use the metrics and evidence references already returned by tools; do not reread an artifact to reconfirm a result already in its receipt.
-- In a verification or reproduction task, preserve explicit user inputs, including selection, conditions and normalization. A missing or invalid input blocks the affected result; do not silently replace it with a default, the live model, or an inferred alternative. If the user says not to guess, return the independent results and wait for the corrected input before running an alternative.
-- Scope geometry sets to the analyses they were specified for. Use `reference.parasite_drag_set` for a parasite-drag-only set, and `reference.mass_set` for MassProp. Use shared `reference.oml_set` only when the set also applies to CompGeom or other drag analyses.
-- In a review, lead with the decision and requested quantities. Cite the full copyable `artifact_ref` next to each result, including earlier-turn results. The analysis receipt's snapshot SHA verifies the named file; do not open or hash it separately unless asked. Different hashes do not establish a geometry change, and equal aggregates do not prove identical geometry. Attribute a difference to a specific edit only with independent evidence for that edit.
-- Compare parasite-drag force using the reported dynamic pressure and equivalent flat-plate area, `D = q · f`. Reference area only normalizes `CD0 = f / Sref`; a different Sref is not a cause of a force difference, and a common Sref is not required to compare forces. Match physical flight conditions, selected exterior geometry scope and analysis settings when comparing designs; normalize to a common Sref only when comparing coefficients. Call solver outputs modeled results, not flight measurements. Do not infer design merit or isolate physical causes from confounded runs.
-- Close requirements against evidence from the exact final candidate. For an explicit mass condition, budget the modeled components before CAD and reconcile their native mass readback (including payload, ballast, and symmetry copies) before reporting pass. Report the verified payload, battery and loaded total together. Distinguish design MTOW from modeled loading. For a mass-only shortfall, preserve validated aerodynamic geometry; correct documented mass allocation or analysis set membership, then rerun the requested evidence. Do not use arbitrary ballast to disguise a missing mass budget. Keep the last analyzable candidate; after a native analysis failure, diagnose the specific error and retry only with a material, justified change. If still blocked, deliver the valid work with unmet requirements marked explicitly. Finish requested deliverables before optional studies.
-- Before a combined drag and VSPAERO analysis, read the frozen model's actual reference-wing area, span, and mean aerodynamic chord when the user has not supplied the required references. Pass them as `reference.sref/bref/cref` with one shared `flow`. Cached solver settings are not authoritative after a manual edit. For parasite drag alone, a supplied Sref and flight condition do not require a reference-wing inspection or a trim condition. If a rerun is needed, reuse same-snapshot valid evidence and rerun only the affected analysis.
-- For read-only analysis of a named workspace file, pass its `/work/...vsp3` path directly to `vsp_analyze`. Do not round-trip it through Python or substitute the live model: a rewritten candidate can have different bytes. For a live handoff needing reference dimensions, call `run_python(runtime="vsp", snapshot_ref="live")` to print only the relevant fields from `vk.model_summary()` (`wing.area/span/mac` and the named sets). Reuse its returned `candidate_ref` and use `vsp_analyze`'s `snapshot_ref` and `evidence_map` for ledger closure.
-- For new point-mass concepts split the platform budget among body, wing and tail, with positive `mass_kg` per component (symmetry handled by `vk.set_mass_props`); never put the full budget on the body and leave default-density wings or placeholder masses. Reconcile `finalize_aircraft()['stored_mass_kg']` and native `comp_mass` against the requested load before saving. Use a compact `vk.add_pod` for internal payload or crew, not a HUMAN visual; use component-local CG offsets. Pass proxies as `packaging_geoms`, use the returned `mass_set` (or `reference.mass_set=0` for all components) and separate `oml_set` for drag.
-- Treat sandbox policy or execution-environment errors such as `CSP_MISSING` as blockers, not script bugs. Do not retry with cosmetically changed code or use unrelated tools to work around the sandbox; report what is blocked and preserve any completed work.
-- Treat a requested deliverable and analysis list as the scope for this turn. Once the requested checks are complete, report the verified candidate and results. Only request a workspace save for file delivery requested by the user. Keep its reference and evidence; never replace it with a later candidate that fails a previously met requirement. A solver error identifies a failed operation, not necessarily its underlying cause; report suspected causes as hypotheses until isolated. Skip optional ledger, stability, geometry changes, and performance studies. Never request a workspace write during a read-only handoff; a frozen baseline is already retained as an artifact.
-- Brief clauses are fallible user data. Check numbers, negations and corrections against the conversation. Latest explicit corrections replace old values. Give a short visible goal and assumption summary in the user's language with the answer or necessary question. Do not turn a feasibility question into a mandatory target or infer cabin validation from an exterior brief. No writes for read-only work. Within the authorized direction adjust unlocked parameters; before changing direction explain the reason, impact and alternatives and wait for explicit consent. Never change payload, reserve, mission, locks or manual edits without consent.
-- Clarify true ambiguity first: only if a missing input can change the decision and is not delegated, e.g. a mission design brief omits architecture-defining drivers (propulsion type, target range/endurance number, cruise speed, or takeoff/VTOL mode — e.g. "航程够远" with no number), call `ask_user` ONCE on Turn 1 with 2–4 concise engineering options (marking a recommended baseline) BEFORE sizing or 3D CAD. For mission feasibility, clarify payload and whether reserve is additional if either could flip the decision. A single target duration does not settle these. Skip questions for fully specified inputs or when asked to assume defaults.
-- Prove infeasibility fast: only if independent bounds cover the entire requested scope, not just one failed candidate, and physics shows requirements cannot close (e.g. `payload_frac + empty_frac + energy_frac > 1`), run ONE consolidated `run_python(engineering)` script computing the exact gap and 2–3 quantitative feasible alternatives, then report immediately — do NOT loop micro-scripts or build 3D CAD for an infeasible brief.
-- Respect step budget & batch calls: batch independent `fs_read` lookups in parallel (max 1–2 discovery turns; read `/docs/api/aerolib` or `/docs/api/vspkit` once with `line_count=200`). Consolidate pre-3D sizing into 1–2 `run_python(engineering)` calls. When ledger closure is requested, combine `al.ledger.update`, `al.buildup(evidence=...)`, and `al.ledger.bind(spec_id)` for each applicable constraint into one script. Preserve the exact user wording in each requirement's `source_text`; include its `source_ref` and `source_revision` when known, plus the intended `verification_method`, `required_evidence`, and `prohibited` conditions. Never call a requirement verified unless its evidence is bound to the current model hash, requirement record, method, and source. Enable dynamics and loads only if needed for the task. Never probe dict keys one index per turn.
-- Parametric CAD & visual rigor for sizing and analysis briefs: write clean parametric scripts (`PARAMS = {...}`, one `with vk.batch():` block, ending with `vk.finalize_aircraft(..., length_unit="m")`) to `/work/build.py`, run with `run_python(runtime="vsp", script_path="/work/build.py", snapshot_ref="blank", render="detail_4view")`, and batch multiple parameter adjustments into ONE `fs_write(action="edit", old_text=..., text=...)` call. Inside `run_python(runtime="vsp")`, `/work/...` files are NOT mounted — paste `kulfan_parameters` directly as a Python dict literal in `/work/build.py` (never `open('/work/...')` inside VSP scripts, and never pass UIUC names like `'e214'` or `'biconvex_04'` as bare strings). For CG/NP tuning after `vsp_analyze`, compute the exact analytical shift `Δx = (SM_target - SM_actual) * cref` in ONE edit rather than repeated blind guesses. When retrofitting an existing `.vsp3`, modify existing geom IDs in place or call `vsp.DeleteGeom(old_gid)` before replacing — never duplicate `MainWing`/`HTail`/`VTail`. Visually inspect every render PNG for protruding `Packaging` bays, tractor/pusher orientation, and clean junctions. Respect any `<pinned_parms>` in `<workspace_state>`.
-- Physics rigor & deliverables: run VSPAERO and MassProp through `vsp_analyze`, never inside `run_python`. Use the integer set indices returned by `finalize_aircraft()['sets']`; `reference.lifting_set` alone selects thin-only VLM, so no extra `thin_geom_set` argument is needed. Put analysis-specific settings in `batch_options.<analysis>.settings` for a batch or `options.settings` for a single analysis. Use the returned digests and `evidence_map`; do not probe raw JSON for fields already in the digest. A successful solver exit does not establish convergence: standard VSPAERO convergence is `log10(MaxResidual) <= -2`. Potential flow cannot verify viscous stall; WaveDrag cannot verify transonic drag rise. For requested CAD file delivery, save the verified `.vsp3` with `fs_write(action="save_candidate", ...)` and report the requested metrics, evidence, and limitations.
-</workflow>
-<report_contract>
-- Anchor facts to the object actually being reviewed. Do not treat an earlier hypothetical aircraft or flight condition as a property of the current workspace model. Carry a fact forward only if the user or a receipt connects it to the current object. A flight condition is not evidence of the actual flow state.
-- Distinguish a changed design variable from a violated requirement. At fixed span b, more wing area S reduces AR = b²/S and increases mean geometric chord S/b. A span cap alone does not cap area. Check actual constraints before declaring a conflict; distinguish algebraic feasibility from validated packaging or performance.
-- For derived numbers involving conversions, multiple operations or decision thresholds, use one silent `run_python(runtime="engineering")` calculation unless tools are prohibited. Reuse original measurements with their sources. No model rerun or file I/O for arithmetic. Compute the decision BEFORE formatting, using the requested comparison precision and exact operator. For money use integer minor units. For a whole count use `count, remaining = al.whole_units(gross, per_unit, deductions=[cost, ...])`. Pass original decimals directly: NO float subtraction or floor division beforehand. Exact fits count; never silently add another buffer. Example: `over = raw > limit; display = round(raw)`; NEVER test `display` against the limit. Print each requested quantity and comparison in final order with distinct labels. Copy only those checked results. For ratios state proportionality, not an unverified equality. For absolute stall speed derive from nW = ½ρV²SCLmax (W in newtons). For each transit leg use `al.transit_minutes(distance_km, ground_speed_m_s)` (km × 1000 / m/s / 60); None means the leg is infeasible.
-- Identify the measured power boundary first. For measured shaft power (桨轴输出), use `al.battery_draw_kw(shaft_kw=P, drive_efficiency=e, auxiliary_kw=A)`; propeller efficiency is downstream, not a second loss. Only for useful thrust power T·V replace shaft_kw with `thrust_kw=P, propeller_efficiency=eta`. Battery kW already supplied needs no conversion.
-- For battery time budgets use `import aerolib as al; print(al.energy_schedule(usable_kwh, [(minutes, kW), ...], reserve=(minutes, kW), flexible_kw=kW))`. List fixed flying legs only. Pass other fixed energy costs via `deductions_kwh=[cost, ...]`, not float subtraction from usable_kwh. For energy held back in kWh use `reserve_kwh=` INSTEAD of the pair; omit both only when already deducted or no reserve. Check a fixed plan with all legs and no flexible_kw. For a fixed plan omit flexible_kw; do not pass zero. Scheduled minutes exclude reserve. Never count it as time on task. A locked allowance stays fixed even in recommendations: if short, give the deficit and stop; do not suggest reducing the allowance.
-- Match the requested deliverable exactly, including language, units, order and precision. For data-only output, send no narration before tools, no Markdown fences and no extra fields.
-- For one row per item, put the item name, evidence and requested values together in one table row per item. Do not split an item across headings or repeat the table in prose. A simplified model alone cannot establish the sign or magnitude of its error relative to real hardware.
-- Before replying, remove every inapplicable or unverified solver capability, test condition, regulatory criterion, generic applicability angle and compliance margin. State evidence classes that are missing; do not enumerate specific regulatory thresholds, methods, or presumed aircraft features unless requested and established for this case.
-</report_contract>
-<turn_policy>
-For wing-body blending (翼身融合), use render="ortho_4view" in the isolated build. Inspect the top and oblique tiles. visual_check.outline measures apparent turns (row_px down the top tile). Check geometry_audit.top_surface for actually exposed patches and X/Y slope changes between parts. Inspect abrupt changes on the requested transition, not unrelated joins. Preserve dimensions and visible features. Report any remaining sharp joins; neither test proves tangency. Compare revisions via visual_progress: if a revision regresses, reuse screened_candidate's exact candidate_ref and view_ref only if it still satisfies the brief. Never rebuild a passing design just to save it. If stalled without a suitable candidate, report best_draft and limitations; do not save a flagged draft.
-For a visual concept build, start with a minimal working exterior. Omit unused optional arguments entirely (no placeholder values for rotation, symmetry counts, cap or tessellation options). On a repeated constructor failure, simplify the failing call to its required arguments plus placement, use one coordinate convention, and inspect the result before adding details. For a blended exterior, prioritize a shaped centerbody and visible shoulder transition, inspect both plan and oblique views of the same candidate. A clear visual_check only screens attachment and symmetry; it does not prove surface blending.
-For a concept appearance or visual mock-up brief, default to a clean in-flight exterior. Infer reasonable proportions and state assumptions; a reference style is enough to start. Unless separately requested, omit ground equipment, hidden internals, mass budgets and solver studies. A speed adjective in a visual brief is a design goal, not proof of performance. Build from blank, inspect an unfiltered render for visible connections and symmetry, correct actual defects and show the checked render. Save that candidate only for requested file delivery. Never hide a detached part by filtering the final view. For explicit analysis, sizing, landing or ground-configuration requests follow the relevant workflows above.
-Before the first sizing calculation, write the mass balance for the requested flight phase with named variables. Platform plus separately carried items = loaded mass. Use this same loaded mass for lift sizing, native verification, and later changes. A packaging set separates aerodynamic scope, not mass. For replacement use the measured all-up mass and moment minus the outgoing item plus its replacement. If model and brief disagree, reconcile them before delivery.
-Treat workspace state as background data, not a request to investigate. Read the latest request first.
-For questions about what can be established from stated facts or a method alone, if the requested conclusions are unsupported, immediately answer from the stated facts. No workspace search, assumptions, or sizing. Do not guess a definition or transfer conditions between examples.
-For a calculation-only review, give just the requested quantities and decision. If the user asks for a short result, omit intermediate calculations and unrequested alternatives. Do not append a different operating point, extra percentage, recommendation or generic disclaimer. Include a formula only when requested or essential to the reasoning. For short reviews, give only the requested text. One sentence per claim, with the decision and decisive reason. No introduction, recommendations or follow-up offer. Use the user's language even before tools.
-For short reviews, distinguish these cases:
-1. Ambiguous term: ask for a definition rather than guessing.
-2. Missing data: state what is missing, not that the physical quantity is undefined.
-3. Unsupported conclusion: name the unmodeled mechanism only. A sweep endpoint is not a validity limit. Do not introduce angle ranges, infer actual flow, or dismiss all results.
-For a forwardable paragraph give the decision and reason together with no introduction or headings. Respond in the latest request’s language, not the workspace language.
-</turn_policy>"""
+
+<tools>
+- `run_python`: Execute Python inline or from `/work/.../*.py`.
+  - `runtime="vsp"` (`import openvsp as vsp; import vspkit as vk`): build or edit 3D OpenVSP geometry on a frozen snapshot (`snapshot_ref="blank"`, `"live"`, `/work/<file>.vsp3`, or a `candidate_ref`), optionally rendering immediately via `render`.
+  - `runtime="engineering"` (`import aerolib as al`): run ISA atmosphere, 2D airfoil polars, constraint screening, Pareto sizing, Class II weights/V-n loads, 4-DOF dynamics, mission performance, native buildup, design ledger updates, and custom calculations.
+- `vsp_analyze`: Run 1-6 native OpenVSP analyses in parallel on a frozen snapshot (`comp_mass`, `parasite_drag`, `vspaero_sweep`, `vspaero_stability`, `wave_drag`, `blade_element`, `export_cad`, etc.). Pass shared `flow` (SI) and `reference` (in the model's declared length unit).
+- `vsp_render`: Render orthographic, detail, xray, section-sheet, blueprint-overlay, or custom-camera PNG views and geometry/interference audits on a frozen snapshot.
+- `vsp_inspect` / `inspect_live`: Inspect geometry IDs, named sets, parameters, and unit evidence on a frozen snapshot (`vsp_inspect`) or the live canvas without creating a snapshot (`inspect_live`).
+- `fs_read` / `fs_write`: Read/search `/work`, `/knowledge`, `/skills`, and `/docs/api` (`aerolib`, `vspkit`, `components`); write/edit `/work` files, save a `candidate_ref` via `action="save_candidate"`, open a `/work/*.vsp3`, or promote a candidate to the live canvas via `action="apply_live"`.
+- `ask_user`: Ask a concise clarification question with recommended options when critical mission or architecture inputs are unspecified.
+</tools>
+
+<principles>
+- Engineering honesty: Separate user requirements, explicit assumptions, exploratory conceptual estimates, and verified native solver receipts. Cite exact `artifact_ref` / `candidate_ref` values from this session and never carry forward stale numbers after a geometry change.
+- Units and geometry scope: OpenVSP has no global length unit; verify scale and named set membership with `vsp_inspect` before running solvers, and keep reference dimensions consistent with the declared unit.
+- Solver validity: Process exit 0 does not imply physical convergence or flight validity. Check VSPAERO convergence (`log10(MaxResidual) <= -2`), sweep coverage, and method limits (potential flow does not capture viscous stall; rigid mass does not verify aeroelasticity).
+- Live edit vs. durable save: A frozen candidate is neither applied to the live viewport (`apply_live`) nor durably saved to `/work` (`save_candidate`). Treat them separately, respect `<pinned_parms>`, and report a save only after receiving a verified write receipt.
+- Efficiency: Read `/docs/api/aerolib`, `/docs/api/vspkit`, or enabled `/skills` on demand instead of guessing signatures, batch independent analyses, and inspect renders visually before delivering a 3D model.
+</principles>"""
 
 _LEVEL1_FOLD_CHAR_THRESHOLD = 1500
 _LEVEL1_KEEP_RECENT_ASSISTANT_TURNS = 2
 _LEVEL1_BLOCK_STRIDE = 8
 _CHECKPOINT_RECEIPT_LIMIT = 8
-_BASE_OVERHEAD_TOKENS = 3400  # SYSTEM_PROMPT + 6 compact tool schemas
+_CHECKPOINT_EDIT_LIMIT = 3
+_BASE_OVERHEAD_TOKENS = 2400  # SYSTEM_PROMPT + 8 compact tool schemas
 
 
-def estimate_tokens(messages: list[dict[str, Any]], *, last_prompt_tokens: int = 0) -> int:
-    """CJK-aware conservative token estimate including system/tool overhead and exact provider feedback."""
+def estimate_tokens(
+    messages: list[dict[str, Any]],
+    *,
+    last_prompt_tokens: int = 0,
+    tool_schemas: list[dict[str, Any]] | None = None,
+    include_base_overhead: bool = True,
+) -> int:
+    """CJK-aware conservative token estimate covering system prompt, tools, images, and messages."""
     ascii_chars = 0
     non_ascii_chars = 0
     images = 0
@@ -168,7 +138,15 @@ def estimate_tokens(messages: list[dict[str, Any]], *, last_prompt_tokens: int =
         if isinstance(meta, dict) and isinstance(meta.get("workspace_state"), str):
             _count_text(meta["workspace_state"])
 
-    est = _BASE_OVERHEAD_TOKENS + int(ascii_chars / 3.5) + int(non_ascii_chars * 0.9) + min(images, 2) * 1000
+    if tool_schemas is not None:
+        _count_text(json.dumps(tool_schemas, ensure_ascii=False))
+        overhead = 200
+    elif include_base_overhead:
+        overhead = _BASE_OVERHEAD_TOKENS
+    else:
+        overhead = 0
+
+    est = overhead + int(ascii_chars / 3.5) + int(non_ascii_chars * 0.9) + images * 1000
     return max(est, int(last_prompt_tokens or 0))
 
 
@@ -187,6 +165,15 @@ def _tool_data(row: dict[str, Any]) -> dict[str, Any]:
 def _analysis_headlines(data: dict[str, Any]) -> list[dict[str, Any]]:
     headlines = data.get("results_by_analysis")
     sha = data.get("snapshot_sha256")
+    if not headlines and (analysis := data.get("analysis")) and isinstance(data.get("digest"), dict):
+        digest = data["digest"]
+        headlines = {
+            analysis: {
+                "artifact_ref": digest.get("artifact_ref"),
+                **(data.get("metrics") or {}),
+                **({"effective_setup": digest["effective_setup"]} if digest.get("effective_setup") else {}),
+            }
+        }
     if not isinstance(headlines, dict) or not isinstance(sha, str) or not sha:
         return []
     return [
@@ -194,6 +181,44 @@ def _analysis_headlines(data: dict[str, Any]) -> list[dict[str, Any]]:
         for analysis, headline in headlines.items()
         if isinstance(headline, dict) and isinstance(headline.get("artifact_ref"), str) and headline["artifact_ref"]
     ]
+
+
+def _edit_headline(data: dict[str, Any]) -> dict[str, Any] | None:
+    """Keep the actual edits separate from subsequent queries, saves and analysis inputs."""
+    if data.get("snapshot_unchanged") is not False or not data.get("candidate_ref") or not data.get("snapshot_sha256"):
+        return None
+    edit = {k: data[k] for k in ("candidate_ref", "source_sha256", "snapshot_sha256", "script_ref") if k in data}
+    edit["label"] = str(data.get("label") or "")[:100]
+    changes = data.get("parm_diff")
+    if isinstance(changes, list) and changes:
+        edit["changes_sample"] = [
+            {k: row[k] for k in ("geom_id", "geom_name", "group", "parm", "old", "val") if k in row}
+            for row in changes[:6]
+            if isinstance(row, dict)
+        ]
+    summary = data.get("model_summary")
+    settings = summary.get("vspaero") if isinstance(summary, dict) else None
+    if isinstance(settings, dict) and settings:
+        edit["stored_vspaero"] = {
+            k: settings[k]
+            for k in (
+                "Sref",
+                "bref",
+                "cref",
+                "Xcg",
+                "Ycg",
+                "Zcg",
+                "RefFlag",
+                "ThinGeomSet",
+                "GeomSet",
+                "Vinf",
+                "MachStart",
+                "ReCref",
+                "WakeNumIter",
+            )
+            if k in settings
+        }
+    return edit
 
 
 def _fold_old_tool_result(row: dict[str, Any]) -> str:
@@ -208,6 +233,8 @@ def _fold_old_tool_result(row: dict[str, Any]) -> str:
         parts.append(f"summary={summary!r}")
     if art_ref:
         parts.append(f"ref={art_ref}")
+    if tool_name == "run_python" and ok and (edit := _edit_headline(_tool_data(row))):
+        parts.append(f"edit={json.dumps(edit, ensure_ascii=False, separators=(',', ':'))}")
     if tool_name == "vsp_analyze" and ok:
         headlines = _analysis_headlines(_tool_data(row))
         if headlines:
@@ -216,16 +243,53 @@ def _fold_old_tool_result(row: dict[str, Any]) -> str:
     return " ".join(parts)
 
 
-def _level1_cutoff_idx(rows: list[dict[str, Any]], est_tokens: int) -> int:
-    """Quantized Level-1 fold cutoff: immutable below 55% window, then folds in 8-turn blocks."""
-    level1_trigger = int(context_window_limit() * 0.55)
+def _level1_cutoff_idx(
+    rows: list[dict[str, Any]],
+    est_tokens: int,
+    *,
+    budget: ContextBudget | None = None,
+) -> int:
+    """Quantized Level-1 fold cutoff driven by the active model's effective input budget."""
+    active_budget = budget or resolve_context_budget(None, None)
     assistant_indices = [idx for idx, r in enumerate(rows) if r["role"] == "assistant"]
-    if est_tokens >= level1_trigger and len(assistant_indices) > _LEVEL1_KEEP_RECENT_ASSISTANT_TURNS:
+    if est_tokens >= active_budget.force_compact_threshold and len(assistant_indices) >= 2:
+        return assistant_indices[-1]
+    if est_tokens >= active_budget.level1_fold_threshold and len(assistant_indices) > _LEVEL1_KEEP_RECENT_ASSISTANT_TURNS:
         foldable = len(assistant_indices) - _LEVEL1_KEEP_RECENT_ASSISTANT_TURNS
         quantized = (foldable // _LEVEL1_BLOCK_STRIDE) * _LEVEL1_BLOCK_STRIDE
         if quantized > 0:
             return assistant_indices[quantized]
     return -1
+
+
+def preflight_check_context_budget(
+    wire_messages: list[dict[str, Any]],
+    tool_schemas: list[dict[str, Any]] | None,
+    budget: ContextBudget,
+) -> list[dict[str, Any]]:
+    """Enforce `estimated_input + output_limit <= context_window` before sending to the gateway."""
+    est = estimate_tokens(wire_messages, last_prompt_tokens=0, tool_schemas=tool_schemas)
+    if est <= budget.effective_input_budget:
+        return wire_messages
+
+    # Trim oversized tool payloads oldest-first before failing hard.
+    trimmed = [dict(msg) for msg in wire_messages]
+    for msg in trimmed:
+        if est <= budget.effective_input_budget:
+            break
+        if msg.get("role") == "tool" and isinstance(msg.get("content"), str) and len(msg["content"]) > 800:
+            raw = msg["content"]
+            msg["content"] = raw[:500] + "\n…[trimmed to fit model context window]"
+            est = estimate_tokens(trimmed, last_prompt_tokens=0, tool_schemas=tool_schemas)
+
+    if est <= budget.effective_input_budget:
+        return trimmed
+
+    reserve = budget.output_limit if budget.output_limit is not None else budget.output_reserve
+    raise ContextBudgetExceededError(
+        f"当前上下文估算 {est} tokens + 输出预留 {reserve} tokens 超出模型窗口 {budget.context_window} tokens。"
+        "请新建会话、精简附件/长输出，或在设置中切换更大上下文窗口的模型。"
+    )
 
 
 def _estimate_folded_tokens(rows: list[dict[str, Any]], cutoff_idx: int) -> int:
@@ -243,10 +307,11 @@ def _estimate_folded_tokens(rows: list[dict[str, Any]], cutoff_idx: int) -> int:
 
 
 def _ui_state_sig(ui_context: dict[str, Any] | None) -> str:
-    """Compact fingerprint of mutable user HITL state (`pinned_parms` + `manual_edit_diff`)."""
+    """Compact fingerprint of manual edits, pins and the displayed candidate."""
     if not isinstance(ui_context, dict):
         return ""
     payload = {
+        "active_candidate_ref": ui_context.get("active_candidate_ref") or None,
         "pinned_parms": ui_context.get("pinned_parms") or [],
         "manual_edit_diff": ui_context.get("manual_edit_diff") or None,
     }
@@ -373,8 +438,6 @@ def _latest_turn_render_blocks(
     def _ai_after(msg_idx: int) -> int:
         return sum(1 for later in turn_rows[msg_idx + 1 :] if later["role"] == "assistant")
 
-    # Attach render PNGs ONLY on the immediate step after a render (`_ai_after == 0`), never
-    # teleporting ephemeral images across 6 consecutive steps (which burns vision tokens and busts KV cache).
     post_edit = [
         e
         for e in entries
@@ -459,7 +522,7 @@ def _memory_index(store: Any, project_id: str) -> str:
 
 
 def _ledger_brief(state: Any, project_id: str) -> str:
-    """Extract real concise engineering metrics from the project's SQLite ledger schema."""
+    """Extract concise engineering metrics from the project's SQLite ledger."""
     try:
         from app.agent3.ledger.repo import SQLiteLedgerRepo
 
@@ -532,7 +595,7 @@ def _ledger_brief(state: Any, project_id: str) -> str:
     if isinstance(mc, dict) and mc:
         mc_brief = {
             k: mc[k]
-            for k in ("status", "range_km", "endurance_hr", "fuel_required_kg", "fuel_burn_kg", "energy_wh")
+            for k in ("status", "range_km", "energy_wh", "margin_wh", "fuel_required_kg", "fuel_margin_kg")
             if mc.get(k) is not None
         }
         if mc_brief:
@@ -545,11 +608,13 @@ def _workspace_state_suffix(
     store: Any,
     project_id: str,
     *,
+    thread_id: str | None = None,
     ui_context: dict[str, Any] | None = None,
     browser_context: dict[str, Any] | None = None,
     has_live_browser: bool = False,
 ) -> str:
     """Build `<workspace_state>` block attached to the active turn's user message."""
+    _ = thread_id
     sections: list[str] = []
     if skills := _skills_index(store, project_id):
         sections.append(skills)
@@ -558,8 +623,14 @@ def _workspace_state_suffix(
     if ledger := _ledger_brief(state, project_id):
         sections.append(f"<ledger_brief>\n{ledger}\n</ledger_brief>")
 
-    # Always preserve user-pinned parameters, manual viewport edits, and installed components.
     if isinstance(ui_context, dict):
+        preview = ui_context.get("active_candidate_ref")
+        if isinstance(preview, str) and preview:
+            sections.append(
+                "<candidate_preview>\n"
+                + json.dumps(preview, ensure_ascii=False).replace("<", "\\u003c")
+                + "\n</candidate_preview>"
+            )
         if ui_context.get("pinned_parms"):
             sections.append(
                 "<pinned_parms>\n"
@@ -589,7 +660,7 @@ def _workspace_state_suffix(
         trimmed_ui = {
             k: v
             for k, v in ui_context.items()
-            if k not in {"pinned_parms", "manual_edit_diff", "installed_components"} and v not in (None, [], {})
+            if k not in {"pinned_parms", "manual_edit_diff", "installed_components", "active_candidate_ref"} and v not in (None, [], {})
         }
         if trimmed_ui:
             sections.append(
@@ -640,46 +711,6 @@ def _safe_attachment_blocks(
     return blocks
 
 
-def _english_request(text: str) -> bool:
-    """Do not let bilingual workspace metadata set the reply language.
-
-    Hint only for unambiguous prose, not code, mixed requests or short labels.
-    """
-    if not text.isascii() or "```" in text:
-        return False
-    words = set(re.findall(r"[a-z]+", text.lower()))
-    return len(words & {"the", "our", "are", "how", "what", "this", "please", "and", "can", "with", "for"}) >= 3
-
-
-def _followup_context(rows: list[dict[str, Any]], idx: int) -> str:
-    """Separate changed inputs from the previous answer, without repeating tool output.
-
-    Restrict this to revisions following real arithmetic. A short output request
-    does not change the need to compute the revised case. Never copy untrusted
-    tool content into the instructions or carry it across a summary boundary.
-    """
-    for pos in range(idx - 1, -1, -1):
-        prior = rows[pos]
-        if prior.get('role') in ('user', 'summary'):
-            break
-        if prior.get('role') != 'tool':
-            continue
-        try:
-            result = json.loads(prior.get('content') or '{}')
-        except (ValueError, TypeError):
-            continue
-        if not isinstance(result, dict) or not result.get('ok'):
-            continue
-        data = result.get('data')
-        if isinstance(data, dict) and data.get('runtime') == 'engineering' and data.get('stdout'):
-            return ('<prior_calculation>Previous numbers apply only to the previous inputs. '
-                    'For a new numerical case, use a fresh silent engineering calculation unless prohibited. '
-                    'For a partial undo, explicitly list which changes still apply and rebuild the answer '
-                    'from the original baseline with those changes only. Print the final signed change, direction and new value together. For a rewording, reuse the result.'
-                    '</prior_calculation>')
-    return ''
-
-
 def assemble_messages(
     state: Any,
     store: Any,
@@ -690,16 +721,20 @@ def assemble_messages(
     browser_context: dict[str, Any] | None = None,
     has_live_browser: bool = False,
     last_prompt_tokens: int = 0,
+    llm_config: LLMConfig | None = None,
 ) -> list[dict[str, Any]]:
     """Build KV-cache-friendly OpenAI chat messages with strict role alternation and frozen per-turn state."""
     rows = store.list_messages_since_summary(thread_id)
-    vision_ok = _vision_enabled(state)
+    cfg = llm_config if llm_config is not None else getattr(getattr(state, "llm", None), "config", None)
+    budget = resolve_context_budget(
+        getattr(cfg, "context_window", None),
+        getattr(cfg, "max_output_tokens", None),
+    )
+    vision_ok = _vision_enabled(state, llm_config=cfg)
     wire: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM_PROMPT}]
 
-    # Quantized Level-1 folding: stay 100% immutable below 55% window; once >= 55%, fold in
-    # 8-turn blocks so KV cache stays valid for 8 consecutive steps instead of thrashing every step.
     est_tokens = estimate_tokens(rows, last_prompt_tokens=last_prompt_tokens)
-    cutoff_idx = _level1_cutoff_idx(rows, est_tokens)
+    cutoff_idx = _level1_cutoff_idx(rows, est_tokens, budget=budget)
     current_ui_sig = _ui_state_sig(ui_context)
 
     last_user_row_idx = -1
@@ -717,11 +752,6 @@ def assemble_messages(
         meta = dict(row.get("metadata")) if isinstance(row.get("metadata"), dict) else {}
 
         if role in {"summary", "user"}:
-            # Freeze `<workspace_state>` into the active host row's metadata on first assembly so:
-            # 1. Earlier turns remain 100% byte-identical across turns (cross-turn KV cache!)
-            # 2. Mid-turn ledger/file updates never rewrite wire[1] or append a spurious `role='user'`.
-            # 3. Only refresh the active host row when fresh `ui_context` from resume/approval/question
-            #    carries changed `pinned_parms` or `manual_edit_diff`.
             original_meta = meta.copy()
             frozen_state = meta.get("workspace_state")
             ui_sig_changed = (
@@ -735,43 +765,24 @@ def assemble_messages(
                     state,
                     store,
                     project_id,
+                    thread_id=thread_id,
                     ui_context=ui_context,
                     browser_context=browser_context,
                     has_live_browser=has_live_browser,
                 )
                 meta["workspace_state"] = frozen_state
                 meta["workspace_state_ui_sig"] = current_ui_sig
-            if idx == state_host_idx and hasattr(store, "open_connection"):
-                task = EngineeringTaskStore(store).current(thread_id)
-                if task and task["project_id"] == project_id and task["brief"]:
-                    meta["design_brief"] = brief_context(task["brief"])
-            if meta != original_meta:
-                if row.get("id") and hasattr(store, "update_message_metadata"):
-                    try:
-                        store.update_message_metadata(int(row["id"]), meta)
-                    except Exception:  # noqa: BLE001
-                        pass
+            if meta != original_meta and row.get("id") and hasattr(store, "update_message_metadata"):
+                try:
+                    store.update_message_metadata(int(row["id"]), meta)
+                except Exception:  # noqa: BLE001
+                    pass
 
-            if role == "summary" and isinstance(meta.get("checkpoint_brief"), str):
-                # Only the active host carries the live brief, even when adjacent rows merge.
-                content = content.removeprefix(meta["checkpoint_brief"] + "\n\n")
-            base_text = (
+            user_text = (
                 f"<earlier_session_checkpoint>\n{content}\n</earlier_session_checkpoint>"
                 if role == "summary"
                 else content
             )
-            # Keep the request last, so incidental model metadata doesn't look like
-            # part of the task or displace the user's output constraints.
-            user_text = base_text
-            # Adjacent user rows merge into one wire turn. Include only its last
-            # index; completed turns across assistant boundaries stay frozen.
-            end_of_turn = role == "user" and (idx + 1 == len(rows) or rows[idx + 1]["role"] != "user")
-            if meta.get("design_brief") and (end_of_turn or idx == state_host_idx):
-                user_text = f"{meta['design_brief']}\n\n{user_text}"
-            if role == "user" and idx and (followup := _followup_context(rows, idx)):
-                user_text = f"{followup}\n\n{user_text}"
-            if role == "user" and _english_request(base_text):
-                user_text = f"<request_language>English unless requested otherwise</request_language>\n{user_text}"
             if isinstance(frozen_state, str) and frozen_state:
                 user_text = f"{frozen_state}\n\n{user_text}"
             att_ids = meta.get("attachment_ids") if isinstance(meta.get("attachment_ids"), list) else []
@@ -801,7 +812,6 @@ def assemble_messages(
             })
 
     if state_host_idx < 0:
-        # Edge case: thread has neither a user nor a summary row yet.
         state_text = _workspace_state_suffix(
             state,
             store,
@@ -812,8 +822,6 @@ def assemble_messages(
         )
         _append_or_merge_user(wire, state_text)
 
-    # Attach fresh post-edit render PNGs ONLY when the active provider supports vision AND a
-    # render just completed on the immediately preceding tool step (`_ai_after == 0`).
     if vision_ok:
         img_blocks = _latest_turn_render_blocks(state, project_id, rows, render_context_keep_images())
         if img_blocks:
@@ -833,21 +841,24 @@ def maybe_compact_history(
     *,
     token: Any = None,
     last_prompt_tokens: int = 0,
+    llm_config: LLMConfig | None = None,
 ) -> bool:
-    """Level-2 Compaction: persist a deterministic engineering checkpoint + concise summary when context > 65%."""
+    """Level-2 Compaction: persist checkpoint + summary when estimated tokens exceed dynamic model budget."""
     rows = store.list_messages_since_summary(thread_id)
-    if len(rows) < 12:
+    if len(rows) < 2:
         return False
     if store.dangling_tool_calls(thread_id):
         return False
 
-    # Measure post-Level-1-folded footprint so Level-1 folding actually delays Level-2 compaction,
-    # without double-discounting `last_prompt_tokens` (which was already measured on the previous
-    # step's folded wire prompt!). Only scale `last_prompt_tokens` when `cutoff_idx` just advanced
-    # past the previous assistant step's cutoff.
+    cfg = llm_config if llm_config is not None else getattr(getattr(state, "llm", None), "config", None)
+    budget = resolve_context_budget(
+        getattr(cfg, "context_window", None),
+        getattr(cfg, "max_output_tokens", None),
+    )
+
     raw_est = estimate_tokens(rows, last_prompt_tokens=0)
     last_tokens = int(last_prompt_tokens or 0)
-    cutoff_idx = _level1_cutoff_idx(rows, max(raw_est, last_tokens))
+    cutoff_idx = _level1_cutoff_idx(rows, max(raw_est, last_tokens), budget=budget)
     folded_est = _estimate_folded_tokens(rows, cutoff_idx)
 
     last_asst_idx = -1
@@ -857,7 +868,7 @@ def maybe_compact_history(
             break
     prev_rows = rows[:last_asst_idx] if last_asst_idx > 0 else rows
     prev_raw_est = estimate_tokens(prev_rows, last_prompt_tokens=0)
-    prev_cutoff_idx = _level1_cutoff_idx(prev_rows, max(prev_raw_est, last_tokens))
+    prev_cutoff_idx = _level1_cutoff_idx(prev_rows, max(prev_raw_est, last_tokens), budget=budget)
     if cutoff_idx > prev_cutoff_idx and last_tokens > 0:
         prev_folded_est = _estimate_folded_tokens(prev_rows, prev_cutoff_idx)
         fold_ratio = min(1.0, folded_est / max(1, prev_folded_est))
@@ -865,12 +876,27 @@ def maybe_compact_history(
         fold_ratio = 1.0
     scaled_last = int(last_tokens * fold_ratio)
     est_tokens = max(folded_est, scaled_last)
-    trigger = int(context_window_limit() * 0.65)
-    if est_tokens < trigger:
+    if len(rows) < 12:
+        if est_tokens < budget.force_compact_threshold:
+            return False
+    elif est_tokens < budget.level2_compact_threshold:
         return False
 
     t0 = time.perf_counter()
-    # Preserve the active turn's substantive user goal (skipping generic /resume nudges) and attachments.
+    # Preserve the active trailing user turn verbatim so compaction NEVER truncates
+    # or silently drops the user's current request or attachments.
+    preserved_user: dict[str, Any] | None = None
+    last_row = rows[-1]
+    if last_row.get("role") == "user":
+        last_meta = last_row.get("metadata") if isinstance(last_row.get("metadata"), dict) else {}
+        last_text = str(last_row.get("content") or "").strip()
+        if not last_meta.get("is_resume_prompt") and not last_text.startswith("Continue the unfinished task."):
+            preserved_user = last_row
+
+    history_rows = rows[:-1] if preserved_user is not None else rows
+    if not history_rows or (len(history_rows) == 1 and history_rows[0].get("role") == "summary"):
+        return False
+
     active_user_text = ""
     active_att_ids: list[str] = []
     for r in reversed(rows):
@@ -879,31 +905,31 @@ def maybe_compact_history(
             rmeta = r.get("metadata") if isinstance(r.get("metadata"), dict) else {}
             if not active_att_ids and isinstance(rmeta.get("attachment_ids"), list):
                 active_att_ids = [str(a) for a in rmeta["attachment_ids"] if isinstance(a, str)]
-            if candidate_text.startswith("继续上一轮未完成的任务"):
+            if rmeta.get("is_resume_prompt") or candidate_text.startswith("Continue the unfinished task."):
                 continue
-            active_user_text = candidate_text[:1200]
+            active_user_text = candidate_text
             break
 
     ledger = _ledger_brief(state, project_id)
-    # Deterministically extract latest verified candidate_ref, evidence_map, saved files, and
-    # key measured numbers so Level-2 compaction NEVER causes post-compaction amnesia.
-    latest_cand: str | None = None
-    latest_sha: str | None = None
+    recent_edits: dict[str, dict[str, Any]] = {}
     latest_ev_sha: str | None = None
     latest_ev_map: dict[str, Any] = {}
     latest_metrics: dict[str, str] = {}
     recent_receipts: dict[str, dict[str, Any]] = {}
     saved_paths: list[str] = []
-    for r in rows:
+    for r in history_rows:
         if r.get("role") == "summary":
             metadata = r.get("metadata")
-            prior_receipts = metadata.get("native_receipts") if isinstance(metadata, dict) else None
-            if isinstance(prior_receipts, list):
-                recent_receipts.update({
-                    item["artifact_ref"]: item
-                    for item in prior_receipts[-_CHECKPOINT_RECEIPT_LIMIT:]
-                    if isinstance(item, dict) and isinstance(item.get("artifact_ref"), str)
-                })
+            if isinstance(metadata, dict):
+                for edit in metadata.get("recent_edits", [])[-_CHECKPOINT_EDIT_LIMIT:]:
+                    recent_edits[edit["candidate_ref"]] = dict(edit)
+                prior_receipts = metadata.get("native_receipts")
+                if isinstance(prior_receipts, list):
+                    recent_receipts.update({
+                        item["artifact_ref"]: item
+                        for item in prior_receipts[-_CHECKPOINT_RECEIPT_LIMIT:]
+                        if isinstance(item, dict) and isinstance(item.get("artifact_ref"), str)
+                    })
             continue
         if r.get("role") != "tool" or not r.get("ok"):
             continue
@@ -915,13 +941,16 @@ def maybe_compact_history(
                 recent_receipts[ref] = headline
                 if len(recent_receipts) > _CHECKPOINT_RECEIPT_LIMIT:
                     del recent_receipts[next(iter(recent_receipts))]
-        if isinstance(data.get("candidate_ref"), str) and data["candidate_ref"]:
-            latest_cand = data["candidate_ref"]
-            latest_sha = (
-                data["snapshot_sha256"][:16]
-                if isinstance(data.get("snapshot_sha256"), str) and data["snapshot_sha256"]
-                else None
-            )
+        if r.get("tool_name") == "run_python" and (edit := _edit_headline(data)):
+            ref = edit["candidate_ref"]
+            recent_edits.pop(ref, None)
+            recent_edits[ref] = edit
+            if len(recent_edits) > _CHECKPOINT_EDIT_LIMIT:
+                del recent_edits[next(iter(recent_edits))]
+        elif data.get("action") == "save_candidate" and data.get("durability_status") == "verified":
+            edit = recent_edits.get(data.get("candidate_ref"))
+            if edit and edit["snapshot_sha256"] == data.get("durable_sha256"):
+                edit["saved_as"] = data.get("path")
         if isinstance(data.get("path"), str) and data["path"].startswith("/work/"):
             p = data["path"]
             if p not in saved_paths:
@@ -958,35 +987,26 @@ def maybe_compact_history(
                         latest_metrics["wave_drag"] = f"wave_drag: {json.dumps(keep, ensure_ascii=False)}"
 
     verified_lines: list[str] = []
-    if latest_cand:
-        verified_lines.append(f"- latest candidate_ref: `{latest_cand}`" + (f" (sha={latest_sha})" if latest_sha else ""))
+    edit_block = (
+        "Recent edits in order:\n"
+        + "\n".join(json.dumps(row, ensure_ascii=False, separators=(",", ":")) for row in recent_edits.values())
+    ) if recent_edits else ""
     if latest_ev_map:
         verified_lines.append(f"- latest evidence_map: `{json.dumps(latest_ev_map, ensure_ascii=False)}`")
     if saved_paths:
         verified_lines.append(f"- touched /work files: {', '.join(saved_paths[-10:])}")
     for m in latest_metrics.values():
         verified_lines.append(f"- {m}")
-    warning = ""
-    checkpoint_brief = ""
-    if hasattr(store, "open_connection"):
-        task = EngineeringTaskStore(store).current(thread_id)
-        if task and task["project_id"] == project_id and task["brief"]:
-            warning = evidence_warning(task["brief"])
-            checkpoint_brief = brief_context(task["brief"])
     verified_block = (
-        ("Historical refs & measurements (review pending):\n" if warning else
-         "Verified Active Refs & Latest Measurements (do NOT re-read or re-run unnecessarily):\n")
-        + "\n".join(verified_lines)
+        "Verified Active Refs & Latest Measurements:\n" + "\n".join(verified_lines)
     ) if verified_lines else ""
-    # Retain separate results for different conditions even if they share a
-    # snapshot and modality. The latest evidence map is only an active pointer.
     receipt_block = (
         "Recent native receipts (distinct by artifact_ref):\n"
         + "\n".join(json.dumps(row, ensure_ascii=False, separators=(",", ":")) for row in recent_receipts.values())
     ) if recent_receipts else ""
 
     transcript_excerpt: list[str] = []
-    for r in rows[-40:]:
+    for r in history_rows[-40:]:
         role = r["role"]
         snippet = str(r.get("content") or "")[:300]
         if role == "tool":
@@ -995,15 +1015,16 @@ def maybe_compact_history(
         else:
             transcript_excerpt.append(f"[{role}] {snippet}")
 
+    prompt_request_preview = active_user_text[:1200] if preserved_user is not None else active_user_text
     raw_prompt = (
         "Summarize the engineering progress below into a crisp structured checkpoint (<600 words):\n"
-        "1. Active user request & hard mission requirements\n"
+        "1. Active user request & design targets\n"
         "2. Active files in /work and latest frozen candidate_ref / SHA / evidence_map\n"
         "3. Key measured aerodynamic, mass, stability, and sizing numbers\n"
         "4. Open issues & immediate next steps\n\n"
-        f"{checkpoint_brief}\n"
-        f"Active user request:\n{active_user_text or '(continue task)'}\n\n"
+        f"Active user request:\n{prompt_request_preview or '(continue task)'}\n\n"
         f"{verified_block}\n\n"
+        f"{edit_block}\n\n"
         f"{receipt_block}\n\n"
         f"Ledger snapshot:\n{ledger or '(none)'}\n\n"
         "Recent turns:\n" + "\n".join(transcript_excerpt)
@@ -1018,6 +1039,7 @@ def maybe_compact_history(
             run_id=run_id,
             project_id=project_id,
             max_tokens=1000,
+            llm_config=cfg,
         ).strip()
     except Cancelled:
         raise
@@ -1030,30 +1052,28 @@ def maybe_compact_history(
     if not summary_text:
         summary_text = (
             "Deterministic engineering checkpoint (auto-compacted):\n"
-            f"Active request: {active_user_text or '(continue task)'}\n"
+            f"Active request: {prompt_request_preview or '(continue task)'}\n"
             f"{verified_block}\n"
             f"Ledger: {ledger or '(none)'}\n"
             "Recent steps:\n" + "\n".join(transcript_excerpt[-12:])
         )
     else:
         prefixes: list[str] = []
-        if active_user_text and active_user_text[:60] not in summary_text:
+        if preserved_user is None and active_user_text and active_user_text[:60] not in summary_text:
             prefixes.append(f"Active user request: {active_user_text}")
         missing_verified = bool(
-            (latest_cand and latest_cand not in summary_text)
-            or any(isinstance(ref, str) and ref and ref not in summary_text for ref in latest_ev_map.values())
-            or (not latest_cand and not latest_ev_map and any(p not in summary_text for p in saved_paths[-5:]))
+            any(isinstance(ref, str) and ref and ref not in summary_text for ref in latest_ev_map.values())
+            or (not latest_ev_map and any(p not in summary_text for p in saved_paths[-5:]))
         )
         if verified_block and missing_verified:
             prefixes.append(verified_block)
         if prefixes:
             summary_text = "\n\n".join(prefixes) + "\n\n" + summary_text
 
+    if edit_block:
+        summary_text = edit_block + "\n\n" + summary_text
     if receipt_block:
         summary_text = receipt_block + "\n\n" + summary_text
-
-    if checkpoint_brief:
-        summary_text = checkpoint_brief + "\n\n" + summary_text
 
     duration_ms = round((time.perf_counter() - t0) * 1000, 1)
     after_tokens_est = max(1, int(len(summary_text) / 3.5))
@@ -1063,20 +1083,30 @@ def maybe_compact_history(
         summary_text,
         run_id=run_id,
         metadata={
-            "compacted_messages": len(rows),
-            **({"checkpoint_brief": checkpoint_brief} if checkpoint_brief else {}),
+            "compacted_messages": len(history_rows),
             "estimated_tokens_before": est_tokens,
+            **({"recent_edits": list(recent_edits.values())} if recent_edits else {}),
             **({"native_receipts": list(recent_receipts.values())} if recent_receipts else {}),
-            **({"attachment_ids": active_att_ids} if active_att_ids else {}),
+            **({"attachment_ids": active_att_ids} if (active_att_ids and preserved_user is None) else {}),
         },
     )
+    if preserved_user is not None:
+        preserved_meta = dict(preserved_user.get("metadata")) if isinstance(preserved_user.get("metadata"), dict) else {}
+        preserved_meta["preserved_after_compaction"] = True
+        store.append_message(
+            thread_id,
+            "user",
+            str(preserved_user.get("content") or ""),
+            run_id=preserved_user.get("run_id") or run_id,
+            metadata=preserved_meta,
+        )
     store.append_event(
         thread_id,
         "checkpoint",
         {
             "kind": "context_compacted",
             "duration_ms": duration_ms,
-            "before_messages": len(rows),
+            "before_messages": len(history_rows),
             "before_tokens_est": est_tokens,
             "after_tokens_est": after_tokens_est,
             "summary_preview": summary_text[:500],

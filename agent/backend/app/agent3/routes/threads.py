@@ -12,6 +12,13 @@ from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response, StreamingResponse
 
 from app.agent3.governance import grant_key_for_call
+from app.agent3.provider_config import (
+    DEFAULT_CONTEXT_WINDOW,
+    build_run_llm_snapshot,
+    resolve_run_llm_config,
+    resolve_thread_binding,
+    validate_provider_model,
+)
 from app.agent3.routes.context import ctx, service
 from app.agent3.routes.schemas import (
     _APPROVAL_WAIT_SECONDS,
@@ -24,6 +31,61 @@ from app.agent3.routes.schemas import (
     TurnIn,
 )
 from app.agent3.store import RunEnqueueConflict
+from app.models.client import (
+    clamp_reasoning_effort,
+    normalize_thinking_protocol,
+    supported_reasoning_efforts,
+)
+
+
+def _serialize_thread(state, store, thread) -> dict[str, Any]:
+    """Keep flat `Thread` shape while enriching with resolved model binding & context budget."""
+    data = thread.model_dump(mode="json")
+    cfg, err_code, err_msg = resolve_thread_binding(state, store, thread)
+    data["context_budget"] = cfg.context_window if cfg is not None else DEFAULT_CONTEXT_WINDOW
+    data["binding_invalid"] = err_code in {"MODEL_BINDING_UNAVAILABLE", "MODEL_BINDING_IMPORTED"}
+    data["binding_error"] = err_msg if data["binding_invalid"] else None
+    data["resolved_provider_id"] = cfg.provider_id if cfg is not None else None
+    data["resolved_model_id"] = cfg.model if cfg is not None else None
+    data["supported_reasoning_efforts"] = (
+        supported_reasoning_efforts(cfg.model, cfg.thinking_protocol) if cfg is not None and cfg.model else []
+    )
+    return data
+
+
+def _prepare_run_snapshot(
+    state,
+    store,
+    thread,
+    *,
+    requested_effort: str | None = None,
+) -> dict[str, Any] | None:
+    cfg, err_code, err_msg = resolve_thread_binding(state, store, thread)
+    if err_code is not None:
+        if err_code == "NO_MODEL_CONFIGURED" and callable(getattr(state, "a3native_client_override", None)):
+            return None
+        status = 409 if err_code in {"MODEL_BINDING_UNAVAILABLE", "MODEL_BINDING_IMPORTED"} else 422
+        raise HTTPException(
+            status_code=status,
+            detail={"code": err_code, "message": err_msg or "请先选择可用模型。"},
+        )
+    assert cfg is not None
+    # Latch an unbound thread (created on empty DB or pre-migration) to its first resolved model
+    # so subsequent global default changes never silently hijack the conversation.
+    if (
+        not getattr(state, "a3provider_fixed", False)
+        and not getattr(thread, "provider_id", None)
+        and not getattr(thread, "model_id", None)
+        and cfg.provider_id
+        and cfg.model
+    ):
+        store.bind_thread_model_if_unset(thread.id, cfg.provider_id, cfg.model)
+    effort = clamp_reasoning_effort(
+        requested_effort or getattr(thread, "reasoning_effort", None),
+        cfg.model,
+        cfg.thinking_protocol,
+    )
+    return build_run_llm_snapshot(cfg, reasoning_effort=effort)
 
 
 def build_router() -> APIRouter:
@@ -34,23 +96,39 @@ def build_router() -> APIRouter:
         state, store = ctx(request)
         if state.database.get_project(body.project_id) is None:
             raise HTTPException(status_code=404, detail="project not found")
-        return store.create_thread(body.project_id, body.title).model_dump(mode="json")
+        cur_cfg = state.llm.config
+        init_pid: str | None = None
+        init_mid: str | None = None
+        if not state.a3provider_fixed and cur_cfg.configured and cur_cfg.provider_id and cur_cfg.model:
+            row = store.get_provider(cur_cfg.provider_id)
+            err_code, _ = validate_provider_model(row, cur_cfg.model, subject="新建会话")
+            if err_code is None:
+                init_pid = cur_cfg.provider_id
+                init_mid = cur_cfg.model
+        thread = store.create_thread(
+            body.project_id,
+            body.title,
+            provider_id=init_pid,
+            model_id=init_mid,
+            reasoning_effort="default",
+        )
+        return _serialize_thread(state, store, thread)
 
     @router.get("/threads")
     def list_threads(project_id: str, request: Request) -> list[dict[str, Any]]:
-        _, store = ctx(request)
+        state, store = ctx(request)
         return [
-            thread.model_dump(mode="json") for thread in store.list_threads(project_id)
+            _serialize_thread(state, store, thread) for thread in store.list_threads(project_id)
         ]
 
     @router.get("/threads/{thread_id}")
     def get_thread(thread_id: str, request: Request) -> dict[str, Any]:
-        _, store = ctx(request)
+        state, store = ctx(request)
         thread = store.get_thread(thread_id)
         if thread is None:
             raise HTTPException(status_code=404, detail="thread not found")
         return {
-            "thread": thread.model_dump(mode="json"),
+            "thread": _serialize_thread(state, store, thread),
             "events": [
                 event.model_dump(mode="json") for event in store.tail_events(thread_id, 600)
             ],
@@ -134,14 +212,65 @@ def build_router() -> APIRouter:
         return {"created": created, "skipped": sum(skipped)}
 
     @router.patch("/threads/{thread_id}")
-    def rename_thread(
+    def update_thread(
         thread_id: str, body: ThreadUpdate, request: Request
     ) -> dict[str, Any]:
-        _, store = ctx(request)
-        thread = store.rename_thread(thread_id, body.title.strip())
+        state, store = ctx(request)
+        existing = store.get_thread(thread_id)
+        if existing is None:
+            raise HTTPException(status_code=404, detail="thread not found")
+        set_binding = body.provider_id is not None or body.model_id is not None
+        next_pid: str | None = None
+        next_mid: str | None = None
+        next_effort: str | None = body.reasoning_effort
+        if set_binding:
+            if state.a3provider_fixed:
+                raise HTTPException(
+                    status_code=409,
+                    detail={"code": "FIXED_PROVIDER", "message": "当前部署已固定模型与网关。"},
+                )
+            next_pid = (body.provider_id or "").strip()
+            next_mid = (body.model_id or "").strip()
+            if not next_pid or not next_mid:
+                raise HTTPException(
+                    status_code=422,
+                    detail={"code": "INVALID_MODEL_BINDING", "message": "请同时指定网关与模型。"},
+                )
+            row = store.get_provider(next_pid)
+            err_code, err_msg = validate_provider_model(row, next_mid, subject="目标模型")
+            if err_code is not None:
+                raise HTTPException(
+                    status_code=422,
+                    detail={"code": err_code, "message": err_msg or "目标模型不可用。"},
+                )
+            assert row is not None
+            proto = normalize_thinking_protocol(row.get("thinking_protocol"))
+            raw_eff = body.reasoning_effort if body.reasoning_effort is not None else existing.reasoning_effort
+            next_effort = clamp_reasoning_effort(raw_eff, next_mid, proto)
+        elif body.reasoning_effort is not None:
+            cur_cfg, _, _ = resolve_thread_binding(state, store, existing)
+            if cur_cfg is not None and cur_cfg.model:
+                next_effort = clamp_reasoning_effort(
+                    body.reasoning_effort, cur_cfg.model, cur_cfg.thinking_protocol
+                )
+            else:
+                next_effort = "default"
+        try:
+            thread = store.update_thread(
+                thread_id,
+                title=body.title.strip() if body.title is not None else None,
+                provider_id=next_pid,
+                model_id=next_mid,
+                reasoning_effort=next_effort,
+                set_binding=set_binding,
+            )
+        except RunEnqueueConflict as error:
+            raise HTTPException(
+                status_code=409, detail={"code": error.code, "message": str(error)}
+            ) from error
         if thread is None:
             raise HTTPException(status_code=404, detail="thread not found")
-        return thread.model_dump(mode="json")
+        return _serialize_thread(state, store, thread)
 
     @router.delete("/threads/{thread_id}")
     def delete_thread(thread_id: str, request: Request) -> dict[str, Any]:
@@ -236,7 +365,10 @@ def build_router() -> APIRouter:
     @router.post("/threads/{thread_id}/turns", status_code=202)
     def run_turn(thread_id: str, body: TurnIn, request: Request) -> dict[str, Any]:
         """Queue a turn; the client follows the thread's event stream."""
-        _, store = ctx(request)
+        state, store = ctx(request)
+        thread = store.get_thread(thread_id)
+        if thread is None:
+            raise HTTPException(status_code=404, detail="thread not found")
         attachment_error = None
         if body.attachment_ids:
             from app.agent3.media import AttachmentError, get_thread_attachments
@@ -247,6 +379,13 @@ def build_router() -> APIRouter:
                 attachment_error = HTTPException(
                     status_code=error.status_code, detail=error.as_detail()
                 )
+
+        run_snapshot = _prepare_run_snapshot(
+            state,
+            store,
+            thread,
+            requested_effort=body.reasoning_effort,
+        )
 
         def validate_new_message() -> None:
             # The media store may initialize its own schema, so validate outside the
@@ -261,6 +400,8 @@ def build_router() -> APIRouter:
             payload['ui_context'] = body.ui_context.model_dump(mode='json', exclude_none=True)
         if body.reasoning_effort is not None:
             payload['reasoning_effort'] = body.reasoning_effort
+        elif thread.reasoning_effort:
+            payload['reasoning_effort'] = thread.reasoning_effort
         if body.client_message_id is not None:
             payload["client_message_id"] = body.client_message_id
         try:
@@ -269,6 +410,7 @@ def build_router() -> APIRouter:
                 body.browser_session_id,
                 message=payload,
                 validate=validate_new_message,
+                llm_snapshot=run_snapshot,
             )
         except KeyError as error:
             raise HTTPException(status_code=404, detail="thread not found") from error
@@ -366,13 +508,24 @@ def build_router() -> APIRouter:
     def answer_question(
         question_id: str, body: QuestionAnswerIn, request: Request
     ) -> dict[str, Any]:
-        _, store = ctx(request)
+        state, store = ctx(request)
         from app.agent3.task_state import EngineeringTaskStore, TaskStateError
 
         tasks = EngineeringTaskStore(store)
         question = tasks.get_question(question_id)
         if question is None:
             raise HTTPException(status_code=404, detail="question not found")
+        # Validate frozen Run gateway binding BEFORE consuming the pending question.
+        q_thread = store.get_thread(str(question["thread_id"]))
+        q_run = store.get_run(str(question["run_id"])) if question.get("run_id") else None
+        _, _, bind_err_code, bind_err_msg = resolve_run_llm_config(state, store, q_run, q_thread)
+        if bind_err_code is not None and not (
+            bind_err_code == "NO_MODEL_CONFIGURED" and callable(getattr(state, "a3native_client_override", None))
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail={"code": bind_err_code, "message": bind_err_msg or "原模型配置已失效，请先停止旧任务并重选模型。"},
+            )
         try:
             answered = tasks.answer_question(
                 question_id,
@@ -409,10 +562,16 @@ def build_router() -> APIRouter:
         thread_id: str, request: Request, body: BrowserTargetIn | None = None
     ) -> dict[str, Any]:
         """Continue a paused thread: a new run over the existing event history."""
-        _, store = ctx(request)
+        state, store = ctx(request)
+        thread = store.get_thread(thread_id)
+        if thread is None:
+            raise HTTPException(status_code=404, detail="thread not found")
+        run_snapshot = _prepare_run_snapshot(state, store, thread)
         try:
             run, _, _ = store.enqueue_run(
-                thread_id, body.browser_session_id if body else None
+                thread_id,
+                body.browser_session_id if body else None,
+                llm_snapshot=run_snapshot,
             )
         except KeyError as error:
             raise HTTPException(status_code=404, detail="thread not found") from error
@@ -468,6 +627,18 @@ def build_router() -> APIRouter:
         approval = store.get_approval(approval_id)
         if approval is None:
             raise HTTPException(status_code=404, detail="approval not found")
+        # Validate frozen Run gateway binding & connection_uid BEFORE claiming approval so
+        # a deleted/changed gateway never consumes the approval or deadlocks the user.
+        a_thread = store.get_thread(approval.thread_id)
+        a_run = store.get_run(approval.run_id)
+        _, _, bind_err_code, bind_err_msg = resolve_run_llm_config(state, store, a_run, a_thread)
+        if bind_err_code is not None and not (
+            bind_err_code == "NO_MODEL_CONFIGURED" and callable(getattr(state, "a3native_client_override", None))
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail={"code": bind_err_code, "message": bind_err_msg or "原模型配置已失效，请先停止旧任务并重选模型。"},
+            )
         # Claim synchronously so a repeated POST can never dispatch twice. The turn
         # itself may take minutes (solver, model), so do not hold this request
         # open for it; return as soon as the claim is durable.

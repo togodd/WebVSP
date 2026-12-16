@@ -55,18 +55,51 @@ def _dialogue(store, thread_id, *, run_id=None):
     return messages
 
 
-def extract_thread_memory(state, store, thread_id: str, *, manual: bool = False,
-                          skipped: list[int] | None = None) -> list[dict[str, Any]]:
+def _resolve_memory_llm_config(state, store, thread, run_id: str | None = None, llm_config=None):
+    if llm_config is not None and getattr(llm_config, "configured", False):
+        return llm_config
+    from app.agent3.provider_config import resolve_run_llm_config, resolve_thread_binding
+
+    if run_id:
+        run = store.get_run(run_id)
+        if run is not None:
+            cfg, _, err_code, _ = resolve_run_llm_config(state, store, run, thread)
+            if err_code is None and cfg is not None and cfg.configured:
+                return cfg
+    cfg, err_code, _ = resolve_thread_binding(state, store, thread)
+    if err_code is None and cfg is not None and cfg.configured:
+        return cfg
+    return None
+
+
+def extract_thread_memory(
+    state,
+    store,
+    thread_id: str,
+    *,
+    manual: bool = False,
+    skipped: list[int] | None = None,
+    llm_config=None,
+    run_id: str | None = None,
+) -> list[dict[str, Any]]:
     if not manual and auto_memory_disabled():
         return []
     try:
         thread = store.get_thread(thread_id)
-        if thread is None or not getattr(state.llm.config, "api_key", ""):
+        if thread is None:
+            return []
+        cfg = _resolve_memory_llm_config(state, store, thread, run_id=run_id, llm_config=llm_config)
+        if cfg is None or not cfg.configured:
             return []
         conversation = _dialogue(store, thread_id)
         if not conversation:
             return []
-        client = state.llm
+        # Reuse state.llm when it matches (preserving test transports/mocks), else construct isolated ChatClient.
+        state_llm = getattr(state, "llm", None)
+        if isinstance(state_llm, ChatClient) and state_llm.config == cfg:
+            client = state_llm
+        else:
+            client = ChatClient(cfg, recorder=getattr(state, "_record_model_call", None))
         response = client.chat([
             {"role": "system", "content": (
                 "Extract stable reusable engineering preferences, decisions, operating assumptions or project facts. "
@@ -75,7 +108,7 @@ def extract_thread_memory(state, store, thread_id: str, *, manual: bool = False,
                 "Allowed kinds: preference, decision, assumption, fact. Return [] if none qualify."
             )},
             {"role": "user", "content": json.dumps(conversation, ensure_ascii=False)},
-        ], reasoning_effort="none", max_tokens=400, temperature=0.0)
+        ], reasoning_effort="off", max_tokens=400, temperature=0.0)
         raw = response["content"].strip()
         if raw.startswith("```") and raw.endswith("```"):
             raw = raw.split("\n", 1)[-1][:-3]
@@ -132,12 +165,16 @@ def should_auto_extract(thread_id: str) -> bool:
     return True
 
 
-def schedule_auto_extract(state, store, thread_id: str, run_id: str) -> None:
-    llm = getattr(state, "llm", None)
-    if (auto_memory_disabled() or getattr(state, "a3llm_override", None) is not None
-            or not isinstance(llm, ChatClient) or not llm.config.api_key):
+def schedule_auto_extract(state, store, thread_id: str, run_id: str, *, llm_config=None) -> None:
+    if auto_memory_disabled():
         return
     try:
+        thread = store.get_thread(thread_id)
+        if thread is None:
+            return
+        cfg = _resolve_memory_llm_config(state, store, thread, run_id=run_id, llm_config=llm_config)
+        if cfg is None or not cfg.configured:
+            return
         dialogue = _dialogue(store, thread_id, run_id=run_id)
         if not any(item["role"] == "assistant" for item in dialogue) or not any(
             item["role"] == "user" and _ENGINEERING.search(item["text"]) for item in dialogue
@@ -150,7 +187,7 @@ def schedule_auto_extract(state, store, thread_id: str, run_id: str) -> None:
 
     def worker():
         try:
-            extract_thread_memory(state, store, thread_id)
+            extract_thread_memory(state, store, thread_id, llm_config=cfg, run_id=run_id)
         finally:
             _WORKERS.release()
 

@@ -10,86 +10,46 @@ from typing import Any
 
 from app.agent3.models import Approval, Event, Run, Thread, utcnow
 
-from .schema import RunEnqueueConflict, _json, vision_round_scope
+from .schema import RunEnqueueConflict, _json
 
 
 def _is_missing_table(exc: sqlite3.OperationalError) -> bool:
     return "no such table" in str(exc).lower()
 
 
-def _delete_vision_rounds(
-    connection: sqlite3.Connection, project_id: str, thread_id: str | None = None
-) -> None:
-    try:
-        if thread_id is not None:
-            rows = connection.execute(
-                "SELECT DISTINCT a.content_hash"
-                " FROM artifacts a"
-                " WHERE a.project_id = ?"
-                " AND a.type = 'reference_visual_spec_json'"
-                " AND json_extract(a.payload, '$.metadata.thread_id') = ?"
-                " AND NOT EXISTS ("
-                "   SELECT 1 FROM artifacts other"
-                "   WHERE other.project_id = a.project_id"
-                "   AND other.type = 'reference_visual_spec_json'"
-                "   AND other.content_hash = a.content_hash"
-                "   AND ("
-                "     json_extract(other.payload, '$.metadata.thread_id') IS NULL"
-                "     OR ("
-                "       json_extract(other.payload, '$.metadata.thread_id') != ?"
-                "       AND EXISTS ("
-                "         SELECT 1 FROM a3_threads t"
-                "         WHERE t.id = json_extract(other.payload, '$.metadata.thread_id')"
-                "         AND t.project_id = a.project_id"
-                "       )"
-                "     )"
-                "   )"
-                " )",
-                (project_id, thread_id, thread_id),
-            ).fetchall()
-        else:
-            rows = connection.execute(
-                "SELECT DISTINCT content_hash FROM artifacts"
-                " WHERE project_id = ? AND type = 'reference_visual_spec_json'",
-                (project_id,),
-            ).fetchall()
-    except sqlite3.OperationalError as exc:
-        if not _is_missing_table(exc):
-            raise
-        return
-    scopes = sorted(
-        {
-            vision_round_scope(project_id, str(row["content_hash"]))
-            for row in rows
-            if row["content_hash"]
-        }
-    )
-    if not scopes:
-        return
-    placeholders = ",".join("?" for _ in scopes)
-    try:
-        connection.execute(
-            f"DELETE FROM a3_vision_rounds WHERE scope IN ({placeholders})", scopes
-        )
-    except sqlite3.OperationalError as exc:
-        if not _is_missing_table(exc):
-            raise
-
-
 class ThreadsRepo:
-    def create_thread(self, project_id: str, title: str = "新会话") -> Thread:
-        thread = Thread(project_id=project_id, title=title)
+    def create_thread(
+        self,
+        project_id: str,
+        title: str = "新会话",
+        *,
+        provider_id: str | None = None,
+        model_id: str | None = None,
+        reasoning_effort: str | None = None,
+    ) -> Thread:
+        thread = Thread(
+            project_id=project_id,
+            title=title,
+            provider_id=provider_id,
+            model_id=model_id,
+            reasoning_effort=reasoning_effort,
+        )
+        now = utcnow().isoformat()
         with self._connect() as connection:
             connection.execute(
-                "INSERT INTO a3_threads (id, project_id, title, status, last_seq, created_at, updated_at)"
-                " VALUES (?, ?, ?, ?, 0, ?, ?)",
+                "INSERT INTO a3_threads (id, project_id, title, status, last_seq, created_at, updated_at,"
+                " provider_id, model_id, reasoning_effort)"
+                " VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?)",
                 (
                     thread.id,
                     project_id,
                     title,
                     "idle",
-                    utcnow().isoformat(),
-                    utcnow().isoformat(),
+                    now,
+                    now,
+                    provider_id,
+                    model_id,
+                    reasoning_effort,
                 ),
             )
         return thread
@@ -110,6 +70,7 @@ class ThreadsRepo:
         return [self._thread(row) for row in rows]
 
     def _thread(self, row: sqlite3.Row) -> Thread:
+        keys = set(row.keys())
         return Thread(
             id=row["id"],
             project_id=row["project_id"],
@@ -118,6 +79,9 @@ class ThreadsRepo:
             last_seq=row["last_seq"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
+            provider_id=row["provider_id"] if "provider_id" in keys else None,
+            model_id=row["model_id"] if "model_id" in keys else None,
+            reasoning_effort=row["reasoning_effort"] if "reasoning_effort" in keys else None,
         )
 
     def rename_thread(self, thread_id: str, title: str) -> Thread | None:
@@ -127,6 +91,72 @@ class ThreadsRepo:
                 (title[:120], utcnow().isoformat(), thread_id),
             )
         return self.get_thread(thread_id)
+
+    def update_thread(
+        self,
+        thread_id: str,
+        *,
+        title: str | None = None,
+        provider_id: str | None = None,
+        model_id: str | None = None,
+        reasoning_effort: str | None = None,
+        set_binding: bool = False,
+    ) -> Thread | None:
+        """Atomically update thread metadata; rejects model/reasoning changes while a run is active."""
+        changing_exec = set_binding or reasoning_effort is not None
+        with closing(self._connect(load_vec=False)) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT t.status AS phase, r.status AS owner"
+                " FROM a3_threads t LEFT JOIN a3_runs r ON t.active_run_id = r.id"
+                " WHERE t.id = ?",
+                (thread_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            if changing_exec and (
+                row["phase"] in {"queued", "running", "waiting_approval", "waiting_question"}
+                or row["owner"] in {"queued", "running", "waiting_approval"}
+            ):
+                raise RunEnqueueConflict(
+                    "THREAD_RUNNING",
+                    "当前会话仍有活跃或待审批任务，请等待完成或停止后再切换模型。",
+                )
+            clauses: list[str] = ["updated_at = ?"]
+            params: list[Any] = [utcnow().isoformat()]
+            if title is not None:
+                clauses.append("title = ?")
+                params.append(title[:120])
+            if set_binding:
+                clauses.append("provider_id = ?")
+                clauses.append("model_id = ?")
+                params.extend([provider_id, model_id])
+            if reasoning_effort is not None:
+                clauses.append("reasoning_effort = ?")
+                params.append(reasoning_effort)
+            params.append(thread_id)
+            connection.execute(
+                f"UPDATE a3_threads SET {', '.join(clauses)} WHERE id = ?",
+                params,
+            )
+        return self.get_thread(thread_id)
+
+    def bind_thread_model_if_unset(
+        self,
+        thread_id: str,
+        provider_id: str,
+        model_id: str,
+    ) -> bool:
+        """Atomically latch an unbound thread to `(provider_id, model_id)` on first use."""
+        if not provider_id or not model_id:
+            return False
+        with closing(self._connect(load_vec=False)) as connection, connection:
+            cursor = connection.execute(
+                "UPDATE a3_threads SET provider_id = ?, model_id = ?, updated_at = ? "
+                "WHERE id = ? AND (provider_id IS NULL OR provider_id = '') AND (model_id IS NULL OR model_id = '')",
+                (provider_id, model_id, utcnow().isoformat(), thread_id),
+            )
+            return cursor.rowcount > 0
 
     def delete_thread(self, thread_id: str) -> None:
         with closing(self._connect(load_vec=False)) as connection, connection:
@@ -148,7 +178,6 @@ class ThreadsRepo:
                 raise RunEnqueueConflict(
                     "THREAD_RUNNING", "会话仍有活跃任务；先停止再删除"
                 )
-            _delete_vision_rounds(connection, str(row["project_id"]), thread_id=thread_id)
             connection.execute(
                 "DELETE FROM a3_events WHERE thread_id = ?", (thread_id,)
             )
@@ -165,7 +194,6 @@ class ThreadsRepo:
             for stmt in (
                 "DELETE FROM a3_task_questions WHERE run_id IN (SELECT id FROM a3_runs WHERE thread_id = ?)",
                 "DELETE FROM a3_thread_attachments WHERE thread_id = ?",
-                "DELETE FROM a3_task_usage WHERE task_id IN (SELECT id FROM a3_engineering_tasks WHERE thread_id = ?)",
                 "DELETE FROM a3_task_receipts WHERE task_id IN (SELECT id FROM a3_engineering_tasks WHERE thread_id = ?)",
                 "DELETE FROM a3_engineering_tasks WHERE thread_id = ?",
             ):
@@ -200,7 +228,6 @@ class ThreadsRepo:
                     raise RunEnqueueConflict(
                         "PROJECT_RUNNING", "项目下仍有运行中的会话；请先停止后再删除"
                     )
-            _delete_vision_rounds(connection, project_id)
             thread_ids = [str(row["id"]) for row in rows]
             for tid in thread_ids:
                 connection.execute("DELETE FROM a3_events WHERE thread_id = ?", (tid,))
@@ -213,7 +240,6 @@ class ThreadsRepo:
                 for stmt in (
                     "DELETE FROM a3_task_questions WHERE run_id IN (SELECT id FROM a3_runs WHERE thread_id = ?)",
                     "DELETE FROM a3_thread_attachments WHERE thread_id = ?",
-                    "DELETE FROM a3_task_usage WHERE task_id IN (SELECT id FROM a3_engineering_tasks WHERE thread_id = ?)",
                     "DELETE FROM a3_task_receipts WHERE task_id IN (SELECT id FROM a3_engineering_tasks WHERE thread_id = ?)",
                     "DELETE FROM a3_engineering_tasks WHERE thread_id = ?",
                 ):
@@ -267,9 +293,10 @@ class ThreadsRepo:
     def _insert_run(
         connection: sqlite3.Connection, run: Run, browser_session_id: str | None
     ) -> None:
+        snap_json = _json(run.llm_snapshot) if run.llm_snapshot else None
         connection.execute(
-            "INSERT INTO a3_runs (id, thread_id, status, step, started_at) VALUES (?, ?, ?, 0, ?)",
-            (run.id, run.thread_id, run.status, run.started_at.isoformat()),
+            "INSERT INTO a3_runs (id, thread_id, status, step, started_at, llm_snapshot_json) VALUES (?, ?, ?, 0, ?, ?)",
+            (run.id, run.thread_id, run.status, run.started_at.isoformat(), snap_json),
         )
         if browser_session_id:
             connection.execute(
@@ -277,8 +304,14 @@ class ThreadsRepo:
                 (run.id, browser_session_id),
             )
 
-    def create_run(self, thread_id: str, browser_session_id: str | None = None) -> Run:
-        run = Run(thread_id=thread_id)
+    def create_run(
+        self,
+        thread_id: str,
+        browser_session_id: str | None = None,
+        *,
+        llm_snapshot: dict[str, Any] | None = None,
+    ) -> Run:
+        run = Run(thread_id=thread_id, llm_snapshot=llm_snapshot)
         with self._connect() as connection:
             self._insert_run(connection, run, browser_session_id)
         return run
@@ -298,6 +331,7 @@ class ThreadsRepo:
         *,
         message: dict[str, Any] | None = None,
         validate: Callable[[], None] | None = None,
+        llm_snapshot: dict[str, Any] | None = None,
     ) -> tuple[Run, Event | None, bool]:
         """Reserve the thread, persisting the run and its receipt before publishing to the queue.
 
@@ -368,7 +402,7 @@ class ThreadsRepo:
             if validate is not None:
                 validate()
 
-            run = Run(thread_id=thread_id, status="queued")
+            run = Run(thread_id=thread_id, status="queued", llm_snapshot=llm_snapshot)
             self._insert_run(connection, run, browser_session_id)
             connection.execute(
                 "UPDATE a3_threads SET status = 'queued', active_run_id = ? WHERE id = ?",
@@ -692,6 +726,14 @@ class ThreadsRepo:
 
     @staticmethod
     def _run(row: sqlite3.Row) -> Run:
+        snap = None
+        if "llm_snapshot_json" in row.keys() and row["llm_snapshot_json"]:
+            try:
+                parsed = json.loads(row["llm_snapshot_json"])
+                if isinstance(parsed, dict):
+                    snap = parsed
+            except ValueError:
+                snap = None
         return Run(
             id=row["id"],
             thread_id=row["thread_id"],
@@ -700,7 +742,29 @@ class ThreadsRepo:
             started_at=row["started_at"],
             finished_at=row["finished_at"],
             error=row["error"],
+            llm_snapshot=snap,
         )
+
+    def latest_thread_prompt_tokens(
+        self, thread_id: str, *, expected_model: str | None = None
+    ) -> int:
+        """Return latest assistant input token count since last compaction for this thread only.
+
+        Returns 0 when the thread switched to a different model so stale token counts
+        from another model never trigger spurious compaction or skew the UI progress bar.
+        """
+        target = (expected_model or "").strip()
+        for row in reversed(self.list_messages_since_summary(thread_id)):
+            if row.get("role") == "assistant":
+                meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+                row_model = str(meta.get("model") or "").strip()
+                if target and row_model and row_model != target:
+                    return 0
+                usage = meta.get("usage") if isinstance(meta.get("usage"), dict) else {}
+                val = int(usage.get("input_tokens") or 0)
+                if val > 0:
+                    return val
+        return 0
 
     def list_runs_by_status(self, status: str) -> list[Run]:
         with self._connect() as connection:
@@ -790,6 +854,7 @@ class ThreadsRepo:
                 "AND type='tool_result' AND seq>=? AND json_extract(payload,'$.ok')=1 "
                 "AND json_extract(payload,'$.data.effect_state')='committed' "
                 "AND json_extract(payload,'$.data.candidate_ref') IS NOT NULL "
+                "AND (json_extract(payload,'$.tool')='run_python' OR json_extract(payload,'$.data.changed')=1) "
                 "AND NOT EXISTS (SELECT 1 FROM a3_events WHERE thread_id=? "
                 "AND type='user_message' AND seq>?) ORDER BY seq DESC LIMIT 1",
                 (thread_id, run_id, seq, thread_id, seq),
@@ -799,32 +864,10 @@ class ThreadsRepo:
         payload = json.loads(row['payload'])
         data = payload['data']
         return (
-            (payload.get('tool') in {'run_python', 'vsp_edit', 'vsp_python', 'design_candidate_create'}
-             or data.get('changed') is True)
+            (payload.get('tool') == 'run_python' or data.get('changed') is True)
             and data['candidate_ref'] == ref and data.get('snapshot_sha256') == digest
             and not any(data.get(k) for k in ('no_change', 'no_new_version', 'snapshot_unchanged'))
         )
-
-    def task_instructions(self, thread_id: str) -> list[str]:
-        """Original user turns only. Summaries, tool output and attachments confer no authority."""
-        prior, current = self.instruction_windows(thread_id)
-        return prior + current
-
-    def instruction_windows(self, thread_id: str) -> tuple[list[str], list[str]]:
-        """Read both offsets and the original turns in one SQLite snapshot."""
-        prior, current = [], []
-        with closing(self._connect(load_vec=False)) as connection:
-            rows = connection.execute(
-                "WITH task AS (SELECT data FROM a3_engineering_tasks WHERE thread_id=? "
-                "ORDER BY seq DESC LIMIT 1) "
-                "SELECT e.payload, e.seq < COALESCE(json_extract(task.data, '$.grant_start'), 0) "
-                "FROM a3_events e LEFT JOIN task ON 1 WHERE e.thread_id=? AND e.type='user_message' "
-                "AND e.seq >= COALESCE(json_extract(task.data, '$.instruction_start'), 0) ORDER BY e.seq",
-                (thread_id, thread_id),
-            )
-            for payload, expired in rows:
-                (prior if expired else current).append(json.loads(payload).get('text', ''))
-        return prior, current
 
     def list_all_messages(self, thread_id: str) -> list[dict[str, Any]]:
         with closing(self._connect(load_vec=False)) as connection:
@@ -888,18 +931,6 @@ class ThreadsRepo:
                 "UPDATE a3_messages SET metadata_json = ? WHERE id = ?",
                 (_json(metadata), int(message_id)),
             )
-
-    def iter_hydration_events(self, thread_id: str, limit: int = 250) -> list[Event]:
-        """Fetch substantive historical events (excluding progress/delta spam) for pre-v5 thread hydration."""
-        with closing(self._connect(load_vec=False)) as connection:
-            rows = connection.execute(
-                "SELECT * FROM a3_events "
-                "WHERE thread_id = ? AND type IN "
-                "('user_message', 'assistant_message', 'tool_result', 'approval_decided', 'question_answered') "
-                "ORDER BY seq DESC LIMIT ?",
-                (thread_id, max(1, int(limit))),
-            ).fetchall()
-        return [self._event(r) for r in reversed(rows)]
 
     def run_user_payload(self, thread_id: str, run_id: str) -> dict[str, Any] | None:
         """Fetch the exact `user_message` event payload for a run without any tail limit."""

@@ -5,7 +5,6 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from app.agent3.persistence.schema import vision_round_scope
 from app.bootstrap import AppState
 
 from .bundle_codec import (
@@ -59,11 +58,18 @@ def export_backend_state(
             rows = conn.execute(f"SELECT * FROM {table} WHERE project_id = ?", (project_id,)).fetchall()
             a3_tables[table] = [serialize_row(r) for r in rows]
 
+        from app.agent3.provider_config import (
+            IMPORTED_PROVIDER_SENTINEL,
+            sanitize_run_snapshot_for_export,
+        )
+
         thread_ids = [str(r["id"]) for r in a3_tables.get("a3_threads", [])]
         for th in a3_tables.get("a3_threads", []):
             if th.get("status") in {"queued", "running", "waiting_approval", "waiting_question"}:
                 th["status"] = "idle"
             th["active_run_id"] = None
+            th["provider_id"] = IMPORTED_PROVIDER_SENTINEL
+            th["model_id"] = None
 
         if thread_ids:
             q = ",".join("?" for _ in thread_ids)
@@ -77,36 +83,21 @@ def export_backend_state(
                     for item in serialized:
                         if item.get("status") in {"queued", "running", "waiting_approval"}:
                             item["status"] = "cancelled"
+                        if "llm_snapshot_json" in item:
+                            item["llm_snapshot_json"] = sanitize_run_snapshot_for_export(item.get("llm_snapshot_json"))
                 a3_tables[table] = serialized
 
             task_ids = [str(r["id"]) for r in a3_tables.get("a3_engineering_tasks", [])]
-            if task_ids:
+            if task_ids and table_exists(conn, "a3_task_receipts"):
                 qt = ",".join("?" for _ in task_ids)
-                for table in ("a3_task_usage", "a3_task_receipts"):
-                    if table_exists(conn, table):
-                        rows = conn.execute(f"SELECT * FROM {table} WHERE task_id IN ({qt})", task_ids).fetchall()
-                        a3_tables[table] = [serialize_row(r) for r in rows]
+                rows = conn.execute(f"SELECT * FROM a3_task_receipts WHERE task_id IN ({qt})", task_ids).fetchall()
+                a3_tables["a3_task_receipts"] = [serialize_row(r) for r in rows]
 
             run_ids = [str(r["id"]) for r in a3_tables.get("a3_runs", [])]
             if run_ids and table_exists(conn, "a3_task_questions"):
                 qr = ",".join("?" for _ in run_ids)
                 rows = conn.execute(f"SELECT * FROM a3_task_questions WHERE run_id IN ({qr})", run_ids).fetchall()
                 a3_tables["a3_task_questions"] = [serialize_row(r) for r in rows]
-
-        vision_scopes = sorted(
-            {
-                vision_round_scope(project_id, str(art["content_hash"]))
-                for art in domain_tables.get("artifacts", [])
-                if art.get("type") == "reference_visual_spec_json" and art.get("content_hash")
-            }
-        )
-        if vision_scopes and table_exists(conn, "a3_vision_rounds"):
-            qv = ",".join("?" for _ in vision_scopes)
-            rows = conn.execute(
-                f"SELECT * FROM a3_vision_rounds WHERE scope IN ({qv}) ORDER BY scope, iteration",
-                vision_scopes,
-            ).fetchall()
-            a3_tables["a3_vision_rounds"] = [serialize_row(r) for r in rows]
 
     # Native v5 stores conversation history directly in `a3_messages` inside `agent.db` (zero checkpoints.db).
     checkpoints_data: dict[str, list[dict[str, Any]]] = {"checkpoints": [], "writes": []}
@@ -117,5 +108,33 @@ def export_backend_state(
             if fp.is_file():
                 rel = fp.relative_to(upload_root).as_posix()
                 upload_blobs[rel] = fp.read_bytes()
+
+    # Package /knowledge/ingest sources under settings.knowledge_dir into backend/uploads/
+    # and rewrite their exported paths so bundle_import accepts them cleanly.
+    knowledge_root = state.settings.knowledge_dir.resolve()
+    upload_marker = f"/uploads/{project_id}/"
+    path_rewrites: dict[str, str] = {}
+    for row in a3_tables.get("a3_knowledge_sources", []):
+        raw_path = row.get("path")
+        if not isinstance(raw_path, str) or not raw_path or upload_marker in raw_path:
+            continue
+        try:
+            resolved = state.a3store.resolve_data_path(raw_path).resolve(strict=True)
+        except OSError:
+            continue
+        if not resolved.is_file() or resolved.is_symlink() or not resolved.is_relative_to(knowledge_root):
+            continue
+        rel_k = resolved.relative_to(knowledge_root).as_posix()
+        rel_upload = f"knowledge_ingest/{rel_k}"
+        if rel_upload not in upload_blobs:
+            upload_blobs[rel_upload] = resolved.read_bytes()
+        rewritten = str((upload_root / rel_upload).resolve())
+        path_rewrites[raw_path] = rewritten
+        row["path"] = rewritten
+    if path_rewrites:
+        for row in a3_tables.get("a3_knowledge_chunks", []):
+            raw_path = row.get("path")
+            if isinstance(raw_path, str) and raw_path in path_rewrites:
+                row["path"] = path_rewrites[raw_path]
 
     return domain_tables, a3_tables, checkpoints_data, artifact_blobs, upload_blobs

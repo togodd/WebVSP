@@ -1,0 +1,561 @@
+"""End-to-end backend tests for thread-level model isolation, approval resume safety,
+dynamic context budgets, keyless memory extraction, cross-thread token isolation,
+and cross-environment project bundle import/export.
+"""
+from __future__ import annotations
+
+import json
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import bootstrap
+from app.agent3.context_assembler import (
+    ContextBudgetExceededError,
+    maybe_compact_history,
+    preflight_check_context_budget,
+)
+from app.agent3.memory_extractor import extract_thread_memory
+from app.agent3.models import Approval, ToolCall
+from app.agent3.provider_config import (
+    IMPORTED_PROVIDER_SENTINEL,
+    build_run_llm_snapshot,
+    resolve_context_budget,
+)
+from app.api.main import create_app
+from app.config import Settings
+from app.models.client import LLMConfig
+
+
+def _clear_llm_env(monkeypatch):
+    monkeypatch.setattr(bootstrap, "load_env_file", lambda: None)
+    for key in (
+        "WEBVSP_AGENT_FIXED_PROVIDER",
+        "WEBVSP_AGENT_LLM_BASE_URL",
+        "WEBVSP_AGENT_LLM_API_KEY",
+        "WEBVSP_AGENT_LLM_MODEL",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+
+def _start_sse_gateway(reply_prefix: str, *, prompt_tokens: int = 1200):
+    seen: list[dict] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):  # noqa: A002
+            return
+
+        def do_POST(self):  # noqa: N802
+            length = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(length).decode("utf-8") if length else "{}"
+            req = json.loads(raw)
+            seen.append({"headers": dict(self.headers), "body": req})
+            model_name = req.get("model") or "model"
+            if req.get("stream"):
+                c1 = {
+                    "id": "cmpl-1",
+                    "object": "chat.completion.chunk",
+                    "model": model_name,
+                    "choices": [{"index": 0, "delta": {"role": "assistant", "content": f"{reply_prefix}:{model_name}"}, "finish_reason": None}],
+                }
+                c2 = {
+                    "id": "cmpl-1",
+                    "object": "chat.completion.chunk",
+                    "model": model_name,
+                    "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": 12, "total_tokens": prompt_tokens + 12},
+                }
+                body = (f"data: {json.dumps(c1)}\n\ndata: {json.dumps(c2)}\n\ndata: [DONE]\n\n").encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            # Non-streaming (memory extractor or summary)
+            content = json.dumps([{"kind": "decision", "text": f"Prefer {reply_prefix} wing sweep 12 deg"}])
+            payload = {
+                "id": "cmpl-sync",
+                "model": model_name,
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": content}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 50, "completion_tokens": 20, "total_tokens": 70},
+            }
+            body = json.dumps(payload).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+    thread.start()
+    return server, seen
+
+
+def _wait_thread_idle(client: TestClient, thread_id: str, timeout: float = 10.0) -> dict:
+    deadline = time.monotonic() + timeout
+    last = {}
+    while time.monotonic() < deadline:
+        last = client.get(f"/api/agent3/threads/{thread_id}").json()
+        if last["thread"]["status"] in {"idle", "failed", "paused"}:
+            return last
+        time.sleep(0.05)
+    raise AssertionError(f"thread {thread_id} did not settle: {last.get('thread', {}).get('status')}")
+
+
+def test_context_budget_invariant_clamps_output_and_preflight_enforces_window():
+    # Core P0 #1 invariant: estimated_input + actual_request_output <= context_window
+    for window, configured_out in [(32768, 16384), (32768, 4096), (8192, 4096), (8192, 8000)]:
+        b = resolve_context_budget(window, configured_out)
+        assert b.output_limit is not None
+        assert b.effective_input_budget + b.output_limit <= window
+
+    # Unset max_output_tokens omits output_limit while still reserving safe headroom.
+    b_none = resolve_context_budget(32768, None)
+    assert b_none.output_limit is None
+    assert b_none.output_reserve == 4096
+    assert b_none.effective_input_budget == 28672
+
+    # Preflight trims oversized tool output first, then raises ContextBudgetExceededError if still over window.
+    small_budget = resolve_context_budget(8192, 4096)  # effective_input_budget == 4096
+    msgs = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "x" * 20_000},  # ~5700 tokens (> 4096 even with no tool outputs)
+    ]
+    with pytest.raises(ContextBudgetExceededError):
+        preflight_check_context_budget(msgs, [], small_budget)
+
+
+def test_small_window_compacts_below_12_messages(tmp_path: Path, monkeypatch):
+    _clear_llm_env(monkeypatch)
+    app = create_app(Settings(tmp_path))
+    with TestClient(app) as client:
+        pid = client.post("/api/projects", json={"name": "SmallWindow"}).json()["id"]
+        state = app.state.agent
+        store = state.a3store
+        th = store.create_thread(pid, "32K thread")
+        run = store.create_run(th.id)
+        # Only 3 messages (< 12!), yet one huge tool payload exceeds 75% of 16K budget.
+        store.append_message(th.id, "user", "Analyze wing drag", run_id=run.id)
+        store.append_message(th.id, "assistant", "", run_id=run.id, tool_calls=[{"id": "c1", "name": "fs_read", "arguments": {}}])
+        store.append_message(th.id, "tool", "A" * 45_000, run_id=run.id, tool_call_id="c1", tool_name="fs_read", ok=True)
+
+        small_cfg = LLMConfig(
+            base_url="http://127.0.0.1:9/v1",
+            api_key="",
+            model="small-16k",
+            session="s",
+            allow_empty_key=True,
+            context_window=16384,
+            max_output_tokens=2048,
+        )
+        # Mock deterministic summary so compaction does not hit network.
+        state.a3native_client_override = lambda **_: type("R", (), {"content": "Compacted checkpoint summary", "model": "small-16k", "usage": {}})()
+        compacted = maybe_compact_history(state, store, th.id, pid, run.id, llm_config=small_cfg)
+        assert compacted is True
+        after = store.list_messages_since_summary(th.id)
+        assert after[0]["role"] == "summary"
+
+
+def test_dual_thread_isolation_token_isolation_approval_safety_and_bundle_roundtrip(tmp_path: Path, monkeypatch):
+    _clear_llm_env(monkeypatch)
+    monkeypatch.setenv("WEBVSP_DISABLE_AUTO_MEMORY", "1")
+    gw_a, seen_a = _start_sse_gateway("GW_A", prompt_tokens=24000)
+    gw_b, seen_b = _start_sse_gateway("GW_B", prompt_tokens=1900)
+    url_a = f"http://127.0.0.1:{gw_a.server_port}/v1"
+    url_b = f"http://127.0.0.1:{gw_b.server_port}/v1"
+    try:
+        app = create_app(Settings(tmp_path / "env1"))
+        with TestClient(app) as client:
+            pid = client.post("/api/projects", json={"name": "IsolationTest"}).json()["id"]
+
+            # Register two intranet keyless gateways with different context windows.
+            assert client.put(
+                "/api/agent3/providers/gw_a",
+                json={
+                    "name": "内网网关 A",
+                    "base_url": url_a,
+                    "default_model": "model-a",
+                    "enabled": True,
+                    "activate": True,
+                    "models": [{"id": "model-a", "label": "Model A", "context_window": 131072, "enabled": True}],
+                },
+            ).status_code == 200
+            assert client.put(
+                "/api/agent3/providers/gw_b",
+                json={
+                    "name": "内网网关 B",
+                    "base_url": url_b,
+                    "default_model": "model-b",
+                    "enabled": True,
+                    "activate": False,
+                    "thinking_protocol": "qwen",
+                    "models": [{"id": "model-b", "label": "Model B", "context_window": 32768, "enabled": True}],
+                },
+            ).status_code == 200
+
+            # Thread A inherits global default (gw_a / model-a); Thread B binds explicitly to gw_b / model-b; Thread C stays empty.
+            ta = client.post("/api/agent3/threads", json={"project_id": pid, "title": "Thread A"}).json()
+            assert ta["provider_id"] == "gw_a"
+            assert ta["model_id"] == "model-a"
+            assert ta["context_budget"] == 131072
+
+            tb = client.post("/api/agent3/threads", json={"project_id": pid, "title": "Thread B"}).json()
+            # Flat PATCH preserves rename contract AND updates binding.
+            renamed_b = client.patch(f"/api/agent3/threads/{tb['id']}", json={"title": "Thread B Renamed"}).json()
+            assert renamed_b["id"] == tb["id"]
+            assert renamed_b["title"] == "Thread B Renamed"
+            assert "thread" not in renamed_b
+
+            bound_b = client.patch(
+                f"/api/agent3/threads/{tb['id']}",
+                json={"provider_id": "gw_b", "model_id": "model-b", "reasoning_effort": "low"},
+            ).json()
+            assert bound_b["provider_id"] == "gw_b"
+            assert bound_b["model_id"] == "model-b"
+            assert bound_b["reasoning_effort"] == "low"
+            assert bound_b["context_budget"] == 32768
+
+            tc = client.post("/api/agent3/threads", json={"project_id": pid, "title": "Empty Thread C"}).json()
+
+            # Changing global default to gw_b must NOT mutate existing Thread A's binding!
+            assert client.post("/api/agent3/provider/select", json={"provider_id": "gw_b", "model_id": "model-b"}).status_code == 200
+            assert client.get(f"/api/agent3/threads/{ta['id']}").json()["thread"]["provider_id"] == "gw_a"
+
+            # Run Thread A and Thread B concurrently -> each hits its own gateway!
+            r_a = client.post(f"/api/agent3/threads/{ta['id']}/turns", json={"text": "hello A"})
+            r_b = client.post(f"/api/agent3/threads/{tb['id']}/turns", json={"text": "hello B"})
+            assert r_a.status_code == 202 and r_b.status_code == 202
+            res_a = _wait_thread_idle(client, ta["id"])
+            res_b = _wait_thread_idle(client, tb["id"])
+
+            assert any(e["type"] == "assistant_message" and "GW_A:model-a" in e["payload"]["content"] for e in res_a["events"])
+            assert any(e["type"] == "assistant_message" and "GW_B:model-b" in e["payload"]["content"] for e in res_b["events"])
+            assert len(seen_a) >= 1 and len(seen_b) >= 1
+
+            # Cross-thread token isolation: A=24000 (131072), B=1900 (32768), empty C=0 (zero contamination!).
+            usage_a = client.get("/api/agent3/usage", params={"project_id": pid, "thread_id": ta["id"]}).json()
+            usage_b = client.get("/api/agent3/usage", params={"project_id": pid, "thread_id": tb["id"]}).json()
+            usage_c = client.get("/api/agent3/usage", params={"project_id": pid, "thread_id": tc["id"]}).json()
+            assert usage_a["last_prompt_tokens"] == 24000 and usage_a["context_budget"] == 131072
+            assert usage_b["last_prompt_tokens"] == 1900 and usage_b["context_budget"] == 32768
+            assert usage_c["last_prompt_tokens"] == 0
+
+            # Keyless memory extraction works against Thread A's own bound gateway (even though global default is gw_b!).
+            seen_a.clear()
+            created_mem = extract_thread_memory(app.state.agent, app.state.agent.a3store, ta["id"], manual=True)
+            assert len(created_mem) == 1
+            assert "GW_A" in created_mem[0]["text"]
+            assert len(seen_a) == 1
+
+            # Approval pause: backend blocks model switching while waiting_approval (409 THREAD_RUNNING),
+            # AND changing gw_a's base_url aborts approval BEFORE claiming (no deadlock, can stop & rebind!).
+            store = app.state.agent.a3store
+            run_p, _, _ = store.enqueue_run(
+                ta["id"],
+                message={"text": "modify wing"},
+                llm_snapshot={
+                    "provider_id": "gw_a",
+                    "connection_uid": store.get_provider("gw_a")["connection_uid"],
+                    "base_url": url_a,
+                    "model": "model-a",
+                    "context_window": 131072,
+                    "reasoning_effort": "default",
+                },
+            )
+            assert store.claim_queued_run(ta["id"], run_p.id)
+            ap = Approval(thread_id=ta["id"], run_id=run_p.id, call=ToolCall(name="fs_write", arguments={"path": "/work/x.txt"}))
+            assert store.publish_approval(ap)
+
+            # While waiting_approval, PATCH model must return 409 THREAD_RUNNING.
+            blocked_patch = client.patch(
+                f"/api/agent3/threads/{ta['id']}",
+                json={"provider_id": "gw_b", "model_id": "model-b"},
+            )
+            assert blocked_patch.status_code == 409
+            assert blocked_patch.json()["detail"]["code"] == "THREAD_RUNNING"
+
+            # Change gw_a base_url (rotates connection_uid) -> approving must fail 409 BEFORE claiming!
+            assert client.put(
+                "/api/agent3/providers/gw_a",
+                json={"base_url": url_b, "default_model": "model-a", "enabled": True, "activate": False},
+            ).status_code == 200
+            ap_resp = client.post(f"/api/agent3/approvals/{ap.id}", json={"approved": True})
+            assert ap_resp.status_code == 409
+            assert ap_resp.json()["detail"]["code"] == "MODEL_BINDING_CHANGED"
+            # Approval was NOT consumed!
+            assert store.get_approval(ap.id).status == "pending"
+
+            # User stops old run -> thread enters paused -> user can now switch model cleanly!
+            assert client.post(f"/api/agent3/threads/{ta['id']}/stop").status_code == 200
+            rebound = client.patch(
+                f"/api/agent3/threads/{ta['id']}",
+                json={"provider_id": "gw_b", "model_id": "model-b"},
+            )
+            assert rebound.status_code == 200
+            assert rebound.json()["provider_id"] == "gw_b"
+
+            # Deleting gw_a makes any thread bound to gw_a fail explicitly (no silent fallback).
+            td = client.post("/api/agent3/threads", json={"project_id": pid, "title": "Bound to A"}).json()
+            assert client.patch(f"/api/agent3/threads/{td['id']}", json={"provider_id": "gw_a", "model_id": "model-a"}).status_code == 200
+            assert client.delete("/api/agent3/providers/gw_a").status_code == 200
+            turn_deleted = client.post(f"/api/agent3/threads/{td['id']}/turns", json={"text": "hi"})
+            assert turn_deleted.status_code == 409
+            assert turn_deleted.json()["detail"]["code"] == "MODEL_BINDING_UNAVAILABLE"
+
+            # Export project bundle -> strip provider_id/base_url/secrets, and import into a second env
+            # that happens to have a same-named `gw_b` -> imported threads MUST require re-selection!
+            exp = client.post(f"/api/projects/{pid}/bundle/export")
+            assert exp.status_code == 200
+            bundle_bytes = exp.content
+
+        app2 = create_app(Settings(tmp_path / "env2"))
+        with TestClient(app2) as client2:
+            # Target env has same-named gateway `gw_b`!
+            assert client2.put(
+                "/api/agent3/providers/gw_b",
+                json={"name": "另一环境同名网关", "base_url": url_b, "default_model": "model-b", "enabled": True, "activate": True},
+            ).status_code == 200
+            imp = client2.post(
+                "/api/projects/bundle/import",
+                files={"file": ("proj.zip", bundle_bytes, "application/zip")},
+            )
+            assert imp.status_code in (200, 201), imp.text
+            new_pid = imp.json()["project"]["id"]
+            imported_threads = client2.get("/api/agent3/threads", params={"project_id": new_pid}).json()
+            assert len(imported_threads) >= 2
+            for ith in imported_threads:
+                assert ith["provider_id"] == IMPORTED_PROVIDER_SENTINEL
+                assert ith["binding_invalid"] is True
+                # Cannot accidentally run against same-named gw_b until user re-selects!
+                r_imp = client2.post(f"/api/agent3/threads/{ith['id']}/turns", json={"text": "run imported"})
+                assert r_imp.status_code == 409
+                assert r_imp.json()["detail"]["code"] == "MODEL_BINDING_IMPORTED"
+            # Verify exported/imported run snapshots never contain base_url or api_key.
+            rows = app2.state.agent.a3store._connect().execute("SELECT llm_snapshot_json FROM a3_runs").fetchall()
+            for row in rows:
+                if row["llm_snapshot_json"]:
+                    parsed = json.loads(row["llm_snapshot_json"])
+                    assert "base_url" not in parsed
+                    assert "api_key" not in parsed
+                    assert "provider_id" not in parsed
+    finally:
+        gw_a.shutdown()
+        gw_a.server_close()
+        gw_b.shutdown()
+        gw_b.server_close()
+
+
+def test_review_regressions_compaction_rebind_approval_latch_and_reasoning(tmp_path: Path, monkeypatch) -> None:
+    """Regression suite covering all 5 P1 findings from code review."""
+    import os
+
+    monkeypatch.setattr(bootstrap, "load_env_file", lambda: None)
+    monkeypatch.setenv("WEBVSP_DISABLE_AUTO_MEMORY", "1")
+    for key in list(os.environ):
+        if key.startswith("WEBVSP_AGENT_LLM") or key == "WEBVSP_AGENT_FIXED_PROVIDER":
+            monkeypatch.delenv(key, raising=False)
+
+    gw_a, seen_a = _start_sse_gateway("GW_A", prompt_tokens=24000)
+    gw_b, seen_b = _start_sse_gateway("GW_B", prompt_tokens=1500)
+    url_a = f"http://127.0.0.1:{gw_a.server_port}/v1"
+    url_b = f"http://127.0.0.1:{gw_b.server_port}/v1"
+
+    try:
+        # --- P1-4: Empty-DB thread latches on first turn and never drifts when default changes ---
+        root_latch = tmp_path / "latch"
+        with TestClient(create_app(Settings(root_latch))) as client:
+            pid = client.post("/api/projects", json={"name": "Latch Project"}).json()["id"]
+            t_unbound = client.post("/api/agent3/threads", json={"project_id": pid, "title": "Early"}).json()
+            assert t_unbound["provider_id"] is None and t_unbound["model_id"] is None
+
+            assert client.put(
+                "/api/agent3/providers/gw_a",
+                json={
+                    "name": "GW A",
+                    "base_url": url_a,
+                    "default_model": "model-a",
+                    "enabled": True,
+                    "activate": True,
+                    "models": [{"id": "model-a", "context_window": 131072}],
+                },
+            ).status_code == 200
+            assert client.put(
+                "/api/agent3/providers/gw_b",
+                json={
+                    "name": "GW B",
+                    "base_url": url_b,
+                    "default_model": "model-b",
+                    "enabled": True,
+                    "activate": False,
+                    "models": [{"id": "model-b", "context_window": 131072}],
+                },
+            ).status_code == 200
+
+            assert client.post(f"/api/agent3/threads/{t_unbound['id']}/turns", json={"text": "turn 1"}).status_code == 202
+            assert _wait_thread_idle(client, t_unbound["id"])["thread"]["status"] == "idle"
+            # Thread must now be persisted to gw_a / model-a.
+            th_after = client.get(f"/api/agent3/threads/{t_unbound['id']}").json()["thread"]
+            assert th_after["provider_id"] == "gw_a" and th_after["model_id"] == "model-a"
+
+            # Change global default to gw_b / model-b -> existing thread MUST still call GW_A even after restart!
+            assert client.post("/api/agent3/provider/select", json={"provider_id": "gw_b", "model_id": "model-b"}).status_code == 200
+
+        with TestClient(create_app(Settings(root_latch))) as client_reopened:
+            seen_a.clear()
+            seen_b.clear()
+            assert client_reopened.post(f"/api/agent3/threads/{t_unbound['id']}/turns", json={"text": "turn 2"}).status_code == 202
+            assert _wait_thread_idle(client_reopened, t_unbound["id"])["thread"]["status"] == "idle"
+            assert len(seen_a) >= 1 and len(seen_b) == 0
+
+        # --- P1-2: Deleting a gateway permanently detaches bound threads even if same ID is recreated ---
+        root_rebind = tmp_path / "rebind"
+        with TestClient(create_app(Settings(root_rebind))) as client:
+            pid = client.post("/api/projects", json={"name": "Rebind Project"}).json()["id"]
+            assert client.put(
+                "/api/agent3/providers/gw_reuse",
+                json={"name": "Old A", "base_url": url_a, "default_model": "qwen3", "enabled": True, "activate": True, "models": [{"id": "qwen3"}]},
+            ).status_code == 200
+            th = client.post("/api/agent3/threads", json={"project_id": pid, "title": "Bound"}).json()
+            assert client.delete("/api/agent3/providers/gw_reuse").status_code == 200
+            # Recreate gateway with the EXACT SAME ID pointing to completely different url_b!
+            assert client.put(
+                "/api/agent3/providers/gw_reuse",
+                json={"name": "New B", "base_url": url_b, "default_model": "qwen3", "enabled": True, "activate": False, "models": [{"id": "qwen3"}]},
+            ).status_code == 200
+            th_state = client.get(f"/api/agent3/threads/{th['id']}").json()["thread"]
+            assert th_state["binding_invalid"] is True
+            r_turn = client.post(f"/api/agent3/threads/{th['id']}/turns", json={"text": "must not route to B"})
+            assert r_turn.status_code == 409
+            assert r_turn.json()["detail"]["code"] == "MODEL_BINDING_UNAVAILABLE"
+
+        # --- P1-3: Deleting only the bound model blocks waiting approval BEFORE claiming ---
+        root_ap = tmp_path / "approval_del_model"
+        app_ap = create_app(Settings(root_ap))
+        with TestClient(app_ap) as client:
+            store = app_ap.state.agent.a3store
+            pid = client.post("/api/projects", json={"name": "Approval Del"}).json()["id"]
+            assert client.put(
+                "/api/agent3/providers/gw_1",
+                json={
+                    "name": "GW",
+                    "base_url": url_a,
+                    "default_model": "model-a",
+                    "enabled": True,
+                    "activate": True,
+                    "models": [{"id": "model-a"}, {"id": "model-b"}],
+                },
+            ).status_code == 200
+            tid = client.post("/api/agent3/threads", json={"project_id": pid, "title": "Pending"}).json()["id"]
+            snap = build_run_llm_snapshot(app_ap.state.agent.llm.config)
+            run, _, _ = store.enqueue_run(tid, message={"text": "edit"}, llm_snapshot=snap)
+            assert store.claim_queued_run(tid, run.id)
+            ap = Approval(thread_id=tid, run_id=run.id, call=ToolCall(name="fs_write", arguments={"path": "/work/a.txt"}))
+            assert store.publish_approval(ap)
+
+            # Remove model-a while keeping model-b on the same gateway.
+            assert client.put(
+                "/api/agent3/providers/gw_1",
+                json={"name": "GW", "base_url": url_a, "default_model": "model-b", "enabled": True, "activate": False, "models": [{"id": "model-b"}]},
+            ).status_code == 200
+            seen_a.clear()
+            dec = client.post(f"/api/agent3/approvals/{ap.id}", json={"approved": True})
+            assert dec.status_code == 409
+            assert dec.json()["detail"]["code"] == "MODEL_BINDING_UNAVAILABLE"
+            assert store.get_approval(ap.id).status == "pending"
+            assert len(seen_a) == 0
+
+        # --- P1-5: Switching from reasoning model to plain model atomically resets reasoning_effort ---
+        root_reason = tmp_path / "reasoning_clamp"
+        with TestClient(create_app(Settings(root_reason))) as client:
+            pid = client.post("/api/projects", json={"name": "Reason Clamp"}).json()["id"]
+            assert client.put(
+                "/api/agent3/providers/gw_r",
+                json={
+                    "name": "GW R",
+                    "base_url": url_b,
+                    "default_model": "qwen3.8",
+                    "enabled": True,
+                    "activate": True,
+                    "models": [{"id": "qwen3.8"}, {"id": "plain-chat"}],
+                },
+            ).status_code == 200
+            tid = client.post("/api/agent3/threads", json={"project_id": pid, "title": "Clamp"}).json()["id"]
+            r1 = client.patch(f"/api/agent3/threads/{tid}", json={"reasoning_effort": "low"}).json()
+            assert r1["reasoning_effort"] == "low"
+            r2 = client.patch(f"/api/agent3/threads/{tid}", json={"provider_id": "gw_r", "model_id": "plain-chat"}).json()
+            assert r2["reasoning_effort"] == "default"
+            assert r2["supported_reasoning_efforts"] == []
+            seen_b.clear()
+            assert client.post(f"/api/agent3/threads/{tid}/turns", json={"text": "hello plain"}).status_code == 202
+            assert _wait_thread_idle(client, tid)["thread"]["status"] == "idle"
+            assert len(seen_b) >= 1
+            for req in seen_b:
+                assert "reasoning_effort" not in req["body"]
+                assert "enable_thinking" not in req["body"]
+                assert "thinking" not in req["body"]
+
+        # --- P1-1: Compaction compacts ONLY prior history and preserves active user message 100% verbatim ---
+        root_ctx = tmp_path / "compaction_verbatim"
+        app_ctx = create_app(Settings(root_ctx))
+        head = "STARTMARK-6F6D"
+        tail = "ENDMARK-8C9E"
+        long_active = f"{head} " + ("aircraft wing constraint detail. " * 90) + f" {tail}"
+        with TestClient(app_ctx) as client:
+            store = app_ctx.state.agent.a3store
+            pid = client.post("/api/projects", json={"name": "Compaction Verbatim"}).json()["id"]
+            assert client.put(
+                "/api/agent3/providers/gw_c",
+                json={
+                    "name": "GW C",
+                    "base_url": url_a,
+                    "default_model": "big-128k",
+                    "enabled": True,
+                    "activate": True,
+                    "models": [
+                        {"id": "big-128k", "context_window": 131072},
+                        {"id": "small-16k", "context_window": 16384},
+                    ],
+                },
+            ).status_code == 200
+            tid = client.post("/api/agent3/threads", json={"project_id": pid, "title": "Ctx"}).json()["id"]
+            # Seed substantial prior history (~45K chars -> ~13K tokens, exceeding 16K budget's 75% threshold).
+            store.append_message(tid, "user", "Prior analysis turn " + ("wing geometry table " * 1200))
+            store.append_message(
+                tid,
+                "assistant",
+                "Prior summary output " + ("polar table entry " * 1200),
+                metadata={"model": "big-128k", "usage": {"input_tokens": 24000, "output_tokens": 500}},
+            )
+            # Switch to 16K model -> /usage resets stale cross-model last_prompt_tokens to 0.
+            assert client.patch(f"/api/agent3/threads/{tid}", json={"provider_id": "gw_c", "model_id": "small-16k"}).status_code == 200
+            u = client.get("/api/agent3/usage", params={"project_id": pid, "thread_id": tid}).json()
+            assert u["last_prompt_tokens"] == 0 and u["context_budget"] == 16384
+
+            seen_a.clear()
+            assert client.post(f"/api/agent3/threads/{tid}/turns", json={"text": long_active}).status_code == 202
+            res = _wait_thread_idle(client, tid)
+            assert res["thread"]["status"] == "idle"
+            assert any(e["type"] == "checkpoint" for e in res["events"])
+            # The streaming chat request to small-16k MUST receive the FULL verbatim active user message (head AND tail)!
+            stream_reqs = [r for r in seen_a if r["body"].get("stream") is True]
+            assert len(stream_reqs) >= 1
+            sent_payload = json.dumps(stream_reqs[-1]["body"]["messages"], ensure_ascii=False)
+            assert head in sent_payload and tail in sent_payload and long_active in sent_payload
+
+        # Reopen DB -> summary + verbatim active user + assistant all intact.
+        reopened_ctx = create_app(Settings(root_ctx))
+        with TestClient(reopened_ctx):
+            rows_after = reopened_ctx.state.agent.a3store.list_messages_since_summary(tid)
+            assert [r["role"] for r in rows_after] == ["summary", "user", "assistant"]
+            assert tail in str(rows_after[1]["content"])
+    finally:
+        gw_a.shutdown()
+        gw_a.server_close()
+        gw_b.shutdown()
+        gw_b.server_close()

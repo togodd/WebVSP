@@ -9,16 +9,19 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 
 from app.agent3.routes.context import ctx
-from app.config import context_tokens
+from app.config import context_window_limit
 
 
 def build_router() -> APIRouter:
     router = APIRouter()
 
     @router.get("/usage")
-    def usage(project_id: str, request: Request) -> dict[str, Any]:
-        """What the model cost: counts, tokens, latency percentiles, failures."""
-        state, _ = ctx(request)
+    def usage(project_id: str, request: Request, thread_id: str | None = None) -> dict[str, Any]:
+        """Project cumulative model cost + strictly thread-scoped context occupancy."""
+        state, store = ctx(request)
+        from app.agent3.context_assembler import estimate_tokens
+        from app.agent3.provider_config import resolve_thread_binding
+
         calls = state.database.list_model_calls(project_id)
         latencies = sorted(
             call["latency_ms"] for call in calls if call.get("latency_ms")
@@ -42,6 +45,41 @@ def build_router() -> APIRouter:
             index = min(len(values) - 1, int(round(fraction * (len(values) - 1))))
             return round(values[index], 1)
 
+        if thread_id:
+            thread = store.get_thread(thread_id)
+            cfg, _, _ = resolve_thread_binding(state, store, thread) if thread is not None else (None, None, None)
+            budget_window = (
+                cfg.context_window
+                if cfg is not None
+                else (state.llm.config.context_window if state.llm.config.configured else context_window_limit())
+            )
+            thread_last_prompt = (
+                store.latest_thread_prompt_tokens(
+                    thread_id,
+                    expected_model=cfg.model if cfg is not None else None,
+                )
+                if thread is not None
+                else 0
+            )
+            rows = store.list_messages_since_summary(thread_id) if thread is not None else []
+            est_tokens = estimate_tokens(rows, last_prompt_tokens=0) if rows else 0
+            last_prompt: int | None = thread_last_prompt
+        else:
+            budget_window = (
+                state.llm.config.context_window
+                if state.llm.config.configured
+                else context_window_limit()
+            )
+            last_prompt = next(
+                (
+                    call.get("prompt_tokens")
+                    for call in reversed(calls)
+                    if call.get("prompt_tokens")
+                ),
+                None,
+            )
+            est_tokens = 0
+
         return {
             "calls": len(calls),
             "prompt_tokens": sum(call.get("prompt_tokens") or 0 for call in calls),
@@ -54,15 +92,9 @@ def build_router() -> APIRouter:
             "latency_p95_ms": percentile(latencies, 0.95),
             "by_kind": by_kind,
             "recent": calls[-10:],
-            "last_prompt_tokens": next(
-                (
-                    call.get("prompt_tokens")
-                    for call in reversed(calls)
-                    if call.get("prompt_tokens")
-                ),
-                None,
-            ),
-            "context_budget": context_tokens(),
+            "last_prompt_tokens": last_prompt,
+            "estimated_prompt_tokens": est_tokens,
+            "context_budget": budget_window,
         }
 
     @router.post("/report")
