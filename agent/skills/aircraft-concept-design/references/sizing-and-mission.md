@@ -26,7 +26,8 @@ Build explicit mission segments (`climb`, `cruise`, `loiter`, `dash`, `hover`, `
 import aerolib as al
 perf = al.performance(
     aircraft_class="ga", propulsion_type="fuel", engine_type="piston",
+    mtow_kg=1150.0, sref_m2=16.2, aspect_ratio=7.4, cd0=0.028,
     cruise_altitude_m=3000, v_cruise_m_s=75.0,
 )
-print(perf["summary"])
+print(perf["status"], perf.get("payload_range"), perf.get("climb_ceiling"))
 ```

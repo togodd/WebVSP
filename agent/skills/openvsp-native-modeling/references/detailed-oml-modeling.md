@@ -25,7 +25,7 @@ Why:
 - Pass `exclude_geoms=["Packaging"]` to `vsp_render` for clean external OML / Sears-Haack area ruling, and pass `style="xray", highlight_geoms=["Packaging"]` to inspect packaging fit through the translucent outer skin!
 
 ### Stage 2 — Tight Lofting, Skinning, EditCurve & Wing Blending
-Key P2-A `vspkit` primitives (all handle OpenVSP 3.55.0 C++ container/symmetry/spelling traps internally):
+Key `vspkit` OML primitives (handling OpenVSP 3.55.0 C++ container/symmetry/spelling rules internally):
 - **`vk.add_loft_body(name, length=None, sections=None, kind='FUSELAGE'|'STACK', *, order_policy=None, cap_min=None, cap_max=None, cap_tess=None, tess_w=None, ...)`**:
   - Pass `sections=[...]` as keyword (or after `length`) so it is never bound to `length`. Supports per-station inline `skinning={...}`, `cluster=(fwd, aft)` (applied cleanly on `XSec_i, i >= 1`), `sect_tess_u`, `cap_min`/`cap_max` (modes `0..4` on Fuselage/Stack), `file_fuse`, and `edit_curve` (`corner_radii` default `0.0`, `sym='none'|'rl'`).
   - Use `curve_basis=True` on chined/non-circular stealth fuselages so skinning tangents follow real section normals instead of a virtual circle.
@@ -83,7 +83,7 @@ Use these physical proportion rules to prevent geometrically valid but aerodynam
 
 ---
 
-## One-Shot Verified Stage 1–3 Recipe (Avoid Fragmented `python_api` Probing)
+## One-Shot Verified Stage 1–3 Recipe (Avoid Fragmented Tool Probing)
 
 Build the entire initial Stage 1–3 model inside **one** `run_python(runtime="vsp")` call (`with vk.batch():`) before calling `vsp_render`:
 ```python

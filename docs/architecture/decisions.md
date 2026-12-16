@@ -8,15 +8,7 @@
 
 **Consequences:** No destructive DB schema drops, upstream `src/`/`Libraries/` purges, or unapproved deletion of retained public project/evidence routes. Semantically distinct actions (permanent human deletion vs reversible Agent cleanup; live model vs candidate preview) stay distinct.
 
-## ADR-002 — Frontend verification entry points (superseded 2026-12-09)
-
-*Historical context (2026-11-29):* Originally split `npm test` between Vitest and Node `node:test` suites under `agent/evals/`.
-*Current state (2026-12-09):* Following the Step 7 E2E consolidation (`336adacf`), `web/frontend` runs `vitest run src` via `npm test`, Python host tests via `npm run test:python-live`, deterministic Playwright suites via `web/frontend/scripts/e2e/e2e-*.mjs`, and static gates via `typecheck`, `check:cycles`, `check:i18n`, and `lint` (`oxlint --deny-warnings`).
-
-## ADR-003 — Isolated Git worktree & atomic commits for Wave 2 governance (updated 2026-12-09)
-
-*Supersedes the 2026-11-29 single-checkout exception for Wave 2.*
-Wave 2 architectural governance executes in an isolated Git worktree (`/home/togo/WebVSP-arch-governance`, branch `refactor/arch-governance-202612`) leaving the main checkout untouched. Every completed governance batch (`AG-*`) receives an independent objective review before being committed atomically. No push or deployment occurs without explicit user authorization.
+*Note: ADR-002 and ADR-003 covered superseded 2026-11/12 Wave 2 test-runner and worktree mechanics and were retired.*
 
 ## ADR-004 — Enforced directional layer boundaries (accepted 2026-12-09)
 
@@ -38,7 +30,7 @@ Wave 2 architectural governance executes in an isolated Git worktree (`/home/tog
 
 ## ADR-007 — Centralized SQLite schema authority & connection PRAGMAs (accepted 2026-12-09)
 
-**Context:** 48 SQLite tables were declared across 7 files, causing lazy tables like `a3_vision_rounds` to be forgotten by cascade deletes and bundle export/import, and causing raw `sqlite3.connect()` calls in bundle routers to bypass WAL/busy_timeout/foreign_keys PRAGMAs.
+**Context:** Previously, 48 SQLite tables were declared across 7 files, causing ad-hoc tables to be forgotten by cascade deletes and bundle export/import, and causing raw `sqlite3.connect()` calls in bundle routers to bypass WAL/busy_timeout/foreign_keys PRAGMAs.
 
 **Decision:** Declare all `a3_*` tables centrally in `app/agent3/persistence/schema.py`, route every SQLite connection (including checkpoint DB reads/writes during bundle export/import) through `app/store/connection.py`, and narrow exception handlers so `database is locked` or corrupt JSON remapping is never silently swallowed.
 
@@ -47,3 +39,9 @@ Wave 2 architectural governance executes in an isolated Git worktree (`/home/tog
 **Context:** `EventType` vs `AGENT_EVENT_TYPES`, `nginx.conf` CSP vs `sandbox-policy.mjs`, `vspkit*.py` vs `pythonWorker.ts`/`vspkit.py` (`_VSPKIT_MODULES`)/`apiCatalog.generated.ts`, and dual-executor op/format registries previously drifted silently (e.g. `add_boom` missing from completions, `bem` missing from `native_export.py`, `links_total` crashing `InspectionReceipt`).
 
 **Decision:** Add `scripts/check-contracts.py` and wire it into CI alongside `gen-python-completions.mjs --check`, `oxlint --deny-warnings`, expanded Ruff rules (`E9, F, B, I, UP`), and `docker compose config -q`.
+
+## ADR-009 — Lean, general aircraft agent baseline (accepted 2026-12-16)
+
+**Context:** Scenario-specific evaluation patches accumulated across prompts, runtime skills, backend loop guards, Chinese natural-language regex parsers, duplicate TypeScript mesh audits, and historical evolution dumps, increasing prompt/schema overhead and coupling production code to individual test prompts.
+
+**Decision:** Remove all scenario-specific heuristics, natural-language regex tool restrictions, synthetic save injections, loop spin/duplicate blockers, dead pre-v5 bridges, prior-pack verification ceremony, and historical evolution dumps. Maintain the 8-tool agent contract, lean prompts and skills, preserved public HTTP/browser hooks, and physics V&V gates documented in [agent-baseline.md](agent-baseline.md).

@@ -1,40 +1,43 @@
 ---
 name: aero-stability-analysis
-description: Select and validate native VSPAERO, drag, section/projection, propeller and stability analyses, bounded trim/studies, and evidence coupled flight dynamics.
-version: 8.0.0
+description: Select and validate native VSPAERO, drag, section/projection, propeller, and stability analyses, bounded trim studies, and evidence-coupled flight dynamics.
+version: 9.0.0
 allowed-tools: []
 ---
 
 # Aerodynamics and stability
 
-Use after a frozen snapshot exists and a flow, reference, or stability question is explicit. Keep screening assumptions separate from native evidence.
+Use this skill after a frozen model snapshot exists and aerodynamic, drag, mass, or stability evaluation is requested. Keep conceptual estimates separate from native solver receipts.
 
-## 1-Call DAG Multi-Physics Closure (Preferred Fast Path)
+## Single-call batched multi-physics workflow
 
-Pass `vk.finalize_aircraft()`'s returned `sets` (`oml_set`, `lifting_set`, `mass_set`) and `reference` (`sref`, `bref`, `cref`) directly into **one** `vsp_analyze` call with declarative `flow` and `reference` — the backend automatically derives SI ISA properties (`Vinf`, `MachStart`, `Rho`, `ReCref`), defaults `comp_mass` (`stored/kg/m`), runs Phase-1 (`comp_mass` + `parasite_drag`) in parallel, and injects the exact native CG (`Xcg/Ycg/Zcg`) and ISA flow into Phase-2 (`vspaero_sweep`, `vspaero_stability`, `wave_drag`):
+Pass the sets (`oml_set`, `lifting_set`, `mass_set`) and reference dimensions (`sref`, `bref`, `cref`) from `vk.finalize_aircraft()` into one `vsp_analyze` call with shared SI `flow` and `reference`. The backend derives ISA conditions, runs Phase 1 (`comp_mass` and `parasite_drag`) in parallel, and passes the measured native CG (`Xcg/Ycg/Zcg`) into Phase 2 (`vspaero_sweep`, `vspaero_stability`, `wave_drag`):
 
 ```json
 {
   "snapshot_ref": "<candidate_ref>",
   "analyses": ["comp_mass", "parasite_drag", "vspaero_sweep", "vspaero_stability"],
   "flow": {"altitude_m": 6000, "mach": 0.72, "alpha_deg": [-2, 0, 2, 4, 6], "wake_iter": 24},
-  "reference": {"sref": 20.0, "bref": 10.0, "cref": 2.1, "cg": "auto_from_mass", "oml_set": 4, "lifting_set": 5, "mass_set": 0}
+  "reference": {"length_unit": "m", "sref": 20.0, "bref": 10.0, "cref": 2.1, "cg": "auto_from_mass", "oml_set": 4, "lifting_set": 5, "mass_set": 0}
 }
 ```
-Add `"wave_drag"` to `analyses` when Mach > 1. Then close the project ledger in **one** `run_python` call using `aerolib`:
+
+Add `"wave_drag"` when Mach > 1. Close the project ledger in one `run_python(runtime="engineering")` call:
+
 ```python
-import aerolib as aero
-res = aero.buildup(snapshot_ref="<candidate_ref>", alpha_deg=2.0, include_dynamics=True)
-print(res["status"], res.get("stability"), res.get("drag"))
+import aerolib as al
+res = al.buildup(snapshot_ref="<candidate_ref>", alpha_deg=2.0, include_dynamics=True)
+bu = res["buildup"]
+print(bu["status"], bu.get("stability"), bu.get("drag"))
 ```
 
-## Solver Sets, Convergence, and Rigor Rules
+## Solver sets, convergence, and method limits
 
-- **Thin-only VLM**: use `GeomSet=-1` and `ThinGeomSet=<lifting-only set>` (`reference.lifting_set`) with explicit positive `Sref/bref/cref` and `RefFlag=0`. Never put thick fuselages or `"Packaging"` components into a thin VLM sweep. When an existing model lacks a lifting-only set, create user set `>= 3` (`LiftingThin`) via `vk.geometry_set` in `run_python`, and analyze the NEW `candidate_ref`.
-- **Existing `.vsp3` models**: inspect saved sets/reference/conditions first via `run_python(snapshot_ref=..., code=...)` using `vk.model_summary()`. Omit `conditions` to reuse the saved alpha grid; pass only requested overrides.
-- **Wake & convergence**: routine VLM sweeps use `WakeNumIter=16..32` (`24` for trim; capped at `64`). Standard convergence is `log10(MaxResidual) <= -2`. If `CLtot` is non-finite, inspect sets, `RefFlag=0`, positive `Sref/bref/cref`, and intersections before retrying — never resubmit identical inputs. On extreme-sweep LERX/delta configurations where wake roll-up limits VLM residual over clean attached alphas (`-2..6°`), run at most one diagnostic retry and report the exploratory residual grade candidly.
-- **Single-point stability**: `vspaero_stability` runs 10–30× faster at `alpha_points=1` (automatically selected when batched with `vspaero_sweep`). Always evaluate stability about the actual `comp_mass` CG (handled automatically by the 1-call DAG).
-- **Modality boundaries**: keep `WaveDrag` (pass both `Mach` and `Sref`), `ParasiteDrag` (SI ISA: `LengthUnit=2, VelocityUnit=1, AltLengthUnit=1, FreestreamPropChoice=0`), `BladeElement` (`options.inputs.PropID`), `PlanarSlice`, `Projection`, `EmintonLord`, `GeometryAnalysis`, and `FeaMesh` (`options.fea_export_formats`) distinct. WaveDrag does not verify transonic drag rise; potential flow does not verify viscous stall or closed-loop safety; BEM describes geometry only.
-- **Bounded optimization**: use `run_python` with `vk.trim` or `vk.study` (`max_solver_launches > 0`) for bounded native trim/parameter studies, and feed verified receipts into `aero.buildup(...)` / `aero.dynamics(...)` for MIL-F-8785C 4-DOF modal eigenvalues.
+- **Thin-only VLM**: Use `GeomSet=-1`, `ThinGeomSet=<lifting set>`, and `RefFlag=0` with explicit positive `Sref`, `bref`, and `cref`. Exclude thick fuselages and `"Packaging"` components from thin VLM sets. If an existing model lacks a lifting-only set, create one with `vk.geometry_set` and analyze the new `candidate_ref`.
+- **Existing models**: Inspect saved sets, reference dimensions, and conditions first with `vsp_inspect`. Pass only the overrides requested.
+- **Wake and convergence**: Use `WakeNumIter` between 16 and 32 for routine sweeps (24 for trim, capped at 64). Standard convergence requires `log10(MaxResidual) <= -2`. If `CLtot` is non-finite, check sets, `RefFlag=0`, positive reference values, and intersections before retrying instead of resubmitting unchanged inputs. Report unconverged or exploratory residuals candidly.
+- **Single-point stability**: Run `vspaero_stability` at one alpha point (automatic when batched with `vspaero_sweep`) about the actual `comp_mass` CG.
+- **Modality scope**: Keep `wave_drag` (requires `Mach` and `Sref`), `parasite_drag` (SI ISA), `blade_element` (`PropID`), `planar_slice`, `projection`, `eminton_lord`, `geometry_check` (native `GeometryAnalysis`), `surface_intersection`, and `fea_mesh` distinct. WaveDrag does not model transonic drag rise, potential flow does not predict viscous stall or closed-loop flight safety, and BladeElement describes geometry rather than thrust.
+- **Bounded trim and dynamics**: Use `run_python(runtime="vsp", max_solver_launches=...)` with `vk.trim` or `vk.study` for bounded trim/parameter sweeps, and feed verified receipts into `al.buildup(...)` or `al.dynamics(...)` for MIL-F-8785C 4-DOF modal eigenvalues.
 
 References: vspaero-and-drag.md, stability-trim-and-dynamics.md.

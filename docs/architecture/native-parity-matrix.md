@@ -22,7 +22,7 @@ Source: [Geom.h](../../src/geom_core/Geom.h), [Vehicle.cpp](../../src/geom_core/
 
 ## 2. FLTK Native Screens (67 `GUI_VSP_SCREEN` + 22 `GUI_GEOM_SCREEN`)
 
-Tier assignment is task-driven by frequency across core conceptual design workflows T1–T4 ([core-tasks-t1-t4.md](../ux/core-tasks-t1-t4.md)).
+Tier assignment is ordered by frequency across core conceptual design workflows.
 
 ### Tier 1 — Core High-Frequency Screens (18 Screens, Daily Driver Path)
 

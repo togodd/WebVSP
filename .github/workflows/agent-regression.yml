@@ -7,7 +7,6 @@ on:
       - 'agent/native_worker/**'
       - 'agent/evals/**'
       - 'agent/skills/**'
-      - 'agent/packs/**'
       - 'web/frontend/**'
       - 'web/wasm/**'
       - 'src/geom_api/VSP_Geom_API.h'
@@ -16,7 +15,7 @@ on:
       - '**/*.md'
       - 'compose.yaml'
       - 'Dockerfile'
-      - 'deploy/docker/**'
+      - 'deploy/**'
       - '.env.example'
       - 'agent/.env.example'
       - '.github/workflows/agent-regression.yml'
@@ -27,7 +26,6 @@ on:
       - 'agent/native_worker/**'
       - 'agent/evals/**'
       - 'agent/skills/**'
-      - 'agent/packs/**'
       - 'web/frontend/**'
       - 'web/wasm/**'
       - 'src/geom_api/VSP_Geom_API.h'
@@ -36,7 +34,7 @@ on:
       - '**/*.md'
       - 'compose.yaml'
       - 'Dockerfile'
-      - 'deploy/docker/**'
+      - 'deploy/**'
       - '.env.example'
       - 'agent/.env.example'
       - '.github/workflows/agent-regression.yml'
@@ -56,7 +54,6 @@ jobs:
       backend: ${{ steps.paths.outputs.backend }}
       frontend: ${{ steps.paths.outputs.frontend }}
       wasm: ${{ steps.paths.outputs.wasm }}
-      runtime_inputs: ${{ steps.paths.outputs.runtime_inputs }}
       contracts: ${{ steps.paths.outputs.contracts }}
     steps:
       - uses: actions/checkout@v4
@@ -71,7 +68,6 @@ jobs:
             echo 'backend=true' >> "$GITHUB_OUTPUT"
             echo 'frontend=true' >> "$GITHUB_OUTPUT"
             echo 'wasm=true' >> "$GITHUB_OUTPUT"
-            echo 'runtime_inputs=true' >> "$GITHUB_OUTPUT"
             echo 'contracts=true' >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -83,7 +79,7 @@ jobs:
             head='${{ github.sha }}'
           fi
           mapfile -t changed < <(git diff --name-only "$base" "$head")
-          has_docs=false; has_backend=false; has_frontend=false; has_wasm=false; has_runtime=false; has_contracts=false
+          has_docs=false; has_backend=false; has_frontend=false; has_wasm=false; has_contracts=false
           for path in "${changed[@]}"; do
             case "$path" in
               docs/*|*.md) has_docs=true ;;
@@ -101,9 +97,9 @@ jobs:
                 has_wasm=true; has_backend=true; has_contracts=true ;;
               web/wasm/*|src/geom_api/VSP_Geom_API.h)
                 has_wasm=true; has_contracts=true ;;
-              agent/skills/*|agent/packs/*)
-                has_runtime=true; has_contracts=true ;;
-              compose.yaml|Dockerfile|deploy/docker/*|.env.example|agent/.env.example)
+              agent/skills/*)
+                has_docs=true; has_contracts=true ;;
+              compose.yaml|Dockerfile|deploy/*|.env.example|agent/.env.example)
                 has_contracts=true ;;
               scripts/*|.github/workflows/agent-regression.yml)
                 has_docs=true; has_backend=true; has_frontend=true; has_wasm=true; has_contracts=true ;;
@@ -113,7 +109,6 @@ jobs:
           echo "backend=$has_backend" >> "$GITHUB_OUTPUT"
           echo "frontend=$has_frontend" >> "$GITHUB_OUTPUT"
           echo "wasm=$has_wasm" >> "$GITHUB_OUTPUT"
-          echo "runtime_inputs=$has_runtime" >> "$GITHUB_OUTPUT"
           echo "contracts=$has_contracts" >> "$GITHUB_OUTPUT"
 
   contracts:
@@ -129,11 +124,10 @@ jobs:
         with: {node-version: 22}
       - name: Check cross-language contracts, CSP, vspkit, and completions parity
         run: python3 scripts/check-contracts.py
-      - name: Validate Compose manifests and smoke script syntax
+      - name: Validate Compose manifest and deploy script syntax
         run: |
           docker compose -f compose.yaml config -q
-          docker compose -f compose.yaml -f deploy/docker/opencode-go.yaml config -q
-          bash -n deploy/docker/smoke.sh
+          bash -n deploy/docker/entrypoint.sh deploy/docker/smoke.sh deploy/offline/build-cloud-arm64.sh
 
   docs:
     needs: classify
@@ -191,7 +185,7 @@ jobs:
           ../../web/frontend/src/python/python/vspkit*.py
       - name: Check Python cycles, layer boundaries, env-SSOT, and SQLite invariants
         run: python3 ../../scripts/check-python-cycles.py
-      - name: Run migration tests and D1 public aircraft V&V benchmarks
+      - name: Run backend and aircraft physics V&V tests
         run: uv run --locked --extra dev pytest -q tests
 
   frontend:
@@ -221,15 +215,3 @@ jobs:
       - run: npm test
       - run: npm run test:python-live
       - run: npm run build
-
-  runtime-inputs:
-    needs: classify
-    if: needs.classify.outputs.runtime_inputs == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: {python-version: '3.12'}
-      - run: python3 scripts/check-doc-links.py
-      - run: python3 scripts/check-python-cycles.py

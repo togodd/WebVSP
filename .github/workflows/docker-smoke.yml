@@ -1,6 +1,4 @@
-# Builds the production images and runs the HTTP/browser smoke against them.
-# Kept apart from agent-regression.yml so docs-only changes run the light checks
-# without paying for a full Emscripten OpenVSP build.
+# Builds the production all-in-one image + optional native worker and runs HTTP/browser smoke.
 name: Docker smoke
 
 on:
@@ -16,7 +14,6 @@ on:
       - 'agent/**'
       - '!agent/**/*.md'
       - 'agent/skills/**'
-      - 'agent/packs/**'
       - 'web/**'
       - '!web/**/*.md'
       - 'scripts/**'
@@ -40,7 +37,6 @@ on:
       - 'agent/**'
       - '!agent/**/*.md'
       - 'agent/skills/**'
-      - 'agent/packs/**'
       - 'web/**'
       - '!web/**/*.md'
       - 'scripts/**'
@@ -66,30 +62,26 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: .
-          file: deploy/docker/agent.Dockerfile
-          tags: webvsp-agent:ci
+          file: Dockerfile
+          target: runtime
+          provenance: false
+          sbom: false
+          tags: webvsp:ci
           push: false
           load: true
-          cache-from: type=gha,scope=agent
-          cache-to: type=gha,mode=max,scope=agent
+          cache-from: type=gha,scope=webvsp
+          cache-to: type=gha,mode=max,scope=webvsp
       - uses: docker/build-push-action@v6
         with:
           context: .
           file: deploy/docker/vsp-worker.Dockerfile
-          tags: webvsp-native-worker:ci
+          provenance: false
+          sbom: false
+          tags: webvsp-worker:ci
           push: false
           load: true
           cache-from: type=gha,scope=vsp-worker
           cache-to: type=gha,mode=max,scope=vsp-worker
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          target: runtime
-          push: false
-          load: true
-          tags: webvsp:ci
-          cache-from: type=gha,scope=web
-          cache-to: type=gha,mode=max,scope=web
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -100,19 +92,14 @@ jobs:
         working-directory: web/frontend
       - name: Production HTTP and browser smoke
         env:
-          WEBVSP_WEB_IMAGE: webvsp:ci
-          WEBVSP_AGENT_IMAGE: webvsp-agent:ci
-          WEBVSP_NATIVE_WORKER_IMAGE: webvsp-native-worker:ci
+          WEBVSP_IMAGE: webvsp:ci
+          WEBVSP_NATIVE_WORKER_IMAGE: webvsp-worker:ci
+          WEBVSP_NATIVE_WORKER_URL: http://vsp-worker:8099
           WEBVSP_PORT: '8090'
         run: |
-          export WEBVSP_AGENT_DATA_DIR="$RUNNER_TEMP/webvsp-data"
-          export WEBVSP_AGENT_ENV_FILE="$RUNNER_TEMP/webvsp-agent.env"
-          export WEBVSP_UID="$(id -u)" WEBVSP_GID="$(id -g)"
-          mkdir -p "$WEBVSP_AGENT_DATA_DIR"
-          printf 'WEBVSP_EMBED_PROVIDER=lexical\n' > "$WEBVSP_AGENT_ENV_FILE"
-          docker compose -p webvsp-ci up -d --wait --no-build
+          docker compose -p webvsp-ci --profile worker up -d --wait --no-build
           ./deploy/docker/smoke.sh
-          docker compose -p webvsp-ci exec -T -e PYTHONPATH=/app -e WEBVSP_NATIVE_VV_REQUIRED=1 agent python - < agent/backend/tests/vv/_native_vspaero_suite.py
+          docker compose -p webvsp-ci exec -T -e PYTHONPATH=/app -e WEBVSP_NATIVE_VV_REQUIRED=1 webvsp python - < agent/backend/tests/vv/_native_vspaero_suite.py
           node deploy/docker/browser-smoke.mjs
           WEBVSP_TEST_PAGE=http://127.0.0.1:8090 WEBVSP_TEST_PROD=1 node web/frontend/scripts/e2e/e2e-modeling-interop.mjs
           WEBVSP_TEST_PAGE=http://127.0.0.1:8090 WEBVSP_TEST_PROD=1 node web/frontend/scripts/e2e/e2e-studio-workbench.mjs
@@ -120,7 +107,7 @@ jobs:
           WEBVSP_TEST_PAGE=http://127.0.0.1:8090 WEBVSP_TEST_PROD=1 WEBVSP_PROVIDER_HOST=host.docker.internal WEBVSP_COMPOSE_PROJECT=webvsp-ci node web/frontend/scripts/e2e/e2e-dual-executor-resilience.mjs
       - name: Dump compose logs on failure
         if: failure()
-        run: docker compose -p webvsp-ci logs --tail=200
+        run: docker compose -p webvsp-ci --profile worker logs --tail=200
       - name: Stop smoke services
         if: always()
-        run: docker compose -p webvsp-ci down
+        run: docker compose -p webvsp-ci --profile worker down -v

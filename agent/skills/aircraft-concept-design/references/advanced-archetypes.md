@@ -1,4 +1,4 @@
-# Advanced Multi-Aircraft Archetype Recipes (P1)
+# Advanced Multi-Aircraft Archetype Recipes
 
 Use the 4D orthogonal taxonomy fields on `vehicle_profile`, `loads_weight`, and `performance` alongside legacy `aircraft_class` / `propulsion_type` so weight buildup, transition physics, and transonic checks match the actual configuration with zero fixed-wing assumptions leaked into non-conventional layouts:
 
@@ -44,7 +44,7 @@ Use the 4D orthogonal taxonomy fields on `vehicle_profile`, `loads_weight`, and 
 
 ## 5. Collaborative Combat Aircraft — CCA (YFQ-44A / YFQ-48A Class)
 - **3D OpenVSP (`run_python(runtime="vsp")`)**:
-  - Build chined low-observable fuselage with `vk.add_loft_body(..., sections=[..., {"shape": "edit_curve", "edit_curve": {"u": ..., "points": ..., "w": ..., "curve_type": "pchip"}}])` or `rounded_rect` + `y`/`z` centerline offsets for dorsal/chin S-duct shaping.
+  - Build chined low-observable fuselage with `vk.add_loft_body(..., sections=[..., {"shape": "edit_curve", "edit_curve": {"u": ..., "points": ..., "corner_radii": ..., "curve_type": "pchip"}}])` or `rounded_rect` + `y`/`z` centerline offsets for dorsal/chin S-duct shaping.
   - Add swept lambda/trapezoidal wing (`vk.add_wing_panels`) + canted V-tail (`dihedral_deg=35`) with `vk.add_control_surface(vtail, "Ruddervator", mode="ruddervator")` (automatically binds paired Pitch `[+1,-1]` and Yaw `[+1,+1]` groups).
   - Add internal weapons bay via `vk.add_conformal_bay` + `vk.audit_geometry(pairs=[{"part_a": fuse, "part_b": bay, "mode": "packaging"}])`.
 - **Native Aero & Structure (`vsp_analyze`)**:

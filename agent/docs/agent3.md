@@ -3,8 +3,8 @@
 The agent designs and evaluates frozen native OpenVSP models in the browser. One
 conversation is a thread, one user turn is a run, and public events form its durable
 history. Geometry, solver evidence and engineering assumptions have separate provenance.
-See the [Agent platform plan](../../docs/agent-v2/OPENVSP_AGENT_NATIVE_V5_PLAN.md) and
-[maintained evaluations](../evals/README.md).
+See the [agent baseline](../../docs/architecture/agent-baseline.md) and
+[maintained verification tools](../evals/README.md).
 
 ## Current tool contract
 
@@ -109,7 +109,7 @@ Stopping interrupts model streaming and abandons pending browser waits. An indiv
 native operation already running may still complete in the browser.
 
 Persistence keeps existing records, backs up before schema upgrades and rejects future
-schemas. Shut down workers before closing the checkpointer. Tests use temporary homes.
+schemas. Shut down workers cleanly before closing the SQLite store. Tests use temporary homes.
 Deployment upgrades also require a consistent backup of the entire data directory.
 
 ## Methods, knowledge and resources

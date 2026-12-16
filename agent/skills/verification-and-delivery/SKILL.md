@@ -1,37 +1,28 @@
 ---
 name: verification-and-delivery
-description: Verify engineering evidence, fair comparisons, durable model/artifact delivery and scoped approvals. Use before making completion, feasibility or stability claims.
-version: 8.0.0
+description: Verify engineering evidence, fair candidate comparisons, and durable model or artifact delivery before making completion, feasibility, or stability claims.
+version: 9.0.0
 allowed-tools: []
 ---
 
 # Verification and delivery
 
-Use before claiming completion, feasibility, stability, or a delivered model. Match each requirement to a value, source class, operating condition, snapshot, artifact/run, `validity`, `missing_evidence`, and any coverage/recalculation history.
+Use this skill before reporting completion, mission feasibility, stability, or a delivered model.
 
-## Source Classification & Evidence Ledger
+## Engineering integrity checks
 
-Source classes are exact: `verified_prior`, `derived_from_verified_prior`, `user_input`, `contract_default`, `explicit_assumption`, and `native_evidence`. Keep geometry, mass, aerodynamic, propulsion, control, and electromagnetic claims in separate evidence items. A solver exit is not convergence; a preview is not a saved file; a static margin is not closed-loop safety.
+- **Separate evidence from assumptions**: Distinguish user requirements, explicit assumptions, conceptual screening estimates, and native OpenVSP solver receipts. Cite the exact `snapshot_ref`, `candidate_ref`, or `artifact_ref` from this session.
+- **Check units, signs, and references**: Verify length and mass units, reference dimensions (`Sref`, `bref`, `cref`), CG location, and operating conditions. Compare candidate coefficients only under a matched reference tuple and flow condition.
+- **Do not conflate exit 0 with validity**: Check VSPAERO residual convergence (`log10(MaxResidual) <= -2`), sweep coverage, and method boundaries. Potential flow does not establish viscous stall, positive static margin does not prove trim or closed-loop handling, and a rigid mass model does not verify structures.
+- **Avoid common bookkeeping errors**: Never confuse mass with weight, shaft power with electrical or battery draw, or double-count induced and wave drag.
 
-For each engineering claim record:
-- Requirement or question, source/evidence class, and exact snapshot/run/artifact/path reference.
-- Method, version, units, reference values (`Sref`, `bref`, `cref`, CG), and operating conditions.
-- Convergence or validity grade (`log10(MaxResidual) <= -2` for standard convergence), result, and limitation.
+## Delivery discipline
 
-Common contradictions to resolve before writing final prose:
-- Force per area written as pressure with the wrong scale, or mass and weight treated interchangeably.
-- Aerodynamic shaft power labeled as electrical/battery power, or induced/wave drag added twice.
-- Positive static margin presented as proof of trim, or nose-up `CMy` labeled nose-down.
-- Candidate coefficients compared across different reference areas/chords/CGs.
-- Solver exit presented as convergence, or preview artifact presented as a saved file.
-
-## Delivery Checklist & Tool Recipes
-
-- **Result**: state satisfied / not satisfied / unverified, governing values with units, and key assumptions/limitations.
-- **Evidence**: cite exact snapshot, run, artifact, or file receipt; state convergence, reference tuple, mass source, and CG basis. Read detailed solver JSON evidence inside `run_python` via `aero.artifacts.read_json("<artifact_ref>")`.
-- **Files**: deliver a `.vsp3` only through `fs_write(action="save_candidate", candidate_ref=..., path="/work/<name>.vsp3")`; report the actual saved path and durable SHA-256 hash. Do not claim live application after saving a candidate (`apply_live` requires separate approval), and do not claim overwrite without an approved receipt.
-- **Remaining work**: list unresolved analyses, missing inputs, or approval steps candidly.
+- **State outcomes plainly**: Report whether each requirement passed, failed, or remains unverified, along with governing values, units, and key limitations.
+- **Inspect full receipts when needed**: Read complete solver JSON evidence inside `run_python(runtime="engineering")` via `al.artifacts.read_json("<artifact_ref>")`.
+- **Keep candidate, save, and live apply separate**: A candidate `candidate_ref` is a frozen preview. Deliver a `.vsp3` file through `fs_write(action="save_candidate", candidate_ref=..., path="/work/<name>.vsp3", overwrite=false)` and report the saved path and SHA-256 only after receiving a successful receipt. Applying to the live canvas (`apply_live`) is a separate action.
+- **Report remaining gaps**: State unresolved analyses, unverified assumptions, or pending user approvals clearly.
 
 ```json
-{"action": "save_candidate", "candidate_ref": "<candidate_ref>", "path": "/work/<model-name>.vsp3"}
+{"action": "save_candidate", "candidate_ref": "<candidate_ref>", "path": "/work/<model-name>.vsp3", "overwrite": false}
 ```

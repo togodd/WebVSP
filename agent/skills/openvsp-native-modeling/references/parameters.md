@@ -21,7 +21,7 @@ Common station families:
 - `XForm`: geometry placement and rotation.
 - `Sym`: planar symmetry.
 
-In declarative tool selectors, do not pass a scoped group such as `XSec_2` as a parameter family. Use the family `XSec` plus an explicit section address.
+When addressing cross-section parameters, separate the family (`XSec` or `XSecCurve`) from the scoped display group (`XSec_2`).
 
 ## Native Python Discovery
 

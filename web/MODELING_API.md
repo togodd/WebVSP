@@ -229,6 +229,5 @@ parameter.set({
 ## 十一、相关文件
 
 - 对外入口：[frontend/src/modeling/index.ts](<frontend/src/modeling/index.ts>)
-- 原子写入与候选构建（隔离 Worker）：[frontend/src/agent/isolated/designOperations.ts](<frontend/src/agent/isolated/designOperations.ts>)
+- 隔离 Worker Python 执行：[frontend/src/agent/isolated/python.ts](<frontend/src/agent/isolated/python.ts>)
 - 只读便利入口：[frontend/src/modeling/browserReadApi.md](<frontend/src/modeling/browserReadApi.md>)
-- 脚本安全威胁模型（设计讨论，未实现）：[wasm/SCRIPT_FREE_THREAT_MODEL.md](<wasm/SCRIPT_FREE_THREAT_MODEL.md>)

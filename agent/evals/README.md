@@ -1,17 +1,17 @@
-# Agent Evaluation & Guard Tools
+# Agent Verification & Guard Tools
 
 Maintained guard scripts for the WebVSP Agent platform:
 
-- [`measure_tool_schemas.py`](measure_tool_schemas.py) — Observational telemetry script reporting exact wire JSON schema sizes for the v5 atomic toolset (`toolset_v5.py`).
+- [`measure_tool_schemas.py`](measure_tool_schemas.py) — Observational telemetry script reporting exact wire JSON schema sizes for the atomic toolset (`toolset_v5.py`).
 
-## Golden End-to-End Verification Suites
+## Deterministic End-to-End Suites
 
-All 4 orthogonal, zero-mock E2E suites live in `web/frontend/scripts/e2e/`:
+The 4 deterministic browser/Docker E2E suites live in `web/frontend/scripts/e2e/`:
 
-1. `e2e-modeling-interop.mjs` — Free topology, `AdvLink`/`VarPreset`/`ModeMgr`/`.des`, Kulfan CST airfoil, `vk.batch()`, traditional Python console 1:1 reproduction + independent fresh-WASM reopen, large model inspection (`Boeing_777-9x_ref.vsp3`), `< 500 B` FLTK/3D manual-edit delta sensing, and Studio PinParamPicker / Modes / Command Palette / Split FLTK checks (also serves as the CI Docker smoke check).
-2. `e2e-aero-mdo-ledger.mjs` — Multi-propulsion conceptual loop (electric, fuel turboprop BSFC IPOPT Pareto + AD, supersonic `WaveDrag`, eVTOL dual `ModeMgr`), `NeuralFoil 0.3.3` → CST, Class II weights + CG Potato + FAR-23/25 $V-n$, native `MassProp` (6 inertia terms) + `ParasiteDrag` + `VSPAERO(sweep+stab+lod)` → 4-DOF 5-mode eigenvalues & trim, FLTK `.polar` import, coupled DAG invalidation, `unverified` guard, and all 6 pure-SVG charts in Chromium.
-3. `e2e-dual-executor-resilience.mjs` — Browser WASM vs Linux Native OpenMP Sidecar full-modality numerical parity, mid-solve browser disconnect survival, Docker restart persistence, Studio HITL contracts (approval reject redirect, `ask_user`, Esc stop + draft preservation), Design Tree lineage/diff/rollback, and one-click `.zip` review package export + independent `.vsp3` reopen.
-4. `e2e-agent-real-llm-suite.mjs` — Unified 12-case Tiered Real-LLM Agent E2E Evaluation Suite (`A1–A3, B1–B4, C1–C2, D1–D3`) natively covering Boeing 777-9x manual-edit pin lock, multi-section pin lock, 52-part `AdvLink` cascade, 6-seat turboprop full closed loop + `.zip`, 24-part `uber2` eVTOL, sailplane/glider, supersonic `WaveDrag`, unstable aft-CG repair, IPOPT Pareto 3D reconciliation, adversarial HITL loop, Non-AI Deck → Copilot handoff, and 3-turn anti-hallucination probes. See [`docs/evals/agent-real-llm-e2e-suite.md`](../../docs/evals/agent-real-llm-e2e-suite.md).
+1. `e2e-modeling-interop.mjs` — Native OpenVSP modeling, Python console interop, independent reopen, and Studio workbench controls.
+2. `e2e-studio-workbench.mjs` — Multi-project workspace, native FLTK mirror, viewport tools, and starter workflows.
+3. `e2e-aero-mdo-ledger.mjs` — Multi-propulsion conceptual design, aerodynamic analysis buildup, ledger invalidation, and charts.
+4. `e2e-dual-executor-resilience.mjs` — Browser WASM vs Linux Native OpenMP Sidecar parity, disconnect survival, approvals, and review package export.
 
 ## Running Core Guards
 

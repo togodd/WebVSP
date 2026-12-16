@@ -29,4 +29,4 @@ Use this reference whenever the user has uploaded and calibrated project 3-view 
    - **Engineering line-art blueprints**: `chamfer_p90_norm <= 0.025` AND `scale_error_frac <= 0.02`.
    - **Filled silhouettes**: `silhouette_iou >= 0.94` AND `scale_error_frac <= 0.02`.
    - **Open-contour leak guard**: If a line-art blueprint has an open perimeter gap (`contour_confidence == "low"`), distorted IoU is disabled (`datum_aligned_iou = None`) and `vsp_analyze` is **NOT** hard-blocked — rely directly on the crisp `blueprint_overlay` visual comparison and `chamfer_p90_norm` / human judgment.
-5. **Refine & Close Physics**: Consolidate fuselage skinning/loft stations, LERX/wing sweep/dihedral, canopy profile, and intake/nozzle placement across 2–4 clean rebuilds until every orthographic view tracks the blueprint tightly, then proceed to `detail_4view` + `vsp_analyze` closure.
+4. **Refine & Close Physics**: Consolidate fuselage skinning/loft stations, LERX/wing sweep/dihedral, canopy profile, and intake/nozzle placement across 2–4 clean rebuilds until every orthographic view tracks the blueprint tightly, then proceed to `detail_4view` + `vsp_analyze` closure.
