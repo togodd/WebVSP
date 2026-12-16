@@ -1,3 +1,4 @@
+import { agentFetch } from '../../agent/httpClient'
 import { useAgent } from '../../agent/store'
 import { readEngineFile, snapshotModel } from '../../api/wasmEngine'
 import {
@@ -84,7 +85,7 @@ async function requestJson(url: string, init?: RequestInit): Promise<unknown> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
   try {
-    const response = await fetch(url, {
+    const response = await agentFetch(url, {
       ...init,
       headers: { Accept: 'application/json', ...(init?.headers ?? {}) },
       signal: controller.signal,
@@ -295,7 +296,7 @@ export async function fetchSavedComponentBytes(component: SavedComponent): Promi
   if (component.path?.startsWith('/work/')) return readEngineFile(component.path)
   const url = component.download_url ?? component.url
   if (url) {
-    const response = await fetch(url)
+    const response = await (url.startsWith('/') ? agentFetch(url) : fetch(url))
     if (!response.ok) throw new Error(`Component download failed (HTTP ${response.status})`)
     return new Uint8Array(await response.arrayBuffer())
   }
@@ -303,7 +304,7 @@ export async function fetchSavedComponentBytes(component: SavedComponent): Promi
     const storageScope = component.storage_scope ?? (component.source === 'personal' ? 'global' : 'project')
     const projectId = useAgent.getState().projectId
     const query = storageScope === 'project' && projectId ? `?project_id=${encodeURIComponent(projectId)}` : ''
-    const response = await fetch(`/api/components/user/${storageScope}/${encodeURIComponent(component.id)}/file${query}`)
+    const response = await agentFetch(`/api/components/user/${storageScope}/${encodeURIComponent(component.id)}/file${query}`)
     if (!response.ok) throw new Error(`Component download failed (HTTP ${response.status})`)
     return new Uint8Array(await response.arrayBuffer())
   }

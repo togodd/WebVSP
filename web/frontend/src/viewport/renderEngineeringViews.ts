@@ -1,20 +1,19 @@
-/** Deterministic orthographic, detail 3/4, X-Ray, wireframe, & section-sheet renderer for native VSPM tessellation. */
+/** Deterministic orthographic, detail 3/4, X-Ray, and wireframe renderer for native VSPM tessellation. */
 import * as THREE from 'three'
 import { decodeMesh, gridLineIndices } from '../api/mesh'
-import {
-  computeGeometryAudit,
-  computeMeshQuality,
-  computeSeamAudit,
-  computeSectionSlices,
-  drawSectionSheetCanvas,
-  sampleTopSurface,
-  type AuditedPartMesh,
-  type GeometryAuditSummary,
-  type PartRenderMeta,
-} from './renderAuditSlice'
 import { isSoftwareWebGL } from './renderPolicy'
+import { UnsupportedBrowserRenderError } from './renderErrors'
+export { UnsupportedBrowserRenderError }
 
-export type { GeometryAuditSummary, PartRenderMeta }
+export interface PartRenderMeta {
+  geom_id?: string
+  name: string
+  type?: string
+  parent_id?: string
+  sets?: string[]
+  is_negative?: boolean
+  has_mixed_polarity?: boolean
+}
 
 export interface CameraSpec {
   azimuth_deg: number
@@ -25,18 +24,15 @@ export interface CameraSpec {
 export interface ViewAnnotations {
   length_unit: 'm' | 'ft' | 'native'
   silhouette_view?: 'top_ortho' | 'side_ortho' | 'front_ortho'
-  view_preset?: 'ortho_4view' | 'detail_4view' | 'section_sheet' | 'blueprint_overlay'
+  view_preset?: 'ortho_4view' | 'detail_4view' | 'section_sheet'
   camera?: CameraSpec
   style?: 'shaded' | 'shaded_wireframe' | 'xray' | 'silhouette'
+  audit_level?: 'fast' | 'basic' | 'detailed'
   highlight_geoms?: string[]
   exclude_geoms?: string[]
-  area_ruling_ref?: 'none' | 'sears_haack'
   show_feature_lines?: boolean
   show_xsecs?: boolean
   tile?: 512 | 768 | 1024
-  audit_level?: 'fast' | 'detailed'
-  blueprint_ref?: string
-  highlight_diff?: boolean
   cg?: [number, number, number]
   neutral_point?: [number, number, number]
   focus_geoms?: string[]
@@ -159,8 +155,6 @@ export async function renderEngineeringViews(
   const viewPreset = annotations.view_preset ?? 'ortho_4view'
   const cameraSpec = annotations.camera
   const style = silhouette ? 'silhouette' : (annotations.style ?? 'shaded')
-  const areaRulingRef = annotations.area_ruling_ref ?? 'none'
-  const auditLevel = annotations.audit_level ?? 'fast'
   const alphaBg = Boolean(extra.alphaBg)
   const showFeatureLines = annotations.show_feature_lines ?? (style !== 'silhouette')
   const showXsecs = annotations.show_xsecs ?? (style === 'shaded_wireframe')
@@ -178,16 +172,18 @@ export async function renderEngineeringViews(
       ...cam,
     }]
     isSingleView = true
+  } else if (viewPreset === 'section_sheet') {
+    throw new UnsupportedBrowserRenderError('section_sheet rendering requires the native OpenVSP sidecar (vsp-worker).')
   } else if (viewPreset === 'detail_4view') {
     views = DETAIL_VIEWS
-  } else if (viewPreset === 'section_sheet') {
-    views = []
-    isSingleView = true
   } else {
     views = ORTHO_VIEWS
   }
 
   const renderWarnings: string[] = []
+  if (annotations.audit_level === 'detailed') {
+    renderWarnings.push('Mesh, seam, and section audits require the native OpenVSP sidecar (vsp-worker); browser fallback returned orthographic renders and AABB bounds only.')
+  }
   let effTile = tile
   if (!Number.isInteger(effTile) || effTile < 256 || effTile > 1024) throw new Error('View tile must be 256–1024 pixels')
   if (!isSingleView && effTile > 768) {
@@ -240,7 +236,7 @@ export async function renderEngineeringViews(
     ? controls.filter(c => !c.geometry_id || activeGeomIds.has(c.geometry_id))
     : controls
 
-  // Decode VSPM meshes once to build AuditedPartMesh records (shared by WebGL, section_sheet & detailed audits).
+  // Decode VSPM meshes once and compute lightweight per-part AABB bounds.
   let totalVertices = 0
   const decodedActive = activeIndices.map(origIdx => ({
     origIdx,
@@ -248,11 +244,9 @@ export async function renderEngineeringViews(
     decoded: decodeMesh(buffers[origIdx]),
   }))
 
-  const auditedParts: AuditedPartMesh[] = decodedActive.map(({ meta, decoded }) => {
+  const pt = new THREE.Vector3()
+  const renderedParts = decodedActive.map(({ meta, decoded }) => {
     const box = new THREE.Box3()
-    const surfaceBoxes: THREE.Box3[] = []
-    let vLen = 0
-    let iLen = 0
     for (const surf of decoded) {
       if (!surf.positions.length) continue
       const nVerts = surf.positions.length / 3
@@ -260,31 +254,9 @@ export async function renderEngineeringViews(
       if (totalVertices > 500_000 || !surf.positions.every(Number.isFinite) || !surf.normals.every(Number.isFinite) || surf.indices.some(i => i >= nVerts)) {
         throw new Error('Invalid or oversized native view mesh')
       }
-      vLen += surf.positions.length
-      iLen += surf.indices.length || nVerts
-    }
-    const verts = new Float32Array(vLen)
-    const tris = new Uint32Array(iLen)
-    let vOff = 0
-    let iOff = 0
-    for (const surf of decoded) {
-      if (!surf.positions.length) continue
-      const nVerts = surf.positions.length / 3
-      const baseV = vOff / 3
-      verts.set(surf.positions, vOff)
-      vOff += surf.positions.length
-      const sBox = new THREE.Box3()
       for (let k = 0; k < surf.positions.length; k += 3) {
-        sBox.expandByPoint(new THREE.Vector3(surf.positions[k], surf.positions[k + 1], surf.positions[k + 2]))
-      }
-      if (!sBox.isEmpty()) {
-        surfaceBoxes.push(sBox)
-        box.union(sBox)
-      }
-      if (surf.indices.length) {
-        for (let k = 0; k < surf.indices.length; k++) tris[iOff++] = surf.indices[k] + baseV
-      } else {
-        for (let k = 0; k < nVerts; k++) tris[iOff++] = k + baseV
+        pt.set(surf.positions[k], surf.positions[k + 1], surf.positions[k + 2])
+        box.expandByPoint(pt)
       }
     }
     return {
@@ -293,75 +265,19 @@ export async function renderEngineeringViews(
       type: meta.type,
       parent_id: meta.parent_id,
       sets: meta.sets ?? [],
-      is_negative: Boolean(meta.is_negative),
-      has_mixed_polarity: Boolean(meta.has_mixed_polarity),
       box,
-      surfaceBoxes,
-      verts,
-      tris,
     }
   })
 
   const bounds = new THREE.Box3()
-  for (const p of auditedParts) if (!p.box.isEmpty()) bounds.union(p.box)
+  for (const p of renderedParts) if (!p.box.isEmpty()) bounds.union(p.box)
   if (bounds.isEmpty()) throw new Error('No finite geometry to render')
-
-  const geometry_audit = computeGeometryAudit(auditedParts, bounds)
-  if (!isSingleView && viewPreset === 'ortho_4view') {
-    geometry_audit.top_surface = sampleTopSurface(auditedParts, bounds)
-  }
-  let seam_audit: ReturnType<typeof computeSeamAudit> | undefined
-  let mesh_quality: ReturnType<typeof computeMeshQuality> | undefined
-  let slice_audit: Record<string, unknown> | undefined
-  let slicePlotData: ReturnType<typeof computeSectionSlices>['plotData'] | undefined
-
-  if (auditLevel === 'detailed' || viewPreset === 'section_sheet') {
-    const sliced = computeSectionSlices(auditedParts, bounds, { nStations: 32, gridRes: 512, areaRulingRef })
-    slice_audit = sliced.sliceAudit
-    slicePlotData = sliced.plotData
-  }
-  if (auditLevel === 'detailed') {
-    mesh_quality = computeMeshQuality(auditedParts)
-  }
-  if (auditLevel === 'detailed' || (auditedParts.length > 1 && auditedParts.length <= 16)) {
-    seam_audit = computeSeamAudit(auditedParts, bounds)
-  }
-
-  // Section-sheet fast path (pure Canvas2D, zero WebGL context needed!)
-  if (viewPreset === 'section_sheet') {
-    const output = document.createElement('canvas')
-    output.width = output.height = effTile
-    const ctx = output.getContext('2d')
-    if (!ctx) throw new Error('Engineering view canvas unavailable')
-    drawSectionSheetCanvas(ctx, slicePlotData!, annotations.length_unit, effTile, provenance)
-    const blob = await new Promise<Blob>((resolve, reject) =>
-      output.toBlob(value => (value ? resolve(value) : reject(new Error('PNG encoding failed'))), 'image/png'),
-    )
-    const extent = bounds.getSize(new THREE.Vector3())
-    const half = Math.max(extent.length() / 2, 1e-6) * 1.22
-    const raw = (2 * half) / 8, magnitude = 10 ** Math.floor(Math.log10(raw))
-    const spacing = [1, 2, 5, 10].find(value => value * magnitude >= raw)! * magnitude
-    return {
-      bytes: new Uint8Array(await blob.arrayBuffer()),
-      width: effTile,
-      height: effTile,
-      bounds: { min: bounds.min.toArray(), max: bounds.max.toArray() },
-      grid_spacing: spacing,
-      length_unit: annotations.length_unit,
-      view_frames: [] as ViewFrameDescriptor[],
-      geometry_audit,
-      ...(seam_audit ? { seam_audit } : {}),
-      ...(mesh_quality ? { mesh_quality } : {}),
-      ...(slice_audit ? { slice_audit } : {}),
-      render_warnings: renderWarnings,
-    }
-  }
 
   // Highlight set for X-Ray opaque interior highlighting
   const highlightSet = new Set<number>()
   if (Array.isArray(annotations.highlight_geoms) && annotations.highlight_geoms.length > 0) {
     const hiWanted = new Set(annotations.highlight_geoms.map(n => n.trim().toLowerCase()).filter(Boolean))
-    auditedParts.forEach((p, idx) => {
+    renderedParts.forEach((p, idx) => {
       if (matchPartSelector(p, hiWanted)) {
         highlightSet.add(idx)
       }
@@ -380,7 +296,7 @@ export async function renderEngineeringViews(
   scene.add(light)
 
   let hiColorSlot = 0
-  const materials: THREE.Material[] = auditedParts.map((_, idx) => {
+  const materials: THREE.Material[] = renderedParts.map((_, idx) => {
     if (style === 'silhouette') {
       return new THREE.MeshBasicMaterial({ color: '#000000', side: THREE.DoubleSide })
     }
@@ -511,7 +427,7 @@ export async function renderEngineeringViews(
     if (!usedFb && Array.isArray(annotations.focus_geoms) && annotations.focus_geoms.length > 0) {
       const wanted = new Set(annotations.focus_geoms.map(n => n.trim().toLowerCase()).filter(Boolean))
       const focused = new THREE.Box3()
-      for (const p of auditedParts) {
+      for (const p of renderedParts) {
         if (!p.box.isEmpty() && matchPartSelector(p, wanted)) focused.union(p.box)
       }
       if (!focused.isEmpty()) {
@@ -629,8 +545,8 @@ export async function renderEngineeringViews(
         }
       }
       let legendHiSlot = 0
-      for (let part = 0; part < Math.min(auditedParts.length, 12); part++) {
-        const pName = auditedParts[part].name
+      for (let part = 0; part < Math.min(renderedParts.length, 12); part++) {
+        const pName = renderedParts[part].name
         const isHi = style === 'xray' && highlightSet.has(part)
         ctx.fillStyle = isHi ? HIGHLIGHT_PALETTE[legendHiSlot++ % HIGHLIGHT_PALETTE.length] : PALETTE[part % PALETTE.length]
         ctx.fillRect(x + 16, y + 44 + part * 16, 10, 10)
@@ -667,10 +583,6 @@ export async function renderEngineeringViews(
       grid_spacing: spacing,
       length_unit: annotations.length_unit,
       view_frames,
-      geometry_audit,
-      ...(seam_audit ? { seam_audit } : {}),
-      ...(mesh_quality ? { mesh_quality } : {}),
-      ...(slice_audit ? { slice_audit } : {}),
       render_warnings: renderWarnings,
       ...(silhouette ? { view_type: silhouette } : {}),
     }

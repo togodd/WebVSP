@@ -1,5 +1,4 @@
 import { sha256Hex } from '../../lib/crypto'
-import { createDesignBuilder } from './designBuilder'
 import { createEngine } from './engine'
 import { createInspector } from './inspection'
 import { createMeasurements } from './measurements'
@@ -87,8 +86,6 @@ async function run(request: WorkerRequest): Promise<IsolatedResult> {
       python ??= createIsolatedPython(engine, kind => children.create(kind))
       return await python.run(request)
     }
-    if (request.kind === 'design')
-      return await createDesignBuilder(model, measurements, fs, request)(request.operations)
     if (request.kind === 'inspect') return await createInspector(model, hash)(request.query)
     if (request.kind === 'preview') {
       const preview = await measurements.collectGeometryMeshes()

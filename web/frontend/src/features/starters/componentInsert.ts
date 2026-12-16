@@ -1,4 +1,5 @@
 import { api } from '../../api/client'
+import { randomUuid } from '../../lib/crypto'
 import { checkedWorkspacePath } from '../../api/workspacePath'
 import {
   persistWorkspaceNow,
@@ -77,9 +78,7 @@ function resultGeomIds(value: unknown): string[] {
 }
 
 function installationId(): string {
-  return typeof crypto !== 'undefined' && 'randomUUID' in crypto
-    ? crypto.randomUUID()
-    : `component-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  return randomUuid()
 }
 
 function recordInstallation(input: Omit<InstalledComponentRecord, 'installation_id' | 'installed_at'>): void {

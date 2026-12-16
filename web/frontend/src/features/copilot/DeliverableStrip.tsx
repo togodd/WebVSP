@@ -2,7 +2,7 @@
  * Compact Deliverable Strip:
  * Surfaces downloadable artifacts (.stl / .csv / .md / .vsp3 / .pdf / .html),
  * 1-click 3D preview for candidate artifacts, 1-click .adb Cp field loading,
- * and 1-click send-to-Python-console for vsp_python tool scripts.
+ * and 1-click send-to-Python-console for run_python tool scripts.
  */
 import { useMemo, useState } from 'react'
 import { agentFetch } from '../../agent/httpClient'
@@ -98,7 +98,6 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
           push({ key: `cand:${ref}`, kind: 'candidate', label: name, ref })
         } else if (
           kindStr === 'engineering_views_png' ||
-          kindStr === 'visual_diff_overlay_png' ||
           /\.png$/i.test(name)
         ) {
           push({ key: `img:${ref}`, kind: 'image', label: name, ref })
@@ -219,11 +218,11 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
         if (callId && (failedCallIds.has(callId) || engineeringCallIds.has(callId))) continue
         const args = asRecord(p.args ?? p.input)
         if (args.runtime === 'engineering') continue
-        if ((tool === 'run_python' || tool === 'vsp_python' || tool === 'vsp_study') && scriptCount < 1) {
+        if (tool === 'run_python' && scriptCount < 1) {
           const scriptPath = typeof args.script_path === 'string' && args.script_path.trim() ? args.script_path.trim() : ''
           const inlineCode = typeof args.code === 'string' && args.code.trim() ? args.code : ''
           if (inlineCode && ENGINEERING_CODE_RE.test(inlineCode)) continue
-          if (scriptPath && tool === 'run_python' && args.runtime !== 'vsp' && callId && !completedCallIds.has(callId)) {
+          if (scriptPath && args.runtime !== 'vsp' && callId && !completedCallIds.has(callId)) {
             continue
           }
           if (scriptPath) {

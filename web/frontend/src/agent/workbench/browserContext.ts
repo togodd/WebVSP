@@ -198,6 +198,11 @@ export async function captureBrowserContext(_projectId?: string | null): Promise
     if (!fits()) delete context.manual_edit_diff
   }
 
+  const { mode, snapshot, opened } = useCandidateView.getState()
+  if (!opened && mode !== 'current' && snapshot?.candidate_ref) {
+    context.active_candidate_ref = snapshot.candidate_ref
+    if (!fits()) delete context.active_candidate_ref
+  }
   context.active_results = activeResults()
   if (!fits()) delete context.active_results
   const selectedIds = new Set([primaryId, ...tree.active])
@@ -214,11 +219,6 @@ export async function captureBrowserContext(_projectId?: string | null): Promise
   if (tree.fileName) {
     context.file_name = boundedString(tree.fileName, 160)
     if (!fits()) delete context.file_name
-  }
-  const { mode, snapshot } = useCandidateView.getState()
-  if (mode !== 'current' && snapshot?.candidate_ref) {
-    context.active_candidate_ref = snapshot.candidate_ref
-    if (!fits()) delete context.active_candidate_ref
   }
   if (
     state.activeView

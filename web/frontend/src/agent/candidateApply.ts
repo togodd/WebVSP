@@ -32,7 +32,7 @@ export function registerApplyHistorySyncHook(hook: ApplyHistorySyncHook | null):
   }
 }
 
-export type ApplyMode = 'patch_edit' | 'full_model'
+export type ApplyMode = 'full_model'
 export type ApplyBase = {
   identity: ModelIdentity
   revision: number
@@ -148,9 +148,7 @@ export async function applyGuardedCandidate(
       const preApplyManualBaseline = undoStillContiguous
         ? existingUndo!.preApplyManualBaseline
         : snapshotManualBaseline()
-      const preserveName =
-        candidate.applyMode === 'patch_edit' ||
-        (undoStillContiguous && existingUndo!.digest === candidate.snapshot_sha256)
+      const preserveName = undoStillContiguous && existingUndo!.digest === candidate.snapshot_sha256
       await check('apply_live', runId)
       const { result, after } = await applyNative(base, bytes, preserveName ? undefined : 'Untitled.vsp3')
       useCandidateApply.setState({
@@ -165,7 +163,7 @@ export async function applyGuardedCandidate(
         },
       })
       useCandidateView.getState().clear()
-      if (candidate.applyMode === 'patch_edit' || undoStillContiguous) rebindPinnedEpoch(result.epoch)
+      if (undoStillContiguous) rebindPinnedEpoch(result.epoch)
       await refreshLiveModel(preserveName ? (undoStillContiguous ? existingUndo!.path : path) : null, result.epoch)
       await syncManualBaseline().catch(() => {})
       return { identity: after.identity, context: { ...live.context, engineRevision: result.revision },
@@ -182,20 +180,15 @@ function conflict(error: unknown) {
     (error.code === 'STALE_BASE' || error.code === 'STALE_MODEL'))
 }
 
-export async function applyCandidateToLive(snapshot: CandidateSnapshot, replacement?: Capture) {
-  if (snapshot.applyMode !== 'patch_edit' && !replacement) throw new Error('Choose explicit full-model replacement or save a copy.')
-  const base = snapshot.applyMode === 'patch_edit' ? snapshot.applyBase : replacement
-  if (!base) throw new CandidateConflict('patch', 'The original live baseline is unavailable.')
+export async function applyCandidateToLive(snapshot: CandidateSnapshot, replacement?: ApplyBase) {
+  if (!replacement) throw new Error('Choose explicit full-model replacement or save a copy.')
   try {
     const check = effectGuard()
     const bytes = await resolveCandidateBytes(snapshot, useAgent.getState().projectId)
-    await applyGuardedCandidate(base, bytes, snapshot, check)
+    await applyGuardedCandidate(replacement, bytes, snapshot, check)
   } catch (error) {
     if (classifyRuntimeErrorCode(error) === 'LIVE_APPLY_REQUIRES_NATIVE_OPEN') {
       useCandidateView.getState().markHasAdvLinks(snapshot.snapshot_sha256)
-    }
-    if (snapshot.applyMode === 'patch_edit' && conflict(error)) {
-      throw new CandidateConflict('patch', 'The live model changed after this candidate was generated. Rebase the patch or save a copy.')
     }
     throw error
   }

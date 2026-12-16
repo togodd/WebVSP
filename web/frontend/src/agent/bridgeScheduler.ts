@@ -4,10 +4,9 @@
  */
 export function bridgeLane(api: string): 'live' | 'isolated' | 'control' {
   if (new Set([
-    'engineering_design_blank_base', 'engineering_design_candidate_create',
+    'engineering_design_blank_base',
     'engineering_design_candidate_inspect',
     'engineering_design_python',
-    'engineering_design_study',
     'engineering_design_native_analysis',
     'engineering_design_render_views',
   ]).has(api)) return 'isolated'

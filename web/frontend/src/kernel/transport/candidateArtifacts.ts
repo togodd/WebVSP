@@ -142,45 +142,14 @@ export async function previewProjectCandidate(
   const snapshot: CandidateSnapshot = {
     snapshot_sha256: meta.digest,
     candidate_ref: ref,
-    applyMode: meta.metadata.apply_mode === 'patch_edit' ? 'patch_edit' : 'full_model',
+    applyMode: 'full_model',
     ...(hasAdvLinks ? { hasAdvLinks: true } : {}),
     ...(parmDiff.length ? { parmDiff } : {}),
     ...(preservedConvergence ? { convergence: preservedConvergence } : {}),
   }
 
   let baseBytesForOverlay: Uint8Array<ArrayBuffer> | null = null
-  const baseRef = meta.metadata.base_ref
-  if (snapshot.applyMode === 'patch_edit') {
-    const baseEpoch = meta.metadata.base_epoch
-    const baseSession = meta.metadata.base_session
-    const baseRevision = meta.metadata.base_revision
-    const baseSha = meta.metadata.base_sha256
-    if (
-      typeof baseRef === 'string' &&
-      typeof baseEpoch === 'string' &&
-      typeof baseSession === 'string' &&
-      typeof baseRevision === 'number' &&
-      Number.isSafeInteger(baseRevision)
-    ) {
-      const baseMeta = await fetchArtifactMeta(projectId, baseRef)
-      const identity = asRecord(baseMeta.metadata.identity)
-      if (
-        baseMeta.digest === baseSha &&
-        identity.modelEpoch === baseEpoch &&
-        identity.sessionId === baseSession
-      ) {
-        const fetchedBase = await fetchArtifactBytes(`${baseMeta.path}/raw`, baseMeta.digest)
-        baseBytesForOverlay = fetchedBase
-        snapshot.applyBase = {
-          identity: { modelEpoch: baseEpoch, sessionId: baseSession },
-          revision: baseRevision,
-          bytes: fetchedBase,
-        }
-        snapshot.baseEpoch = baseEpoch
-        snapshot.baseRevision = baseRevision
-      }
-    }
-  } else if (typeof meta.metadata.derived_from === 'string' && meta.metadata.derived_from) {
+  if (typeof meta.metadata.derived_from === 'string' && meta.metadata.derived_from) {
     const parentMeta = await fetchArtifactMeta(projectId, meta.metadata.derived_from).catch(() => null)
     if (parentMeta && Number(parentMeta.metadata.geometry_count ?? 0) > 0) {
       baseBytesForOverlay = await fetchArtifactBytes(`${parentMeta.path}/raw`, parentMeta.digest).catch(() => null)

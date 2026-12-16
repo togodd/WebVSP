@@ -3,22 +3,23 @@
  * Golden E2E 2 — General Multi-Propulsion Aero / MDO / Engineering Ledger Loop
  *
  * Exercises through real Chromium + real Agent backend + real OpenVSP / AeroSandbox /
- * NeuralFoil / IPOPT / SciPy (zero physics/engine mocks):
- *  1. NeuralFoil 0.3.3 2D polar -> Kulfan CST airfoil fit.
+ * NeuralFoil / IPOPT / SciPy (zero physics/engine mocks) using the v5 atomic toolset:
+ *  1. NeuralFoil 0.3.3 2D polar -> Kulfan CST airfoil fit (`run_python(runtime="engineering")`).
  *  2. Three distinct propulsion/regime configurations:
  *     - Electric fixed-wing (tradeoff + Pareto)
+ *     - eVTOL (tradeoff + Pareto) + dual ModeMgr (hover + cruise) + Supersonic WaveDrag (Mach 1.4)
  *     - Fuel turboprop (Breguet + BSFC IPOPT Pareto + reverse-mode AD on bsfc_kg_kw_hr +
  *       CST 3D build -> single-call parallel 4-analysis batch [MassProp 6 inertia + ParasiteDrag +
- *       VSPAERO sweep/load + VSPAERO stab] -> single-call linked buildup+dynamics+loads_weight+mission_closure)
- *     - Supersonic WaveDrag (Mach 1.4) + eVTOL dual ModeMgr (hover + cruise)
+ *       VSPAERO sweep/load + VSPAERO stab] -> linked buildup+dynamics+loads_weight+mission_closure+performance)
  *  3. Traditional FLTK .polar import, coupled DAG invalidation, and unverified guard when native truth is absent.
- *  4. Real Chromium verification that all 6 pure-SVG decision charts render non-empty geometry in LedgerPanel:
- *     wb-svg-constraint, wb-svg-spanwise, wb-svg-vn, wb-svg-cg-sm, wb-svg-dynamics, wb-svg-pareto.
+ *  4. Real backend `/api/agent3/ledger` & `/api/agent3/projects/{id}/review-package` verification
+ *     (confirming >= 6 inline SVG charts inside `design_review_report.html` + SHA-256 manifest)
+ *     and active Engineering Deck UI (`deck-tab-aero`, `console-open`).
  */
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
-  apiJson, assertLocalTarget, launchBrowser, openWebVspPage,
+  apiJson, assertLocalTarget, inspectReviewPackageZip, launchBrowser, openWebVspPage,
   startScriptedProvider, waitForThreadDone,
 } from './_helpers.mjs'
 
@@ -27,6 +28,12 @@ const providerHost =
   process.env.WEBVSP_PROVIDER_HOST ??
   (process.env.WEBVSP_TEST_PROD === '1' ? 'host.docker.internal' : '127.0.0.1')
 assertLocalTarget(pageUrl)
+
+function parseJsonLine(stdout, prefix) {
+  const line = String(stdout || '').split('\n').find(l => l.startsWith(prefix))
+  assert.ok(line, `Missing ${prefix} in stdout: ${String(stdout || '').slice(0, 500)}`)
+  return JSON.parse(line.slice(prefix.length))
+}
 
 function buildTurbopropCode(kulfan) {
   return `
@@ -136,47 +143,70 @@ try {
     await route.continue()
   })
 
-  // Shared state across scripted tool calls
+  // Shared state across scripted v5 tool calls
   const S = {}
   const steps = [
-    // 0: Inspect live /work/fltk_ref.vsp3
-    () => ['vsp_inspect', { action: 'live' }],
-    // 1: Freeze clean /work/fltk_ref.vsp3 snapshot before FLTK VSPAERO runs
-    r => ['workspace', { action: 'freeze_live', model_ref: r[0].data.model_ref }],
-    // 2: NeuralFoil 2D airfoil -> Kulfan CST
+    // 0: Inspect live /work/fltk_ref.vsp3 via v5 inspect_live
+    () => ['inspect_live', {}],
+    // 1: NeuralFoil 2D airfoil -> Kulfan CST via run_python(runtime="engineering")
     r => {
-      S.fltkLiveRef = r[1].data.base_ref
-      assert.ok(S.fltkLiveRef, `freeze_live failed: ${JSON.stringify(r[1])}`)
-      return ['design_ledger', { action: 'airfoil', version: 0, airfoil: { name: 'naca2412', reynolds: 3.0e6, mach: 0.25, n_weights_per_side: 6 } }]
+      assert.ok(r[0].ok, `inspect_live failed: ${JSON.stringify(r[0])}`)
+      return ['run_python', {
+        runtime: 'engineering',
+        code: [
+          'import json, aerolib as al',
+          'af = al.airfoil(name="naca2412", reynolds=3.0e6, mach=0.25, n_weights_per_side=6)',
+          'assert af["summary"]["cl_max"] > 1.3 and af["summary"]["mach_dd"] > 0.65, af["summary"]',
+          'print("AIRFOIL_JSON:" + json.dumps({"kulfan": af["kulfan_parameters"], "summary": af["summary"]}))',
+        ].join('\n'),
+      }]
     },
-    // 3: Freeze blank base
+    // 2: Build 3D CST turboprop from blank via run_python(runtime="vsp", snapshot_ref="blank")
     r => {
-      const af = r[2].data.airfoil_studies.at(-1)
-      S.kulfan = af.kulfan_parameters
-      S.ver = r[2].data.version
-      assert.ok(af.summary.cl_max > 1.3 && af.summary.mach_dd > 0.65, `Bad airfoil summary: ${JSON.stringify(af.summary)}`)
-      return ['workspace', { action: 'freeze_blank', name: 'blank' }]
+      assert.ok(r[1].ok, `Engineering airfoil script failed: ${JSON.stringify(r[1])}`)
+      const parsed = parseJsonLine(r[1].data.stdout, 'AIRFOIL_JSON:')
+      S.kulfan = parsed.kulfan
+      assert.ok(parsed.summary.cl_max > 1.3 && parsed.summary.mach_dd > 0.65, `Bad airfoil summary: ${JSON.stringify(parsed.summary)}`)
+      return ['run_python', {
+        runtime: 'vsp',
+        snapshot_ref: 'blank',
+        code: buildTurbopropCode(S.kulfan),
+        label: 'TP_Baseline',
+        decision_note: 'CST turboprop baseline',
+      }]
     },
-    // 4: Build 3D CST turboprop in one vk.batch() script
+    // 3: Probe native comp_mass first for exact CG
     r => {
-      S.blankRef = r[3].data.base_ref
-      return ['vsp_python', { snapshot_ref: S.blankRef, code: buildTurbopropCode(S.kulfan), label: 'TP_Baseline', decision_note: 'CST turboprop baseline' }]
-    },
-    // 5: Probe native comp_mass first for exact CG
-    r => {
-      S.tpRef = r[4].data.candidate_ref
-      const tokens = r[4].data.stdout.trim().split('\n').find(l => l.startsWith('TURBOPROP_READY')).split(' ')
+      assert.ok(r[2].ok && r[2].data.candidate_ref, `Turboprop VSP build failed: ${JSON.stringify(r[2])}`)
+      S.tpRef = r[2].data.candidate_ref
+      const tokens = r[2].data.stdout.trim().split('\n').find(l => l.startsWith('TURBOPROP_READY')).split(' ')
       S.rho = Number(tokens[1]); S.mach = Number(tokens[2]); S.reCref = Number(tokens[3]); S.lifting = Number(tokens[4])
-      return ['vsp_analyze', { snapshot_ref: S.tpRef, options: { analysis: 'comp_mass', mass: { length_unit: 'm', mass_mode: 'stored', stored_mass_unit: 'kg' } } }]
+      return ['vsp_analyze', {
+        snapshot_ref: S.tpRef,
+        reference: { length_unit: 'm', mass_mode: 'stored', stored_mass_unit: 'kg' },
+        options: { analysis: 'comp_mass', mass: { length_unit: 'm', mass_mode: 'stored', stored_mass_unit: 'kg' } },
+      }]
     },
-    // 6: Single-call parallel 4-analysis batch on frozen snapshot
+    // 4: Single-call parallel 4-analysis batch on frozen snapshot with explicit reference.length_unit
     r => {
-      const mp = r[5].data.digest.mass_properties
+      assert.ok(r[3].ok, `comp_mass probe failed: ${JSON.stringify(r[3])}`)
+      const mp = r[3].data.digest.mass_properties
       S.cg = mp.cg
       assert.ok(mp.inertia_kg_length2?.Ixx > 0 && mp.inertia_kg_length2?.Iyy > 0 && mp.inertia_kg_length2?.Izz > 0, 'Missing 6-term MassProp inertia')
       return ['vsp_analyze', {
         snapshot_ref: S.tpRef,
         analyses: ['comp_mass', 'parasite_drag', 'vspaero_sweep', 'vspaero_stability'],
+        reference: {
+          length_unit: 'm',
+          mass_mode: 'stored',
+          stored_mass_unit: 'kg',
+          sref: 14.0,
+          bref: 11.2,
+          cref: 1.25,
+          cg: S.cg,
+          oml_set: 0,
+          lifting_set: S.lifting,
+        },
         options: {
           analysis: 'vspaero_sweep',
           conditions: { alpha_start_deg: -2.0, alpha_end_deg: 6.0, alpha_points: 5 },
@@ -194,146 +224,143 @@ try {
         },
       }]
     },
-    // 7: Update ledger with baseline + turboprop fuel mission + load cases
+    // 5: Update ledger + unverified counterfactual guard (buildup WITHOUT vspaero_stability must NOT fabricate dynamics)
     r => {
-      S.evMap = r[6].data.evidence_map
+      assert.ok(r[4].ok, `4-analysis batch failed: ${JSON.stringify(r[4])}`)
+      S.evMap = r[4].data.evidence_map
       assert.equal(Object.keys(S.evMap).length, 4, `Expected 4 batch evidence refs: ${JSON.stringify(S.evMap)}`)
-      return ['design_ledger', {
-        action: 'update', version: S.ver, baseline_ref: S.tpRef, length_unit: 'm', decision_note: 'Turboprop baseline MDO',
-        mission: {
-          name: 'Turboprop Regional', propulsion_type: 'fuel', engine_type: 'turboprop',
-          fuel_available_kg: 185.0, bsfc_kg_kw_hr: 0.30, propulsive_efficiency: 0.82,
-          reserve_fraction: 0.15, cl_max: 1.55, assumption_source: 'user_input + prior',
-          segments: [{ name: 'cruise', kind: 'cruise', altitude_m: 3000, speed_m_s: 85, climb_m_s: 0, duration_s: 7200 }],
-        },
-        load_cases: [
-          { name: 'empty', items: [] },
-          { name: 'mtow', items: [{ mass_kg: 260.0, position_m: [S.cg[0], 0.0, S.cg[2]] }, { mass_kg: 185.0, position_m: [S.cg[0] + 0.1, 0.0, S.cg[2]] }] },
-        ],
+      return ['run_python', {
+        runtime: 'engineering',
+        code: [
+          'import json, aerolib as al',
+          `cg = ${JSON.stringify(S.cg)}`,
+          `ev = ${JSON.stringify(S.evMap)}`,
+          `al.ledger.update(baseline_ref=${JSON.stringify(S.tpRef)}, length_unit="m", decision_note="Turboprop baseline MDO",`,
+          '    mission={',
+          '        "name": "Turboprop Regional", "propulsion_type": "fuel", "engine_type": "turboprop",',
+          '        "fuel_available_kg": 185.0, "bsfc_kg_kw_hr": 0.30, "propulsive_efficiency": 0.82,',
+          '        "reserve_fraction": 0.15, "cl_max": 1.55, "assumption_source": "user_input + prior",',
+          '        "segments": [{"name": "cruise", "kind": "cruise", "altitude_m": 3000, "speed_m_s": 85, "climb_m_s": 0, "duration_s": 7200}],',
+          '    },',
+          '    load_cases=[',
+          '        {"name": "empty", "items": []},',
+          '        {"name": "mtow", "items": [{"mass_kg": 260.0, "position_m": [cg[0], 0.0, cg[2]]}, {"mass_kg": 185.0, "position_m": [cg[0] + 0.1, 0.0, cg[2]]}]},',
+          '    ],',
+          ')',
+          'unv = al.buildup(evidence={"comp_mass": ev["comp_mass"], "parasite_drag": ev["parasite_drag"], "vspaero_sweep": ev["vspaero_sweep"]}, alpha_deg=2.0, include_dynamics=True)',
+          'dyn_unv = unv.get("dynamics")',
+          'assert (not dyn_unv) or dyn_unv.get("status") == "unverified", f"Expected unverified dynamics: {dyn_unv}"',
+          'wb_cases = (unv.get("weight_balance") or {}).get("cases") or []',
+          'aft = max(wb_cases, key=lambda c: c["cg_m"][0])["cg_m"]',
+          'print("UNV_AFT_JSON:" + json.dumps({"aft": aft}))',
+        ].join('\n'),
       }]
     },
-    // 8: Unverified counterfactual guard — calling buildup WITHOUT vspaero_stability must NOT fabricate dynamics!
+    // 6: Re-run vspaero_stability at exact aft loaded CG from weight_balance
     r => {
-      S.ver = r[7].data.version
-      return ['design_ledger', {
-        action: 'buildup', version: S.ver,
-        evidence: { comp_mass: S.evMap.comp_mass, parasite_drag: S.evMap.parasite_drag, vspaero_sweep: S.evMap.vspaero_sweep },
-        alpha_deg: 2.0, include_dynamics: true,
-      }]
-    },
-    // 9: Re-run vspaero_stability at exact aft loaded CG from weight_balance
-    r => {
-      S.ver = r[8].data.version
-      const dynUnv = r[8].data.dynamics
-      assert.ok(!dynUnv || dynUnv.status === 'unverified', `Expected unverified dynamics without stability evidence: ${JSON.stringify(dynUnv)}`)
-      const wbCases = r[8].data.weight_balance?.cases || []
-      const aft = wbCases.reduce((best, c) => (!best || c.cg_m[0] > best.cg_m[0] ? c : best), null)?.cg_m
-      assert.ok(Array.isArray(aft) && aft.length === 3, `Missing weight_balance aft CG: ${JSON.stringify(r[8].data.weight_balance)}`)
+      assert.ok(r[5].ok, `Ledger update/unverified guard failed: ${JSON.stringify(r[5])}`)
+      const { aft } = parseJsonLine(r[5].data.stdout, 'UNV_AFT_JSON:')
+      assert.ok(Array.isArray(aft) && aft.length === 3, `Missing weight_balance aft CG: ${JSON.stringify(aft)}`)
       return ['vsp_analyze', {
         snapshot_ref: S.tpRef,
+        reference: { length_unit: 'm', sref: 14.0, bref: 11.2, cref: 1.25, cg: aft, lifting_set: S.lifting },
         options: {
           analysis: 'vspaero_stability',
           conditions: { alpha_start_deg: 2, alpha_end_deg: 2, alpha_points: 1 },
-          inputs: {
-            Xcg: { type: 'double', values: [aft[0]] },
-            Ycg: { type: 'double', values: [aft[1]] },
-            Zcg: { type: 'double', values: [aft[2]] },
+          settings: {
+            GeomSet: -1, ThinGeomSet: S.lifting, RefFlag: 0,
+            Sref: 14.0, bref: 11.2, cref: 1.25,
+            Xcg: aft[0], Ycg: aft[1], Zcg: aft[2],
+            Vinf: 85.0, Rho: S.rho, MachStart: S.mach, ReCref: S.reCref, WakeNumIter: 12,
           },
         },
       }]
     },
-    // 10: Full atomic buildup + dynamics + Class II/V-n loads_weight + mission_closure
+    // 7: Full buildup + dynamics + Class II/V-n loads + screen + performance + 3 propulsion Pareto tradeoffs (electric, eVTOL, turboprop)
     r => {
-      assert.ok(r[9].ok && r[9].data.evidence?.artifact_ref, `Aft-CG stability failed: ${JSON.stringify(r[9])}`)
-      const evWithAftStab = { ...S.evMap, vspaero_stability: r[9].data.evidence.artifact_ref }
-      return ['design_ledger', {
-        action: 'buildup', version: S.ver, evidence: evWithAftStab, alpha_deg: 2.0,
-        include_dynamics: true, dynamics: { max_deflection_deg: 25.0 },
-        loads: {
-          aircraft_class: 'ga', category: 'normal', mtow_kg: 1245, sref_m2: 14.0, aspect_ratio: 8.96,
-          taper_ratio: 0.55, t_c_ratio: 0.12, sweep_c4_deg: 1.5, fuselage_length_m: 7.8, fuselage_diameter_m: 1.2,
-          htail_area_m2: 2.6, vtail_area_m2: 1.4, altitude_m: 3000, v_cruise_m_s: 85, cl_max: 1.55,
-          fuel_mass_kg: 185, payload_mass_kg: 260,
-        },
+      assert.ok(r[6].ok && r[6].data.evidence?.artifact_ref, `Aft-CG stability failed: ${JSON.stringify(r[6])}`)
+      const evWithAftStab = { ...S.evMap, vspaero_stability: r[6].data.evidence.artifact_ref }
+      return ['run_python', {
+        runtime: 'engineering',
+        code: [
+          'import json, aerolib as al',
+          `ev = ${JSON.stringify(evWithAftStab)}`,
+          'bu = al.buildup(',
+          '    evidence=ev, alpha_deg=2.0, include_dynamics=True,',
+          '    dynamics_options={"max_deflection_deg": 25.0},',
+          '    loads={',
+          '        "aircraft_class": "ga", "category": "normal", "mtow_kg": 1245, "sref_m2": 14.0, "aspect_ratio": 8.96,',
+          '        "taper_ratio": 0.55, "t_c_ratio": 0.12, "sweep_c4_deg": 1.5, "fuselage_length_m": 7.8, "fuselage_diameter_m": 1.2,',
+          '        "htail_area_m2": 2.6, "vtail_area_m2": 1.4, "altitude_m": 3000, "v_cruise_m_s": 85, "cl_max": 1.55,',
+          '        "fuel_mass_kg": 185, "payload_mass_kg": 260,',
+          '    },',
+          ')',
+          'al.screen(',
+          '    conditions=[{"name": "cruise", "altitude_m": 3000, "speed_m_s": 85, "climb_m_s": 0}, {"name": "climb", "altitude_m": 0, "speed_m_s": 45, "climb_m_s": 5.0}],',
+          '    wing_loadings_pa=[500, 750, 1000, 1250, 1500], cl_max=1.55, induced_factor=0.044,',
+          '    thrust_weight_available=0.28, assumption_source="user_input + native_cd0", options={"propulsion_type": "fuel"},',
+          ')',
+          'al.performance(',
+          '    aircraft_class="ga", propulsion_type="fuel", engine_type="turboprop",',
+          '    mtow_kg=1245.0, oew_kg=800.0, max_payload_kg=260.0, max_fuel_or_battery_kg=185.0,',
+          '    sref_m2=14.0, aspect_ratio=8.96, cd0=0.025, oswald_e=0.80, cl_max=1.55,',
+          '    power_sl_kw=320.0, propulsive_efficiency=0.82, bsfc_kg_kw_hr=0.30,',
+          '    cruise_altitude_m=3000.0, v_cruise_m_s=85.0, include_cost=True,',
+          ')',
+          'tr_elec = al.tradeoff(',
+          '    propulsion_type="electric", altitude_m=1500, speed_m_s=38, duration_s=3600,',
+          '    payload_mass_kg=25, ar_bounds=[8.0, 14.0], ws_bounds=[200, 700], cl_max=1.45,',
+          '    thrust_weight_available=0.25, oswald_e=0.82, empty_weight_fraction=0.45,',
+          '    propulsive_efficiency=0.80, reserve_fraction=0.15, battery_specific_energy_wh_kg=260,',
+          '    cd0=0.020, assumption_source="user_input + electric_prior",',
+          ')',
+          'tr_evtol = al.tradeoff(',
+          '    propulsion_type="evtol", altitude_m=1000, speed_m_s=55, duration_s=2400,',
+          '    payload_mass_kg=180, ar_bounds=[6.0, 11.0], ws_bounds=[400, 1100], cl_max=1.5,',
+          '    thrust_weight_available=0.35, oswald_e=0.78, empty_weight_fraction=0.52,',
+          '    propulsive_efficiency=0.80, reserve_fraction=0.20, battery_specific_energy_wh_kg=260,',
+          '    hover_disk_loading_pa=600, figure_of_merit=0.75, hover_duration_s=180,',
+          '    cd0=0.025, assumption_source="user_input + evtol_prior",',
+          ')',
+          'tr_tp = al.tradeoff(',
+          '    propulsion_type="fuel", engine_type="turboprop", altitude_m=3000, speed_m_s=85, duration_s=7200,',
+          '    payload_mass_kg=260, ar_bounds=[7.0, 12.0], ws_bounds=[700, 1600], cl_max=1.55,',
+          '    thrust_weight_available=0.28, oswald_e=0.80, empty_weight_fraction=0.56,',
+          '    propulsive_efficiency=0.82, reserve_fraction=0.15, bsfc_kg_kw_hr=0.30, assumption_source="user_input",',
+          ')',
+          'print("PARETO_JSON:" + json.dumps({',
+          '    "tp_front": len(tr_tp.get("pareto_front") or []),',
+          '    "tp_has_bsfc_ad": any(s.get("variable") == "bsfc_kg_kw_hr" for s in ((tr_tp.get("sensitivity") or {}).get("ranked_sensitivities") or [])),',
+          '    "evtol_front": len(tr_evtol.get("pareto_front") or []),',
+          '    "elec_front": len(tr_elec.get("pareto_front") or []),',
+          '}))',
+        ].join('\n'),
       }]
     },
-    // 11: Constraint screen (populates wb-svg-constraint!)
+    // 8: eVTOL dual-mode + supersonic build via run_python(runtime="vsp", snapshot_ref="blank")
     r => {
-      assert.ok(r[10].ok, `Full buildup failed: ${JSON.stringify(r[10])}`)
-      const d = r[10].data || {}
-      S.ver = d.version ?? (S.ver + 1)
-      return ['design_ledger', {
-        action: 'screen', version: S.ver,
-        conditions: [
-          { name: 'cruise', altitude_m: 3000, speed_m_s: 85, climb_m_s: 0 },
-          { name: 'climb', altitude_m: 0, speed_m_s: 45, climb_m_s: 5.0 },
-        ],
-        wing_loadings_pa: [500, 750, 1000, 1250, 1500], cl_max: 1.55, induced_factor: 0.044,
-        thrust_weight_available: 0.28, assumption_source: 'user_input + native_cd0', options: { propulsion_type: 'fuel' },
+      assert.ok(r[7].ok, `Engineering MDO closure/tradeoffs failed: ${JSON.stringify(r[7])}`)
+      S.pareto = parseJsonLine(r[7].data.stdout, 'PARETO_JSON:')
+      return ['run_python', {
+        runtime: 'vsp',
+        snapshot_ref: 'blank',
+        code: EVTOL_SUPERSONIC_CODE,
+        label: 'DualMode_eVTOL_WaveDrag',
       }]
     },
-    // 12: Turboprop BSFC IPOPT Pareto + reverse-mode AD (populates wb-svg-pareto!)
+    // 9: Supersonic WaveDrag (Mach 1.4) on dual-mode geometry
     r => {
-      assert.ok(r[11].ok, `Constraint screen failed: ${JSON.stringify(r[11])}`)
-      S.ver = r[11].data?.version ?? (S.ver + 1)
-      return ['design_ledger', {
-        action: 'tradeoff', version: S.ver,
-        study: {
-          propulsion_type: 'fuel', engine_type: 'turboprop', altitude_m: 3000, speed_m_s: 85, duration_s: 7200,
-          payload_mass_kg: 260, ar_bounds: [7.0, 12.0], ws_bounds: [700, 1600], cl_max: 1.55,
-          thrust_weight_available: 0.28, oswald_e: 0.80, empty_weight_fraction: 0.56,
-          propulsive_efficiency: 0.82, reserve_fraction: 0.15, bsfc_kg_kw_hr: 0.30, assumption_source: 'user_input',
-        },
-      }]
-    },
-    // 13: eVTOL dual-mode + supersonic build
-    r => {
-      assert.ok(r[12].ok, `Turboprop tradeoff failed: ${JSON.stringify(r[12])}`)
-      S.ver = r[12].data?.version ?? (S.ver + 1)
-      return ['vsp_python', { snapshot_ref: S.blankRef, code: EVTOL_SUPERSONIC_CODE, label: 'DualMode_eVTOL_WaveDrag' }]
-    },
-    // 14: Supersonic WaveDrag (Mach 1.4) on dual-mode geometry
-    r => {
-      S.dualRef = r[13].data.candidate_ref
-      assert.ok(r[13].data.stdout.includes('DUAL_MODE_OK'))
+      assert.ok(r[8].ok && r[8].data.candidate_ref, `eVTOL dual-mode build failed: ${JSON.stringify(r[8])}`)
+      S.dualRef = r[8].data.candidate_ref
+      assert.ok(r[8].data.stdout.includes('DUAL_MODE_OK'))
       return ['vsp_analyze', {
         snapshot_ref: S.dualRef,
+        reference: { length_unit: 'm' },
         options: { analysis: 'wave_drag', inputs: { Mach: { type: 'double', values: [1.4] } } },
       }]
     },
-    // 15: eVTOL tradeoff verification
     r => {
-      assert.ok(r[14].ok, `WaveDrag failed: ${JSON.stringify(r[14])}`)
-      return ['design_ledger', {
-        action: 'tradeoff', version: S.ver,
-        study: {
-          propulsion_type: 'evtol', altitude_m: 1000, speed_m_s: 55, duration_s: 2400,
-          payload_mass_kg: 180, ar_bounds: [6.0, 11.0], ws_bounds: [400, 1100], cl_max: 1.5,
-          thrust_weight_available: 0.35, oswald_e: 0.78, empty_weight_fraction: 0.52,
-          propulsive_efficiency: 0.80, reserve_fraction: 0.20, battery_specific_energy_wh_kg: 260,
-          hover_disk_loading_pa: 600, figure_of_merit: 0.75, hover_duration_s: 180,
-          cd0: 0.025, assumption_source: 'user_input + evtol_prior',
-        },
-      }]
-    },
-    // 16: Electric fixed-wing tradeoff
-    r => {
-      assert.ok(r[15].ok, `eVTOL tradeoff failed: ${JSON.stringify(r[15])}`)
-      S.ver = r[15].data?.version ?? (S.ver + 1)
-      return ['design_ledger', {
-        action: 'tradeoff', version: S.ver,
-        study: {
-          propulsion_type: 'electric', altitude_m: 1500, speed_m_s: 38, duration_s: 3600,
-          payload_mass_kg: 25, ar_bounds: [8.0, 14.0], ws_bounds: [200, 700], cl_max: 1.45,
-          thrust_weight_available: 0.25, oswald_e: 0.82, empty_weight_fraction: 0.45,
-          propulsive_efficiency: 0.80, reserve_fraction: 0.15, battery_specific_energy_wh_kg: 260,
-          cd0: 0.020, assumption_source: 'user_input + electric_prior',
-        },
-      }]
-    },
-    r => {
-      assert.ok(r[16].ok, `Electric tradeoff failed: ${JSON.stringify(r[16])}`)
-      S.ver = r[16].data?.version ?? (S.ver + 1)
+      assert.ok(r[9].ok, `WaveDrag failed: ${JSON.stringify(r[9])}`)
       return null
     },
   ]
@@ -352,37 +379,72 @@ try {
   const threadData = await waitForThreadDone(baseUrl, activeThreadId, 240_000)
   assert.equal(provider.errors.length, 0, `Scripted provider errors: ${provider.errors.join('; ')}`)
   const projectId = threadData.thread.project_id
-  const tradeoffResults = (threadData.events || [])
-    .filter(e => e.type === 'tool_result' && e.payload?.tool === 'ledger_tradeoff' && e.payload?.ok)
-    .map(e => e.payload.data?.tradeoff)
-  assert.equal(tradeoffResults.length, 3, `Expected 3 Pareto tradeoff results (turboprop/evtol/electric), got ${tradeoffResults.length}`)
-  assert.ok(tradeoffResults[0]?.pareto_front?.length >= 3, 'Turboprop Pareto front too small')
-  assert.ok((tradeoffResults[0]?.sensitivity?.ranked_sensitivities || []).some(s => s.variable === 'bsfc_kg_kw_hr'), 'Missing AD sensitivity on bsfc_kg_kw_hr')
-  assert.ok(tradeoffResults[1]?.pareto_front?.length >= 2, 'eVTOL Pareto front too small')
-  assert.ok(tradeoffResults[2]?.pareto_front?.length >= 2, 'Electric Pareto front too small')
-  console.log(`[E2E-2]    PASS closed loop (project=${projectId}, pareto=[tp:${tradeoffResults[0].pareto_front.length}, evtol:${tradeoffResults[1].pareto_front.length}, elec:${tradeoffResults[2].pareto_front.length}])`)
+  assert.ok(S.pareto?.tp_front >= 3, `Turboprop Pareto front too small: ${JSON.stringify(S.pareto)}`)
+  assert.equal(S.pareto?.tp_has_bsfc_ad, true, 'Missing AD sensitivity on bsfc_kg_kw_hr')
+  assert.ok(S.pareto?.evtol_front >= 2, `eVTOL Pareto front too small: ${JSON.stringify(S.pareto)}`)
+  assert.ok(S.pareto?.elec_front >= 2, `Electric Pareto front too small: ${JSON.stringify(S.pareto)}`)
+  console.log(`[E2E-2]    PASS closed loop (project=${projectId}, pareto=[tp:${S.pareto.tp_front}, evtol:${S.pareto.evtol_front}, elec:${S.pareto.elec_front}])`)
 
-  // Verify ALL 6 pure-SVG decision charts render non-empty SVG primitives in real Chromium!
-  console.log('[E2E-2] 2. Verifying all 6 pure-SVG decision charts in Chromium Engineering Deck...')
-  await page.locator('[data-testid="deck-tab-envelopes"]').click()
-  await page.locator('[data-testid="wb-ledger-refresh"]').click()
-  await delay(1000)
-  const expectedCharts = ['wb-svg-constraint', 'wb-svg-spanwise', 'wb-svg-vn', 'wb-svg-cg-sm', 'wb-svg-dynamics', 'wb-svg-pareto']
-  for (const tid of expectedCharts) {
-    const chart = page.locator(`[data-testid="${tid}"] svg`).first()
-    await chart.waitFor({ state: 'visible', timeout: 15_000 })
-    const shapes = await chart.locator('path, circle, line, rect, polygon, polyline').count()
-    assert.ok(shapes >= 3, `SVG chart ${tid} rendered only ${shapes} primitives`)
-    console.log(`[E2E-2]    PASS ${tid}: ${shapes} SVG primitives`)
+  // 2. Verify persisted backend ledger + Review Package (.zip) HTML inline SVGs (>= 6 charts) + active UI Deck tabs
+  console.log('[E2E-2] 2. Verifying backend ledger, Review Package inline SVGs (>= 6), and active Engineering Deck tabs...')
+  const ledgerNow = await apiJson(baseUrl, `/api/agent3/ledger?project_id=${encodeURIComponent(projectId)}`)
+  assert.ok((ledgerNow.constraint_envelope?.curves?.length ?? 0) >= 2, 'Ledger missing constraint_envelope curves')
+  assert.ok((ledgerNow.buildup?.spanwise_profile?.length ?? 0) >= 2, 'Ledger missing spanwise_profile')
+  assert.ok((ledgerNow.loads_weight?.vn_envelope?.maneuver_positive?.length ?? 0) >= 2, 'Ledger missing V-n envelope')
+  assert.ok((ledgerNow.weight_balance?.cases?.length ?? 0) >= 2, 'Ledger missing weight_balance cases')
+  assert.equal(ledgerNow.dynamics?.status, 'pass', `Ledger dynamics failed: ${JSON.stringify(ledgerNow.dynamics)}`)
+  assert.ok((ledgerNow.tradeoff?.pareto_front?.length ?? 0) >= 3, 'Ledger missing Pareto front')
+  assert.ok((ledgerNow.performance?.payload_range?.points?.length ?? 0) >= 2, 'Ledger missing payload_range')
+  assert.ok((ledgerNow.performance?.climb_ceiling?.profile?.length ?? 0) >= 2, 'Ledger missing climb_ceiling')
+  assert.ok((ledgerNow.performance?.flight_envelope?.points?.length ?? 0) >= 2, 'Ledger missing flight_envelope')
+
+  const revRes = await fetch(new URL(`/api/agent3/projects/${encodeURIComponent(projectId)}/review-package`, baseUrl))
+  assert.equal(revRes.status, 200, `Review package HTTP ${revRes.status}`)
+  const pkg = inspectReviewPackageZip(Buffer.from(await revRes.arrayBuffer()))
+  assert.ok(pkg.svg_count >= 6, `Expected >= 6 inline SVG charts in design_review_report.html, got ${pkg.svg_count}`)
+  const expectedSvgTitles = [
+    'Spanwise Lift Distribution',
+    'V-n Flight Envelope',
+    'CG Excursion vs Neutral Point',
+    'IPOPT Pareto Front',
+    'Payload–Range Envelope',
+    'Rate of Climb vs Altitude',
+    'Altitude–Mach Flight Envelope',
+  ]
+  for (const title of expectedSvgTitles) {
+    assert.ok(pkg.html.includes(title), `Review package HTML missing SVG chart: ${title}`)
   }
+  const svgBlocks = pkg.html.match(/<svg[\s\S]*?<\/svg>/g) || []
+  assert.ok(svgBlocks.length >= 6, `Expected >= 6 SVG blocks, found ${svgBlocks.length}`)
+  for (const [idx, block] of svgBlocks.entries()) {
+    const prims = (block.match(/<(?:path|circle|line|rect|polygon|polyline)\b/g) || []).length
+    assert.ok(prims >= 3, `Review SVG #${idx + 1} rendered only ${prims} primitives`)
+  }
+  console.log(`[E2E-2]    PASS Review Package (${pkg.svg_count} inline SVG charts, ${pkg.verified_files} SHA-256 verified files)`)
 
-  // 2b. Real traditional FLTK GUI VSPAERO sweep -> cryptographic polar_path import (0 extra solver launches)
-  console.log('[E2E-2] 2b. Running real FLTK GUI VSPAERO sweep & zero-solver cryptographic polar_path import...')
+  // Verify active Engineering Deck UI tabs (Aero & Performance + Python Console)
+  await page.locator('[data-testid="deck-tab-aero"]').click()
+  await page.locator('[data-testid="aero-performance-pane"]').waitFor({ state: 'visible', timeout: 15_000 })
+  await page.locator('[data-testid="console-open"]').click()
+  await page.locator('[data-testid="python-deck-pane"]').waitFor({ state: 'visible', timeout: 15_000 })
+  console.log('[E2E-2]    PASS active Engineering Deck UI (deck-tab-aero + console-open)')
+
+  // 2b. Reopen /work/fltk_ref.vsp3, run real traditional FLTK GUI VSPAERO sweep -> cryptographic polar_path import (0 extra solver launches)
+  console.log('[E2E-2] 2b. Reopening /work/fltk_ref.vsp3, running FLTK GUI VSPAERO sweep & zero-solver cryptographic polar_path import...')
+  const wsBtn = page.getByTestId('workspace-open')
+  if (await wsBtn.getAttribute('aria-selected') !== 'true') await wsBtn.click({ force: true })
+  await page.locator('#right-pane-workspace').waitFor({ state: 'visible', timeout: 20_000 })
+  await page.getByTestId('file-row-fltk_ref.vsp3').click()
+  const openDirtyBtn = page.getByTestId('file-open-dirty-confirm-btn')
+  if (await openDirtyBtn.isVisible({ timeout: 2_000 }).catch(() => false)) {
+    await openDirtyBtn.click()
+  }
+  await page.waitForFunction(() => /fltk_ref\.vsp3/.test(document.querySelector('.model-context')?.textContent ?? ''), { timeout: 20_000 })
+
   await clickMenu('Analysis', [/^Aero/, /^VSPAERO\.\.\./])
   const launchBtn = page.getByRole('button', { name: 'Launch Solver', exact: true })
   await launchBtn.waitFor({ timeout: 30_000 })
   await launchBtn.click()
-  const wsBtn = page.getByTestId('workspace-open')
   if (await wsBtn.getAttribute('aria-selected') !== 'true') await wsBtn.click({ force: true })
   await page.locator('#right-pane-workspace').waitFor({ state: 'visible', timeout: 20_000 })
   await page.waitForFunction(() => {
@@ -393,7 +455,7 @@ try {
   await agentBtn.click({ force: true })
   await drawer.waitFor({ state: 'visible', timeout: 20_000 })
   provider.setPlan(receipts => {
-    if (receipts.length === 0) return ['vsp_analyze', { snapshot_ref: S.fltkLiveRef, polar_path: '/work/fltk_ref.polar' }]
+    if (receipts.length === 0) return ['vsp_analyze', { snapshot_ref: '/work/fltk_ref.vsp3', polar_path: '/work/fltk_ref.polar' }]
     assert.ok(receipts[0].ok && receipts[0].data.evidence?.artifact_ref, `FLTK polar import failed: ${JSON.stringify(receipts[0])}`)
     assert.equal(receipts[0].data.solver_launches, 0, `FLTK polar import should not launch solver: ${JSON.stringify(receipts[0])}`)
     assert.equal(receipts[0].data.source, 'fltk_workspace_import')

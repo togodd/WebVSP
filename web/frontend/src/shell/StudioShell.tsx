@@ -95,6 +95,9 @@ export function StudioShell({
 
     if (newlyOpened.length > 0) {
       const newest = newlyOpened[newlyOpened.length - 1]
+      // The engine can finish opening a dialog after the user has already
+      // started composing or moved into the portalled parameter picker.
+      if (document.activeElement?.closest('.composer, .pin-picker, .studio-unified-tab.is-ai')) return
       useLayoutStore.getState().focusParams(newest.id)
     } else if (dockedWindows.length === 0) {
       const st = useLayoutStore.getState()

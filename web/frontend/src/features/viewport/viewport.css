@@ -326,6 +326,7 @@
 
 /* Single Centered Floating Polymorphic Action Pill */
 .vp-action-pill-wrap {
+  width: max-content;
   position: absolute;
   left: 50%;
   bottom: 14px;
@@ -400,6 +401,8 @@
 }
 
 .vp-pill-compare {
+  flex-shrink: 0;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 1px;

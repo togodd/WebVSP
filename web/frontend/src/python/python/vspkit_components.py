@@ -71,6 +71,64 @@ def _parameters(container):
     return {vsp.GetParmName(p): vsp.GetParmVal(p) for p in vsp.FindContainerParmIDs(container)}
 
 
+def fuselage_stations(geom, sample_count=32):
+    """Read fuselage cross-sections as sampled points in the geometry-local frame.
+
+    Returned coordinates come from OpenVSP ComputeXSecPnt and therefore reflect the
+    native section shape and placement; they are not world coordinates. Use them to
+    inspect candidate attachment stations, then verify proposed members with a full
+    render and geometry/contact audit. This is read-only and does not call Update().
+    """
+    gid = _unwrap_geom_id(geom)
+    if gid not in vsp.FindGeoms() or str(vsp.GetGeomTypeName(gid)).upper() != 'FUSELAGE':
+        raise ValueError('fuselage_stations requires an existing native FUSELAGE geometry')
+    if isinstance(sample_count, bool) or not isinstance(sample_count, int) or not 8 <= sample_count <= 128:
+        raise ValueError('sample_count must be an integer in 8..128')
+    surfaces = list(vsp.GetXSecSurfIDVec(gid))
+    if not surfaces:
+        raise ValueError('FUSELAGE has no native XSecSurf')
+
+    def point_row(point):
+        values = (float(point.x()), float(point.y()), float(point.z()))
+        if not all(math.isfinite(value) for value in values):
+            raise ValueError('Native fuselage section returned a non-finite coordinate')
+        return [round(value, 6) for value in values]
+
+    stations = []
+    for surface_index, surf in enumerate(surfaces):
+        for section_index in range(int(vsp.GetNumXSec(surf))):
+            xsec = vsp.GetXSec(surf, section_index)
+            points = [point_row(vsp.ComputeXSecPnt(xsec, i / sample_count)) for i in range(sample_count)]
+            if not points:
+                continue
+            mins = [min(row[axis] for row in points) for axis in range(3)]
+            maxs = [max(row[axis] for row in points) for axis in range(3)]
+            lowest = min(points, key=lambda row: row[2])
+            leftmost = min(points, key=lambda row: row[1])
+            rightmost = max(points, key=lambda row: row[1])
+            stations.append({
+                'surface_index': surface_index,
+                'section_index': section_index,
+                'xsec_id': xsec,
+                'shape': int(vsp.GetXSecShape(xsec)),
+                'width': round(float(vsp.GetXSecWidth(xsec)), 6),
+                'height': round(float(vsp.GetXSecHeight(xsec)), 6),
+                'bounds_local': {'min': mins, 'max': maxs},
+                'lower_surface_point_local': lowest,
+                'leftmost_point_local': leftmost,
+                'rightmost_point_local': rightmost,
+                'sample_points_local': points,
+            })
+    if not stations:
+        raise ValueError('FUSELAGE has no readable native cross-sections')
+    return {
+        'geom_id': gid,
+        'coordinate_frame': 'geometry_local (not world coordinates)',
+        'method': f'OpenVSP ComputeXSecPnt, {sample_count} uniformly spaced samples per closed section',
+        'stations': stations,
+    }
+
+
 def geometry_readback(geom):
     """Native IDs, hierarchy, parameter catalogue and absolute per-surface bounds."""
     geom = _unwrap_geom_id(geom)

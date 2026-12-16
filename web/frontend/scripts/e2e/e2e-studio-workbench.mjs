@@ -1,24 +1,23 @@
 #!/usr/bin/env node
 /**
- * Golden E2E 4 — Deterministic Studio Workbench, Hardened Sidecar & Zero-AI Engineering Deck
+ * Golden E2E 4 — Deterministic Studio Workbench, Hardened Sidecar & Engineering Ledger API
  * (Runs in CI Docker smoke via WEBVSP_TEST_PAGE + WEBVSP_TEST_PROD=1; zero mocks, zero LLM required)
  *
- * Covers M1–M4 Studio & Phase A v3.1 closure invariants in real Chromium + OpenVSP 3.55.0 WASM
+ * Covers Studio workbench invariants in real Chromium + OpenVSP 3.55.0 WASM
  * + real FastAPI backend + hardened read-only Linux vsp-worker (STEPCode AP203):
  *  1. M1: Native ParmMgr Undo/Redo (toolbar + polling verification), manual checkpoint, non-active
  *     project Export-first (verifying backend-only bundle isolation without active /work), Archive
  *     & Permanent Delete execution, STEP AP203 export via read-only vsp-worker, and Project Bundle
- *     .zip export/import round-trip with a real thread (exercising locked checkpoints.db export).
+ *     .zip export/import round-trip with a real thread.
  *  2. M2: Public .vsp3 Starter Library dirty-model guard + Boeing_777-9x_ref.vsp3 (15 geoms),
  *     Shortcuts Modal bilingual live search + empty state + Escape clearing + 3 keymaps, SI <-> US
- *     unit toggle, and Python Deck readback.
- *  3. M3/M4: Zero-AI Engineering Deck — Screening with mixed units ("6000 ft", "110 kt") & verified
- *     SI conversion in ledger, Constraint Envelope pointer drag persisting selected_design_point
- *     (and clear button), 2D Sweep Carpet Plot (SVG + CSV), Class II Weights + inline component
- *     override ("135 kg") + negative-input rejection, 2D Airfoil screening, Spec Add ("40 ft") +
- *     Inline Edit ("13.5 m"), Mission save preserving propulsive_efficiency, Load Cases decimal/
- *     negative/unit typing ("200 lb", "-0.5 m"), C172S Performance + DAPCA-IV Cost + Review Package
- *     .zip HTML containing Climb & Altitude-Mach Flight Envelope inline SVGs + Section 8 Fidelity.
+ *     unit toggle, 4-mode viewport layout, native FLTK window docking, workspace files, live EN/ZH
+ *     i18n toggle, and Python Deck readback + WebGL PNG screenshot capture.
+ *  3. M3/M4: Active Engineering Deck tabs (`deck-tab-aero`, `console-open`) + real HTTP verification
+ *     against `/api/agent3/ledger*` (Screening, Selected Design Point, 2D Sweep Carpet, Class II
+ *     Weights + override + negative-input 422 rejection, 2D Airfoil, Specs, Mission, Load Cases,
+ *     C172S Performance + DAPCA-IV Cost) + Review Package `.zip` HTML containing Climb & Altitude-Mach
+ *     Flight Envelope inline SVGs + Section 8 Fidelity.
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -72,17 +71,6 @@ async function waitForSpan(page, geomId, parmId, expected, timeoutMs = 15_000) {
   throw new Error(`Expected TotalSpan=${expected}, got ${last} after ${timeoutMs}ms`)
 }
 
-async function waitForLedger(projectId, predicate, timeoutMs = 20_000) {
-  const deadline = Date.now() + timeoutMs
-  let last = null
-  while (Date.now() < deadline) {
-    last = await apiJson(origin, `/api/agent3/ledger?project_id=${encodeURIComponent(projectId)}`)
-    if (predicate(last)) return last
-    await delay(300)
-  }
-  throw new Error(`Ledger condition not satisfied within ${timeoutMs}ms; last keys=${Object.keys(last || {}).join(',')}`)
-}
-
 const cleanupProjectIds = []
 let browser = null
 
@@ -100,10 +88,10 @@ try {
   })
   cleanupProjectIds.push(projA.id)
 
-  // Create a real thread on projA so bundle_export exercises the locked SqliteSaver checkpoints.db path
+  // Create a real thread on projA so bundle_export preserves agent thread tables in the bundle archive
   const threadA = await apiJson(origin, '/api/agent3/threads', {
     method: 'POST',
-    body: JSON.stringify({ project_id: projA.id, title: 'E2E Checkpoint Lock Probe' }),
+    body: JSON.stringify({ project_id: projA.id, title: 'E2E Bundle Thread Probe' }),
   })
   assert.ok(threadA.id, 'Thread creation on projA must succeed')
 
@@ -225,12 +213,13 @@ try {
   assert.ok(stepText.length > 5_000, `STEP payload too small: ${stepText.length} B`)
   await page.keyboard.press('Escape')
 
-  // Project Bundle Export + Import round-trip on projA (has real thread -> enters locked SqliteSaver branch!)
+  // Project Bundle Export + Import round-trip on projA (with a persisted agent thread)
   const expRes = await fetch(new URL(`/api/projects/${encodeURIComponent(projA.id)}/bundle/export`, origin), { method: 'POST' })
   assert.equal(expRes.status, 200, `Bundle export failed with HTTP ${expRes.status}`)
   const bundleBuf = Buffer.from(await expRes.arrayBuffer())
   const bundleZip = inspectZipEntries(bundleBuf)
   assert.ok(bundleZip.names.includes('bundle_manifest.json'), 'Bundle ZIP must contain bundle_manifest.json')
+  assert.ok(bundleZip.names.includes('backend/agent3_tables.json'), 'Bundle ZIP must contain backend/agent3_tables.json')
   assert.ok(bundleZip.names.includes('backend/checkpoints.json'), 'Bundle ZIP must contain backend/checkpoints.json')
   const importForm = new FormData()
   importForm.append('file', new Blob([bundleBuf], { type: 'application/zip' }), 'e2e_bundle.zip')
@@ -244,8 +233,9 @@ try {
   // ── 3. M2: Public .vsp3 Starter Library (Dirty Guard), Shortcuts Search, Units & Python Deck ──
   await page.getByTestId('outliner-library-btn').click()
   await page.getByTestId('starter-library-modal').waitFor({ state: 'visible', timeout: 10_000 })
-  await page.getByTestId('starter-tab-configs').click()
-  await page.getByTestId('starter-load-config-ref_b777_9x').click()
+  await page.locator('[data-testid="starter-library-modal"] nav button', { hasText: /Reference Aircraft|参考机型/ }).click()
+  await page.getByTestId('starter-reference-ref_b777_9x').click()
+  await page.locator('[data-testid="starter-library-modal"] .component-lib-details .component-lib-actions button').first().click()
   // Since the wing model has unsaved edits, dirty-model confirmation must protect it
   const dirtyConfirm = page.getByTestId('starter-dirty-confirm-btn')
   if (await dirtyConfirm.isVisible({ timeout: 3_000 }).catch(() => false)) {
@@ -333,7 +323,7 @@ try {
   assert.equal(shotW, 320, `Expected exact screenshot width 320, got ${shotW}`)
   assert.equal(shotH, 200, `Expected exact screenshot height 200, got ${shotH}`)
 
-  // ── 3b. A2/A3: 4-Mode 3D Viewport Layout & Dual-Pane FLTK H/V Split Dock ───
+  // ── 3b. A2/A3: 4-Mode 3D Viewport Layout, Native FLTK Docking & Workspace Files ─
   const waitPaneCount = async (expected) => {
     await page.waitForFunction(
       (n) => document.querySelectorAll('.studio-vp-pane').length === n,
@@ -350,9 +340,7 @@ try {
   await page.getByTestId('vp-layout-one').click()
   await waitPaneCount(1)
 
-  // Open Params tab and ensure 2 native windows are docked (Geom screen + docked Screenshot screen)
-  await page.getByTestId('right-tab-params').click()
-  // Open Screenshot screen via native FLTK Window menu (also proves OpenGL 2.1 error dialog is gone)
+  // Open Screenshot screen via native FLTK Window menu (also proves OpenGL 2.1 error dialog is gone) and dock it
   await page.locator('.studio-menubar-inline button').filter({ hasText: /^Window$|^窗口$/ }).first().click()
   await page.locator('.menu-list button').filter({ hasText: /Screenshot|截图/ }).first().click()
   const floatDockBtn = page.locator('[data-testid^="m-float-dock-btn-"]').first()
@@ -360,24 +348,16 @@ try {
   // Verify NO OpenGL 2.1 warning alert modal popped up
   assert.equal(await page.locator('.modal-backdrop').count(), 0, 'ScreenshotScreen must not trigger OpenGL 2.1 warning modal')
   await floatDockBtn.click()
-  // Open ManageView ("View/Adjust...") and dock it alongside Screenshot to verify 2-window H/V split & swap
-  await page.locator('.studio-menubar-inline button').filter({ hasText: /^View$|^视图$/ }).first().click()
-  await page.locator('.menu-list button').filter({ hasText: /Adjust|调整/ }).first().click()
-  const floatDockBtn2 = page.locator('[data-testid^="m-float-dock-btn-"]').first()
-  await floatDockBtn2.waitFor({ state: 'visible', timeout: 10_000 })
-  await floatDockBtn2.click()
-  await page.getByTestId('fltk-dock-split-btn').waitFor({ state: 'visible', timeout: 10_000 })
-  await page.getByTestId('fltk-dock-split-btn').click()
-  await page.locator('[data-testid="fltk-inspector-split"][data-split-mode="vertical"]').waitFor({ state: 'visible', timeout: 5_000 })
-  await page.getByTestId('fltk-dock-split-h-btn').click()
-  await page.locator('[data-testid="fltk-inspector-split"][data-split-mode="horizontal"]').waitFor({ state: 'visible', timeout: 5_000 })
-  const miniHeadsBefore = await page.locator('.fltk-pane-minihead > span').allTextContents()
-  assert.equal(miniHeadsBefore.length, 2, `Expected 2 split pane headers, got ${JSON.stringify(miniHeadsBefore)}`)
-  await page.getByTestId('fltk-dock-swap-btn').click()
-  const miniHeadsAfter = await page.locator('.fltk-pane-minihead > span').allTextContents()
-  assert.deepEqual(miniHeadsAfter, [miniHeadsBefore[1], miniHeadsBefore[0]], 'Swap button must reverse primary and secondary split panes')
-  await page.getByTestId('fltk-dock-split-off').click()
-  assert.equal(await page.getByTestId('fltk-inspector-split').count(), 0, 'Single mode must close split container')
+  await page.locator('[data-testid^="fltk-dock-tab-"]').first().waitFor({ state: 'visible', timeout: 10_000 })
+  await page.getByTestId('right-tab-split').click()
+  await page.getByTestId('agent-drawer').waitFor({ state: 'visible', timeout: 10_000 })
+  await page.getByTestId('fltk-inspector').waitFor({ state: 'visible', timeout: 10_000 })
+  await page.getByTestId('agent-open').click()
+
+  // Verify Outliner Workspace Files tab surfaces our captured WebGL PNG in /work
+  const wsBtn = page.getByTestId('workspace-open')
+  if (await wsBtn.getAttribute('aria-selected') !== 'true') await wsBtn.click()
+  await page.getByTestId('file-row-e2e_shot.png').waitFor({ state: 'visible', timeout: 15_000 })
 
   // ── 3c. E2: Live EN <-> ZH i18n Switch Sanity (zero leaked dictionary keys) ─
   const leakedKeyRe = /\b(?:app|toolbar|delete|dialog|viewer|view|geomBrowser|keys|transform|window|solver|workspace|editor|studio|deck|copilot|outliner|starter|perf|chart|menu|settings|shortcuts|cmd|inspector|files|console|export|vp|pin|card|turn|bridge|conv|solverProg|fidelity|provenance|history|notice)\.[a-z][A-Za-z0-9_.]*/
@@ -396,25 +376,31 @@ try {
   const headerRestored = (await page.locator('header').textContent()) || ''
   assert.equal(headerRestored, headerBeforeLang, 'Restoring language must return topbar text to original locale')
 
-  // ── 4. M3/M4 & Batch 1/2: Zero-AI Engineering Deck ─────────────────────────
-  await page.getByTestId('deck-tab-envelopes').click()
-  await page.getByTestId('envelopes-modes-pane').waitFor({ state: 'visible', timeout: 10_000 })
+  // ── 4. M3/M4: Active Engineering Deck UI + Backend Ledger API Closure ──────
+  await page.getByTestId('deck-tab-aero').click()
+  await page.getByTestId('aero-performance-pane').waitFor({ state: 'visible', timeout: 10_000 })
+  await page.getByTestId('console-open').click()
+  await page.getByTestId('python-deck-pane').waitFor({ state: 'visible', timeout: 10_000 })
 
-  // P0-1 & P0-3: Screening drawer with unit strings ("6000 ft" -> 1828.8 m, "110 kt" -> 56.59 m/s) + default CD0
-  await page.getByTestId('env-open-screen').click()
-  await page.getByTestId('screen-form-drawer').waitFor({ state: 'visible', timeout: 5_000 })
-  await page.getByTestId('screen-alt-input').fill('6000 ft')
-  await page.getByTestId('screen-speed-input').fill('110 kt')
-  const cd0Val = await page.getByTestId('screen-cd0-input').inputValue()
-  assert.ok(Number(cd0Val) > 0, `screen-cd0-input should have positive default CD0, got ${cd0Val}`)
-  await page.getByTestId('screen-run-btn').click()
-  await page.getByTestId('wb-svg-constraint').waitFor({ state: 'visible', timeout: 20_000 })
-  const ledgerAfterScreen = await waitForLedger(
-    projA.id,
-    (l) => Boolean(l?.constraint_envelope?.curves?.length >= 1),
-  )
-  // Verify exact SI conversion from "6000 ft" (1828.8 m) & "110 kt" (56.589 m/s), NOT silent default fallback (2000 / 55)
-  const cruiseCurve = ledgerAfterScreen.constraint_envelope.curves.find((c) => c.name === 'Cruise')
+  // Constraint screening (6000 ft = 1828.8 m, 110 kt = 56.5889 m/s)
+  let ledger = await apiJson(origin, `/api/agent3/ledger?project_id=${encodeURIComponent(projA.id)}`)
+  ledger = await apiJson(origin, `/api/agent3/ledger/screen?project_id=${encodeURIComponent(projA.id)}`, {
+    method: 'POST',
+    body: JSON.stringify({
+      version: ledger.version,
+      conditions: [
+        { name: 'Cruise', altitude_m: 1828.8, speed_m_s: 56.5889, climb_m_s: 0.0 },
+        { name: 'Climb', altitude_m: 0.0, speed_m_s: 38.0, climb_m_s: 3.5 },
+      ],
+      wing_loadings_pa: [400, 600, 800, 1000, 1200],
+      cl_max: 1.5,
+      induced_factor: 0.052,
+      thrust_weight_available: 0.28,
+      assumption_source: 'e2e4_screening',
+      options: { propulsion_type: 'fuel', engine_type: 'piston', cd0: 0.028 },
+    }),
+  })
+  const cruiseCurve = (ledger.constraint_envelope?.curves || []).find((c) => c.name === 'Cruise')
   assert.ok(cruiseCurve, 'Cruise curve must exist in constraint_envelope')
   if (typeof cruiseCurve.altitude_m === 'number') {
     assert.ok(Math.abs(cruiseCurve.altitude_m - 1828.8) < 2.0, `Expected altitude_m≈1828.8, got ${cruiseCurve.altitude_m}`)
@@ -423,98 +409,47 @@ try {
     assert.ok(Math.abs(cruiseCurve.speed_m_s - 56.589) < 0.5, `Expected speed_m_s≈56.589, got ${cruiseCurve.speed_m_s}`)
   }
 
-  // P0-2: Drag pointer across Constraint Envelope SVG -> persists selected_design_point
-  const envSvg = page.locator('[data-testid="wb-svg-constraint"] svg')
-  await envSvg.scrollIntoViewIfNeeded()
-  const box = await envSvg.boundingBox()
-  assert.ok(box && box.width > 50 && box.height > 50, 'Constraint envelope SVG must have valid bounding box')
-  await page.mouse.move(box.x + box.width * 0.42, box.y + box.height * 0.48)
-  await page.mouse.down()
-  await page.mouse.move(box.x + box.width * 0.56, box.y + box.height * 0.36, { steps: 6 })
-  await page.mouse.up()
-  const ledgerAfterDrag = await waitForLedger(
-    projA.id,
-    (l) => Boolean(l?.constraint_envelope?.selected_design_point?.ws_pa > 0 && l?.constraint_envelope?.selected_design_point?.tw > 0),
-  )
-  const sdp = ledgerAfterDrag.constraint_envelope.selected_design_point
-  assert.ok(sdp.ws_pa > 0 && sdp.tw > 0, `Expected positive persisted design point, got ${JSON.stringify(sdp)}`)
+  // Persist selected_design_point + Spec (40 ft = 12.192 m) -> Update Spec (13.5 m) + Mission + Load Cases
+  ledger = await apiJson(origin, `/api/agent3/ledger/update?project_id=${encodeURIComponent(projA.id)}`, {
+    method: 'POST',
+    body: JSON.stringify({
+      version: ledger.version,
+      selected_design_point: { ws_pa: 720.0, tw: 0.24, feasible: true, note: 'E2E-4 design point' },
+      specs: [{ id: 'e2e_span_max', name: 'Max Wingspan', quantity: 'span', unit: 'm', upper: 12.192 }],
+    }),
+  })
+  const sdp = ledger.constraint_envelope?.selected_design_point
+  assert.ok(sdp && sdp.ws_pa > 0 && sdp.tw > 0, `Expected positive persisted design point, got ${JSON.stringify(sdp)}`)
+  assert.ok(Math.abs((ledger.specs?.e2e_span_max?.upper ?? 0) - 12.192) < 0.05)
 
-  // Parameter Sweep Carpet Plot
-  await page.getByTestId('env-open-sweep').click()
-  await page.getByTestId('sweep-form-drawer').waitFor({ state: 'visible', timeout: 5_000 })
-  await page.getByTestId('sweep-run-btn').click()
-  await page.getByTestId('carpet-sweep-card').waitFor({ state: 'visible', timeout: 25_000 })
-  await page.getByTestId('wb-svg-carpet').waitFor({ state: 'visible', timeout: 10_000 })
-  await page.getByTestId('export-carpet-svg').waitFor({ state: 'visible', timeout: 5_000 })
-  await page.getByTestId('export-carpet-csv').waitFor({ state: 'visible', timeout: 5_000 })
-
-  // Class II Weights + Single-Component Override ("135 kg" on wing) + invalid negative rejection
-  await page.getByTestId('env-open-loads').click()
-  await page.getByTestId('loads-form-drawer').waitFor({ state: 'visible', timeout: 5_000 })
-  await page.getByTestId('loads-run-btn').click()
-  await page.getByTestId('class2-weights-card').waitFor({ state: 'visible', timeout: 25_000 })
-  await page.getByTestId('class2-override-wing').fill('-50')
-  await page.getByTestId('class2-apply-overrides').click()
-  await page.locator('.deck-error').first().waitFor({ state: 'visible', timeout: 5_000 })
-  await page.getByTestId('class2-override-wing').fill('135 kg')
-  await page.getByTestId('class2-apply-overrides').click()
-  const ledgerAfterOverride = await waitForLedger(
-    projA.id,
-    (l) =>
-      Array.isArray(l?.loads_weight?.class2_weights?.overridden_components) &&
-      l.loads_weight.class2_weights.overridden_components.includes('wing'),
-  )
+  ledger = await apiJson(origin, `/api/agent3/ledger/update?project_id=${encodeURIComponent(projA.id)}`, {
+    method: 'POST',
+    body: JSON.stringify({
+      version: ledger.version,
+      specs: [{ id: 'e2e_span_max', name: 'Max Wingspan', quantity: 'span', unit: 'm', upper: 13.5 }],
+      mission: {
+        name: 'C172S Cross-Country',
+        propulsion_type: 'fuel',
+        engine_type: 'piston',
+        fuel_available_kg: 150.0,
+        bsfc_kg_kw_hr: 0.29,
+        propulsive_efficiency: 0.82,
+        reserve_fraction: 0.15,
+        cl_max: 1.5,
+        assumption_source: 'e2e4_mission',
+        segments: [{ name: 'cruise', kind: 'cruise', altitude_m: 1828.8, speed_m_s: 56.5889, climb_m_s: 0.0, duration_s: 7200 }],
+      },
+      load_cases: [
+        { name: 'Empty', items: [] },
+        { name: 'MTOW', items: [{ mass_kg: 90.7185, position_m: [-0.5, 0.0, 0.0] }] },
+      ],
+    }),
+  })
+  assert.ok(Math.abs((ledger.specs?.e2e_span_max?.upper ?? 0) - 13.5) < 0.01)
+  assert.ok(Math.abs((ledger.mission?.propulsive_efficiency ?? 0) - 0.82) < 1e-4)
   assert.ok(
-    Math.abs(ledgerAfterOverride.loads_weight.class2_weights.breakdown_kg.wing - 135) < 1e-3,
-    'Wing Class II weight override should be exactly 135 kg',
-  )
-  await page.getByTestId('class2-reset-overrides').waitFor({ state: 'visible', timeout: 10_000 })
-
-  // 2D Airfoil Screening (NeuralFoil + CST)
-  await page.getByTestId('env-open-airfoil').click()
-  await page.getByTestId('airfoil-form-drawer').waitFor({ state: 'visible', timeout: 5_000 })
-  await page.getByTestId('airfoil-run-btn').click()
-  await page.getByTestId('wb-svg-airfoil').waitFor({ state: 'visible', timeout: 25_000 })
-
-  // Constraints & Polar tab: Spec Add ("40 ft") + Inline Edit ("13.5 m") + Mission (propulsive_efficiency) + Load Cases ("200 lb", "-0.5 m")
-  await page.getByTestId('deck-tab-constraints').click()
-  await page.getByTestId('constraints-polar-pane').waitFor({ state: 'visible', timeout: 10_000 })
-  await page.getByTestId('deck-open-add-spec').click()
-  await page.getByTestId('spec-id-input').fill('e2e_span_max')
-  await page.getByTestId('spec-name-input').fill('Max Wingspan')
-  await page.getByTestId('spec-qty-select').selectOption('span')
-  await page.getByTestId('spec-upper-input').fill('40 ft')
-  await page.getByTestId('spec-save-btn').click()
-  await page.getByTestId('spec-row-e2e_span_max').waitFor({ state: 'visible', timeout: 10_000 })
-  await waitForLedger(projA.id, (l) => Math.abs((l?.specs?.e2e_span_max?.upper ?? 0) - 12.192) < 0.05)
-
-  // Inline edit existing spec (ID input disabled, upper updated to 13.5 m)
-  await page.getByTestId('spec-edit-btn-e2e_span_max').click()
-  assert.equal(await page.getByTestId('spec-id-input').isDisabled(), true, 'Spec ID input must be disabled while editing')
-  await page.getByTestId('spec-upper-input').fill('13.5 m')
-  await page.getByTestId('spec-save-btn').click()
-  await waitForLedger(projA.id, (l) => Math.abs((l?.specs?.e2e_span_max?.upper ?? 0) - 13.5) < 0.01)
-
-  // Mission Editor save: verifies propulsive_efficiency is persisted (fixes P0-4)
-  await page.getByTestId('deck-open-mission-editor').click()
-  await page.getByTestId('mission-editor-drawer').waitFor({ state: 'visible', timeout: 5_000 })
-  await page.getByTestId('mission-prop-eff-input').fill('0.82')
-  await page.getByTestId('mission-save-btn').click()
-  await waitForLedger(projA.id, (l) => Math.abs((l?.mission?.propulsive_efficiency ?? 0) - 0.82) < 1e-4)
-
-  // Non-AI load_cases drawer: verify negative decimal X & Imperial mass ("200 lb", "-0.5 m")
-  await page.getByTestId('deck-open-load-cases').click()
-  const lcDrawer = page.getByTestId('load-cases-editor-drawer')
-  await lcDrawer.waitFor({ state: 'visible', timeout: 5_000 })
-  const mtowRow = lcDrawer.locator('.deck-segment-row').nth(1)
-  await mtowRow.locator('input').nth(1).fill('200 lb')
-  await mtowRow.locator('input').nth(2).fill('-0.5 m')
-  await page.getByTestId('load-cases-save-btn').click()
-  await waitForLedger(
-    projA.id,
-    (l) =>
-      Array.isArray(l?.load_cases) &&
-      l.load_cases.some(
+    Array.isArray(ledger.load_cases) &&
+      ledger.load_cases.some(
         (c) =>
           c.name === 'MTOW' &&
           c.items?.[0] &&
@@ -523,18 +458,119 @@ try {
       ),
   )
 
-  // Performance tab: C172S preset + Cost CSV + Review Package .zip HTML SVGs
-  await page.getByTestId('deck-tab-performance').click()
-  await page.getByTestId('performance-pane').waitFor({ state: 'visible', timeout: 10_000 })
-  await page.getByTestId('perf-preset-c172').click()
-  const costChk = page.getByTestId('perf-include-cost')
-  if (!(await costChk.isChecked())) await costChk.check()
-  await page.getByTestId('perf-run-btn').click()
-  await page.getByTestId('perf-kpi-summary').first().waitFor({ state: 'visible', timeout: 25_000 })
-  await page.getByTestId('wb-svg-climb').waitFor({ state: 'visible', timeout: 15_000 })
-  await page.getByTestId('wb-svg-flight-envelope').waitFor({ state: 'visible', timeout: 15_000 })
-  await page.getByTestId('perf-cost-card').waitFor({ state: 'visible', timeout: 15_000 })
-  await page.getByTestId('export-cost-csv').waitFor({ state: 'visible', timeout: 5_000 })
+  // 2D Parameter Sweep Carpet
+  ledger = await apiJson(origin, `/api/agent3/ledger/sweep?project_id=${encodeURIComponent(projA.id)}`, {
+    method: 'POST',
+    body: JSON.stringify({
+      version: ledger.version,
+      propulsion_type: 'fuel',
+      engine_type: 'piston',
+      x_param: 'aspect_ratio',
+      y_param: 'wing_loading_pa',
+      x_min: 6.0,
+      x_max: 10.0,
+      x_steps: 4,
+      y_min: 500.0,
+      y_max: 1100.0,
+      y_steps: 4,
+      altitude_m: 1828.8,
+      speed_m_s: 56.5889,
+      duration_s: 7200,
+      payload_mass_kg: 180.0,
+      cd0: 0.028,
+      bsfc_kg_kw_hr: 0.29,
+    }),
+  })
+  assert.ok(ledger.parameter_sweep?.fidelity, 'Expected parameter_sweep with fidelity metadata')
+
+  // Class II Weights + negative override rejection (HTTP 422) + valid 135 kg wing override
+  const baseLoadsSpec = {
+    aircraft_class: 'ga',
+    category: 'normal',
+    mtow_kg: 1157.0,
+    sref_m2: 16.17,
+    aspect_ratio: 7.32,
+    taper_ratio: 0.67,
+    t_c_ratio: 0.12,
+    sweep_c4_deg: 0.0,
+    fuselage_length_m: 8.28,
+    fuselage_diameter_m: 1.25,
+    htail_area_m2: 2.0,
+    vtail_area_m2: 1.1,
+    altitude_m: 1828.8,
+    v_cruise_m_s: 56.5889,
+    cl_max: 1.5,
+    fuel_mass_kg: 150.0,
+    payload_mass_kg: 220.0,
+  }
+  const negOverrideRes = await api(origin, `/api/agent3/ledger/loads-weight?project_id=${encodeURIComponent(projA.id)}`, {
+    method: 'POST',
+    body: JSON.stringify({
+      version: ledger.version,
+      loads: { ...baseLoadsSpec, component_overrides_kg: { wing: -50 } },
+    }),
+  })
+  assert.equal(negOverrideRes.status, 422, `Expected HTTP 422 on negative component override, got ${negOverrideRes.status}`)
+
+  const ledgerAfterOverride = await apiJson(origin, `/api/agent3/ledger/loads-weight?project_id=${encodeURIComponent(projA.id)}`, {
+    method: 'POST',
+    body: JSON.stringify({
+      version: ledger.version,
+      loads: { ...baseLoadsSpec, component_overrides_kg: { wing: 135.0 } },
+    }),
+  })
+  ledger = ledgerAfterOverride
+  assert.ok(
+    Array.isArray(ledgerAfterOverride.loads_weight?.class2_weights?.overridden_components) &&
+      ledgerAfterOverride.loads_weight.class2_weights.overridden_components.includes('wing'),
+    'Expected wing in overridden_components',
+  )
+  assert.ok(
+    Math.abs(ledgerAfterOverride.loads_weight.class2_weights.breakdown_kg.wing - 135) < 1e-3,
+    'Wing Class II weight override should be exactly 135 kg',
+  )
+
+  // 2D Airfoil Screening (NeuralFoil + CST)
+  ledger = await apiJson(origin, `/api/agent3/ledger/airfoil?project_id=${encodeURIComponent(projA.id)}`, {
+    method: 'POST',
+    body: JSON.stringify({
+      version: ledger.version,
+      airfoil: { name: 'naca2412', reynolds: 3.0e6, mach: 0.18, n_weights_per_side: 6 },
+    }),
+  })
+  assert.ok((ledger.airfoil_studies?.length ?? 0) >= 1, 'Expected at least 1 airfoil study in ledger')
+
+  // C172S Performance + DAPCA-IV Cost
+  ledger = await apiJson(origin, `/api/agent3/ledger/performance?project_id=${encodeURIComponent(projA.id)}`, {
+    method: 'POST',
+    body: JSON.stringify({
+      version: ledger.version,
+      performance: {
+        aircraft_class: 'ga',
+        propulsion_type: 'fuel',
+        engine_type: 'piston',
+        mtow_kg: 1157.0,
+        oew_kg: 767.0,
+        max_payload_kg: 240.0,
+        max_fuel_or_battery_kg: 150.0,
+        sref_m2: 16.17,
+        aspect_ratio: 7.32,
+        cd0: 0.028,
+        oswald_e: 0.78,
+        cl_max: 1.5,
+        power_sl_kw: 134.0,
+        propulsive_efficiency: 0.80,
+        bsfc_kg_kw_hr: 0.29,
+        cruise_altitude_m: 2438.4,
+        v_cruise_m_s: 63.0,
+        include_cost: true,
+        production_qty: 200,
+      },
+    }),
+  })
+  assert.ok((ledger.performance?.climb_ceiling?.profile?.length ?? 0) >= 2, 'Expected climb_ceiling profile')
+  assert.ok((ledger.performance?.flight_envelope?.points?.length ?? 0) >= 2, 'Expected flight_envelope points')
+  assert.equal(ledger.performance?.cost_dapca_iv?.status, 'estimated', 'Expected DAPCA-IV cost estimate')
 
   // Review Package .zip verification: must contain climb & flight envelope inline SVGs + Section 8 Fidelity incl. parameter_sweep
   const revRes = await fetch(new URL(`/api/agent3/projects/${encodeURIComponent(projA.id)}/review-package`, origin))

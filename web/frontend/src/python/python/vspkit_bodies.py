@@ -160,6 +160,7 @@ def set_mass_props(geom_id, mass_kg=None, density=None, mass_area=None, cg=None,
     (world X = 6.0 + 1.2 = 7.2 m), NEVER `cg=[7.2, 0.0, 0.0]`.
     Pass `mass_kg` for whole-component PointMass (split automatically across symmetry copies),
     or `density` / `mass_area` for distributed mass. `cg` accepts `[x, y, z]` or `{"x", "y", "z"}` in native model units.
+    If `cg` is omitted, the existing local CG is preserved and returned from native readback.
     """
     if isinstance(geom_id, dict) and 'geom_ids' in geom_id:
         ids = geom_id['geom_ids']
@@ -231,7 +232,15 @@ def set_mass_props(geom_id, mass_kg=None, density=None, mass_area=None, cg=None,
         parameters = {name: _parm(geom_id, name, 'Mass_Props') for name in requests}
         actuals = _write_parms_many([(parm, requests[name]) for name, parm in parameters.items()])
         actual = dict(zip(parameters.keys(), actuals, strict=False))
-    cg_local = [actual.get('CGx', 0.0), actual.get('CGy', 0.0), actual.get('CGz', 0.0)]
+    cg_names = ('CGx', 'CGy', 'CGz')
+    if cg is None:
+        cg_readback = _get_many(geom_id, [(name, 'Mass_Props') for name in cg_names])
+    else:
+        cg_readback = {('Mass_Props', name): actual.get(name) for name in cg_names}
+    cg_local = [cg_readback.get(('Mass_Props', name)) for name in cg_names]
+    if any(type(value) not in (int, float) or not math.isfinite(value) for value in cg_local):
+        raise ValueError('Unable to read back all three local CG coordinates from native Mass_Props')
+    cg_local = [float(value) for value in cg_local]
     warnings = []
     try:
         x_rel = float(_api('GetParmVal')(_parm(geom_id, 'X_Rel_Location', 'XForm')))
@@ -297,6 +306,71 @@ def add_pod(name, length, max_width=None, x=0.0, y=0.0, z=0.0, sym="none", paren
     _set_many(g, items)
     _api("Update")()
     return {"geom_id": g, "id": g, "name": name, "copies": _geometry_copies(g), "bbox": _mirrored_bbox_readback(g)}
+
+
+def add_strut_between(name, start, end, diameter, parent=""):
+    """Add a streamlined structural member whose centerline runs from start to end.
+
+    `start` and `end` are finite XYZ points in the parent coordinate frame (world
+    coordinates when parent is omitted). OpenVSP POD geometry grows from its origin
+    along local +X; this helper computes the required native XForm rotation so callers
+    do not have to guess Euler angles. The returned receipt contains native world-space
+    surface endpoint readback; root-level requests are checked against it before return.
+    Parent-attached requests report their resulting world points but still need the full
+    model/contact audit. This is conceptual support geometry, not structural sizing.
+    """
+    if not isinstance(start, (list, tuple)) or len(start) != 3 or not isinstance(end, (list, tuple)) or len(end) != 3:
+        raise ValueError('start and end must each contain three finite coordinates')
+    a = [float(value) if not isinstance(value, bool) else float('nan') for value in start]
+    b = [float(value) if not isinstance(value, bool) else float('nan') for value in end]
+    if not all(math.isfinite(value) for value in a + b):
+        raise ValueError('start and end must each contain three finite coordinates')
+    d = float(diameter) if not isinstance(diameter, bool) else float('nan')
+    if not math.isfinite(d) or d <= 0:
+        raise ValueError('diameter must be a finite positive value in model units')
+    delta = [b[i] - a[i] for i in range(3)]
+    length = math.sqrt(sum(value * value for value in delta))
+    if not math.isfinite(length) or length <= 1e-8:
+        raise ValueError('strut endpoints must be distinct')
+    if d > 2.0 * length:
+        raise ValueError('strut diameter cannot exceed twice its centerline length')
+    transverse = math.hypot(delta[1], delta[2])
+    # Geom::ComposeModelMatrix post-multiplies Rx * Ry * Rz, and a POD's
+    # centerline is local +X. Choose Rz=0, then solve Rx * Ry * (+X) = delta/length.
+    # A rotation about X alone cannot pitch the POD axis; the previous formula
+    # silently left every strut horizontal in Z.
+    rotate_x = math.degrees(math.atan2(delta[1], -delta[2])) if transverse > 1e-10 else 0.0
+    rotate_y = math.degrees(math.atan2(transverse, delta[0]))
+    rotate_z = 0.0
+    receipt = add_pod(
+        name, length=length, diameter=d, x=a[0], y=a[1], z=a[2],
+        sym='none', parent=parent, rotate_x=rotate_x, rotate_y=rotate_y, rotate_z=rotate_z,
+    )
+    expected = {key: float(value) for key, value in zip(('X_Rel_Location', 'Y_Rel_Location', 'Z_Rel_Location'), a, strict=True)}
+    expected.update({'X_Rel_Rotation': rotate_x, 'Y_Rel_Rotation': rotate_y, 'Z_Rel_Rotation': rotate_z})
+    actual = _xform_readback(receipt['geom_id'])
+    for key, value in expected.items():
+        if not math.isclose(float(actual[key]), value, rel_tol=1e-7, abs_tol=1e-7):
+            raise ValueError(f'Strut native pose readback mismatch for {key}: requested {value}, got {actual[key]}')
+    surface_points = _api('CompVecPnt01')(receipt['geom_id'], 0, [0.0, 1.0], [0.0, 0.0])
+    if len(surface_points) != 2:
+        raise ValueError('Strut native centerline endpoint readback returned an incomplete result')
+    actual_start, actual_end = (_vec3_to_list(point) for point in surface_points)
+    if not parent:
+        for label, requested, readback in (('start', a, actual_start), ('end', b, actual_end)):
+            if any(not math.isclose(got, want, rel_tol=1e-7, abs_tol=1e-5) for got, want in zip(readback, requested, strict=True)):
+                raise ValueError(f'Strut native centerline {label} mismatch: requested {requested}, got {readback}')
+    receipt.update({
+        'start': [round(value, 6) for value in a],
+        'end': [round(value, 6) for value in b],
+        'centerline_length': round(length, 6),
+        'diameter': round(d, 6),
+        'rotation_deg': {'X': round(rotate_x, 6), 'Y': round(rotate_y, 6), 'Z': round(rotate_z, 6)},
+        'centerline_readback_world': {'start': [round(value, 9) for value in actual_start], 'end': [round(value, 9) for value in actual_end]},
+        'endpoint_verification': 'native surface endpoints match requested world coordinates' if not parent else 'native world endpoints read back; parent-frame equivalence not asserted',
+        'endpoint_semantics': 'requested parent-frame centerline endpoints; verify geometric contact in the full-model audit',
+    })
+    return receipt
 
 
 add_boom = add_pod

@@ -158,6 +158,7 @@ export async function computeCompMass(
     })
     output.mass_properties = {
       mass_kg: mass,
+      mass_set: massSet,
       cg,
       total_volume: totalVolume,
       length_unit: options.length_unit,

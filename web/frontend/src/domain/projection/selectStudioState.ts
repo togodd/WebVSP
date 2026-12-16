@@ -42,7 +42,6 @@ export interface ActionPillSpec {
   visible: boolean
   tone: ActionPillTone
   label: string
-  detail?: string
   primaryAction?:
     | 'apply'
     | 'save_copy'
@@ -58,7 +57,7 @@ export interface ActionPillSpec {
     | 'inspect_live'
     | 'open_constraints'
   primaryLabel?: string
-  secondaryAction?: 'save_copy' | 'save_and_open' | 'clear_candidate' | 'open_constraints' | 'apply_anyway' | 'focus_ai'
+  secondaryAction?: 'save_copy' | 'save_and_open' | 'clear_candidate' | 'open_constraints' | 'focus_ai'
   secondaryLabel?: string
   showCompareToggle?: boolean
 }
@@ -161,12 +160,16 @@ export function selectStudioState(input: StudioProjectionInput): StudioSnapshot 
 
   // 11-state strict priority resolution
   const transportOffline = Boolean(agentConnected && runActive && !bridgeConnected && !sseConnected)
+  // A reloaded thread can carry the previous tab's HOST_OFFLINE after the new bridge is ready.
+  const waitingBrowser = task?.status === 'waiting_browser' && !runActive
+  const browserReady = agentConnected && bridgeConnected && engineConnected
+  const error = waitingBrowser && browserReady && lastError?.kind === 'HOST_OFFLINE' ? null : lastError
   let phase: StudioPhase
-  if (!engineConnected || lastError?.kind === 'HOST_OFFLINE' || transportOffline) {
+  if (!engineConnected || error?.kind === 'HOST_OFFLINE' || transportOffline || (waitingBrowser && !browserReady)) {
     phase = 'offline'
-  } else if (lastError?.kind === 'OUTCOME_UNKNOWN') {
+  } else if (error?.kind === 'OUTCOME_UNKNOWN') {
     phase = 'error_unknown'
-  } else if (lastError) {
+  } else if (error) {
     phase = 'error_recoverable'
   } else if (pendingApprovals.length > 0) {
     phase = 'approval'
@@ -174,7 +177,7 @@ export function selectStudioState(input: StudioProjectionInput): StudioSnapshot 
     phase = 'question'
   } else if (runActive) {
     phase = 'running'
-  } else if (task?.status === 'paused' || task?.status === 'suspended') {
+  } else if (waitingBrowser || task?.status === 'paused' || task?.status === 'suspended') {
     phase = 'paused'
   } else if (undo && (!hasCandidate || candidateOpened)) {
     phase = 'applied'

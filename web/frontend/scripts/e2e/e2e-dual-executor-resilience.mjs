@@ -7,7 +7,7 @@
  *  - WEBVSP_TEST_PAGE: same-origin WebVSP + Agent URL (with Native Sidecar active when
  *    WEBVSP_NATIVE_WORKER_URL is configured, or auto-checked against local sidecar URL)
  *  - Optional WEBVSP_NATIVE_HOST_URL (default http://127.0.0.1:18199) for direct parity oracle
- *  - Optional WEBVSP_COMPOSE_PROJECT to test real `docker compose restart agent` persistence
+ *  - Optional WEBVSP_COMPOSE_PROJECT to test real `docker compose restart webvsp` persistence
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -126,7 +126,12 @@ try {
       const r = await step(k, () => api.runIsolatedNativeAnalysis(src, opts, { timeoutMs: 180_000 }))
       extra[k] = { ok: true, products: r.products.map(p => ({ name: p.name, size: p.bytes.byteLength })) }
     }
-    const edited = await step('edit', () => api.buildIsolatedDesign(src, [{ kind: 'set_parameter', target: { geometry_id: wingId }, parameter: { group: 'WingGeom', name: 'TotalSpan' }, value: 11.8 }], { timeoutMs: 120_000 }))
+    const edited = await step('edit', () => api.runIsolatedPython(
+      src,
+      `import openvsp as vsp\nvsp.SetParmVal(vsp.FindParm(${JSON.stringify(wingId)}, "TotalSpan", "WingGeom"), 11.8)\nvsp.Update()`,
+      'parity-edit',
+      { max_solver_launches: 0, solver: false, timeoutMs: 120_000 },
+    ))
     const inspected = await step('inspect', () => api.inspectIsolatedDesign({ bytes: edited.bytes, name: 'edited' }, { geometry_id: wingId, parameter_names: ['TotalSpan'], offset: 0, limit: 10 }))
     let text = ''
     for (const b of built.bytes) text += String.fromCharCode(b)
@@ -137,10 +142,10 @@ try {
       editedSpan: inspected.parameters?.find(p => p.name === 'TotalSpan')?.value,
     }
   }, AIRCRAFT_CODE)
-  assert.ok(Math.abs(wasmBundle.editedSpan - 11.8) < 1e-4, `WASM vsp_edit span mismatch: ${wasmBundle.editedSpan}`)
+  assert.ok(Math.abs(wasmBundle.editedSpan - 11.8) < 1e-4, `WASM python edit span mismatch: ${wasmBundle.editedSpan}`)
   assert.ok(wasmBundle.extra.blade_element.products.some(p => p.name.endsWith('.bem') && p.size > 0))
   assert.ok(wasmBundle.extra.export_cad.products.some(p => p.name.endsWith('.stl') && p.size > 0))
-  console.log(`[E2E-3]    PASS Browser WASM 4-batch (${wasmBundle.wasmWallMs} ms) + 7 extra modalities + vsp_edit`)
+  console.log(`[E2E-3]    PASS Browser WASM 4-batch (${wasmBundle.wasmWallMs} ms) + 7 extra modalities + python edit`)
 
   if (nativeHostUrl) {
     const tNat = performance.now()
@@ -179,16 +184,18 @@ try {
     ]) {
       await runSidecar('native_analysis', { ...baseArgs, options: opts })
     }
-    const nedit = await runSidecar('candidate_create', {
-      ...baseArgs, operations: [{ kind: 'set_parameter', target: { geometry_id: wasmBundle.wingId }, parameter: { group: 'WingGeom', name: 'TotalSpan' }, value: 11.8 }],
+    const nedit = await runSidecar('python', {
+      ...baseArgs,
+      code: `import openvsp as vsp\nvsp.SetParmVal(vsp.FindParm(${JSON.stringify(wasmBundle.wingId)}, "TotalSpan", "WingGeom"), 11.8)\nvsp.Update()`,
+      max_solver_launches: 0,
     })
     const ninsp = await runSidecar('candidate_inspect', {
       snapshot_sha256: nedit.snapshot_sha256, snapshot_base64: nedit.snapshot_base64,
       query: { geometry_id: wasmBundle.wingId, parameter_names: ['TotalSpan'], offset: 0, limit: 10 },
     })
     const natSpan = ninsp.parameters?.find(p => p.name === 'TotalSpan')?.value
-    assert.ok(Math.abs(natSpan - wasmBundle.editedSpan) < 1e-6, `vsp_edit parity mismatch: ${natSpan} vs ${wasmBundle.editedSpan}`)
-    console.log(`[E2E-3]    PASS Native Sidecar parity (WASM ${wasmBundle.wasmWallMs} ms vs Native ${nativeWallMs} ms; |dCL|=${Math.abs(wasmCL - natCL).toExponential(1)}, all 12 modalities + vsp_edit matched!)`)
+    assert.ok(Math.abs(natSpan - wasmBundle.editedSpan) < 1e-6, `run_python edit parity mismatch: ${natSpan} vs ${wasmBundle.editedSpan}`)
+    console.log(`[E2E-3]    PASS Native Sidecar parity (WASM ${wasmBundle.wasmWallMs} ms vs Native ${nativeWallMs} ms; |dCL|=${Math.abs(wasmCL - natCL).toExponential(1)}, all 12 modalities + python edit matched!)`)
   } else {
     console.log('[E2E-3]    (WEBVSP_NATIVE_HOST_URL unset — skipped direct Sidecar parity comparison)')
   }
@@ -204,14 +211,55 @@ try {
 
   const T = {}
   const treeSteps = [
-    () => ['workspace', { action: 'freeze_blank', name: 'blank' }],
-    r => { T.blank = r[0].data.base_ref; return ['vsp_python', { snapshot_ref: T.blank, code: AIRCRAFT_CODE, label: 'Baseline', decision_note: 'Baseline 11.2m' }] },
-    r => { T.base = r[1].data.candidate_ref; return ['design_ledger', { action: 'update', version: 0, baseline_ref: T.base, length_unit: 'm', decision_note: 'Baseline 11.2m' }] },
-    r => { T.ver = r[2].data.version; return ['vsp_python', { snapshot_ref: T.base, code: 'import vspkit as vk, openvsp as vsp\nw=next(g for g in vsp.FindGeoms() if vsp.GetGeomName(g)=="MainWing")\nvsp.SetParmVal(w,"TotalSpan","WingGeom",12.4); vsp.Update()', label: 'BranchA_HighAR', decision_note: 'High-AR 12.4m branch' }] },
-    r => { T.branchA = r[3].data.candidate_ref; return ['design_ledger', { action: 'update', version: T.ver, baseline_ref: T.branchA, length_unit: 'm', parent_candidate_id: T.base, decision_note: 'High-AR 12.4m branch' }] },
-    r => { T.ver = r[4].data.version; return ['vsp_python', { snapshot_ref: T.base, code: 'import vspkit as vk, openvsp as vsp\nw=next(g for g in vsp.FindGeoms() if vsp.GetGeomName(g)=="MainWing")\nvsp.SetParmVal(w,"TotalSpan","WingGeom",10.2); vsp.Update()', label: 'BranchB_Compact', decision_note: 'Compact 10.2m branch' }] },
-    r => { T.branchB = r[5].data.candidate_ref; return ['design_ledger', { action: 'update', version: T.ver, baseline_ref: T.branchB, length_unit: 'm', parent_candidate_id: T.base, decision_note: 'Compact 10.2m branch' }] },
-    () => null,
+    () => ['run_python', { runtime: 'vsp', snapshot_ref: 'blank', code: AIRCRAFT_CODE, label: 'Baseline', decision_note: 'Baseline 11.2m' }],
+    r => {
+      assert.ok(r[0].ok && r[0].data.candidate_ref, `Baseline build failed: ${JSON.stringify(r[0])}`)
+      T.base = r[0].data.candidate_ref
+      return ['run_python', {
+        runtime: 'engineering',
+        code: `import aerolib as al\nal.ledger.update(baseline_ref=${JSON.stringify(T.base)}, length_unit="m", decision_note="Baseline 11.2m")`,
+      }]
+    },
+    r => {
+      assert.ok(r[1].ok, `Baseline ledger update failed: ${JSON.stringify(r[1])}`)
+      return ['run_python', {
+        runtime: 'vsp',
+        snapshot_ref: T.base,
+        code: 'import openvsp as vsp\nw=next(g for g in vsp.FindGeoms() if vsp.GetGeomName(g)=="MainWing")\nvsp.SetParmVal(w,"TotalSpan","WingGeom",12.4); vsp.Update()',
+        label: 'BranchA_HighAR',
+        decision_note: 'High-AR 12.4m branch',
+      }]
+    },
+    r => {
+      assert.ok(r[2].ok && r[2].data.candidate_ref, `BranchA build failed: ${JSON.stringify(r[2])}`)
+      T.branchA = r[2].data.candidate_ref
+      return ['run_python', {
+        runtime: 'engineering',
+        code: `import aerolib as al\nal.ledger.update(baseline_ref=${JSON.stringify(T.branchA)}, length_unit="m", parent_candidate_id=${JSON.stringify(T.base)}, decision_note="High-AR 12.4m branch")`,
+      }]
+    },
+    r => {
+      assert.ok(r[3].ok, `BranchA ledger update failed: ${JSON.stringify(r[3])}`)
+      return ['run_python', {
+        runtime: 'vsp',
+        snapshot_ref: T.base,
+        code: 'import openvsp as vsp\nw=next(g for g in vsp.FindGeoms() if vsp.GetGeomName(g)=="MainWing")\nvsp.SetParmVal(w,"TotalSpan","WingGeom",10.2); vsp.Update()',
+        label: 'BranchB_Compact',
+        decision_note: 'Compact 10.2m branch',
+      }]
+    },
+    r => {
+      assert.ok(r[4].ok && r[4].data.candidate_ref, `BranchB build failed: ${JSON.stringify(r[4])}`)
+      T.branchB = r[4].data.candidate_ref
+      return ['run_python', {
+        runtime: 'engineering',
+        code: `import aerolib as al\nal.ledger.update(baseline_ref=${JSON.stringify(T.branchB)}, length_unit="m", parent_candidate_id=${JSON.stringify(T.base)}, decision_note="Compact 10.2m branch")`,
+      }]
+    },
+    r => {
+      assert.ok(r[5].ok, `BranchB ledger update failed: ${JSON.stringify(r[5])}`)
+      return null
+    },
   ]
   provider.setPlan(receipts => { const fn = treeSteps[receipts.length]; return fn ? fn(receipts) : null })
 
@@ -221,29 +269,42 @@ try {
   for (let i = 0; i < 40 && !activeThreadId; i++) await delay(250)
   assert.ok(activeThreadId)
   const done1 = await waitForThreadDone(baseUrl, activeThreadId, 180_000)
+  assert.equal(provider.errors.length, 0, `Scripted provider errors: ${provider.errors.join('; ')}`)
   const projectId = done1.thread.project_id
 
-  // Verify DesignTreeView in Chromium UI: 3 nodes, 2-node diff, one-click rollback to Branch A
-  await page.locator('[data-testid="deck-tab-tree"]').click()
-  await page.locator('[data-testid="wb-ledger-refresh"]').click()
-  await page.locator('[data-testid="wb-design-tree"]').waitFor({ state: 'visible', timeout: 15_000 })
-  await page.locator(`[data-testid="wb-tree-node-${T.branchA}"]`).click()
-  await page.locator(`[data-testid="wb-tree-node-${T.branchB}"]`).click()
-  await page.locator('[data-testid="wb-design-tree-diff"]').waitFor({ state: 'visible', timeout: 5_000 })
-  await page.locator(`[data-testid="wb-tree-rollback-${T.branchA}"]`).click()
-  await delay(1000)
-  const afterRollback = await apiJson(baseUrl, `/api/agent3/ledger?project_id=${encodeURIComponent(projectId)}`)
+  // Verify Design Tree lineage, node comparison & rollback via backend ledger API
+  const ledgerBeforeRollback = await apiJson(baseUrl, `/api/agent3/ledger?project_id=${encodeURIComponent(projectId)}`)
+  assert.equal(ledgerBeforeRollback.design_tree?.length, 3, `Expected 3 design_tree nodes, got ${JSON.stringify(ledgerBeforeRollback.design_tree)}`)
+  const nodeA = ledgerBeforeRollback.design_tree.find(n => n.candidate_ref === T.branchA)
+  const nodeB = ledgerBeforeRollback.design_tree.find(n => n.candidate_ref === T.branchB)
+  assert.equal(nodeA?.parent_candidate_id, T.base, `BranchA parent mismatch: ${JSON.stringify(nodeA)}`)
+  assert.equal(nodeB?.parent_candidate_id, T.base, `BranchB parent mismatch: ${JSON.stringify(nodeB)}`)
+  const compared = await apiJson(
+    baseUrl,
+    `/api/agent3/ledger/compare?project_id=${encodeURIComponent(projectId)}&candidate_a=${encodeURIComponent(T.branchA)}&candidate_b=${encodeURIComponent(T.branchB)}`,
+  )
+  assert.equal(compared.candidate_a?.candidate_ref, T.branchA)
+  assert.equal(compared.candidate_b?.candidate_ref, T.branchB)
+  assert.equal(compared.same_snapshot, false, 'BranchA and BranchB should have distinct snapshots')
+  const afterRollback = await apiJson(baseUrl, `/api/agent3/ledger/rollback?project_id=${encodeURIComponent(projectId)}`, {
+    method: 'POST',
+    body: JSON.stringify({
+      version: ledgerBeforeRollback.version,
+      candidate_ref: T.branchA,
+      decision_note: 'Rollback to BranchA_HighAR',
+    }),
+  })
   assert.equal(afterRollback.baseline.snapshot_ref, T.branchA)
-  console.log(`[E2E-3]    PASS Design Tree UI (3 nodes, diff table, rollback -> ${T.branchA.slice(0, 10)})`)
+  console.log(`[E2E-3]    PASS Design Tree API (3 nodes, compare diff, rollback -> ${T.branchA.slice(0, 10)})`)
 
-  // 2b) Studio × Agent HITL Contracts: approval reject reason -> LangGraph, ask_user inline Q&A, Esc Stop + draft preservation
+  // 2b) Studio × Agent HITL Contracts: approval reject reason -> agent runtime, ask_user inline Q&A, Esc Stop + draft preservation
   console.log('[E2E-3] 2b. Testing HITL approval reject redirect, ask_user Q&A, and Esc Stop draft preservation...')
   const prevHitlEvents = (await apiJson(baseUrl, `/api/agent3/threads/${encodeURIComponent(activeThreadId)}`)).events.length
   let appPlanStep = 0
   provider.setPlan(() => {
     appPlanStep++
     if (appPlanStep === 1) {
-      return ['workspace', { action: 'save_candidate', candidate_ref: T.branchA, path: '/work/e2e3_approval_test.vsp3', overwrite: true }]
+      return ['fs_write', { action: 'save_candidate', candidate_ref: T.branchA, path: '/work/e2e3_approval_test.vsp3', overwrite: true }]
     }
     return { content: ['Approval rejection acknowledged.'] }
   })
@@ -261,7 +322,7 @@ try {
   const hasRejectInPrompt = provider.getRequests().some(req =>
     Array.isArray(req.messages) && req.messages.some(m => m.role === 'tool' && JSON.stringify(m.content ?? '').includes(redirectReason)),
   )
-  assert.ok(hasRejectInPrompt, 'LangGraph did not deliver approval reject reason to LLM')
+  assert.ok(hasRejectInPrompt, 'Agent runtime did not deliver approval reject reason to LLM')
 
   // ask_user inline clarification Q&A
   const prevQEvents = (tdReject.events || []).length
@@ -316,6 +377,17 @@ try {
     provider.setPlan(receipts => receipts.length === 0 ? ['vsp_analyze', {
       snapshot_ref: T.base,
       analyses: ['comp_mass', 'parasite_drag', 'vspaero_sweep'],
+      reference: {
+        length_unit: 'm',
+        mass_mode: 'stored',
+        stored_mass_unit: 'kg',
+        sref: 14.0,
+        bref: 11.2,
+        cref: 1.25,
+        cg: wasmBundle.cg,
+        oml_set: 0,
+        lifting_set: wasmBundle.lifting,
+      },
       options: {
         analysis: 'vspaero_sweep',
         conditions: { alpha_start_deg: 0, alpha_end_deg: 4, alpha_points: 3 },
@@ -349,8 +421,8 @@ try {
 
   // Optional Docker container restart persistence check
   if (composeProject) {
-    console.log(`[E2E-3] 4. Restarting Docker agent service (${composeProject}) and verifying persistence...`)
-    execFileSync('docker', ['compose', '-p', composeProject, '-f', 'compose.yaml', 'restart', 'agent'], { stdio: 'pipe' })
+    console.log(`[E2E-3] 4. Restarting Docker webvsp service (${composeProject}) and verifying persistence...`)
+    execFileSync('docker', ['compose', '-p', composeProject, '-f', 'compose.yaml', 'restart', 'webvsp'], { stdio: 'pipe' })
     for (let i = 0; i < 40; i++) {
       try {
         const h = await apiJson(baseUrl, '/api/health')

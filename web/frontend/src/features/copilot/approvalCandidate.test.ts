@@ -12,9 +12,9 @@ function candidateResult(candidateRef: string, label: string, applyMode: string,
 describe('approval candidate context', () => {
   it('restores the matching human label and replacement mode after a thread reload', () => {
     const events = [
-      candidateResult('older-candidate', 'concept_v1', 'patch_edit'),
+      candidateResult('older-candidate', 'concept_v1', 'full_model'),
       candidateResult('candidate-now', 'concept_v2', 'full_model'),
-      candidateResult('candidate-now', 'wrong-later-result', 'patch_edit', false),
+      candidateResult('candidate-now', 'wrong-later-result', 'unknown', false),
     ]
 
     expect(approvalCandidateInfo(events, 'candidate-now')).toEqual({ label: 'concept_v2', applyMode: 'full_model' })

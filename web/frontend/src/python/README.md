@@ -487,21 +487,7 @@ vsp.DeleteAllResults()                      # 清空
 
 测试证据窄于“完整包兼容”：模块安装成功不代表其中每个函数都在浏览器验证过，未标 ✅ 的接口按“可能失败”对待。
 
-## 历史结论
-
-以下来自已删除的固定诊断与生成脚本，作为记录保留，不可复现：
-
-- 静态审计 `src/python_api/packages`：43 个非测试模块、431 个函数/方法、78 个类；分层 A0 纯 Python 3 个、
-  A1 依赖未知 18 个、B 模型 API 1 个、C 混合环境 10 个、D 外部环境 11 个。分层只是分诊信号，不是兼容性结论。
-- Pyodide（Python 3.14.2）中：未装依赖时 `numpy`/`six` 相关模块不可导入；`subprocess` 报
-  `OSError: [Errno 138] emscripten does not support processes`。
-- 加载 pinned NumPy/six 后，`units`、`transformations`、`files`、`openvsp.utilities` 的**原始源码**可导入；
-  原始 `get_wing_reference_quantities` 在单机翼上返回 `[45, 18, 2.5]`，与引擎独立读回一致（一个函数、一个模型，
-  不代表整包兼容）。
-- 结论：可导入 ≠ 可用；文件、绘图、进程与外部求解器路径需要单独替代或明确不支持。这些判断已体现在上文清单中。
-
-
-## 通用原生组件（Stage 1）
+## 通用原生组件
 
 组件实现位于 [vspkit_components.py](python/vspkit_components.py)，由 `vspkit` 直接导出，并可通过 `vk.help("add_flow_duct")`、`vk.find_api("duct")` 查到签名。几何坐标沿用调用者明确声明的模型长度单位，不设置不存在的全局单位 API。
 

@@ -4,9 +4,19 @@ import { readStorage } from '../lib/storage'
 const BASE_KEY = 'webvsp.agent.base'
 const DEFAULT_BASE = 'http://127.0.0.1:8765'
 
+export function resolveSameOriginBase(pageHref: string): string {
+  return new URL('.', pageHref).href.replace(/\/$/, '')
+}
+
+export function resolveHostSocketUrl(baseHref: string, pageHref: string): string {
+  const base = new URL(baseHref, pageHref)
+  base.protocol = base.protocol === 'https:' ? 'wss:' : 'ws:'
+  return new URL('ws/host', `${base.href.replace(/\/$/, '')}/`).href
+}
+
 function defaultAgentBase(): string {
   return import.meta.env.VITE_WEBVSP_AGENT_SAME_ORIGIN === '1' && typeof window !== 'undefined'
-    ? window.location.origin : DEFAULT_BASE
+    ? resolveSameOriginBase(window.location.href) : DEFAULT_BASE
 }
 
 export function agentBase(): string {
@@ -92,5 +102,6 @@ export async function upload<T>(path: string, file: File, params: Record<string,
   const query = new URLSearchParams(params).toString()
   const body = new FormData()
   body.append('file', file)
-  return request<T>(`${path}${query ? `?${query}` : ''}`, { method: 'POST', body })
+  const sep = path.includes('?') ? '&' : '?'
+  return request<T>(`${path}${query ? `${sep}${query}` : ''}`, { method: 'POST', body })
 }

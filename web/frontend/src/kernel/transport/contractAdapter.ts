@@ -156,8 +156,8 @@ export function serializeManualEditDiffForWire(raw: {
     out.truncated = Math.trunc(raw.truncated)
   }
 
-  // Enforce backend ManualEditDiffIn 500-byte UTF-8 ceiling strictly
-  const fits = () => utf8ByteLength(JSON.stringify(out)) <= 496
+  // Enforce backend ManualEditDiffIn 500-byte UTF-8 ceiling with headroom for Python float formatting (e.g. 10 -> 10.0)
+  const fits = () => utf8ByteLength(JSON.stringify(out)) <= 440
   let dropped = out.truncated ?? 0
   while (out.changed_parms && out.changed_parms.length > 1 && !fits()) {
     out.changed_parms.pop()

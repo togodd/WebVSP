@@ -987,7 +987,7 @@ export async function runPythonSession(effects: PythonSessionEffects, mode: 'scr
         const id = msg.id ?? -1
         const settle = (result: ConsoleResult) => {
           // Release the slot before resolving so the caller can start the next
-          // run immediately (vsp_python imports vspkit and then runs user code).
+          // run immediately (run_python imports vspkit and then runs user code).
           consoleRuns.delete(id)
           entry.release()
           entry.resolve(result)

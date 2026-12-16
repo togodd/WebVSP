@@ -1,28 +1,24 @@
-import { effectGuard } from './effectGuard'
+import { effectGuard, EffectGuardError } from './effectGuard'
+import { UnsupportedBrowserRenderError } from '../viewport/renderErrors'
 import { solverBuild } from '../api/solverBuild'
 import { readVspaeroCase } from '../api/vspaeroRunFiles'
-import { captureAgentDesignSnapshot, saveWorkspaceModel, WasmEngineError, workspaceEngineFs } from '../api/wasmEngine'
+import { captureAgentDesignSnapshot, WasmEngineError, workspaceEngineFs } from '../api/wasmEngine'
 import { resolveCandidateBytes } from '../kernel/transport/candidateArtifacts'
-import { normalizeParmDiff } from '../kernel/transport/contractAdapter'
 import { base64ToBytes, bytesToBase64, sha256Hex } from '../lib/crypto'
 import { createBrowserModelingService, ModelingError, type ModelIdentity } from '../modeling'
-import { viewportEnabled } from '../viewport/renderPolicy'
 import { openWorkspaceModel } from '../workspace/openWorkspaceModel'
-import { applyGuardedCandidate, CandidateConflict, saveDesignCopy, useCandidateApply, type ApplyBase } from './candidateApply'
+import { applyGuardedCandidate, CandidateConflict, saveDesignCopy, useCandidateApply } from './candidateApply'
 import { useCandidateView } from './candidateView'
 import { AgentHttpError, fetchBoundedBytes } from './httpClient'
 import { serializeWorkerError } from './isolated/workerErrors'
 import {
-  buildIsolatedDesign,
   captureBlankDesignBase,
   inspectIsolatedDesign,
-  previewIsolatedDesign,
   renderIsolatedViews,
   runIsolatedNativeAnalysis,
   runIsolatedPython,
   snapshotVspaeroMeta,
   type DesignInspection,
-  type DesignOperation,
 } from './isolatedSweep'
 import { candidateSnapshots, SnapshotCacheMiss } from './snapshotStore'
 import { useAgent } from './store'
@@ -33,21 +29,9 @@ const MAX_BYTES = 32 * 1024 * 1024
 // the page's content-addressed cache.
 const INLINE_BYTES = 3 * 1024 * 1024
 const SNAPSHOT_CHUNK_BYTES = 1024 * 1024
-const MAX_OPERATIONS = 128 // Keep in sync with design/limits.py.
 const fail = (code: string, message: string, effect_state: 'no_change' | 'committed' | 'unknown' = 'no_change') => ({
   ok: false, code, message, effect_state,
 })
-
-// Content-addressed map of live baselines captured by engineering_design_snapshot
-// so subsequent engineering_design_candidate_create calls retain exact patch_edit applyBase & STALE_BASE guard.
-const capturedLiveBases = new Map<string, ApplyBase>()
-function rememberLiveBase(sha: string, base: ApplyBase) {
-  capturedLiveBases.set(sha, base)
-  if (capturedLiveBases.size > 8) {
-    const oldest = capturedLiveBases.keys().next().value
-    if (oldest) capturedLiveBases.delete(oldest)
-  }
-}
 
 async function encode(bytes: Uint8Array<ArrayBuffer>, knownSha256?: string) {
   if (!bytes.byteLength || bytes.byteLength > MAX_BYTES) throw new Error('Snapshot is empty or exceeds the 32 MiB Agent transport limit')
@@ -120,11 +104,6 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
         return fail('STALE_BASE', 'The current model changed during capture.')
       }
       const encoded = await encode(snapshot.bytes)
-      rememberLiveBase(encoded.snapshot_sha256, {
-        identity: before.identity,
-        revision: after.context.engineRevision,
-        bytes: snapshot.bytes,
-      })
       return { identity: before.identity, context: after.context, model_name: after.fileName,
         geometry_count: after.geometries.length, geometry_types, ...encoded }
     } finally { service.close() }
@@ -138,8 +117,7 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
       return fail('BLANK_BASE_FAILED', error instanceof Error ? error.message : 'The isolated engine could not create a new model.')
     }
   }
-  if (api === 'engineering_design_candidate_create' ||
-      api === 'engineering_design_candidate_inspect' || api === 'engineering_design_python' || api === 'engineering_design_study' || api === 'engineering_design_native_analysis' || api === 'engineering_design_render_views') {
+  if (api === 'engineering_design_candidate_inspect' || api === 'engineering_design_python' || api === 'engineering_design_native_analysis' || api === 'engineering_design_render_views') {
     try {
       const bytes = await decode(args, target, signal)
       const name = typeof args.model_name === 'string' ? args.model_name : ''
@@ -186,7 +164,7 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
             snapshot_size: encoded.snapshot_size, snapshot_base64: encoded.snapshot_base64 }
         })) }
       }
-      if (api === 'engineering_design_python' || api === 'engineering_design_study') {
+      if (api === 'engineering_design_python') {
         const inputSha = typeof args.snapshot_sha256 === 'string' ? args.snapshot_sha256 : undefined
         const components = Array.isArray(args.components)
           ? (args.components as import('./isolated/types').StagedComponentFile[])
@@ -198,82 +176,12 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
             solver: Number(args.max_solver_launches) > 0,
             max_solver_launches: Number(args.max_solver_launches ?? 0),
             components,
-            timeoutMs: api === 'engineering_design_study' ? 290_000 : 120_000,
+            timeoutMs: 120_000,
           })
         return { ...await encode(result.bytes, inputSha), serialized_base_sha256: result.serializedBaseSha256, geometry_count: result.geometry_count, geometry_types: result.geometry_types,
           geometries: result.geometries, stdout: result.stdout, value: result.value, profile: result.profile,
           model_summary: result.model_summary, summary_error: result.summary_error, parameter_readback: result.parameter_readback,
           solver_launches: result.solver_launches }
-      }
-
-      if (api === 'engineering_design_candidate_create') {
-        if (!Array.isArray(args.operations) || args.operations.length < 1 || args.operations.length > MAX_OPERATIONS) {
-          return fail('INVALID_ARGUMENT', `One to ${MAX_OPERATIONS} typed operations are required.`)
-        }
-        // Everything the worker measured travels with the receipt: dropping a field here
-    // silently hides warnings and the measured planform from the caller.
-    const buildExtras = (result: { already_at_value?: string[]; warnings?: string[]
-      planform?: unknown[]; totals?: unknown[]; changed_after_write?: unknown[]; changed_after_write_airfoil?: unknown[]
-      adv_link_readback?: unknown[]; configuration_counts?: Record<string, number> }) => ({
-      ...(result.already_at_value ? { already_at_value: result.already_at_value } : {}),
-      ...(result.warnings ? { warnings: result.warnings } : {}),
-      ...(result.planform ? { planform: result.planform } : {}),
-      ...(result.totals ? { totals: result.totals } : {}),
-      ...(result.adv_link_readback ? { adv_link_readback: result.adv_link_readback } : {}),
-      ...(result.configuration_counts ? { configuration_counts: result.configuration_counts } : {}),
-      ...(result.changed_after_write ? { changed_after_write: result.changed_after_write } : {}),
-      ...(result.changed_after_write_airfoil ? { changed_after_write_airfoil: result.changed_after_write_airfoil } : {}),
-    })
-        const inputSha = typeof args.snapshot_sha256 === 'string' ? args.snapshot_sha256 : ''
-        const frozenLiveBase = inputSha ? capturedLiveBases.get(inputSha) : undefined
-        // Ask for the native tessellation in the same worker run so the viewport can
-        // show every candidate as it is built, without a second job.
-        const result = await buildIsolatedDesign({ bytes, name }, args.operations as DesignOperation[], { display: viewportEnabled(globalThis.location?.search ?? ''), signal })
-        const snapshot = await encode(result.bytes)
-        if (snapshot.snapshot_sha256 !== result.snapshotSha256) throw new Error('Candidate bytes failed integrity verification')
-        // Propagate original frozen live baseline across multi-step derived candidates (live -> cand1 -> cand2)
-        if (frozenLiveBase) rememberLiveBase(result.snapshotSha256, frozenLiveBase)
-        if (result.meshes) {
-          // Capture the actual frozen source, independent of the tab's live model.
-          const base = await previewIsolatedDesign({ bytes, name }, { signal }).catch(error => {
-            if (/no previewable native surfaces/i.test(String(error))) return { meshes: [] }
-            throw error
-          })
-          const resultExtra = result as unknown as Record<string, unknown>
-          const parmDiff = normalizeParmDiff({
-            readback: result.readback,
-            parm_diff: resultExtra.parm_diff,
-            adv_link_readback: resultExtra.adv_link_readback,
-          })
-          const advLinkCount = Number(result.configuration_counts?.adv_links ?? 0)
-          const hasAdvLinks = Boolean(resultExtra.has_adv_links) ||
-            advLinkCount > 0 ||
-            (Array.isArray(resultExtra.adv_link_readback) && resultExtra.adv_link_readback.length > 0) ||
-            (Array.isArray(result.warnings) && result.warnings.some((w) => /advlink/i.test(String(w))))
-          signal?.throwIfAborted()
-          useCandidateView.getState().show({
-            label: typeof args.label === 'string' && args.label ? args.label : name || 'candidate',
-            digest: result.snapshotSha256,
-            meshes: result.meshes,
-            baseMeshes: base.meshes,
-            geometryMeshes: result.geometry_meshes,
-            snapshot: {
-              snapshot_sha256: result.snapshotSha256,
-              applyMode: frozenLiveBase ? 'patch_edit' : 'full_model',
-              ...(frozenLiveBase ? {
-                applyBase: frozenLiveBase,
-                baseEpoch: frozenLiveBase.identity.modelEpoch,
-                baseRevision: frozenLiveBase.revision,
-              } : {}),
-              ...(snapshot.snapshot_base64 ? { snapshot_base64: snapshot.snapshot_base64 } : {}),
-              ...(hasAdvLinks ? { hasAdvLinks: true } : {}),
-              ...(parmDiff.length ? { parmDiff } : {}),
-            },
-          })
-        }
-        // A blank *candidate base* says nothing about the active model. Building
-        // or iterating a candidate is preview-only, even after an explicit open.
-        return { ...snapshot, ...buildExtras(result), readback: result.readback, geometry_count: result.geometryCount }
       }
       if (api === 'engineering_design_candidate_inspect') {
         const query = args.query as DesignInspection
@@ -284,9 +192,16 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
       throw new Error('Unknown isolated design operation')
     } catch (error) {
       if (error instanceof SnapshotCacheMiss) return fail('SNAPSHOT_MISS', error.message)
+      if (error instanceof UnsupportedBrowserRenderError) {
+        return {
+          ...fail('UNSUPPORTED_IN_BROWSER', error.message),
+          stage: 'render',
+          retryable: false,
+          next_action: 'Enable the native OpenVSP sidecar (vsp-worker) for section_sheet rendering.',
+        }
+      }
       const { error: message, retire: _retire, ...failure } = serializeWorkerError(error)
-      const code = failure.code ?? (api === 'engineering_design_candidate_create' ? 'BUILD_FAILED' :
-        api === 'engineering_design_candidate_inspect' ? 'INSPECTION_FAILED' : 'ISOLATED_OPERATION_FAILED')
+      const code = failure.code ?? (api === 'engineering_design_candidate_inspect' ? 'INSPECTION_FAILED' : 'ISOLATED_OPERATION_FAILED')
       return { ...fail(code, message || 'The isolated worker could not complete its request.'),
         stage: 'transport', retryable: false,
         next_action: 'Inspect the frozen model and effective inputs or reconnect the original browser tab.',
@@ -299,7 +214,7 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
   const mode = args.apply_mode
   if (!identity || identity.sessionId !== target.session_id || typeof identity.modelEpoch !== 'string' ||
       typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0 ||
-      (mode !== 'patch_edit' && mode !== 'full_model') || !args.base || typeof args.base !== 'object') {
+      mode !== 'full_model' || !args.base || typeof args.base !== 'object') {
     return fail('INVALID_ARGUMENT', 'A bound model identity, revision and base snapshot are required.')
   }
   let base: Uint8Array<ArrayBuffer>, candidate: Uint8Array<ArrayBuffer>
@@ -316,6 +231,7 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
       applyMode: mode,
     }, effectGuard(target.project_id), target.run_id)
   } catch (error) {
+    if (error instanceof EffectGuardError) return fail('PERMISSION_DENIED', error.message, 'no_change')
     if (error instanceof CandidateConflict || error instanceof ModelingError) return fail('STALE_BASE', error.message)
     if (error instanceof WasmEngineError && error.outcome === 'not_written') {
       return fail(error.code ?? 'APPLY_UNAVAILABLE', error.message)
@@ -368,24 +284,12 @@ export async function openCandidateAsModel(): Promise<{ ok: boolean; path?: stri
     throw error
   }
   try {
-    await check('open_model')
     await check('save_candidate')
     const path = await saveDesignCopy(bytes, state.label)
     await check('open_model')
     await openWorkspaceModel(path)
     useCandidateApply.getState().clearUndo()
     useCandidateView.getState().markOpened(path)
-    return { ok: true, path }
-  } catch (error) {
-    return { ok: false, message: error instanceof Error ? error.message : String(error) }
-  }
-}
-
-/** Save the live model back to the file the candidate was opened from. */
-export async function saveCandidateModel(path: string): Promise<{ ok: boolean; path?: string; message?: string }> {
-  try {
-    await effectGuard()('overwrite')
-    await saveWorkspaceModel(path)
     return { ok: true, path }
   } catch (error) {
     return { ok: false, message: error instanceof Error ? error.message : String(error) }

@@ -1,4 +1,3 @@
-import { useAgentStore } from '../domain/agent/agentStore'
 /**
  * Real-Time AI-to-Live-WASM & Workspace Sync Coordinator:
  * - Serializes incoming AI modeling snapshots (`run_python`) straight into
@@ -91,7 +90,7 @@ export const useLiveSyncStore = create<LiveSyncState>((set, get) => ({
     }),
 }))
 
-import { effectGuard } from './effectGuard'
+import { currentEffectThread, effectGuard } from './effectGuard'
 
 interface PendingSyncJob {
   eventSeq: number
@@ -164,7 +163,7 @@ async function fetchCandidateBytesCached(
 
 async function runLiveSyncJob(job: PendingSyncJob): Promise<void> {
   if (job.gen !== syncGen || useAgent.getState().projectId !== job.projectId) return
-  const current = () => job.gen === syncGen && useAgent.getState().projectId === job.projectId && useAgentStore.getState().activeThreadId === job.threadId
+  const current = () => job.gen === syncGen && useAgent.getState().projectId === job.projectId && currentEffectThread() === job.threadId
   if (!job.runId || !current()) return
   const check = effectGuard(job.projectId, job.threadId)
   const runId = job.runId
@@ -175,12 +174,13 @@ async function runLiveSyncJob(job: PendingSyncJob): Promise<void> {
 
   useLiveSyncStore.setState({ syncing: true })
   try {
+    await check('apply_live', runId, { eventSeq: job.eventSeq, candidateRef: job.candidateRef, sha: job.sha })
+    if (!current()) return
     const bytes = await fetchCandidateBytesCached(job.projectId, job.candidateRef, job.sha)
     if (job.gen !== syncGen || useAgent.getState().projectId !== job.projectId) return
 
     let fallbackToPreview = false
     await runWithApplyTransaction(async () => {
-      await check('apply_live', runId, job)
       if (!current()) return
       const base = await captureLiveBase()
       // Last safe cancellation point BEFORE mutating the live WASM engine!
@@ -237,7 +237,6 @@ async function runLiveSyncJob(job: PendingSyncJob): Promise<void> {
             : job.label
               ? `${job.label.replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 48)}.vsp3`
               : undefined
-        await check('apply_live', runId, job)
         if (!current()) return
         const result = await applyAgentDesignSnapshot(
           base.bytes,

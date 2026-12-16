@@ -49,16 +49,21 @@ export interface ManualBaselineSnapshot {
 
 const MAX_MANUAL_DIFF_BYTES = 496
 
+// Keep whole-geometry dimensions ahead of cascaded section changes in the compact relay.
+const OVERALL_PARM_NAMES = new Set(['TotalArea', 'TotalChord', 'TotalAR', 'Length', 'Diameter'])
 const PRIMARY_PARM_NAMES = new Set([
-  'TotalSpan', 'TotalArea', 'TotalChord', 'TotalAR', 'Length', 'Diameter',
   'Span', 'Root_Chord', 'Tip_Chord', 'Sweep', 'Dihedral', 'Twist',
   'ThickChord', 'Camber', 'X_Rel_Location', 'Y_Rel_Location', 'Z_Rel_Location',
   'X_Rel_Rotation', 'Y_Rel_Rotation', 'Z_Rel_Rotation', 'Scale', 'Mass', 'Density',
 ])
 const DERIVED_PARM_RE = /^(Projected|TotalProjected|OutTE|InTE|SecSweep|Avg_|Aspect$|Area$|BBox_)/
 
-const parmPriority = (name: string) =>
-  PRIMARY_PARM_NAMES.has(name) ? 0 : DERIVED_PARM_RE.test(name) ? 2 : 1
+function parmPriority(name: string): number {
+  if (name === 'TotalSpan') return -2
+  if (OVERALL_PARM_NAMES.has(name)) return -1
+  if (PRIMARY_PARM_NAMES.has(name)) return 0
+  return DERIVED_PARM_RE.test(name) ? 2 : 1
+}
 
 const roundCompact = (n: number) => (Math.abs(n) < 1e-12 ? 0 : Number(n.toPrecision(6)))
 const boundText = (value: string, max: number) => Array.from(value).slice(0, max).join('')
@@ -251,6 +256,8 @@ async function computeManualDiff(advanceBaseline: boolean): Promise<ManualEditDi
 
   const rawChanges: Array<{ id: string; name: string; old: number; val: number }> = []
   for (const [id, cur] of Object.entries(currParms)) {
+    // Docking a parameter panel resizes the viewport without editing the aircraft.
+    if (cur.name === 'ViewportX' || cur.name === 'ViewportY') continue
     const oldEntry = prev.parms[id]
     if (!oldEntry) continue
     const tol = 1e-6 * Math.max(1, Math.abs(oldEntry.value), Math.abs(cur.value))
@@ -362,7 +369,7 @@ export function snapshotManualBaseline(): ManualBaselineSnapshot | null {
   }
 }
 
-/** Rebind pinned locks to the post-apply epoch on patch_edit so reconcileEpoch does not wipe them. */
+/** Rebind pinned locks to the post-apply epoch so reconcileEpoch does not wipe them. */
 export function rebindPinnedEpoch(nextEpoch: string): void {
   useRelayStore.setState((s) =>
     Object.keys(s.pinned).length ? { pinnedEpoch: nextEpoch } : s,

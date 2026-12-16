@@ -88,7 +88,7 @@ export interface ThreadTelemetry {
   steps: ModelStepTelemetry[]
 }
 
-export const DEFAULT_CONTEXT_BUDGET = 88_000
+export const DEFAULT_CONTEXT_BUDGET = 128_000
 
 export const emptyTelemetry = (contextBudget = DEFAULT_CONTEXT_BUDGET): ThreadTelemetry => ({
   model: '',
@@ -245,7 +245,7 @@ export function deriveFromEvents(
         if (typeof t.id === 'string') {
           task = t as unknown as A3Task
         } else if (ev.type === 'task_suspended' && prevTask) {
-          task = { ...prevTask, status: 'paused' }
+          task = { ...prevTask, status: p.status === 'waiting_browser' ? 'waiting_browser' : 'paused' }
         }
         if (ev.type === 'task_suspended') {
           runActive = false

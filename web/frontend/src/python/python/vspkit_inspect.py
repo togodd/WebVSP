@@ -4,6 +4,7 @@ from __future__ import annotations
 import difflib
 import inspect
 import re
+import sys
 
 from vspkit_airfoil import airfoil_profile
 from vspkit_core import (
@@ -68,6 +69,7 @@ def model_summary():
             ])
             dimensions = {
                 "id": geom, "name": item['name'],
+                "rel_rotation_deg": {axis: xform_all[axis + '_Rel_Rotation'] for axis in 'XYZ'},
                 "span": reads[("WingGeom", "TotalSpan")],
                 "projected_span": reads[("WingGeom", "TotalProjectedSpan")],
                 "total_chord": reads[("WingGeom", "TotalChord")],
@@ -75,6 +77,8 @@ def model_summary():
                 "ar": reads[("WingGeom", "TotalAR")],
                 "mac": reads[("WingGeom", "MAC")],
             }
+            if dimensions['span'] is not None and dimensions['area'] and dimensions['area'] > 0:
+                dimensions['span_squared_over_area'] = dimensions['span'] ** 2 / dimensions['area']
             try:
                 dimensions['airfoils'] = airfoil_profile(geom)['stations']
             except Exception as error:
@@ -139,18 +143,21 @@ def model_summary():
 
 def api_hint(error):
     text = str(error)
-    names = re.findall(r"(?:attribute |name )['\"]([A-Za-z_]\w*)['\"]|\b([A-Z][A-Za-z]+)\(", text)
     hints = []
-    if 'GetGeom' in text or 'GetBoundingBox' in text:
-        hints.append("use vk.model_summary()['geometries'] for IDs, hierarchy, XForm and bbox; GetGeom is not part of the browser facade")
-    if 'GetXSecPnt' in text or 'GetAirfoilUpperPnts' in text or 'GetAirfoilLowerPnts' in text:
-        hints.append("use vk.airfoil_profile(geom_id, include_points=True); coordinate arrays are available only for file/points sections")
-    if re.search(r"Can't Find XSecSurf|Invalid xsec_surf", text, re.I):
-        hints.append("that value is not an XSecSurf ID; get one with vsp.GetXSecSurf(geom_id, 0) from a geometry ID")
-    if re.search(r'Geom not found|Invalid geom_id', text, re.I):
-        hints.append("that value is not a geometry ID; use vk.model_summary() or vsp.FindGeoms() and keep XSec/SubSurf/Parm IDs on their own APIs")
-    if 'No module named' in text and "'vsp'" in text:
-        hints.append("use import openvsp as vsp; the short import vsp alias is also provided")
+    unexpected_keyword = re.search(
+        r"([A-Za-z_]\w*)\(\) got an unexpected keyword argument ['\"]([A-Za-z_]\w*)['\"]",
+        text,
+    )
+    if unexpected_keyword:
+        function_name, _keyword = unexpected_keyword.groups()
+        module = sys.modules.get('vspkit')
+        function = getattr(module, function_name, None) if module else None
+        if callable(function):
+            try:
+                hints.append(f"vk.{function_name}{inspect.signature(function)}")
+            except (TypeError, ValueError):
+                pass
+    names = re.findall(r"(?:attribute |name )['\"]([A-Za-z_]\w*)['\"]|\b([A-Z][A-Za-z]+)\(", text)
     for pair in names[-2:]:
         name = next((n for n in pair if n), '')
         matches = [name] if callable(getattr(vsp, name, None)) else difflib.get_close_matches(name, dir(vsp), n=5, cutoff=.5)

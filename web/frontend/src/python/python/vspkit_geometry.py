@@ -31,6 +31,7 @@ from vspkit_core import (
     _set,
     _set_many,
     _symmetry_mask,
+    _unwrap_geom_id,
     _write_parm,
     vsp,
 )
@@ -307,6 +308,68 @@ def _wing_tip_coords(x0, y0, z0, rotate_x_deg, panels, sym, geom_id=None):
         [round(tip_x, 4), round(tip_y, 4), round(tip_z, 4)],
         [round(tip_x + tip_chord, 4), round(tip_y, 4), round(tip_z, 4)],
     )
+
+
+def set_wing_incidence(geom_id, angle_deg):
+    """Set absolute XForm/Y_Rel_Rotation in degrees for a horizontal wing or tail.
+
+    This is rigid pitch in the attachment frame. Section twist and any parent
+    rotations still contribute to the chord angle in world coordinates.
+    """
+    gid = _unwrap_geom_id(geom_id)
+    if vsp.GetGeomTypeName(gid).lower() != 'wing':
+        raise ValueError('set_wing_incidence requires a Wing geometry')
+    before = _xform_readback(gid)
+    _set(gid, 'Y_Rel_Rotation', 'XForm', angle_deg)
+    after = _xform_readback(gid)
+    for key, old in before.items():
+        target = angle_deg if key == 'Y_Rel_Rotation' else old
+        if not math.isclose(after[key], target, abs_tol=1e-8):
+            raise ValueError(f'XForm/{key} expected {target}, got {after[key]}')
+    return {'geom_id': gid, 'before': before, 'after': after}
+
+
+def set_wing_area(geom_id, area):
+    """Change TotalArea at fixed span by scaling all panel chords. Return native before/after readings.
+
+    Native TotalAR uses projected span. span_squared_over_area uses the developed span.
+    The operation keeps the existing sections, drivers and airfoils. Review linked geometry separately.
+    """
+    gid = _unwrap_geom_id(geom_id)
+    if isinstance(area, bool) or not isinstance(area, (int, float)) or not math.isfinite(area) or area <= 0:
+        raise ValueError('area must be finite and positive')
+    if vsp.GetGeomTypeName(gid).lower() != 'wing':
+        raise ValueError('set_wing_area requires a Wing geometry')
+    groups = [f'XSec_{i}' for i in range(1, vsp.GetNumXSec(vsp.GetXSecSurf(gid, 0)))]
+    totals = ('TotalArea', 'TotalSpan', 'TotalProjectedSpan', 'TotalChord', 'TotalAR', 'MAC')
+    fields = ('Span', 'Root_Chord', 'Tip_Chord', 'Taper', 'Sweep', 'Sweep_Location', 'Dihedral', 'Twist')
+
+    def read():
+        values = _get_many(gid, [(k, 'WingGeom') for k in totals] + [(k, g) for g in groups for k in fields])
+        for (group, name), value in values.items():
+            if value is None or not math.isfinite(value):
+                raise ValueError(f'Cannot read {group}/{name} on {gid}')
+        return values
+
+    before = read()
+    # WingGeom::UpdateTotalArea scales spans too. UpdateTotalChord preserves each panel span.
+    scale = area / before['WingGeom', 'TotalArea']
+    _set(gid, 'TotalChord', 'WingGeom', before['WingGeom', 'TotalChord'] * scale)
+    after = read()
+    for (group, name), old in before.items():
+        if name in ('TotalAR', 'MAC'):
+            continue
+        target = old * scale if name in ('TotalArea', 'TotalChord', 'Root_Chord', 'Tip_Chord') else old
+        if not math.isclose(after[group, name], target, rel_tol=1e-7, abs_tol=1e-9):
+            raise ValueError(f'{group}/{name} expected {target}, got {after[group, name]}')
+
+    def summary(values):
+        result = {k: values['WingGeom', k] for k in totals}
+        result['span_squared_over_area'] = result['TotalSpan'] ** 2 / result['TotalArea']
+        return result
+
+    return {'geom_id': gid, 'before': summary(before), 'after': summary(after),
+            'panels': {g: {k: after[g, k] for k in fields} for g in groups}}
 
 
 def add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0,
@@ -719,6 +782,8 @@ def add_fuselage(name, length, max_width=None, max_height=None, x=0.0, y=0.0, z=
 
     Pass `(length, max_width, max_height)` (or `width=..., height=...`, optionally `preset='ga_cabin'|'uav_slender'|'evtol_cabin'|'transport'|'supersonic'`),
     OR pass `sections` as a list of dicts starting at x=0 and ending at x=length.
+    `nose_type` and `tail_type` are retained for compatibility and must remain `"point"`;
+    define other terminal shapes on the first/last `sections` stations.
     Non-point end stations are automatically flat-capped (`cap_max='flat'`) to prevent open edges unless `cap_max='none'`.
     """
     if width is not None:
@@ -730,7 +795,11 @@ def add_fuselage(name, length, max_width=None, max_height=None, x=0.0, y=0.0, z=
             raise ValueError('Pass either max_height or height, not conflicting values')
         max_height = height
     if nose_type != 'point' or tail_type != 'point':
-        raise ValueError('Use native station editing for non-point nose/tail shapes')
+        raise ValueError(
+            'nose_type and tail_type only accept "point" for compatibility. '
+            'For non-point ends, set shape/width/height on the first or last station in sections; '
+            'non-point terminal sections are automatically flat-capped.'
+        )
     if length <= 0 or (sections is None and (max_width is None) != (max_height is None)) or any(
         v is not None and (not math.isfinite(v) or v <= 0) for v in (length, max_width, max_height)
     ):

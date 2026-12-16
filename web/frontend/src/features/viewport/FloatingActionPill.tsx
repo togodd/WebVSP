@@ -57,13 +57,12 @@ export function FloatingActionPill({ snapshot }: { snapshot: StudioSnapshot }) {
     setBusy(true)
     try {
       switch (action) {
-        case 'apply':
-        case 'apply_anyway': {
+        case 'apply': {
           if (!candSnapshot) return
-          if (candSnapshot.applyMode !== 'patch_edit' || !candSnapshot.applyBase) {
+          if (!candSnapshot.applyBase) {
             throw new CandidateConflict('patch', t('vp.pillMissingBaseline'))
           }
-          await applyCandidateToLive(candSnapshot)
+          await applyCandidateToLive(candSnapshot, candSnapshot.applyBase)
           flash(t('vp.pillApplied'))
           break
         }

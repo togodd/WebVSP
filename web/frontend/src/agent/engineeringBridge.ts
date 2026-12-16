@@ -1,4 +1,4 @@
-import { effectGuard } from './effectGuard'
+import { effectGuard, EffectGuardError } from './effectGuard'
 import { openWorkspaceModel } from '../workspace/openWorkspaceModel'
 import { pythonEngineCall, workspaceEngineFs } from '../api/wasmEngine'
 import { checkedWorkspacePath, workspacePath } from '../api/workspacePath'
@@ -9,12 +9,10 @@ import type { NativeJobMeasurement } from '../api/bridgeMeasurement'
 import { useViewer } from '../viewer/store'
 import { runWithApplyTransaction, useCandidateApply } from './candidateApply'
 import { useCandidateView } from './candidateView'
-import { GEOMETRY_INSPECT_V1_ROUTE, runGeometryInspectV1 } from './geometryInspect'
 import { cancelPendingCandidateLiveSync, useLiveSyncStore } from './liveSync'
 import type { BrowserRunTarget } from './workspaceBridge'
 
 export async function runEngineeringRead(api: string, target: BrowserRunTarget, args: Record<string, unknown>, measurement?: NativeJobMeasurement) {
-  if (api === GEOMETRY_INSPECT_V1_ROUTE) return runGeometryInspectV1(target, args, measurement)
   const service = createBrowserModelingService(measurement)
   try {
     if (api === 'engineering_model_inspect') {
@@ -62,6 +60,9 @@ export async function runEngineeringRead(api: string, target: BrowserRunTarget, 
           return await service.model.getInfo()
         })
       } catch (error) {
+        if (error instanceof EffectGuardError) {
+          return { ok: false, code: 'PERMISSION_DENIED', effect_state: 'no_change', message: error.message }
+        }
         // OpenVSP may clear the old model before a read fails; a failed refresh
         // can also hide a successfully loaded model. Neither proves no change.
         return { ok: false, code: 'OUTCOME_UNKNOWN', effect_state: 'unknown',

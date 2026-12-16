@@ -89,7 +89,7 @@ export async function openWebVspPage(context, pageUrl, { query = '?python=1', op
   if (openAgent) {
     const drawer = page.locator('[data-testid="agent-drawer"]')
     if (!await drawer.isVisible().catch(() => false)) {
-      const btn = page.locator('[data-testid="agent-open"], button[title*="Agent"], button[aria-label*="Agent"], [data-testid="toggle-agent"], button:has-text("Agent")').first()
+      const btn = page.locator('[data-testid="agent-open"], button[title*="Agent"], button[aria-label*="Agent"], button:has-text("Agent")').first()
       await btn.click({ timeout: 30_000 })
     }
     await drawer.waitFor({ state: 'visible', timeout: 30_000 })
@@ -142,7 +142,7 @@ export async function reopenInFreshWasm(
   context,
   origin,
   b64,
-  { includeLinks = false, includeConfig = false, extraParmNames = [] } = {},
+  { includeLinks = false, includeConfig = false, includePodCenterlineEndpoints = false, extraParmNames = [] } = {},
 ) {
   const tab = await context.newPage()
   try {
@@ -152,7 +152,7 @@ export async function reopenInFreshWasm(
       headers: { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' },
     }))
     await tab.goto(new URL('/__native_reopen__', origin).toString())
-    return await tab.evaluate(async ({ b64, includeLinks, includeConfig, extraParmNames }) => {
+    return await tab.evaluate(async ({ b64, includeLinks, includeConfig, includePodCenterlineEndpoints, extraParmNames }) => {
       const { default: load } = await import('/wasm/vsp.js')
       const vsp = await load({ print: () => {}, printErr: () => {} })
       const pending = new Map()
@@ -212,10 +212,15 @@ export async function reopenInFreshWasm(
               }
             }
           }
+          const centerline_endpoints = includePodCenterlineEndpoints && g.type.toLowerCase() === 'pod' ? {
+            start: await call('liveCompPnt01', g.id, '0,0', 0),
+            end: await call('liveCompPnt01', g.id, '0,0', 1),
+          } : undefined
           geometries.push({
             id: g.id, name: g.name, type: g.type, parent: g.parent,
             parms: Object.fromEntries(parms.filter(p => wantedParms.has(p.name)).map(p => [p.name, p.value])),
             airfoils,
+            ...(centerline_endpoints ? { centerline_endpoints } : {}),
           })
         }
         const sets = []
@@ -292,7 +297,7 @@ export async function reopenInFreshWasm(
         clearInterval(timer)
         for (const p of pending.values()) clearTimeout(p.timer)
       }
-    }, { b64, includeLinks, includeConfig, extraParmNames })
+    }, { b64, includeLinks, includeConfig, includePodCenterlineEndpoints, extraParmNames })
   } finally {
     await tab.close()
   }
@@ -483,6 +488,7 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as zf:
     print(json.dumps({
         'entries': names, 'verified_files': verified, 'manifest_entries': len(manifest.get('entries', [])),
         'vsp3_path': vsp3, 'vsp3_bytes': len(raw), 'vsp3_b64': base64.b64encode(raw).decode('ascii'),
+        'html': html, 'svg_count': html.count('<svg'),
     }))
 `], { input: zipBuf, encoding: 'utf-8', maxBuffer: 64 * 1024 * 1024 })
   return JSON.parse(out.trim())

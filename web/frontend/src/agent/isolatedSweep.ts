@@ -1,11 +1,6 @@
 import { defaultIsolatedConcurrency, IsolatedEnginePool } from './isolated/pool'
-import type { DesignInspection,DesignOperation,IsolatedBlankBase,IsolatedDesignInspection,IsolatedDesignPreview,IsolatedDesignResult,IsolatedJob,IsolatedResult,NativeParmSnapshot,NativeVspaeroMeta,Snapshot,WorkerOptions,WorkerRequest } from './isolated/types'
+import type { DesignInspection, IsolatedBlankBase, IsolatedDesignInspection, IsolatedDesignPreview, IsolatedJob, IsolatedResult, NativeVspaeroMeta, Snapshot, WorkerOptions, WorkerRequest } from './isolated/types'
 export type * from './isolated/types'
-
-/** Build and serialize a candidate without accessing the live engine or running a solver. */
-export function buildIsolatedDesign(snapshot: Snapshot, operations: DesignOperation[], options: WorkerOptions = {}) {
-  return runIsolatedJob<IsolatedDesignResult>(snapshot, { kind: 'design', operations, display: options.display }, options)
-}
 
 export function inspectIsolatedDesign(snapshot: Snapshot, query: DesignInspection | null | undefined, options: WorkerOptions = {}) {
   // An omitted query means "list the geometries"; never forward null into the worker.
@@ -15,11 +10,6 @@ export function inspectIsolatedDesign(snapshot: Snapshot, query: DesignInspectio
 
 export function previewIsolatedDesign(snapshot: Snapshot, options: WorkerOptions = {}) {
   return runIsolatedJob<IsolatedDesignPreview>(snapshot, { kind: 'preview' }, options)
-}
-
-export async function snapshotParameters(bytes: Uint8Array) {
-  const result = await runIsolatedJob<{ parameters: NativeParmSnapshot }>({ bytes, name: '' }, { kind: 'parm_snapshot' }, {})
-  return new Map(Object.entries(result.parameters))
 }
 
 export async function snapshotVspaeroMeta(bytes: Uint8Array, options: WorkerOptions = {}) {
@@ -42,7 +32,7 @@ export async function renderIsolatedViews(
   options.signal?.throwIfAborted()
   const partNames: string[] = Array.from({ length: preview.meshes.length }, (_, idx) => `Part ${idx + 1}`)
   const partTypes: string[] = Array.from({ length: preview.meshes.length }, () => '')
-  const partMeta: import('../viewport/renderAuditSlice').PartRenderMeta[] = Array.from(
+  const partMeta: import('../viewport/renderEngineeringViews').PartRenderMeta[] = Array.from(
     { length: preview.meshes.length },
     (_, idx) => ({ name: `Part ${idx + 1}`, type: '', sets: [] }),
   )
@@ -67,7 +57,7 @@ export async function renderIsolatedViews(
     model_label: options.modelLabel || snapshot.name || undefined,
     snapshot_sha256: preview.snapshotSha256,
   }
-  const effTile = options.tile ?? annotations.tile ?? (annotations.view_preset === 'section_sheet' ? 768 : 512)
+  const effTile = options.tile ?? annotations.tile ?? 512
   const rendered = await renderEngineeringViews(
     preview.meshes,
     annotations,
@@ -170,5 +160,3 @@ const createChild = (kind: 'python' | 'program') => kind === 'python'
 // Controlled coarse-grained concurrency: up to min(4, max(1, floor(cores/2))) isolated workers
 // for independent solver/candidate batches, while Python sandboxes stay serialized to cap RAM.
 const pool = new IsolatedEnginePool(createWorker, 180_000, createChild, 24, defaultIsolatedConcurrency())
-export function isolatedEngineConcurrency() { return pool.concurrency }
-export function disposeIsolatedEngines() { pool.dispose() }

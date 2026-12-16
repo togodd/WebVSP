@@ -39,29 +39,18 @@ import { drainBatch } from './drainBatch'
 import { facadeSubmit } from './facadeSubmit'
 import { stageImportWithMetadata } from './importStaging'
 import { safelyNotifyPartialImport } from './partialImportNotice'
+import { randomUuid } from '../lib/crypto'
 import { triggerBytesDownload } from '../lib/download'
 import { encodePacket } from '../lib/packet'
 import { createWorkspacePersistence } from './workspacePersistence'
 import { checkedWorkspacePath, WORKSPACE_ROOT } from './workspacePath'
-import {
-  createWorkspaceChanges,
-  type WorkspaceChanges,
-  type WorkspaceChangeOptions,
-} from './workspaceChanges'
 
 type Pending = { resolve: (v: unknown) => void; reject: (e: unknown) => void }
 
 // Identity of this engine-module lifetime, not a model/file identity or concurrency token.
 let engineSessionId: string | undefined
 export function getEngineSessionId(): string {
-  if (!engineSessionId) {
-    if (!globalThis.crypto?.randomUUID)
-      throw new WasmEngineError(
-        500,
-        'A secure browser context with crypto.randomUUID is required for modeling sessions',
-      )
-    engineSessionId = globalThis.crypto.randomUUID()
-  }
+  if (!engineSessionId) engineSessionId = randomUuid()
   return engineSessionId
 }
 
@@ -75,7 +64,6 @@ const listeners = new Set<(e: SocketMessage) => void>()
 let ready: (() => void) | null = null
 const readyPromise = new Promise<void>((r) => (ready = r))
 let workspacePersistence: Awaited<ReturnType<typeof createWorkspacePersistence>> | undefined
-let workspaceChanges: WorkspaceChanges | undefined
 let workspaceMutation = false
 let pythonRuns = 0
 
@@ -193,25 +181,6 @@ export async function withAgentWorkspaceMutation<T>(operation: () => Promise<T>)
     }
   }
   return workspaceMutations(run)
-}
-
-export async function agentWorkspaceChanges(options: WorkspaceChangeOptions) {
-  const fs = await workspaceEngineFs()
-  const persistence = workspacePersistence
-  if (!persistence?.workspaceId)
-    throw new WasmEngineError(
-      409,
-      'Workspace storage is unavailable.',
-      'not_written',
-      null,
-      'PERSISTENCE_UNAVAILABLE',
-    )
-  workspaceChanges ??= createWorkspaceChanges(fs, persistence, options)
-  return {
-    changes: workspaceChanges,
-    workspaceId: persistence.workspaceId,
-    revision: persistence.revision,
-  }
 }
 
 export async function workspaceEngineFs() {
@@ -642,7 +611,7 @@ export function applyAgentDesignSnapshot(
   return serializeAgentSnapshotIO(async () => {
     const vsp = await load()
     await readyPromise
-    const prefix = `/tmp/webvsp-agent-design-${crypto.randomUUID()}`
+    const prefix = `/tmp/webvsp-agent-design-${randomUuid()}`
     const expectedPath = `${prefix}-expected.vsp3`, candidatePath = `${prefix}-candidate.vsp3`
     try {
       vsp.FS.writeFile(expectedPath, base)

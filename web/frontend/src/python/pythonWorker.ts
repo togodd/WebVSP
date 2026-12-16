@@ -42,7 +42,7 @@ const MAX_BYTES = 64 * 1024
 // dense 300+ point surface. Keep this read-only path bounded but large enough
 // that users do not have to split ordinary airfoil validation calls.
 const LIVE_API_BYTES = 1024 * 1024
-// Result reads can be large: one patch matrix or a full DegenGeom list.
+// Bulk reads include patch matrices, DegenGeom lists and complete parameter catalogues.
 const RESULTS_BYTES = 8 * 1024 * 1024
 const RESPONSE_HEADER_BYTES = 8
 let nextId = 0
@@ -81,8 +81,8 @@ function getBridgeStats(reset = false): BridgeStats {
 }
 
 function request(op: string, args: string): string | Uint8Array {
-  const capacity = (op === 'live_api' || op === 'live_api_batch') ? LIVE_API_BYTES
-    : op.startsWith('live_result') ? RESULTS_BYTES
+  const capacity = (op === 'live_api' || op === 'live_api_batch' || op === 'geom_parm_ids') ? LIVE_API_BYTES
+    : op.startsWith('live_result') || op === 'live_find_geom_parms' ? RESULTS_BYTES
     : MAX_BYTES
   const buffer = responseBuffers.get(capacity) ?? new SharedArrayBuffer(RESPONSE_HEADER_BYTES + capacity)
   responseBuffers.delete(capacity) // This request owns it until a valid response arrives.

@@ -45,6 +45,7 @@ from vspkit_assemblies import (  # noqa: F401
     add_tail_assembly,
     finalize_aircraft,
 )
+from vspkit_bodies import add_strut_between  # noqa: F401
 from vspkit_catalog import (  # noqa: F401
     COMPONENT_CATALOG,
     add_belly_fairing,
@@ -77,6 +78,7 @@ from vspkit_components import (  # noqa: F401
     attach_to_surface,
     audit_geometry,
     convert_xsec_to_edit,
+    fuselage_stations,
     geometry_readback,
     planar_slices,
     pose_joint,
@@ -135,6 +137,8 @@ from vspkit_geometry import (  # noqa: F401
     configure_actuator_disk,
     set_airfoil_modifiers,
     set_mass_props,
+    set_wing_area,
+    set_wing_incidence,
     translate_geometry,
 )
 from vspkit_inspect import (  # noqa: F401

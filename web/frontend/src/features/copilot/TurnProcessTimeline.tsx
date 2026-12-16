@@ -115,7 +115,7 @@ function ToolStepRow({
         </div>
       )}
 
-      {/* Auto-show compact Python script preview while vsp_python is running, or full when expanded */}
+      {/* Auto-show compact Python script preview while run_python is running, or full when expanded */}
       {(open || (step.status === 'running' && Boolean(step.code))) && (
         <div className="proc-step-body">
           {step.code && (

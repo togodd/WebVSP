@@ -1,6 +1,5 @@
 import type { GeometrySummary, PartSummary, VehicleSummary } from './inspectionSummary'
 import type { WorkerFailure } from './workerErrors'
-import type { WingPlanform } from '../wingPlanform'
 
 export interface IsolatedSweepConditions {
   alpha_start_deg: number
@@ -146,99 +145,7 @@ export interface IsolatedStabilityResult {
   products: NonNullable<IsolatedSweepResult['products']>
 }
 
-export type DesignTarget = { geometry_id: string } | { ref: string } | { name: string }
 export type DesignStation = { surface_index: number; section_index: number }
-export type DesignOperation =
-  | { kind: 'set_driver_group'; target: DesignTarget; section_index: number; drivers: number[] }
-  | { kind: 'batch_set_parameters'; target: DesignTarget; values: { parameter_ref: string; value: number }[] }
-  | { kind: 'set_geom_set'; target: DesignTarget; set_index?: number; enabled: boolean; name?: string }
-  | { kind: 'set_mass_props'; target: DesignTarget; properties: Partial<Record<'Density' | 'Mass_Area' | 'Shell_Flag' | 'PointMass' | 'CGx' | 'CGy' | 'CGz' | 'Ixx' | 'Iyy' | 'Izz' | 'Ixy' | 'Ixz' | 'Iyz', number>> }
-  | { kind: 'add_parm_link'; source: string; destination: string; scale: number; offset: number }
-  | { kind: 'set_container_parameter'; container_id?: string; container_name?: string; parameter: { parameter_ref: string } | { name: string; group?: string }; value: number }
-  | {
-      kind: 'set_parameter'
-      target?: DesignTarget
-      section?: DesignStation
-      parameter: { parameter_ref: string } | { name: string; group?: string }
-      value: number
-      /** Resolved by the page against the current value; exactly one of these is given. */
-      delta?: number
-      delta_percent?: number
-    }
-  | { kind: 'rename_geometry'; target: DesignTarget; name: string }
-
-export interface DesignReadback {
-  kind: DesignOperation['kind']
-  /** Absent for operations that touch no geometry (VSPAERO grouping). */
-  geometry_id?: string
-  container_id?: string
-  container_name?: string
-  ref?: string
-  type?: string
-  name?: string
-  section_id?: string
-  /** Exact station used, including conservative inference for a single-panel WING. */
-  resolved_section?: DesignStation
-  section_resolution?: 'explicit' | 'group_suffix' | 'single_wing_panel' | 'ghost_panel_redirect'
-  naca4?: string
-  details?: Record<string, unknown>
-  parameters?: {
-    parameter_ref: string
-    name: string
-    previous: number
-    actual: number
-    requested?: number
-    recomputed?: boolean
-    container?: string
-    groupName?: string
-    group?: string
-  }[]
-}
-
-export interface IsolatedDesignResult {
-  bytes: Uint8Array<ArrayBuffer>
-  snapshotSha256: string
-  readback: DesignReadback[]
-  geometryCount: number
-  /** Parameters whose requested value already matched: a retry cannot change anything. */
-  already_at_value?: string[]
-  /** Engineering sanity notes: shapes that are probably not what was intended. */
-  warnings?: string[]
-  /** Projected wing measurements from the native tessellation, not a requirement check. */
-  planform?: Array<{ id: string; name: string } & WingPlanform>
-  /** Final whole-wing native totals, read by exact name after all operations. */
-  totals?: Array<{ id: string; name: string; totals: Record<string, number> }>
-  /** Values a later operation or driver rewrote after they were set. */
-  changed_after_write?: {
-    name: string
-    requested: number
-    effective: number | null
-  }[]
-  changed_after_write_airfoil?: {
-    geometry_id: string
-    section_index: number
-    effective_shape: number
-  }[]
-  /** Post-update AdvLink outputs (with pre-edit values) for parity with Native Sidecar. */
-  adv_link_readback?: Array<{
-    link: string
-    var: string
-    parameter_ref: string
-    container_id: string
-    container_name: string
-    group: string
-    name: string
-    previous?: number | null
-    value: number | null
-    source?: 'link_cascade' | 'unknown'
-  }>
-  /** Native configuration counts (including AdvLinks) for parity with Native Sidecar. */
-  configuration_counts?: { geoms?: number; adv_links?: number; var_preset_groups?: number; modes?: number }
-  /** Native tessellation, when the caller asked to display the candidate. */
-  meshes?: ArrayBuffer[]
-  /** Per-geom mapping for the tessellation above. */
-  geometry_meshes?: IsolatedGeometryMesh[]
-}
 
 export interface DesignInspection {
   container_id?: string
@@ -392,6 +299,7 @@ export interface IsolatedCompMass {
     length_unit: CompMassOptions['length_unit']
     inertia_unit: string
     inertia_kg_length2: Record<string, number>
+    mass_set?: number
     component_masses_kg: number[]
     components: MassComponentEntry[]
     approximation: string
@@ -415,7 +323,6 @@ export type IsolatedResult =
   | IsolatedModelState
   | IsolatedNativeAnalysis
   | IsolatedPythonResult
-  | IsolatedDesignResult
   | IsolatedDesignInspection
   | IsolatedDesignPreview
   | IsolatedBlankBase
@@ -441,7 +348,6 @@ export interface StagedComponentFile {
 export type IsolatedJob =
   | { kind: 'native_analysis'; options: NativeAnalysisOptions }
   | { kind: 'python'; code: string; owner: string; solver?: boolean; max_solver_launches?: number; components?: StagedComponentFile[] }
-  | { kind: 'design'; operations: DesignOperation[]; display?: boolean }
   | { kind: 'inspect'; query: DesignInspection }
   | { kind: 'preview' }
   | { kind: 'parm_snapshot' | 'vspaero_meta' }
@@ -456,7 +362,6 @@ export type WorkerResponse = { result: IsolatedResult } | (Omit<WorkerFailure, '
 export type WorkerOptions = {
   signal?: AbortSignal
   timeoutMs?: number
-  display?: boolean
   onProgress?: (progress: NativeProgress) => void
 }
 export type Snapshot = { bytes: Uint8Array; name: string }

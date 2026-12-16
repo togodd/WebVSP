@@ -4,7 +4,7 @@
  * into structured ConversationTurns for TurnProcessTimeline + CopilotPanel.
  *
  * ZERO cycles: uses `import type` only, never imports React or stores.
- * Tool vocabulary is aligned 1:1 with agent/backend/app/agent3/model_tools.py.
+ * Tool vocabulary is aligned 1:1 with agent/backend/app/agent3/toolset_v5.py.
  */
 import type { A3Event, A3QuestionAnswer, A3QuestionOption } from '../../agent/workbench/api3'
 import { translate, type I18nKey, type Locale } from '../../i18n'
@@ -16,71 +16,15 @@ import type {
 } from '../agent/agentStore'
 
 const TOOL_KEYS: Record<string, { titleKey: I18nKey; categoryKey: I18nKey }> = {
-  // v5 atomic primitives
+  // v5 atomic tools
   run_python: { titleKey: 'turn.tool.run_python', categoryKey: 'turn.cat.script' },
+  vsp_analyze: { titleKey: 'turn.tool.vsp_analyze', categoryKey: 'turn.cat.analysis' },
+  vsp_render: { titleKey: 'turn.tool.vsp_render', categoryKey: 'turn.cat.render' },
+  vsp_inspect: { titleKey: 'turn.tool.vsp_inspect', categoryKey: 'turn.cat.inspect' },
+  inspect_live: { titleKey: 'turn.tool.inspect_live', categoryKey: 'turn.cat.inspect' },
   fs_read: { titleKey: 'turn.tool.fs_read', categoryKey: 'turn.cat.workspace' },
   fs_write: { titleKey: 'turn.tool.fs_write', categoryKey: 'turn.cat.write' },
   ask_user: { titleKey: 'turn.tool.ask_user', categoryKey: 'turn.cat.inspect' },
-
-  // Direct / legacy tools (kept so historical threads render cleanly)
-  vsp_python: { titleKey: 'turn.tool.vsp_python', categoryKey: 'turn.cat.script' },
-  vsp_analyze: { titleKey: 'turn.tool.vsp_analyze', categoryKey: 'turn.cat.analysis' },
-  vsp_edit: { titleKey: 'turn.tool.vsp_edit', categoryKey: 'turn.cat.edit' },
-  vsp_study: { titleKey: 'turn.tool.vsp_study', categoryKey: 'turn.cat.study' },
-
-  // vsp_inspect actions
-  vsp_inspect: { titleKey: 'turn.tool.vsp_inspect', categoryKey: 'turn.cat.inspect' },
-  model_inspect: { titleKey: 'turn.tool.model_inspect', categoryKey: 'turn.cat.inspect' },
-  geometry_inspect: { titleKey: 'turn.tool.geometry_inspect', categoryKey: 'turn.cat.inspect' },
-  design_candidate_inspect: { titleKey: 'turn.tool.design_candidate_inspect', categoryKey: 'turn.cat.candidate' },
-  design_candidate_list: { titleKey: 'turn.tool.design_candidate_list', categoryKey: 'turn.cat.candidate' },
-  vsp_render: { titleKey: 'turn.tool.vsp_render', categoryKey: 'turn.cat.render' },
-  'asset.list': { titleKey: 'turn.tool.asset_list', categoryKey: 'turn.cat.assets' },
-  artifact_get: { titleKey: 'turn.tool.artifact_get', categoryKey: 'turn.cat.artifact' },
-  tool_contract: { titleKey: 'turn.tool.tool_contract', categoryKey: 'turn.cat.contract' },
-  python_api: { titleKey: 'turn.tool.python_api', categoryKey: 'turn.cat.api' },
-
-  // vsp_compare actions
-  vsp_compare: { titleKey: 'turn.tool.vsp_compare', categoryKey: 'turn.cat.compare' },
-  design_candidate_compare: { titleKey: 'turn.tool.design_candidate_compare', categoryKey: 'turn.cat.compare' },
-
-  // workspace actions
-  workspace: { titleKey: 'turn.tool.workspace', categoryKey: 'turn.cat.workspace' },
-  design_snapshot: { titleKey: 'turn.tool.design_snapshot', categoryKey: 'turn.cat.snapshot' },
-  design_new_base: { titleKey: 'turn.tool.design_new_base', categoryKey: 'turn.cat.newBase' },
-  workspace_list: { titleKey: 'turn.tool.workspace_list', categoryKey: 'turn.cat.workspace' },
-  workspace_read: { titleKey: 'turn.tool.workspace_read', categoryKey: 'turn.cat.workspace' },
-  workspace_mkdir: { titleKey: 'turn.tool.workspace_mkdir', categoryKey: 'turn.cat.workspace' },
-  workspace_save_candidate: { titleKey: 'turn.tool.workspace_save_candidate', categoryKey: 'turn.cat.save' },
-  workspace_write_text: { titleKey: 'turn.tool.workspace_write_text', categoryKey: 'turn.cat.write' },
-  workspace_plan_change: { titleKey: 'turn.tool.workspace_plan_change', categoryKey: 'turn.cat.workspace' },
-  workspace_apply_change: { titleKey: 'turn.tool.workspace_apply_change', categoryKey: 'turn.cat.workspace' },
-  workspace_restore: { titleKey: 'turn.tool.workspace_restore', categoryKey: 'turn.cat.workspace' },
-  operation_get_receipt: { titleKey: 'turn.tool.operation_get_receipt', categoryKey: 'turn.cat.receipt' },
-  design_candidate_apply: { titleKey: 'turn.tool.design_candidate_apply', categoryKey: 'turn.cat.apply' },
-  model_open: { titleKey: 'turn.tool.model_open', categoryKey: 'turn.cat.open' },
-
-  // knowledge actions
-  knowledge: { titleKey: 'turn.tool.knowledge', categoryKey: 'turn.cat.knowledge' },
-  'vision.run': { titleKey: 'turn.tool.vision_run', categoryKey: 'turn.cat.vision' },
-  'skill.load': { titleKey: 'turn.tool.skill_load', categoryKey: 'turn.cat.skill' },
-  'kb.search': { titleKey: 'turn.tool.kb_search', categoryKey: 'turn.cat.kbSearch' },
-  'memory.propose': { titleKey: 'turn.tool.memory_propose', categoryKey: 'turn.cat.memory' },
-
-  // design_ledger actions
-  design_ledger: { titleKey: 'turn.tool.design_ledger', categoryKey: 'turn.cat.ledgerClose' },
-  ledger_get: { titleKey: 'turn.tool.ledger_get', categoryKey: 'turn.cat.ledgerRead' },
-  ledger_update: { titleKey: 'turn.tool.ledger_update', categoryKey: 'turn.cat.ledgerUpdate' },
-  ledger_buildup: { titleKey: 'turn.tool.ledger_buildup', categoryKey: 'turn.cat.drag' },
-  ledger_screen: { titleKey: 'turn.tool.ledger_screen', categoryKey: 'turn.cat.screen' },
-  ledger_tradeoff: { titleKey: 'turn.tool.ledger_tradeoff', categoryKey: 'turn.cat.tradeoff' },
-  ledger_sweep: { titleKey: 'turn.tool.ledger_sweep', categoryKey: 'turn.cat.sweep' },
-  ledger_airfoil: { titleKey: 'turn.tool.ledger_airfoil', categoryKey: 'turn.cat.airfoil' },
-  ledger_loads_weight: { titleKey: 'turn.tool.ledger_loads_weight', categoryKey: 'turn.cat.loads' },
-  ledger_dynamics: { titleKey: 'turn.tool.ledger_dynamics', categoryKey: 'turn.cat.dynamics' },
-  ledger_bind: { titleKey: 'turn.tool.ledger_bind', categoryKey: 'turn.cat.ledgerBind' },
-  ledger_import_csv: { titleKey: 'turn.tool.ledger_import_csv', categoryKey: 'turn.cat.import' },
-  ledger_report: { titleKey: 'turn.tool.ledger_report', categoryKey: 'turn.cat.report' },
 }
 
 const ANALYSIS_KEYS: Record<string, I18nKey> = {
@@ -142,7 +86,8 @@ export function describeTool(
   }
   if (tool === 'fs_write') {
     const act = typeof args.action === 'string' ? args.action : ''
-    const p = shortPath(args.path || args.candidate_ref)
+    // candidate_ref is an internal snapshot key, not a user-facing file name.
+    const p = shortPath(args.path)
     const actionKey = FS_WRITE_ACTION_KEYS[act]
     const verb = actionKey ? translate(actionKey, undefined, locale) : baseTitle
     return { title: p ? `${verb} ${p}` : verb, category }
@@ -325,7 +270,7 @@ export function projectConversationTurns(input: {
         : NaN
 
     // Find max seq across BOTH tool_call and tool_result (excluding ask_user):
-    // event_projector emits tool_call (seq N) immediately before accompanying AIMessage prose (seq N+1),
+    // The runtime emits tool_call (seq N) immediately before accompanying assistant prose (seq N+1),
     // followed later by tool_result (seq N+2). Checking > lastToolOrResultSeq AND no running tool ensures
     // mid-turn narration is never mistaken for finalAnswer and never swallows partialStopTexts.
     let lastToolOrResultSeq = -1

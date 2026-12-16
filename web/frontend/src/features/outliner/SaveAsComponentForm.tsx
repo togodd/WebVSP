@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { agentFetch } from '../../agent/httpClient'
 import { useAgent } from '../../agent/store'
 import { checkedWorkspacePath } from '../../api/workspacePath'
 import { persistWorkspaceNow, snapshotModel, workspaceEngineFs } from '../../api/wasmEngine'
@@ -164,7 +165,7 @@ export function SaveAsComponentForm({ onClose, onSaved }: { onClose: () => void;
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(), 8000)
       try {
-        const response = await fetch('/api/components/user', { method: 'POST', body, signal: controller.signal })
+        const response = await agentFetch('/api/components/user', { method: 'POST', body, signal: controller.signal })
         if (!response.ok) {
           const text = await response.text().catch(() => '')
           throw Object.assign(new Error(text || `HTTP ${response.status}`), { status: response.status })

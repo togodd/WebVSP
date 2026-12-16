@@ -23,9 +23,7 @@ export function approvalCandidateInfo(
 
     const rawLabel = typeof data.label === 'string' ? data.label.trim() : ''
     const label = rawLabel && !INTERNAL_REFERENCE_RE.test(rawLabel) ? rawLabel : undefined
-    const applyMode = data.apply_mode === 'full_model' || data.apply_mode === 'patch_edit'
-      ? data.apply_mode
-      : undefined
+    const applyMode = data.apply_mode === 'full_model' ? 'full_model' : undefined
     if (label || applyMode) return { label, applyMode }
   }
 

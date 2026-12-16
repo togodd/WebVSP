@@ -187,26 +187,6 @@ export function formatSiForInput(
   return Number(conv.value.toPrecision(digits)).toString()
 }
 
-/**
- * Convert a bare numeric input string from `prevSystem` to `nextSystem` without
- * disturbing empty strings or values that already carry an explicit unit suffix (e.g. `"6000 ft"`).
- */
-export function convertInputString(
-  raw: string,
-  siUnit: string,
-  prevSystem: UnitSystem,
-  nextSystem: UnitSystem,
-  digits = 5,
-): string {
-  if (prevSystem === nextSystem) return raw
-  const trimmed = raw.trim()
-  if (!trimmed) return raw
-  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(trimmed)) return raw
-  const parsed = parseToSi(trimmed, siUnit, prevSystem)
-  if (!parsed) return raw
-  return formatSiForInput(parsed.siValue, siUnit, nextSystem, digits)
-}
-
 function loadStoredUnit(): UnitSystem {
   return readStorage(STORAGE_KEY) === 'imperial' ? 'imperial' : 'si'
 }

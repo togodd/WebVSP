@@ -7,11 +7,10 @@
  */
 import { getEngineSessionId } from '../api/wasmEngine'
 import { runEngineeringRead } from './engineeringBridge'
-import { GEOMETRY_INSPECT_V1_ROUTE } from './geometryInspect'
 import { runAgentDesign } from './designBridge'
 import { runAgentWorkspace, type BrowserRunTarget } from './workspaceBridge'
 import { useAgent } from './store'
-import { agentBase } from './httpClient'
+import { agentBase, resolveHostSocketUrl } from './httpClient'
 import { BridgeScheduler, bridgeLane } from './bridgeScheduler'
 
 export interface BridgeOptions {
@@ -144,7 +143,7 @@ export function startAgentBridge(options: BridgeOptions = {}): () => void {
       queued.set(id, request)
       const measured = message.measure_bridge === true
       let startedAt: number | undefined, finishedAt: number | undefined
-      const directRead = api === 'engineering_model_inspect' || api === 'engineering_geometry_inspect' || api === GEOMETRY_INSPECT_V1_ROUTE
+      const directRead = api === 'engineering_model_inspect' || api === 'engineering_geometry_inspect'
       const native = measured && directRead ? { native_jobs: 0, native_wait_ms: 0 } : undefined
       const send = (value: Record<string, unknown>) => {
         if (connection.readyState !== WebSocket.OPEN) return
@@ -155,7 +154,7 @@ export function startAgentBridge(options: BridgeOptions = {}): () => void {
         }
         connection.send(JSON.stringify(value))
       }
-      const scoped = api.startsWith('agent_workspace_') || api === 'agent_operation_get_receipt' || api.startsWith('engineering_')
+      const scoped = api.startsWith('agent_workspace_') || api.startsWith('engineering_')
       try {
         const value = await scheduler.run(api, async () => {
           if (closed || socket !== connection || connection.readyState !== WebSocket.OPEN) throw new Error('Browser connection closed')
@@ -247,7 +246,5 @@ export function startAgentBridge(options: BridgeOptions = {}): () => void {
 }
 
 function defaultSocketUrl(): string {
-  const base = new URL(agentBase(), window.location.href)
-  base.protocol = base.protocol === 'https:' ? 'wss:' : 'ws:'
-  return new URL('/ws/host', base).href
+  return resolveHostSocketUrl(agentBase(), window.location.href)
 }
