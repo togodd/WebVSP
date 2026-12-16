@@ -1,6 +1,7 @@
 """Single source of truth for intranet provider/model metadata, budgets, and config resolution."""
 from __future__ import annotations
 
+import hashlib
 import json
 import uuid
 from dataclasses import dataclass, replace
@@ -22,8 +23,18 @@ MIN_INPUT_HEADROOM = 2_048
 MIN_OUTPUT_LIMIT = 512
 IMPORTED_PROVIDER_SENTINEL = "__imported__"
 DELETED_PROVIDER_SENTINEL = "__deleted__"
+ENV_PROVIDER_ID = "env_gateway"
+FIXED_PROVIDER_ID = "fixed_env"
 VALID_CAPABILITIES = frozenset({"chat", "tools", "vision", "reasoning", "embedding"})
 VALID_VISION_MODES = frozenset({"auto", "on", "off"})
+
+
+def env_connection_uid(base_url: str) -> str:
+    """Deterministic connection identity for env/fixed endpoints (changes when base_url changes)."""
+    norm = (base_url or "").strip().rstrip("/")
+    if not norm:
+        return ""
+    return f"env:{hashlib.sha256(norm.encode('utf-8')).hexdigest()[:16]}"
 
 
 class ModelBindingError(RuntimeError):
@@ -335,10 +346,30 @@ def resolve_active_default_config(
 ) -> tuple[LLMConfig, str | None, str]:
     """Unified startup & default resolver reading live `a3_providers` as SSOT.
 
+    - In fixed deployment mode (`fixed=True`), returns `env_config` with canonical
+      `FIXED_PROVIDER_ID` and deterministic `env_connection_uid(base_url)`.
+    - In non-fixed mode, if the DB is empty (`a3_providers` and `a3_provider` empty)
+      and `env_config` is configured, materializes `ENV_PROVIDER_ID` into `a3_providers`
+      so threads, PATCH, and settings all share one persistent identity.
+
     Returns `(config, active_provider_id, retry_policy)`.
     """
+    unconfigured = replace(
+        env_config,
+        base_url="",
+        api_key="",
+        model="",
+        allow_empty_key=False,
+        provider_id=None,
+        connection_uid="",
+    )
+
     if fixed:
-        return env_config, env_config.provider_id, "default"
+        if not env_config.configured:
+            return unconfigured, None, "default"
+        pid = env_config.provider_id or FIXED_PROVIDER_ID
+        uid = env_config.connection_uid or env_connection_uid(env_config.base_url)
+        return replace(env_config, provider_id=pid, connection_uid=uid), pid, "default"
 
     pointer = store.provider_settings()
     if pointer:
@@ -358,64 +389,115 @@ def resolve_active_default_config(
                 return cfg, active_pid, retry
             # Active pointer references a deleted/disabled gateway or deleted/disabled model:
             # NEVER fall back to stale a3_provider columns.
-            unconfigured = replace(
-                env_config,
-                base_url="",
-                api_key="",
-                model="",
-                allow_empty_key=False,
-                provider_id=None,
-                connection_uid="",
-            )
             return unconfigured, None, retry
-        # Legacy DB with only a3_provider (no active_provider_id): preserve old config smoothly.
+        # Legacy DB with only a3_provider (no active_provider_id): materialize once into a3_providers.
         if pointer.get("base_url") and pointer.get("model"):
-            saved_headers = tuple(sorted((pointer.get("extra_headers") or {}).items()))
-            saved_timeout = pointer.get("timeout_s")
-            cfg = replace(
-                env_config,
-                base_url=str(pointer["base_url"]).rstrip("/"),
-                api_key=str(pointer.get("api_key") or ""),
-                model=str(pointer["model"]),
+            legacy_id = "legacy_gateway"
+            legacy_models = [
+                {"id": item["model_id"], "label": item["label"]}
+                for item in pointer.get("models", [])
+            ] or [{"id": pointer["model"], "label": pointer["model"]}]
+            row = store.save_named_provider(
+                legacy_id,
+                "已保存网关",
+                "openai_compat",
+                str(pointer["base_url"]).rstrip("/"),
+                str(pointer.get("api_key") or ""),
+                str(pointer["model"]),
+                True,
+                legacy_models,
+                activate_retry=retry,
                 verify_tls=bool(pointer.get("verify_tls", True)),
-                timeout_s=float(saved_timeout) if saved_timeout is not None else env_config.timeout_s,
-                extra_headers=saved_headers,
-                allow_empty_key=True,
+                timeout_s=pointer.get("timeout_s"),
+                extra_headers=pointer.get("extra_headers") or {},
                 thinking_mode=str(pointer.get("thinking_mode") or "auto"),
                 thinking_protocol=normalize_thinking_protocol(pointer.get("thinking_protocol")),
-                provider_id=None,
-                connection_uid="",
             )
-            return cfg, None, retry
+            cfg = llm_config_from_provider_row(
+                row,
+                model_id=str(pointer["model"]),
+                session=env_config.session,
+                default_timeout_s=env_config.timeout_s,
+            )
+            return cfg, legacy_id, retry
 
-    return env_config, env_config.provider_id, "default"
+    # No active pointer in DB: only bootstrap from env vars when DB has zero gateways.
+    if not store.list_providers() and env_config.configured:
+        env_id = env_config.provider_id or ENV_PROVIDER_ID
+        row = store.save_named_provider(
+            env_id,
+            "环境变量网关",
+            "openai_compat",
+            env_config.base_url.rstrip("/"),
+            env_config.api_key,
+            env_config.model,
+            True,
+            [
+                {
+                    "id": env_config.model,
+                    "label": env_config.model,
+                    "context_window": env_config.context_window,
+                    "max_output_tokens": env_config.max_output_tokens,
+                    "vision": env_config.vision,
+                    "enabled": True,
+                }
+            ],
+            activate_retry="default",
+            verify_tls=env_config.verify_tls,
+            timeout_s=env_config.timeout_s,
+            extra_headers=dict(env_config.extra_headers),
+            thinking_mode=env_config.thinking_mode,
+            thinking_protocol=normalize_thinking_protocol(env_config.thinking_protocol),
+        )
+        cfg = llm_config_from_provider_row(
+            row,
+            model_id=env_config.model,
+            session=env_config.session,
+            default_timeout_s=env_config.timeout_s,
+        )
+        return cfg, env_id, "default"
+
+    return unconfigured, None, "default"
 
 
 def resolve_thread_binding(
     state: Any,
     store: Any,
     thread: Any,
+    *,
+    provider_lookup: Any = None,
 ) -> tuple[LLMConfig | None, str | None, str | None]:
     """Resolve `(config, error_code, error_message)` for a thread without silent fallback.
 
     Rules:
-    - Fixed deployment always uses `state.llm.config`.
-    - Cross-environment imported threads (`provider_id == '__imported__'`) require explicit re-selection.
+    - Cross-environment imported threads (`provider_id == '__imported__'`) ALWAYS require
+      explicit local confirmation, including in fixed deployment mode.
+    - Fixed deployment uses `state.llm.config` with canonical `FIXED_PROVIDER_ID`.
     - Deleted-gateway threads (`provider_id == '__deleted__'`) stay invalidated even if a new gateway reuses an ID.
     - Threads with explicit `(provider_id, model_id)` resolve strictly via `validate_provider_model`.
     - Unbound threads (`provider_id is None and model_id is None`) resolve global default (and are latched on first turn).
     """
-    if getattr(state, "a3provider_fixed", False):
+    t_pid = getattr(thread, "provider_id", None) if thread is not None else None
+    t_mid = getattr(thread, "model_id", None) if thread is not None else None
+    fixed = getattr(state, "a3provider_fixed", False)
+
+    if t_pid == IMPORTED_PROVIDER_SENTINEL:
+        msg = (
+            "该会话来自跨环境导入，请先确认使用当前部署的固定模型后再继续。"
+            if fixed
+            else "该会话来自跨环境导入，请先在底栏选择本机模型后再继续。"
+        )
+        return None, "MODEL_BINDING_IMPORTED", msg
+
+    if fixed:
         cfg = state.llm.config
         if not cfg.configured:
             return None, "NO_MODEL_CONFIGURED", "尚未配置可用模型，请先在设置中新增内网模型网关。"
+        pid = cfg.provider_id or FIXED_PROVIDER_ID
+        uid = cfg.connection_uid or env_connection_uid(cfg.base_url)
+        if cfg.provider_id != pid or cfg.connection_uid != uid:
+            cfg = replace(cfg, provider_id=pid, connection_uid=uid)
         return cfg, None, None
-
-    t_pid = getattr(thread, "provider_id", None) if thread is not None else None
-    t_mid = getattr(thread, "model_id", None) if thread is not None else None
-
-    if t_pid == IMPORTED_PROVIDER_SENTINEL:
-        return None, "MODEL_BINDING_IMPORTED", "该会话来自跨环境导入，请先在底栏选择本机模型后再继续。"
 
     if t_pid == DELETED_PROVIDER_SENTINEL:
         return None, "MODEL_BINDING_UNAVAILABLE", "当前会话原绑定的内网网关已被删除，请在底栏重新选择模型。"
@@ -423,7 +505,7 @@ def resolve_thread_binding(
     if t_pid or t_mid:
         if not t_pid or not t_mid:
             return None, "MODEL_BINDING_UNAVAILABLE", "当前会话的模型绑定不完整，请在底栏重新选择模型。"
-        row = store.get_provider(t_pid)
+        row = provider_lookup(t_pid) if provider_lookup is not None else store.get_provider(t_pid)
         err_code, err_msg = validate_provider_model(row, t_mid, subject="当前会话")
         if err_code is not None:
             return None, err_code, err_msg
@@ -528,7 +610,41 @@ def resolve_run_llm_config(
         cur = state.llm.config
         if not cur.configured:
             return None, snap_effort, "NO_MODEL_CONFIGURED", "尚未配置可用模型。"
-        return cur, snap_effort, None, None
+        cur_url = cur.base_url.rstrip("/")
+        cur_uid = cur.connection_uid or env_connection_uid(cur_url)
+        cur_model = cur.model.strip()
+        if (snap_url and cur_url != snap_url) or (snap_uid and cur_uid and snap_uid != cur_uid):
+            return (
+                None,
+                snap_effort,
+                "MODEL_BINDING_CHANGED",
+                "当前部署的固定网关地址已变更，为避免凭据错配已中止恢复；请停止旧任务后重新发起。",
+            )
+        if snap_model and cur_model != snap_model:
+            return (
+                None,
+                snap_effort,
+                "MODEL_BINDING_CHANGED",
+                f"当前部署的固定模型已变更为 {cur_model}（原任务为 {snap_model}），请停止旧任务后重新发起。",
+            )
+        cfg = LLMConfig(
+            base_url=cur_url,
+            api_key=cur.api_key,
+            model=cur_model,
+            session=cur.session,
+            timeout_s=float(snap.get("timeout_s") or cur.timeout_s),
+            verify_tls=bool(snap.get("verify_tls", cur.verify_tls)),
+            extra_headers=cur.extra_headers,
+            allow_empty_key=cur.allow_empty_key,
+            thinking_mode=str(snap.get("thinking_mode") or cur.thinking_mode),
+            thinking_protocol=normalize_thinking_protocol(snap.get("thinking_protocol") or cur.thinking_protocol),
+            context_window=clamp_context_window(snap.get("context_window") or cur.context_window),
+            max_output_tokens=parse_optional_positive_int(snap.get("max_output_tokens")),
+            vision=str(snap.get("vision") or cur.vision),
+            provider_id=cur.provider_id or FIXED_PROVIDER_ID,
+            connection_uid=cur_uid,
+        )
+        return cfg, snap_effort, None, None
 
     api_key = ""
     extra_headers: tuple[tuple[str, str], ...] = ()

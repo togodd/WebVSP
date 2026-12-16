@@ -124,7 +124,7 @@ export function ComposerModelBar() {
           <button
             type="button"
             className={`composer-model-pill${bindingInvalid || !boundModelId ? ' is-warn' : ''}`}
-            disabled={locked || isFixed}
+            disabled={locked || (isFixed && !bindingInvalid)}
             data-testid="composer-model-trigger"
             title={
               bindingInvalid
@@ -136,7 +136,7 @@ export function ComposerModelBar() {
           >
             <span className="composer-model-name">{displayModel}</span>
             {displayCtx && <span className="composer-model-ctx">{displayCtx}</span>}
-            {!isFixed && <span className="composer-pill-caret" aria-hidden="true">▾</span>}
+            {(!isFixed || bindingInvalid) && <span className="composer-pill-caret" aria-hidden="true">▾</span>}
           </button>
         }
       >

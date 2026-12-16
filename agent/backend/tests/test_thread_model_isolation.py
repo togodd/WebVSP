@@ -559,3 +559,159 @@ def test_review_regressions_compaction_rebind_approval_latch_and_reasoning(tmp_p
         gw_a.server_close()
         gw_b.shutdown()
         gw_b.server_close()
+
+
+def test_fixed_mode_enforces_run_snapshot_and_imported_thread_confirmation(tmp_path: Path, monkeypatch):
+    """P1-2: Fixed deployment validates frozen Run snapshots across restarts AND blocks unconfirmed imported threads."""
+    _clear_llm_env(monkeypatch)
+    gw_a, seen_a = _start_sse_gateway("GW_A")
+    gw_b, seen_b = _start_sse_gateway("GW_B")
+    url_a = f"http://127.0.0.1:{gw_a.server_port}/v1"
+    url_b = f"http://127.0.0.1:{gw_b.server_port}/v1"
+    try:
+        root = tmp_path / "fixed_mode"
+        monkeypatch.setenv("WEBVSP_AGENT_FIXED_PROVIDER", "1")
+        monkeypatch.setenv("WEBVSP_AGENT_LLM_BASE_URL", url_a)
+        monkeypatch.setenv("WEBVSP_AGENT_LLM_MODEL", "alpha")
+        monkeypatch.setenv("WEBVSP_AGENT_LLM_API_KEY", "k1")
+
+        # 1) Create waiting-approval run under fixed gateway A / alpha.
+        app1 = create_app(Settings(root))
+        with TestClient(app1) as client1:
+            store1 = app1.state.agent.a3store
+            pid = client1.post("/api/projects", json={"name": "Fixed Proj"}).json()["id"]
+            th = client1.post("/api/agent3/threads", json={"project_id": pid, "title": "Fixed Approval"}).json()
+            assert th["provider_id"] == "fixed_env"
+            assert th["model_id"] == "alpha"
+            tid = th["id"]
+            cfg_a = app1.state.agent.llm.config
+
+            run, _, _ = store1.enqueue_run(
+                tid,
+                message={"text": "save file"},
+                llm_snapshot=build_run_llm_snapshot(cfg_a, reasoning_effort="default"),
+            )
+            assert store1.claim_queued_run(tid, run.id)
+            ap = Approval(
+                thread_id=tid,
+                run_id=run.id,
+                call=ToolCall(id="c_fix_1", name="save_candidate", arguments={"path": "/work/x.vsp3"}),
+                project_id=pid,
+            )
+            assert store1.publish_approval(ap)
+
+            # Also create a cross-environment imported thread: must be blocked even in fixed mode!
+            imp = store1.create_thread(pid, "Imported Fixed", provider_id=IMPORTED_PROVIDER_SENTINEL, model_id=None)
+            imp_id = imp.id
+            blocked = client1.post(f"/api/agent3/threads/{imp_id}/turns", json={"text": "run imported"})
+            assert blocked.status_code == 409
+            assert blocked.json()["detail"]["code"] == "MODEL_BINDING_IMPORTED"
+            # Confirming a different model is rejected; confirming the local fixed model succeeds!
+            wrong = client1.patch(f"/api/agent3/threads/{imp_id}", json={"provider_id": "fixed_env", "model_id": "beta"})
+            assert wrong.status_code == 409
+            confirmed = client1.patch(f"/api/agent3/threads/{imp_id}", json={"provider_id": "fixed_env", "model_id": "alpha"})
+            assert confirmed.status_code == 200, confirmed.text
+            assert confirmed.json()["binding_invalid"] is False
+            assert confirmed.json()["provider_id"] == "fixed_env"
+            assert confirmed.json()["model_id"] == "alpha"
+            assert client1.post(f"/api/agent3/threads/{imp_id}/turns", json={"text": "now confirmed"}).status_code == 202
+            assert _wait_thread_idle(client1, imp_id)["thread"]["status"] == "idle"
+            assert len(seen_a) >= 1 and seen_a[-1]["body"]["model"] == "alpha"
+
+        # 2) Restart service with changed fixed config (gateway B / beta): approval resume MUST fail BEFORE claiming!
+        monkeypatch.setenv("WEBVSP_AGENT_LLM_BASE_URL", url_b)
+        monkeypatch.setenv("WEBVSP_AGENT_LLM_MODEL", "beta")
+        seen_a.clear()
+        seen_b.clear()
+        app2 = create_app(Settings(root))
+        with TestClient(app2) as client2:
+            store2 = app2.state.agent.a3store
+            res = client2.post(f"/api/agent3/approvals/{ap.id}", json={"approved": False, "reason": "no"})
+            assert res.status_code == 409, res.text
+            assert res.json()["detail"]["code"] == "MODEL_BINDING_CHANGED"
+            # Approval stayed pending and gateway B received ZERO requests.
+            assert store2.get_approval(ap.id).status == "pending"
+            assert len(seen_b) == 0
+            assert len(seen_a) == 0
+
+        # 3) Restart with SAME endpoint A but different fixed model (beta): STILL blocked!
+        monkeypatch.setenv("WEBVSP_AGENT_LLM_BASE_URL", url_a)
+        monkeypatch.setenv("WEBVSP_AGENT_LLM_MODEL", "beta")
+        app3 = create_app(Settings(root))
+        with TestClient(app3) as client3:
+            res3 = client3.post(f"/api/agent3/approvals/{ap.id}", json={"approved": False})
+            assert res3.status_code == 409, res3.text
+            assert res3.json()["detail"]["code"] == "MODEL_BINDING_CHANGED"
+            assert app3.state.agent.a3store.get_approval(ap.id).status == "pending"
+    finally:
+        gw_a.shutdown()
+        gw_a.server_close()
+        gw_b.shutdown()
+        gw_b.server_close()
+
+
+def test_env_gateway_persists_real_identity_and_isolates_threads_across_new_default(tmp_path: Path, monkeypatch):
+    """P1-3: Non-fixed env-configured gateway gets a persistent DB identity so existing threads stay bound."""
+    _clear_llm_env(monkeypatch)
+    gw_a, seen_a = _start_sse_gateway("ENV_A")
+    gw_b, seen_b = _start_sse_gateway("DB_B")
+    url_a = f"http://127.0.0.1:{gw_a.server_port}/v1"
+    url_b = f"http://127.0.0.1:{gw_b.server_port}/v1"
+    try:
+        root = tmp_path / "env_gateway"
+        monkeypatch.setenv("WEBVSP_AGENT_LLM_BASE_URL", url_a)
+        monkeypatch.setenv("WEBVSP_AGENT_LLM_MODEL", "alpha")
+        monkeypatch.setenv("WEBVSP_AGENT_LLM_API_KEY", "env-key")
+
+        app = create_app(Settings(root))
+        with TestClient(app) as client:
+            # 1) Env gateway appears as a real provider and supports explicit selection & thread binding.
+            providers = client.get("/api/agent3/providers").json()
+            assert len(providers) == 1
+            assert providers[0]["id"] == "env_gateway"
+            assert providers[0]["active"] is True
+
+            pid = client.post("/api/projects", json={"name": "Env Proj"}).json()["id"]
+            th = client.post("/api/agent3/threads", json={"project_id": pid, "title": "Env Thread"}).json()
+            assert th["provider_id"] == "env_gateway"
+            assert th["model_id"] == "alpha"
+            tid = th["id"]
+
+            # Explicit PATCH back to env_gateway succeeds (previously returned 422!).
+            patched = client.patch(f"/api/agent3/threads/{tid}", json={"provider_id": "env_gateway", "model_id": "alpha"})
+            assert patched.status_code == 200, patched.text
+
+            # First turn hits gateway A.
+            assert client.post(f"/api/agent3/threads/{tid}/turns", json={"text": "turn 1"}).status_code == 202
+            assert _wait_thread_idle(client, tid)["thread"]["status"] == "idle"
+            assert len(seen_a) >= 1 and len(seen_b) == 0
+
+            # 2) Add gateway B and make B the global default.
+            assert client.put(
+                "/api/agent3/providers/gw_b",
+                json={
+                    "name": "GW B",
+                    "base_url": url_b,
+                    "default_model": "beta",
+                    "enabled": True,
+                    "activate": True,
+                    "models": [{"id": "beta", "context_window": 32768}],
+                },
+            ).status_code == 200
+
+            # 3) Existing thread MUST stay bound to env_gateway (A) and NEVER drift to B!
+            seen_a.clear()
+            seen_b.clear()
+            assert client.post(f"/api/agent3/threads/{tid}/turns", json={"text": "turn 2"}).status_code == 202
+            assert _wait_thread_idle(client, tid)["thread"]["status"] == "idle"
+            assert len(seen_a) >= 1 and seen_a[-1]["body"]["model"] == "alpha"
+            assert len(seen_b) == 0
+
+            # New thread inherits new global default (gw_b / beta).
+            th2 = client.post("/api/agent3/threads", json={"project_id": pid, "title": "New Thread"}).json()
+            assert th2["provider_id"] == "gw_b" and th2["model_id"] == "beta"
+    finally:
+        gw_a.shutdown()
+        gw_a.server_close()
+        gw_b.shutdown()
+        gw_b.server_close()

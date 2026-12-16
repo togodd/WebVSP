@@ -14,6 +14,8 @@ from fastapi.responses import Response, StreamingResponse
 from app.agent3.governance import grant_key_for_call
 from app.agent3.provider_config import (
     DEFAULT_CONTEXT_WINDOW,
+    FIXED_PROVIDER_ID,
+    IMPORTED_PROVIDER_SENTINEL,
     build_run_llm_snapshot,
     resolve_run_llm_config,
     resolve_thread_binding,
@@ -99,7 +101,11 @@ def build_router() -> APIRouter:
         cur_cfg = state.llm.config
         init_pid: str | None = None
         init_mid: str | None = None
-        if not state.a3provider_fixed and cur_cfg.configured and cur_cfg.provider_id and cur_cfg.model:
+        if state.a3provider_fixed:
+            if cur_cfg.configured and cur_cfg.model:
+                init_pid = cur_cfg.provider_id or FIXED_PROVIDER_ID
+                init_mid = cur_cfg.model
+        elif cur_cfg.configured and cur_cfg.provider_id and cur_cfg.model:
             row = store.get_provider(cur_cfg.provider_id)
             err_code, _ = validate_provider_model(row, cur_cfg.model, subject="新建会话")
             if err_code is None:
@@ -224,29 +230,41 @@ def build_router() -> APIRouter:
         next_mid: str | None = None
         next_effort: str | None = body.reasoning_effort
         if set_binding:
-            if state.a3provider_fixed:
-                raise HTTPException(
-                    status_code=409,
-                    detail={"code": "FIXED_PROVIDER", "message": "当前部署已固定模型与网关。"},
-                )
             next_pid = (body.provider_id or "").strip()
             next_mid = (body.model_id or "").strip()
-            if not next_pid or not next_mid:
-                raise HTTPException(
-                    status_code=422,
-                    detail={"code": "INVALID_MODEL_BINDING", "message": "请同时指定网关与模型。"},
-                )
-            row = store.get_provider(next_pid)
-            err_code, err_msg = validate_provider_model(row, next_mid, subject="目标模型")
-            if err_code is not None:
-                raise HTTPException(
-                    status_code=422,
-                    detail={"code": err_code, "message": err_msg or "目标模型不可用。"},
-                )
-            assert row is not None
-            proto = normalize_thinking_protocol(row.get("thinking_protocol"))
-            raw_eff = body.reasoning_effort if body.reasoning_effort is not None else existing.reasoning_effort
-            next_effort = clamp_reasoning_effort(raw_eff, next_mid, proto)
+            if state.a3provider_fixed:
+                cur_cfg = state.llm.config
+                expected_pid = cur_cfg.provider_id or FIXED_PROVIDER_ID
+                if (
+                    existing.provider_id == IMPORTED_PROVIDER_SENTINEL
+                    and cur_cfg.configured
+                    and next_pid == expected_pid
+                    and next_mid == cur_cfg.model
+                ):
+                    raw_eff = body.reasoning_effort if body.reasoning_effort is not None else existing.reasoning_effort
+                    next_effort = clamp_reasoning_effort(raw_eff, next_mid, cur_cfg.thinking_protocol)
+                else:
+                    raise HTTPException(
+                        status_code=409,
+                        detail={"code": "FIXED_PROVIDER", "message": "当前部署已固定模型与网关。"},
+                    )
+            else:
+                if not next_pid or not next_mid:
+                    raise HTTPException(
+                        status_code=422,
+                        detail={"code": "INVALID_MODEL_BINDING", "message": "请同时指定网关与模型。"},
+                    )
+                row = store.get_provider(next_pid)
+                err_code, err_msg = validate_provider_model(row, next_mid, subject="目标模型")
+                if err_code is not None:
+                    raise HTTPException(
+                        status_code=422,
+                        detail={"code": err_code, "message": err_msg or "目标模型不可用。"},
+                    )
+                assert row is not None
+                proto = normalize_thinking_protocol(row.get("thinking_protocol"))
+                raw_eff = body.reasoning_effort if body.reasoning_effort is not None else existing.reasoning_effort
+                next_effort = clamp_reasoning_effort(raw_eff, next_mid, proto)
         elif body.reasoning_effort is not None:
             cur_cfg, _, _ = resolve_thread_binding(state, store, existing)
             if cur_cfg is not None and cur_cfg.model:

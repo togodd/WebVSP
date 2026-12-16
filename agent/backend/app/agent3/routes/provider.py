@@ -14,6 +14,7 @@ from fastapi import APIRouter, HTTPException, Request
 from app.agent3.provider_client import probe_streaming_tool_call
 from app.agent3.provider_config import (
     DEFAULT_CONTEXT_WINDOW,
+    FIXED_PROVIDER_ID,
     extract_fetched_context_window,
     llm_config_from_provider_row,
     merge_fetched_models,
@@ -163,7 +164,7 @@ def build_router() -> APIRouter:
             return [
                 _public_named(
                     {
-                        "id": current.provider_id or "fixed_env",
+                        "id": current.provider_id or FIXED_PROVIDER_ID,
                         "name": "环境变量固定模型",
                         "kind": "openai_compat",
                         "base_url": current.base_url,
@@ -197,67 +198,9 @@ def build_router() -> APIRouter:
         legacy = store.provider_settings()
         active_id = _active_provider(state, store, legacy)
         rows = store.list_providers()
-        items: dict[str, dict[str, Any]] = {row["id"]: row for row in rows}
-
-        # Preserve pre-migration legacy DB that only had a3_provider (never synthesize public DeepSeek on empty DB).
-        if not items and legacy and legacy.get("base_url") and legacy.get("model"):
-            legacy_models = [
-                {"id": item["model_id"], "label": item["label"]}
-                for item in legacy.get("models", [])
-            ] or [{"id": legacy["model"], "label": legacy["model"]}]
-            synth_id = legacy.get("active_provider_id") or "legacy_gateway"
-            items[synth_id] = {
-                "id": synth_id,
-                "name": "已保存网关",
-                "kind": "openai_compat",
-                "base_url": legacy["base_url"],
-                "default_model": legacy["model"],
-                "enabled": 1,
-                "api_key": legacy.get("api_key", ""),
-                "verify_tls": int(bool(legacy.get("verify_tls", True))),
-                "timeout_s": legacy.get("timeout_s"),
-                "extra_headers_json": json.dumps(legacy.get("extra_headers") or {}),
-                "thinking_mode": legacy.get("thinking_mode") or "auto",
-                "thinking_protocol": legacy.get("thinking_protocol") or "auto",
-                "connection_uid": "",
-                "models_json": json.dumps(legacy_models),
-            }
-            active_id = synth_id
-        elif not items and current.configured:
-            # Environment-configured gateway without DB rows.
-            env_id = current.provider_id or "env_gateway"
-            items[env_id] = {
-                "id": env_id,
-                "name": "环境变量网关",
-                "kind": "openai_compat",
-                "base_url": current.base_url,
-                "default_model": current.model,
-                "enabled": 1,
-                "api_key": current.api_key,
-                "verify_tls": int(current.verify_tls),
-                "timeout_s": current.timeout_s,
-                "extra_headers_json": json.dumps(dict(current.extra_headers)),
-                "thinking_mode": current.thinking_mode,
-                "thinking_protocol": current.thinking_protocol,
-                "connection_uid": current.connection_uid,
-                "models_json": json.dumps(
-                    [
-                        {
-                            "id": current.model,
-                            "label": current.model,
-                            "context_window": current.context_window,
-                            "max_output_tokens": current.max_output_tokens,
-                            "vision": current.vision,
-                            "enabled": True,
-                        }
-                    ]
-                ),
-            }
-            active_id = env_id
-
         return [
-            _public_named(item, active=(pid == active_id and bool(item.get("enabled", 1))), fixed=False)
-            for pid, item in items.items()
+            _public_named(row, active=(row["id"] == active_id and bool(row.get("enabled", 1))), fixed=False)
+            for row in rows
         ]
 
     @router.put("/providers/{provider_id}")
