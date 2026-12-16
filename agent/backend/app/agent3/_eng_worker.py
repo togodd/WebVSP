@@ -192,6 +192,7 @@ _AEROLIB_FUNCTIONS = frozenset({
     "performance",
     "buildup",
     "energy_schedule",
+    "electric_mission",
     "battery_draw_kw",
     "transit_minutes",
     "whole_units",

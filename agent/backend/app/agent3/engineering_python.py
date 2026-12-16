@@ -243,12 +243,21 @@ def _stripped_worker_env(tmp_dir: str) -> dict[str, str]:
     }
 
 
+# Pure budget helpers share the same RPC bridge as modeling and file operations.
+_CALCULATION_METHODS = {
+    "aerolib": {"energy_schedule", "electric_mission", "battery_draw_kw", "whole_units", "transit_minutes", "help"},
+    "artifacts": {"read_json"},
+    "ledger": {"get"},
+}
+
+
 def _dispatch_rpc(
     req: dict[str, Any],
     *,
     sandbox_aero: Any,
     allow_work_write: bool,
     workspace_write_mode: str,
+    calculation_only: bool = False,
 ) -> dict[str, Any]:
     target = str(req.get("target") or "")
     method = str(req.get("method") or "")
@@ -256,6 +265,8 @@ def _dispatch_rpc(
     kwargs = req.get("kwargs") if isinstance(req.get("kwargs"), dict) else {}
 
     try:
+        if calculation_only and method not in _CALCULATION_METHODS.get(target, ()):
+            raise PermissionError("Read-only calculation permits arithmetic, aerolib budget helpers and reading existing evidence only.")
         if target == "aerolib":
             fn = getattr(sandbox_aero, method, None)
         elif target == "ledger":
@@ -328,6 +339,7 @@ def run_engineering_python(
     timeout_s: float = _DEFAULT_TIMEOUT_S,
     allow_work_write: bool = True,
     workspace_write_mode: str = "allow",
+    calculation_only: bool = False,
 ) -> dict[str, Any]:
     """Execute a backend `aerolib` engineering script in an isolated subprocess sandbox."""
     try:
@@ -360,6 +372,8 @@ def run_engineering_python(
     before_version = service.repo.read(project_id).get("version")
     sandbox_aero = aerolib.make_sandbox_module()
     parent_written_paths: list[str] = []
+    electric_screens: list[dict[str, Any]] = []
+    screen_count = 0
     started = time.perf_counter()
     limit_s = max(1.0, float(timeout_s))
     deadline = started + limit_s
@@ -442,7 +456,24 @@ def run_engineering_python(
                             sandbox_aero=sandbox_aero,
                             allow_work_write=allow_work_write,
                             workspace_write_mode=workspace_write_mode,
+                            calculation_only=calculation_only,
                         )
+                        # Capture the actual RPC inputs and results, independent of what
+                        # the script chose to print. Keep parameter sweeps bounded.
+                        if (msg.get('target') == 'aerolib' and msg.get('method') == 'electric_mission'
+                                and resp['ok'] and isinstance(resp.get('result'), dict)):
+                            screen_count += 1
+                            screen = resp['result']
+                            inputs = msg['kwargs']
+                            if len(inputs['legs']) <= 64:
+                                electric_screens.append({
+                                    'inputs': inputs,
+                                    **{k: screen[k] for k in ('status', 'loaded_kg', 'task_min', 'reserve_min',
+                                       'usable_kwh', 'task_kwh', 'reserve_kwh', 'required_kwh', 'margin_kwh',
+                                       'positive_margin', 'peak_battery_kw', 'reason', 'segment') if k in screen},
+                                })
+                                if len(electric_screens) > 12:
+                                    del electric_screens[6]
                         proc.stdin.write((json.dumps(resp, ensure_ascii=False, default=str) + "\n").encode("utf-8"))
                         proc.stdin.flush()
                     elif msg_type == "done":
@@ -547,5 +578,6 @@ def run_engineering_python(
         "ledger_updated": after_version != before_version,
         "ledger_version": after_version,
         "files_written": merged_written[:50],
+        **({'electric_screens': electric_screens, 'electric_screen_count': screen_count} if screen_count else {}),
         "elapsed_ms": elapsed_ms,
     }
