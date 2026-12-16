@@ -452,6 +452,18 @@ def test_deleting_last_model_clears_active_default_across_restart(tmp_path: Path
         assert emptied.json()["active"] is False
         assert client.get("/api/agent3/provider").json()["configured"] is False
 
+        # P2-8: Re-selecting the deleted last model MUST return 422 and NEVER re-insert it!
+        reactivate = client.post(
+            "/api/agent3/provider/select",
+            json={"provider_id": "corp_llm", "model_id": "deepseek-v4"},
+        )
+        assert reactivate.status_code == 422, reactivate.text
+        assert reactivate.json()["detail"]["code"] == "MODEL_NOT_FOUND"
+        assert client.get("/api/agent3/provider").json()["configured"] is False
+        providers_after = client.get("/api/agent3/providers").json()
+        assert providers_after[0]["models"] == []
+        assert providers_after[0]["default_model"] == ""
+
     # Survives restart: no stale default restored, and new threads cannot run until configured.
     reloaded = create_app(Settings(tmp_path))
     with TestClient(reloaded) as client2:
@@ -462,6 +474,78 @@ def test_deleting_last_model_clears_active_default_across_restart(tmp_path: Path
         res = client2.post(f"/api/agent3/threads/{th['id']}/turns", json={"text": "hi"})
         assert res.status_code == 422
         assert res.json()["detail"]["code"] == "NO_MODEL_CONFIGURED"
+
+
+def test_streaming_probe_validates_all_tool_calls_regardless_of_order(tmp_path: Path, monkeypatch):
+    """P2-10: SSE tool-call probe must validate every tool call, never pass on first valid ping."""
+    _clear_llm_env(monkeypatch)
+    current_calls: dict[str, list[tuple[str, str]]] = {"calls": []}
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):  # noqa: A002
+            return
+
+        def do_POST(self):  # noqa: N802
+            length = int(self.headers.get("Content-Length") or 0)
+            req = json.loads(self.rfile.read(length).decode("utf-8"))
+            if req.get("stream"):
+                chunks = [
+                    {
+                        "index": i,
+                        "type": "function",
+                        "id": f"call_{i}",
+                        "function": {"name": name, "arguments": args},
+                    }
+                    for i, (name, args) in enumerate(current_calls["calls"])
+                ]
+                payload = {
+                    "id": "chunk_multi",
+                    "object": "chat.completion.chunk",
+                    "model": req["model"],
+                    "choices": [{"index": 0, "delta": {"role": "assistant", "tool_calls": chunks}, "finish_reason": "tool_calls"}],
+                }
+                body = f"data: {json.dumps(payload)}\n\ndata: [DONE]\n\n".encode("utf-8")
+                mime = "text/event-stream"
+            else:
+                body = json.dumps(
+                    {
+                        "id": "sync_multi",
+                        "object": "chat.completion",
+                        "model": req["model"],
+                        "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}],
+                    }
+                ).encode("utf-8")
+                mime = "application/json"
+            self.send_response(200)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+    base_url = f"http://127.0.0.1:{server.server_port}/v1"
+    try:
+        good = ("ping", '{"message":"ok"}')
+        bad = ("ping", "{}")
+        unknown = ("not_ping", '{"message":"ok"}')
+        cases = [
+            ([good], "passed"),
+            ([bad], "tool_call_error"),
+            ([good, bad], "tool_call_error"),
+            ([bad, good], "tool_call_error"),
+            ([unknown, good], "tool_call_error"),
+            ([good, unknown], "tool_call_error"),
+        ]
+        with TestClient(create_app(Settings(tmp_path))) as client:
+            for calls, expected in cases:
+                current_calls["calls"] = calls
+                resp = client.post("/api/agent3/provider/test", json={"base_url": base_url, "model": "alpha"})
+                assert resp.status_code == 200, resp.text
+                assert resp.json()["status"] == expected, f"calls={calls} got={resp.json()}"
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def test_single_container_static_frontend_headers_csp_and_ws(tmp_path: Path, monkeypatch):

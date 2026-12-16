@@ -310,8 +310,11 @@ def build_router() -> APIRouter:
             proto = normalize_thinking_protocol(row.get("thinking_protocol"))
             models = parse_models_json(row.get("models_json"), thinking_protocol=proto)
             target_meta = next((m for m in models if m["id"] == body.model_id), None)
-            if models and target_meta is None:
-                raise HTTPException(status_code=422, detail={"code": "MODEL_NOT_FOUND", "message": f"该网关下未找到模型 {body.model_id}。"})
+            if target_meta is None and (models or str(row.get("default_model") or "").strip() != body.model_id):
+                raise HTTPException(
+                    status_code=422,
+                    detail={"code": "MODEL_NOT_FOUND", "message": f"该网关下未找到模型 {body.model_id}。"},
+                )
             if target_meta is not None and not target_meta.get("enabled", True):
                 raise HTTPException(status_code=422, detail={"code": "MODEL_DISABLED", "message": "请先启用该模型。"})
             saved = store.set_active_default(body.provider_id, body.model_id, retry=state.a3retry)

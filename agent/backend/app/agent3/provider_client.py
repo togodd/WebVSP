@@ -478,6 +478,7 @@ def probe_streaming_tool_call(
             }
 
         if resp.tool_calls:
+            valid_pings: list[dict[str, Any]] = []
             for call in resp.tool_calls:
                 if call.get("parse_error"):
                     return {
@@ -487,17 +488,19 @@ def probe_streaming_tool_call(
                         "error_code": "INVALID_TOOL_ARGUMENTS",
                         "detail": str(call["parse_error"]),
                     }
-                if call.get("name") == "ping":
-                    args = call.get("arguments")
-                    msg = args.get("message") if isinstance(args, dict) else None
-                    if isinstance(msg, str) and msg.strip():
-                        return {
-                            "ok": True,
-                            "status": "passed",
-                            "tools_ok": True,
-                            "error_code": None,
-                            "detail": f"流式对话与工具调用正常（ping: {json.dumps(args, ensure_ascii=False)}）",
-                        }
+                call_name = str(call.get("name") or "").strip()
+                if call_name != "ping":
+                    names = ", ".join(c.get("name") or "<empty>" for c in resp.tool_calls)
+                    return {
+                        "ok": False,
+                        "status": "tool_call_error",
+                        "tools_ok": False,
+                        "error_code": "UNEXPECTED_TOOL_CALL",
+                        "detail": f"模型返回了异常工具调用: {names}",
+                    }
+                args = call.get("arguments")
+                msg = args.get("message") if isinstance(args, dict) else None
+                if not isinstance(msg, str) or not msg.strip():
                     return {
                         "ok": False,
                         "status": "tool_call_error",
@@ -505,13 +508,13 @@ def probe_streaming_tool_call(
                         "error_code": "INVALID_TOOL_ARGUMENTS",
                         "detail": f"ping 工具参数不符合 schema（缺少非空字符串字段 message）：{json.dumps(args, ensure_ascii=False)}",
                     }
-            names = ", ".join(c.get("name") or "<empty>" for c in resp.tool_calls)
+                valid_pings.append(args)
             return {
-                "ok": False,
-                "status": "tool_call_error",
-                "tools_ok": False,
-                "error_code": "UNEXPECTED_TOOL_CALL",
-                "detail": f"模型返回了异常工具调用: {names}",
+                "ok": True,
+                "status": "passed",
+                "tools_ok": True,
+                "error_code": None,
+                "detail": f"流式对话与工具调用正常（ping: {json.dumps(valid_pings[0], ensure_ascii=False)}）",
             }
 
         # Valid streaming content returned, but the model answered in text without calling ping.

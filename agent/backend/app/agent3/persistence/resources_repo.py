@@ -66,8 +66,15 @@ class ResourcesRepo:
         proto = str(row.get("thinking_protocol") or "auto")
         models = parse_models_json(row.get("models_json"), thinking_protocol=proto)
         chosen = model_id.strip() or str(row.get("default_model") or "").strip()
-        if chosen and not any(item["id"] == chosen for item in models):
-            models.insert(0, {"id": chosen, "label": chosen})
+        if not chosen:
+            raise ValueError("MODEL_NOT_FOUND")
+        target_meta = next((item for item in models if item["id"] == chosen), None)
+        if target_meta is None:
+            if models or str(row.get("default_model") or "").strip() != chosen:
+                raise ValueError("MODEL_NOT_FOUND")
+            models = [{"id": chosen, "label": chosen}]
+        elif not target_meta.get("enabled", True):
+            raise ValueError("MODEL_DISABLED")
         with self._connect() as connection:
             connection.execute(
                 "UPDATE a3_providers SET default_model=?, models_json=?, updated_at=? WHERE id=?",
