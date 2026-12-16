@@ -27,8 +27,8 @@
 
 统一解析与隔离规则：
 
-- **统一读取入口与模型有效性 SSOT**：启动加载（[bootstrap.py](../agent/backend/app/bootstrap.py)）、健康检查、设置页、模型测试、新会话初始化、审批/提问恢复与 Run 执行全部复用 [provider_config.py](../agent/backend/app/agent3/provider_config.py) 的 `validate_provider_model`。修改当前活动网关并仅点击「保存网关」时，同步更新内存配置与兼容摘要；当活动网关被禁用、被删空模型或当前默认模型被移除且无可用替代时，立即清空全局默认。保留环境变量固定模式（`WEBVSP_AGENT_FIXED_PROVIDER=1`）及既有 `/provider/switch`、`activate` 语义。
-- **连接身份校验（防止旧地址配新密钥与同名网关劫持）**：`a3_providers` 新增 `connection_uid TEXT`（创建网关时生成 UUID；修改 `base_url` 时重新生成；仅轮换 `api_key` 或 `extra_headers` 时保持不变）。`a3_runs.llm_snapshot_json` 冻结 `provider_id`、`connection_uid`、`base_url`、`model`、`context_window`、`max_output_tokens`、`vision`、`reasoning_effort`、`thinking_protocol`、`timeout_s`、`verify_tls`，**严禁落盘明文 `api_key` 或敏感请求头**。删除网关时在同一事务中将绑定该网关的旧会话标记为 `provider_id = "__deleted__"`（前端新增网关亦采用 UUID 避免 ID 复用），杜绝后续新建同 ID 网关静默接管旧会话。恢复执行时从 `a3_providers` 校验 `provider_id`、`enabled`、模型启用状态与 `connection_uid` 一致后再读取实时 `api_key` / `extra_headers`；任一项失效即中止恢复并报错。旧数据库中无快照的历史等待任务按会话绑定回退一次，确保平滑升级。
+- **统一读取入口与模型有效性 SSOT**：启动加载（[bootstrap.py](../agent/backend/app/bootstrap.py)）、健康检查、设置页、模型测试、新会话初始化、审批/提问恢复与 Run 执行全部复用 [provider_config.py](../agent/backend/app/agent3/provider_config.py) 的 `validate_provider_model`。非固定模式下环境变量网关首次启动即落库为真实 `env_gateway` 行（消除仅展示层的幽灵网关）；修改当前活动网关并仅点击「保存网关」时，同步更新内存配置与兼容摘要；当活动网关被禁用、被删空模型或当前默认模型被移除且无可用替代时，立即清空全局默认且禁止 `/provider/select` 重新激活已删模型。固定部署模式（`WEBVSP_AGENT_FIXED_PROVIDER=1`）同样强制校验 Run 快照一致性与跨环境导入会话确认。
+- **连接身份校验与事务原子性**：`a3_providers` 新增 `connection_uid TEXT`（创建网关时生成 UUID；修改 `base_url` 时重新生成；仅轮换 `api_key` 或 `extra_headers` 时保持不变；固定部署按规范化 `base_url` 生成确定性 `connection_uid`）。`a3_runs.llm_snapshot_json` 冻结 `provider_id`、`connection_uid`、`base_url`、`model`、`context_window`、`max_output_tokens`、`vision`、`reasoning_effort`、`thinking_protocol`、`timeout_s`、`verify_tls`，**严禁落盘明文 `api_key` 或敏感请求头**。`POST /threads/{id}/turns` 与 `POST /threads/{id}/resume` 在 `BEGIN IMMEDIATE` 单事务内按序完成「重复 `client_message_id` 幂等回执 → 活跃状态检查 → 附件校验 → 实时读取会话绑定并首次锁存 → 冻结 Run 快照与入队」。删除网关时在同一事务中将绑定该网关的旧会话标记为 `provider_id = "__deleted__"`（前端新增网关采用 UUID 避免 ID 复用）。恢复执行时校验 `provider_id`、`enabled`、模型启用状态与 `connection_uid` / `model` 一致后再读取实时 `api_key` / `extra_headers`；任一项失效即在消耗审批/提问前中止恢复并报 `409`。
 - **消除审批恢复死锁**：[threads.py:474](../agent/backend/app/agent3/routes/threads.py:474) 在调用 `claim_approval()` / 领取提问回答**之前**先校验模型绑定与 `connection_uid`。若原绑定失效，返回 `409 MODEL_BINDING_UNAVAILABLE` 且不消耗审批状态，用户可先停止旧任务（转入 `paused`），再选新模型继续，不陷入「禁切模型又无法恢复」的死锁。
 - **运行期后端强锁**：会话处于 `queued` / `running` / `waiting_approval` / `waiting_question` 时，`PATCH /api/agent3/threads/{thread_id}` 修改模型或推理档位返回 `409 THREAD_RUNNING`。
 - **记忆提取全链路隔离**：[memory_extractor.py:64](../agent/backend/app/agent3/memory_extractor.py:64) 与第 137 行接收本次 Run 对应的 `LLMConfig`，且判定 `configured` 而非 `api_key` 非空，兼容免鉴权内网网关。
@@ -81,19 +81,19 @@ export interface ProviderModel {
    - 若用户显式设置了 `max_output_tokens`：将实际发送的输出上限夹紧至 `min(max_output_tokens, max(512, context_window - 2048))`，并按该实际输出上限完整预留 `effective_input_budget = context_window - effective_output_limit`。
    - 若 `max_output_tokens` 留空：按 `default_reserve = min(4096, max(1024, context_window // 4))` 预留余量，`effective_input_budget = max(2048, context_window - default_reserve)`，且请求不强行传 `max_tokens`（或按网关默认）。
    - 一级折叠阈值 `55%`、二级压缩阈值 `65%`；估算超过 `effective_input_budget * 0.75` 时解除 [context_assembler.py:778](../agent/backend/app/agent3/context_assembler.py:778) 中 `< 12` 条消息跳过压缩的硬限制。
-   - 切换小窗口后重评历史；当历史压缩在当前用户消息已入库后触发时，[context_assembler.py](../agent/backend/app/agent3/context_assembler.py) 仅压缩该消息之前的历史，并在摘要行之后原样追加当前用户消息（完整保留正文与附件元数据，绝不把当前提问揉进摘要或截断）。正式发送前对**完整组装请求**（系统提示词 + 工具定义 + 图片 + 历史消息）做最终预检；压缩与裁切后仍超窗时明确报 `CONTEXT_WINDOW_EXCEEDED` 错误，不发送必败请求。
+   - 切换小窗口后重评历史；当历史压缩在当前用户消息已入库后触发时，[context_assembler.py](../agent/backend/app/agent3/context_assembler.py) 仅凭 `metadata.is_resume_prompt` 区分内部续跑提示（不按文案前缀猜测），仅压缩当前用户消息之前的历史，并在摘要行之后原样追加当前用户消息（完整保留正文与附件元数据，绝不把当前提问揉进摘要或截断）。正式发送前对**完整组装请求**（系统提示词 + 工具定义 + 图片 + 历史消息）做最终预检；压缩与裁切后仍超窗时明确报 `CONTEXT_WINDOW_EXCEEDED` 错误，不发送必败请求。
 2. **复用已有消息 usage 实现会话级 Token 隔离（免 `model_calls` 表迁移）**：
    - **项目累计消耗**（`calls`、`prompt_tokens`、`completion_tokens`、`cost_usd`）继续由 `model_calls` 统计。
-   - **会话当前上下文占用**（`last_prompt_tokens`）直接复用 [threads_repo.py](../agent/backend/app/agent3/persistence/threads_repo.py) 的 `latest_thread_prompt_tokens(thread_id, expected_model)`，读取最近一条助手消息的 `metadata.usage.input_tokens`；仅当其 `metadata.model` 与当前绑定模型一致时采用，切换模型或刚压缩后归零并回退到新模型实时字符估算。
+   - **会话当前上下文占用**（`last_prompt_tokens`）直接复用 [threads_repo.py](../agent/backend/app/agent3/persistence/threads_repo.py) 的 `latest_thread_prompt_tokens(thread_id, expected_model, expected_provider_id, expected_connection_uid)`，按完整模型身份 `(provider_id, connection_uid, model)`（缺省时回查所属 Run 快照）匹配最近一条助手消息的 `metadata.usage.input_tokens`；跨网关切换同名模型或刚压缩后归零并回退到新模型实时字符估算。
    - **会话上下文上限**（`context_budget`）返回该会话当前绑定模型的 `context_window`。
-   - 同步修复前端全部三处污染路径：[agentStore.ts](../web/frontend/src/domain/agent/agentStore.ts)、[agentSideEffects.ts](../web/frontend/src/domain/agent/agentSideEffects.ts) 与 [CopilotTokenStrip.tsx](../web/frontend/src/features/copilot/CopilotTokenStrip.tsx)（当前上下文条严禁拿项目累计 `totalInput` 兜底）。
+   - 同步修复前端全部三处污染路径：[agentStore.ts](../web/frontend/src/domain/agent/agentStore.ts)（含会话元数据读写版本号防止旧 `GET` 覆盖新 `PATCH`）、[agentSideEffects.ts](../web/frontend/src/domain/agent/agentSideEffects.ts) 与 [CopilotTokenStrip.tsx](../web/frontend/src/features/copilot/CopilotTokenStrip.tsx)（当前上下文条严禁拿项目累计 `totalInput` 兜底）。
 
 ### 2.6 两步真实模型探测
 
 升级 `POST /api/agent3/provider/test`，单次点击执行两步：
 
 1. **Step 1 基础对话**：校验连接、TLS、鉴权与有效文本响应，记录 `latency_ms`。
-2. **Step 2 流式工具探测**：直接复用 [provider_client.py](../agent/backend/app/agent3/provider_client.py) 的请求参数构造与 SSE 解析器（`stream=True` + 极简 `ping` 工具），校验流式 `finish_reason` 完整性（缺终止原因判 `stream_error` / `INCOMPLETE_STREAM`）及 `ping` 工具参数严格包含非空字符串 `message`（否则判 `tool_call_error` / `INVALID_TOOL_ARGUMENTS`）。
+2. **Step 2 流式工具探测**：直接复用 [provider_client.py](../agent/backend/app/agent3/provider_client.py) 的请求参数构造与 SSE 解析器（`stream=True` + 极简 `ping` 工具），校验流式 `finish_reason` 完整性（缺终止原因判 `stream_error` / `INCOMPLETE_STREAM`）并对返回的所有工具调用逐一校验（任何异常工具名或缺少非空字符串 `message` 均判 `tool_call_error`）。
 
 精确五态判定：
 
@@ -105,7 +105,7 @@ export interface ProviderModel {
 | 对话成功，但工具名或参数 schema 非法 | `tool_call_error` | `✗ 工具调用异常` |
 | 连接、TLS、鉴权或 HTTP 失败 | `chat_error` | `✗ 鉴权失败` / `✗ 连接失败` |
 
-点击徽标展开原始诊断；修改连接地址、密钥、模型 ID、TLS、请求头或协议方言后自动清除旧测试结果，且始终允许重测；前端按行唯一键与网关请求代次隔离异步探测结果，防止并发切换网关或编辑行 ID 时串位。
+点击徽标展开原始诊断；前端通过 [providerDraftGuard.ts](../web/frontend/src/features/workspace-menu/providerDraftGuard.ts) 隔离跨网关 `fetchModels` 响应（并合入最新草稿）与逐行独立测试代次（编辑行 B 不中断行 A 测试；修改连接参数或切换网关时统一失效旧请求）。
 
 ### 2.7 统一推理控制与协议方言
 

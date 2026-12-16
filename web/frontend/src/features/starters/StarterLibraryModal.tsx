@@ -513,7 +513,6 @@ function StarterLibraryModalBody({ setOpen }: { setOpen: (open: boolean) => void
     >
       <ComponentSvgPreview svgKind={definition.svg_kind} domain={definition.domain} />
       <div className="component-lib-card-body">
-        <span className="component-lib-card-kicker">{t(DOMAIN_LABELS[definition.domain])} · {definition.provenance.split('+')[0].trim()}</span>
         <span className="component-lib-card-title">{pickLocale(definition.name, locale)}</span>
         {renderSetBadges(definition)}
         <div className="component-lib-key-params">
@@ -1006,7 +1005,6 @@ function StarterLibraryModalBody({ setOpen }: { setOpen: (open: boolean) => void
                 >
                   <ComponentSvgPreview airfoil={AIRFOIL_PRESETS[airfoil.id] ?? airfoil} />
                   <div className="component-lib-card-body">
-                    <span className="component-lib-card-kicker">{airfoil.category} · {airfoil.source}</span>
                     <span className="component-lib-card-title">{airfoil.name}</span>
                     <div className="component-lib-badges">
                       <span className="component-lib-badge">t/c {(airfoil.max_thickness * 100).toFixed(1)}%</span>
@@ -1033,7 +1031,6 @@ function StarterLibraryModalBody({ setOpen }: { setOpen: (open: boolean) => void
                     <div className="component-lib-badges">
                       <span className="component-lib-badge">{reference.span_m} m</span>
                       <span className="component-lib-badge">{reference.parts} {t('starter.parts').toLowerCase()}</span>
-                      <span className="component-lib-badge">{reference.license}</span>
                     </div>
                   </div>
                 </button>
