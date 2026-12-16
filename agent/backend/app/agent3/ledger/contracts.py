@@ -99,12 +99,38 @@ class VehicleProfile(Strict):
 class DesignSpec(Strict):
     id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,48}$")
     name: str = Field(min_length=1, max_length=120)
+    source_text: str | None = Field(
+        default=None,
+        max_length=2000,
+        description="Exact user wording that introduced or changed this requirement.",
+    )
+    source_ref: str | None = Field(
+        default=None,
+        max_length=120,
+        description="Conversation brief item or source document reference, when available.",
+    )
+    source_revision: int | None = Field(
+        default=None,
+        ge=0,
+        description="Requirement or brief revision that this specification represents.",
+    )
     quantity: Metric
     unit: str = Field(min_length=1, max_length=24)
     lower: float | None = None
     upper: float | None = None
     tolerance: float = Field(default=0, ge=0)
     hard: bool = True
+    verification_method: str | None = Field(default=None, max_length=240)
+    required_evidence: list[str] = Field(
+        default_factory=list,
+        max_length=16,
+        description="Evidence types needed to verify this requirement.",
+    )
+    prohibited: list[str] = Field(
+        default_factory=list,
+        max_length=16,
+        description="Disallowed substitutions or conditions for a valid result.",
+    )
     condition: dict[Literal["mach", "reynolds", "alpha_deg", "beta_deg", "cl", "vinf", "rho"], float] = Field(
         default_factory=dict
     )

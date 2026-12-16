@@ -61,19 +61,57 @@ def render_markdown_report(
         "",
         f"- **Project ID**: `{project_id}`",
         f"- **Ledger Version**: `v{ledger.get('version', 0)}`",
-        f"- **Recommendation Gate**: `{'BLOCKED' if ledger.get('recommendation_blocked') else 'READY'}`",
+        f"- **Hard-Requirement Gate**: `{'BLOCKED' if ledger.get('recommendation_blocked') else 'NO HARD-SPEC BLOCKS'}`",
         f"- **Baseline Snapshot**: `{baseline.get('snapshot_ref', '—')}` (`sha256:{baseline.get('snapshot_sha256', '—')}`, unit: `{baseline.get('length_unit', 'm')}`)",
     ]
     if baseline.get("decision_note"):
         lines.append(f"- **Decision Note**: {baseline['decision_note']}")
     lines.append("")
 
+    closure_checklist = ledger.get("closure_checklist") or []
+    spec_checklist = next(
+        (item for item in closure_checklist if item.get("domain") == "specs"),
+        {},
+    )
+    spec_results = {
+        item.get("spec_id"): item
+        for item in spec_checklist.get("items", [])
+        if item.get("spec_id")
+    }
+    if closure_checklist:
+        lines.extend(["## Engineering Closure Checklist", "", "| Domain | Status | Finding |", "| --- | --- | --- |"])
+        for item in closure_checklist:
+            lines.append(f"| {item.get('domain', '—')} | `{item.get('status', 'unverified')}` | {item.get('reason') or '—'} |")
+        lines.append("")
+
     if specs:
-        lines.extend(["## 1. Requirements & Hard/Soft Constraint Gate", "", "| Spec | Qty | Bounds | Value | Status |", "| --- | --- | --- | --- | --- |"])
+        lines.extend([
+            "## 1. Requirements & Hard/Soft Constraint Gate",
+            "",
+            "| Requirement / Source wording | Qty / Condition | Bounds | Value | Evidence method / source | Status |",
+            "| --- | --- | --- | --- | --- | --- |",
+        ])
         for sid, s in specs.items():
             row = ev.get(sid) or {}
+            closure_row = spec_results.get(sid) or {}
             b = " ".join(x for x in (f">={s['lower']}" if s.get("lower") is not None else "", f"<={s['upper']}" if s.get("upper") is not None else "") if x)
-            lines.append(f"| {s.get('name', sid)} (`{sid}`) | `{s.get('quantity')}` | `{b} {s.get('unit', '')}` | `{_fmt(row.get('value'))}` | `{row.get('status', 'unverified')}` |")
+            source_text = html.escape(str(s.get("source_text") or "Original user wording not recorded"), quote=False)
+            source_text = source_text.replace("|", "\\|").replace("\r\n", "\n").replace("\n", "<br>")
+            condition = s.get("condition") or row.get("condition") or {}
+            condition_text = ", ".join(f"{key}={value}" for key, value in condition.items()) or "—"
+            evidence_sources = row.get("sources")
+            source_kinds = ", ".join(str(key) for key in evidence_sources) if isinstance(evidence_sources, dict) else ""
+            evidence_source = row.get("source") or ""
+            evidence_label = str(row.get("method") or "method not recorded")
+            if source_kinds:
+                evidence_label += f"; native records: {source_kinds}"
+            if evidence_source:
+                evidence_label += f"; {evidence_source}"
+            state = closure_row.get("status") or "unverified"
+            lines.append(
+                f"| {s.get('name', sid)} (`{sid}`)<br>{source_text} | `{s.get('quantity')}`<br>`{condition_text}` | "
+                f"`{b} {s.get('unit', '')}` | `{_fmt(row.get('value'))}` | {evidence_label} | `{state}` |"
+            )
         lines.append("")
 
     if mc:

@@ -5,6 +5,7 @@ import json
 from math import isclose
 from typing import Any
 
+from .closure_provenance import bind_spec_evidence_provenance
 from .dependencies import DEPENDENCIES, evaluate
 from .snapshots import SNAPSHOT_TYPES, owned_artifact
 
@@ -107,7 +108,16 @@ def bind_geometry(
                 "geometry_id or run buildup / pass evidence_ref on the baseline snapshot."
             )
         raise ValueError(f"Could not read native {parm_name} for geometry {geom_id}")
-    return evaluate(spec, measured, src_unit, **base_prov, geometry_id=geom_id, source=source)
+    return evaluate(
+        spec,
+        measured,
+        src_unit,
+        **base_prov,
+        geometry_id=geom_id,
+        source=source,
+        sources=(buildup or {}).get("sources"),
+        evidence_ref=evidence_ref,
+    )
 
 
 def evaluate_spec(
@@ -125,8 +135,23 @@ def evaluate_spec(
         "snapshot_sha256": baseline["snapshot_sha256"],
         "dependencies": sorted(DEPENDENCIES[qty]),
     }
+
+    def bind(result: dict, method: str | None = None) -> dict:
+        if method:
+            result.setdefault("method", method)
+        return bind_spec_evidence_provenance(result, spec, ledger)
+
     if qty in {"span", "area"}:
-        return bind_geometry(state, runtime, project_id, baseline, spec, evidence_ref, base_prov, ledger.get("buildup"))
+        result = bind_geometry(
+            state, runtime, project_id, baseline, spec, evidence_ref, base_prov, ledger.get("buildup")
+        )
+        geometry_source = str(result.get("source") or "")
+        geometry_method = (
+            "openvsp-native-parameter-readback" if geometry_source.startswith("native:")
+            else "native-analysis-artifact-reference" if geometry_source.startswith("artifact:")
+            else "native-buildup-reference"
+        )
+        return bind(result, geometry_method)
     buildup = ledger.get("buildup")
     wb = ledger.get("weight_balance")
     mc = ledger.get("mission_closure")
@@ -138,7 +163,15 @@ def evaluate_spec(
             raise ValueError("Complete drag buildup (ParasiteDrag + VSPAERO CDi) is required")
         if not condition_matches(spec["condition"], buildup.get("condition")):
             raise ValueError("Buildup flight condition does not match the drag constraint")
-        return evaluate(spec, total, "1", **base_prov, sources=buildup.get("sources"), condition=buildup.get("condition"))
+        return bind(evaluate(
+            spec,
+            total,
+            "1",
+            **base_prov,
+            source="ledger:buildup.drag.total",
+            sources=buildup.get("sources"),
+            condition=buildup.get("condition"),
+        ), "native-parasite-and-induced-drag-buildup")
     if qty == "l_d":
         if not buildup or buildup.get("status") == "stale" or buildup.get("snapshot_sha256") != baseline["snapshot_sha256"]:
             raise ValueError("Current multi-analysis buildup is missing or stale")
@@ -148,46 +181,98 @@ def evaluate_spec(
             raise ValueError("Complete lift and drag buildup (ParasiteDrag + VSPAERO sweep) is required for L/D")
         if not condition_matches(spec.get("condition") or {}, buildup.get("condition")):
             raise ValueError("Buildup flight condition does not match the L/D constraint")
-        return evaluate(spec, float(lift) / float(total), "1", **base_prov, sources=buildup.get("sources"), condition=buildup.get("condition"))
+        return bind(evaluate(
+            spec,
+            float(lift) / float(total),
+            "1",
+            **base_prov,
+            source="ledger:buildup.lift/drag.total",
+            sources=buildup.get("sources"),
+            condition=buildup.get("condition"),
+        ), "native-vspaero-and-parasitedrag-buildup")
     if qty in {"mass", "xcg", "ycg", "zcg"}:
         if not wb or wb.get("status") == "stale" or not wb.get("cases") or wb.get("snapshot_sha256") != baseline["snapshot_sha256"]:
             raise ValueError("Current weight-and-balance envelope is missing or stale")
         if qty == "mass":
             vals = [c["mass_kg"] for c in wb["cases"]]
-            return eval_envelope(spec, vals, "kg", **base_prov, sources=(buildup or {}).get("sources"))
+            return bind(eval_envelope(
+                spec,
+                vals,
+                "kg",
+                **base_prov,
+                source="ledger:weight_balance.cases.mass_kg",
+                sources=(buildup or {}).get("sources"),
+                load_cases=ledger.get("load_cases") or [],
+            ), "native-massprop-with-declared-loading")
         axis = {"xcg": 0, "ycg": 1, "zcg": 2}[qty]
         vals = [c["cg_m"][axis] for c in wb["cases"]]
-        return eval_envelope(spec, vals, "m", **base_prov, sources=(buildup or {}).get("sources"))
+        return bind(eval_envelope(
+            spec,
+            vals,
+            "m",
+            **base_prov,
+            source=f"ledger:weight_balance.cases.cg_m[{axis}]",
+            sources=(buildup or {}).get("sources"),
+            load_cases=ledger.get("load_cases") or [],
+        ), "native-massprop-with-declared-loading")
     if qty == "static_margin":
         if not wb or wb.get("status") != "pass" or wb.get("min_static_margin") is None:
             raise ValueError("Verified weight-and-balance stability envelope is required")
         if not condition_matches(spec["condition"], wb.get("condition")):
             raise ValueError("Stability flight condition does not match the static margin constraint")
-        return evaluate(spec, wb["min_static_margin"], "1", **base_prov, sources=(buildup or {}).get("sources"), condition=wb.get("condition"))
+        return bind(evaluate(
+            spec,
+            wb["min_static_margin"],
+            "1",
+            **base_prov,
+            source="ledger:weight_balance.min_static_margin",
+            sources=(buildup or {}).get("sources"),
+            condition=wb.get("condition"),
+        ), "native-massprop-and-vspaero-stability")
     if qty == "mission_energy":
         if not mc or mc.get("status") in {"stale", "unverified"}:
             raise ValueError((mc or {}).get("reason") or "Verified mission energy closure is required")
         if mc.get("energy_wh") is None:
             if mc.get("status") == "fail":
-                return {**base_prov, "status": "fail", "value": None, "unit": spec["unit"],
-                        "margins": {}, "reason": mc.get("reason")}
+                return bind({**base_prov, "status": "fail", "value": None, "unit": spec["unit"],
+                             "margins": {}, "reason": mc.get("reason"),
+                             "source": "ledger:mission_closure.energy_wh",
+                             "sources": (buildup or {}).get("sources")}, "aerosandbox-mission-closure")
             raise ValueError(
                 "Mission closure produced fuel/glide metrics rather than electrical energy_wh; "
                 "declare a 'mission_fuel' (kg) or 'range' (km) constraint instead."
             )
-        row = evaluate(spec, mc["energy_wh"], "Wh", **base_prov, method="aerosandbox-mission-closure")
+        row = evaluate(
+            spec,
+            mc["energy_wh"],
+            "Wh",
+            **base_prov,
+            method="aerosandbox-mission-closure",
+            source="ledger:mission_closure.energy_wh",
+            sources=(buildup or {}).get("sources"),
+            condition=(buildup or {}).get("condition"),
+        )
         if mc.get("status") == "fail":
             row.update(status="fail", reason=mc.get("reason") or "Mission energy exceeds available pack capacity")
-        return row
+        return bind(row)
     if qty == "mission_fuel":
         if not mc or mc.get("status") in {"stale", "unverified"}:
             raise ValueError((mc or {}).get("reason") or "Verified mission fuel closure is required")
         if mc.get("fuel_required_kg") is None:
             raise ValueError("Mission closure did not produce fuel_required_kg (requires fuel or hybrid mission)")
-        row = evaluate(spec, mc["fuel_required_kg"], "kg", **base_prov, method="aerosandbox-mission-closure")
+        row = evaluate(
+            spec,
+            mc["fuel_required_kg"],
+            "kg",
+            **base_prov,
+            method="aerosandbox-mission-closure",
+            source="ledger:mission_closure.fuel_required_kg",
+            sources=(buildup or {}).get("sources"),
+            condition=(buildup or {}).get("condition"),
+        )
         if mc.get("status") == "fail":
             row.update(status="fail", reason=mc.get("reason") or "Mission fuel exceeds usable tank capacity")
-        return row
+        return bind(row)
     if qty == "range":
         perf = ledger.get("performance")
         range_val = None
@@ -207,10 +292,24 @@ def evaluate_spec(
             method_name = "conceptual-performance"
         if range_val is None:
             raise ValueError("Verified mission closure or performance range_km is required")
-        row = evaluate(spec, range_val, "km", **base_prov, method=method_name)
+        range_source = (
+            "ledger:mission_closure.range_km"
+            if method_name == "aerosandbox-mission-closure"
+            else "ledger:performance.payload_range-or-glider_polar"
+        )
+        row = evaluate(
+            spec,
+            range_val,
+            "km",
+            **base_prov,
+            method=method_name,
+            source=range_source,
+            sources=(buildup or {}).get("sources"),
+            condition=(buildup or {}).get("condition"),
+        )
         if mc_failed:
             row.update(status="fail", reason=mc.get("reason") or "Mission closure failed")
-        return row
+        return bind(row)
     raise ValueError(f"Unsupported constraint quantity: {qty}")
 
 

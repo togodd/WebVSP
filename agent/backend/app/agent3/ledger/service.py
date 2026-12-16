@@ -18,6 +18,11 @@ from app.engineering.stability_dynamics import analyze_dynamics
 from app.engineering.units import convert
 
 from .closure_checklist import build_closure_checklist, build_ledger_report
+from .closure_provenance import (
+    bind_mission_closure_inputs,
+    mission_computation_inputs,
+    mission_profile_computation_inputs,
+)
 from .contracts import (
     ExternalCurveInput,
     HttpLedgerUpdate,
@@ -130,12 +135,14 @@ class LedgerService:
                 ledger["load_cases"] = cases
             if update.mission is not None:
                 mission = update.mission.model_dump(mode="json")
-                if mission != ledger.get("mission"):
+                if mission_computation_inputs(mission) != mission_computation_inputs(ledger.get("mission")):
                     changes.add("mission")
                 ledger["mission"] = mission
+                if "mission" not in changes and isinstance(ledger.get("mission_closure"), dict):
+                    ledger["mission_closure"]["assumption_source"] = mission.get("assumption_source") or ""
             if update.vehicle_profile is not None:
                 profile = update.vehicle_profile.model_dump(mode="json")
-                if profile != ledger.get("vehicle_profile"):
+                if mission_profile_computation_inputs(profile) != mission_profile_computation_inputs(ledger.get("vehicle_profile")):
                     changes.add("mission")
                 ledger["vehicle_profile"] = profile
             if update.specs is not None:
@@ -166,6 +173,7 @@ class LedgerService:
                     wb = weight_balance({**buildup, "stability": None}, ledger.get("load_cases", []))
                     wb.update(status="stale", reason="Changed project inputs: loading")
                     ledger["weight_balance"] = wb
+            update_active_node_metrics(ledger)
 
         self.repo.change(project_id, edit, expected_version=update.version)
         return {**self.report(project_id), "changed_domains": sorted(changes)}
@@ -296,6 +304,14 @@ class LedgerService:
                 closure = {"status": "unverified", "reason": "Declare CLmax on MissionSpec or run constraint screening"}
             else:
                 closure = run_mission_closure(mission, built, loaded, cl_max, baseline=baseline)
+                bind_mission_closure_inputs(
+                    closure,
+                    baseline=baseline,
+                    mission=mission,
+                    load_cases=current.get("load_cases", []),
+                    buildup=built,
+                    cl_max=cl_max,
+                )
         auto_dyn = None
         if request.include_dynamics and built.get("mass") and built.get("stability"):
             dyn_opts = DynamicsSpec.model_validate(request.dynamics).model_dump(mode="json", exclude_none=True) if request.dynamics else {}
@@ -367,6 +383,14 @@ class LedgerService:
         if has_current_buildup and current.get("mission"):
             loaded = combine_cases(buildup.get("mass"), current.get("load_cases", []))
             closure = run_mission_closure(current["mission"], buildup, loaded, request.cl_max, baseline=baseline)
+            bind_mission_closure_inputs(
+                closure,
+                baseline=baseline,
+                mission=current["mission"],
+                load_cases=current.get("load_cases", []),
+                buildup=buildup,
+                cl_max=request.cl_max,
+            )
 
         def edit(ledger: dict) -> None:
             ledger["constraint_envelope"] = envelope
