@@ -104,6 +104,24 @@ def check_sandbox_csp_parity(errors: list[str]) -> None:
     if expected_csp != nginx_csp:
         errors.append(f"[csp] nginx.conf CSP drifted from sandbox-policy.mjs:\n  expected: {expected_csp}\n  nginx:    {nginx_csp}")
 
+    static_py = REPO_ROOT / "agent/backend/app/api/static_frontend.py"
+    static_tree = ast.parse(static_py.read_text(encoding="utf-8"), filename=str(static_py))
+    fn_node = next(
+        (n for n in static_tree.body if isinstance(n, ast.FunctionDef) and n.name == "sandbox_csp"),
+        None,
+    )
+    if fn_node is None:
+        errors.append("[csp] Could not find sandbox_csp() in agent/backend/app/api/static_frontend.py")
+        return
+    ns: dict[str, object] = {}
+    exec(compile(ast.Module(body=[fn_node], type_ignores=[]), str(static_py), "exec"), ns)
+    backend_csp = ns["sandbox_csp"]("http://origin", "/")  # type: ignore[operator]
+    if expected_csp != backend_csp:
+        errors.append(
+            f"[csp] static_frontend.py CSP drifted from sandbox-policy.mjs:\n"
+            f"  expected: {expected_csp}\n  backend:  {backend_csp}"
+        )
+
 
 def check_vspkit_parity(errors: list[str]) -> None:
     py_dir = REPO_ROOT / "web/frontend/src/python/python"

@@ -17,7 +17,7 @@ from .atmosphere import (
     hover_power_per_weight_w_n,
     propulsion_lapse,
 )
-from .builtin_priors import load_bundle, method_cards
+from .builtin_priors import method_cards
 from .fidelity import fidelity_card
 from .sizing_mission import (
     close_electric_mission,
@@ -33,12 +33,12 @@ G = G0
 
 @lru_cache(maxsize=1)
 def source_cards() -> list[dict[str, Any]]:
-    bundle = load_bundle()
-    selected = {"prior.webvsp.atmosphere.geopotential", "prior.openvsp.parasite.method",
-                "prior.faa.phak.empty-weight-definition"}
-    base = [{"id": card.card_id, "version": card.version, "sha256": card.card_sha256,
-             "source": card.source_id} for card in bundle["cards"] if card.card_id in selected]
-    return base + method_cards("prior.breguet.fuel_and_evtol")
+    return method_cards(
+        "prior.webvsp.atmosphere.geopotential",
+        "prior.openvsp.parasite.method",
+        "prior.faa.phak.empty-weight-definition",
+        "prior.breguet.fuel_and_evtol",
+    )
 
 
 def _flight(altitude_m: float, speed_m_s: float) -> FlightPoint:

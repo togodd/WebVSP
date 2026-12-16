@@ -32,6 +32,25 @@ from .transition import evaluate_regime_extensions
 from .units import convert
 
 
+def _performance_status(
+    family: str,
+    provenance: dict[str, str],
+    *,
+    cruise_mach: float,
+    buildup: dict[str, Any] | None,
+    has_wave: bool,
+    spec: dict[str, Any],
+) -> tuple[str, str | None]:
+    """Return ('exploratory', reason) when core inputs fell back to defaults or post-buildup wave drag is absent."""
+    core_keys = ("mtow_kg", "rotor_diameter_m") if family == "helicopter" else ("mtow_kg", "sref_m2", "aspect_ratio", "cd0")
+    assumed = [k for k in core_keys if provenance.get(k) == "explicit_assumption"]
+    if assumed:
+        return "exploratory", f"Default placeholder values used for: {', '.join(assumed)}."
+    if buildup is not None and cruise_mach >= 0.7 and not has_wave and spec.get("cd_wave_override") is None:
+        return "exploratory", f"Cruise Mach={cruise_mach:.2f} >= 0.70 without wave drag in buildup or cd_wave_override."
+    return "verified", None
+
+
 def analyze_performance(
     spec: dict[str, Any],
     buildup: dict[str, Any] | None = None,
@@ -170,6 +189,10 @@ def analyze_performance(
             oswald_e=oswald_e, cl_max=cl_max, cruise_alt_m=cruise_alt_m, v_cruise_m_s=v_cruise_m_s,
         )
         res["taxonomy"] = taxonomy
+        st, st_reason = _performance_status(family, res.get("provenance") or provenance, cruise_mach=cruise_mach, buildup=buildup, has_wave=has_wave, spec=spec)
+        res["status"] = st
+        if st_reason:
+            res["reason"] = st_reason
         return res
 
     if family == "helicopter":
@@ -194,6 +217,10 @@ def analyze_performance(
             )
             if reg_ext:
                 res["regime_analysis"] = reg_ext
+        st, st_reason = _performance_status(family, res.get("provenance") or provenance, cruise_mach=cruise_mach, buildup=buildup, has_wave=has_wave, spec=spec)
+        res["status"] = st
+        if st_reason:
+            res["reason"] = st_reason
         return res
 
     k_induced = 1.0 / max(1e-6, pi * ar * oswald_e)
@@ -266,6 +293,10 @@ def analyze_performance(
                 aircraft_class="supersonic", oew_kg=oew_kg,
                 v_max_m_s=max(v_cruise_m_s, 360.0), production_qty=int(spec.get("production_qty", 100)),
             )
+        st, st_reason = _performance_status(family, res.get("provenance") or provenance, cruise_mach=cruise_mach, buildup=buildup, has_wave=has_wave, spec=spec)
+        res["status"] = st
+        if st_reason:
+            res["reason"] = st_reason
         return res
 
     if family == "hybrid":
@@ -289,6 +320,10 @@ def analyze_performance(
                 aircraft_class="hybrid", oew_kg=oew_kg,
                 v_max_m_s=v_mo_m_s, production_qty=int(spec.get("production_qty", 100)),
             )
+        st, st_reason = _performance_status(family, res.get("provenance") or provenance, cruise_mach=cruise_mach, buildup=buildup, has_wave=has_wave, spec=spec)
+        res["status"] = st
+        if st_reason:
+            res["reason"] = st_reason
         return res
 
     payload_range = compute_payload_range(
@@ -326,8 +361,10 @@ def analyze_performance(
         else None
     )
 
+    st, st_reason = _performance_status(family, provenance, cruise_mach=cruise_mach, buildup=buildup, has_wave=has_wave, spec=spec)
     return {
-        "status": "verified",
+        "status": st,
+        **({"reason": st_reason} if st_reason else {}),
         "configuration_model": "subsonic_fixed_wing",
         "taxonomy": taxonomy,
         **({"regime_analysis": regime_ext} if regime_ext else {}),

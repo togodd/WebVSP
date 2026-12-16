@@ -20,8 +20,6 @@ from scipy.ndimage import (
     label,
 )
 
-from app.engineering.domain.vision import ReferenceImageObservation, ReferenceVisualSpec
-
 MAX_PIXELS = 16_777_216
 _WORK_MAX_DIM = 512
 ImageKind = Literal['auto', 'line_art', 'silhouette']
@@ -113,37 +111,20 @@ def _strip_border_frames(raw_dark: np.ndarray) -> np.ndarray:
     return cleaned
 
 
-def _decode_and_orient_gray(
-    data: bytes,
-    observation: ReferenceImageObservation | None = None,
-) -> tuple[np.ndarray, tuple[int, int]]:
+def _decode_gray(data: bytes) -> tuple[np.ndarray, tuple[int, int]]:
     with Image.open(io.BytesIO(data), formats=['PNG', 'JPEG', 'WEBP']) as image:
         if image.width * image.height > MAX_PIXELS:
             raise ValueError('VISION_IMAGE_BOUND: use an image of at most 16 megapixels')
         rgba = image.convert('RGBA')
         background = Image.new('RGBA', image.size, 'white')
         gray = Image.alpha_composite(background, rgba).convert('L')
-        full_size = gray.size
-        transform = observation.alignment_transform if observation else {}
-        left, top = transform.get('crop_left', 0), transform.get('crop_top', 0)
-        right, bottom = transform.get('crop_right', 1), transform.get('crop_bottom', 1)
-        gray = gray.crop((int(left * gray.width), int(top * gray.height),
-                          int(right * gray.width), int(bottom * gray.height)))
-        if transform.get('flip_x'):
-            gray = gray.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
-        if transform.get('flip_y'):
-            gray = gray.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
-        if transform.get('rotation_deg', 0):
-            gray = gray.rotate(transform['rotation_deg'], resample=Image.Resampling.NEAREST,
-                               expand=True, fillcolor=255)
-        return np.asarray(gray, dtype=np.uint8), full_size
+        return np.asarray(gray, dtype=np.uint8), gray.size
 
 
 def extract_blueprint_mask(
     data: bytes,
     *,
     image_kind: ImageKind = 'auto',
-    observation: ReferenceImageObservation | None = None,
 ) -> dict[str, Any]:
     """Extract outer envelope mask from either solid silhouette or engineering line-art blueprint.
 
@@ -151,7 +132,7 @@ def extract_blueprint_mask(
     ``image_kind_used`` ('silhouette' | 'line_art'), ``contour_confidence`` ('high' | 'medium' | 'low'),
     and ``fill_ratio``.
     """
-    gray_orig, full_size = _decode_and_orient_gray(data, observation)
+    gray_orig, full_size = _decode_gray(data)
     orig_h, orig_w = gray_orig.shape
     if orig_h < 4 or orig_w < 4:
         raise ValueError('VISION_EMPTY_FOREGROUND: image dimensions too small')
@@ -287,17 +268,6 @@ def extract_blueprint_mask(
     }
 
 
-def silhouette(
-    data: bytes,
-    observation: ReferenceImageObservation | None = None,
-    *,
-    image_kind: ImageKind = 'silhouette',
-):
-    """Backward-compatible silhouette extractor returning (mask, bbox, full_size)."""
-    res = extract_blueprint_mask(data, image_kind=image_kind, observation=observation)
-    return res['mask'], res['bbox'], res['full_size']
-
-
 def _outer_contour(mask: np.ndarray) -> np.ndarray:
     """1-pixel outer boundary of a boolean mask."""
     if not np.any(mask):
@@ -397,136 +367,3 @@ def compute_aligned_mask_metrics(
         'contour_confidence': contour_confidence,
         'station_deltas': station_deltas,
     }
-
-
-def reference_extract(
-    data: bytes,
-    observation: ReferenceImageObservation,
-    *,
-    image_kind: ImageKind = 'auto',
-    _preextracted: dict[str, Any] | None = None,
-) -> dict:
-    if observation.view_type not in {'top_ortho', 'side_ortho', 'front_ortho', 'sketch'}:
-        raise ValueError('VISION_PROJECTION_REQUIRED: split sheets or calibrate perspective first')
-    extracted = _preextracted if _preextracted is not None else extract_blueprint_mask(
-        data, image_kind=image_kind, observation=observation
-    )
-    mask = extracted['mask']
-    x0, y0, x1, y1 = extracted['bbox']
-    full = extracted['full_size']
-    h, w = mask.shape
-    leading, trailing = [], []
-    stations = {}
-    for fraction in np.linspace(0, 1, 17):
-        x = min(x1 - 1, x0 + int(fraction * (x1 - x0 - 1)))
-        rows = np.flatnonzero(mask[:, x])
-        if rows.size:
-            leading.append([x / w, float(rows[0]) / h])
-            trailing.append([x / w, float(rows[-1] + 1) / h])
-            stations[f'{fraction:.4f}'] = float(rows[-1] - rows[0] + 1) / (y1 - y0)
-    metric_scales = []
-    for anchor in observation.scale_anchors:
-        if anchor.value_m is not None:
-            distance = math.hypot((anchor.point_b_uv[0] - anchor.point_a_uv[0]) * full[0],
-                                  (anchor.point_b_uv[1] - anchor.point_a_uv[1]) * full[1])
-            metric_scales.append(anchor.value_m / distance)
-    if metric_scales and max(metric_scales) / min(metric_scales) > 1.05:
-        raise ValueError('VISION_SCALE_CONFLICT: anchors disagree by more than 5%')
-    scale = float(np.mean(metric_scales)) if metric_scales else None
-    anchors = [a for a in observation.scale_anchors if a.value_m is not None]
-    status = ('confirmed_metric' if all(a.confirmed_by_human for a in anchors) else 'assumed_metric') if anchors else 'unscaled_proportional'
-    spec = ReferenceVisualSpec(images=[observation], scale_status=status,
-        normalized_geometry={'bbox_width_to_height': (x1 - x0) / (y1 - y0)},
-        unobservable_items=['aerodynamics', 'propulsion', 'structure', 'radar_cross_section'])
-    return {'spec': spec.model_dump(mode='json'), 'bbox_px': [x0, y0, x1, y1],
-            'foreground_pixels': int(mask.sum()), 'leading_edge_uv': leading,
-            'trailing_edge_uv': trailing, 'station_chord_ratios': stations,
-            'meters_per_pixel': scale,
-            'extent_m': [(x1 - x0) * scale, (y1 - y0) * scale] if scale else None,
-            'image_kind_used': extracted['image_kind_used'],
-            'contour_confidence': extracted['contour_confidence'],
-            'method': 'pillow_numpy_otsu_lineart_and_silhouette_v2',
-            'measurement_scope': 'Supports filled silhouettes and engineering line art with border/text stripping.'}
-
-
-def _normalized(mask, bbox, tile=512):
-    """Isotropic bbox alignment preserves aspect ratio; absolute scale is separate."""
-    x0, y0, x1, y1 = bbox
-    cropped = Image.fromarray(mask[y0:y1, x0:x1].astype('uint8') * 255)
-    factor = (tile - 4) / max(cropped.size)
-    resized = cropped.resize((max(1, round(cropped.width * factor)), max(1, round(cropped.height * factor))),
-                             Image.Resampling.NEAREST)
-    result = Image.new('L', (tile, tile))
-    result.paste(resized, ((tile - resized.width) // 2, (tile - resized.height) // 2))
-    return np.array(result) > 0
-
-
-def visual_diff(
-    reference: bytes,
-    render: bytes,
-    observation: ReferenceImageObservation,
-    *,
-    render_extent_m: list[float] | None = None,
-    image_kind: ImageKind = 'auto',
-) -> tuple[dict, bytes]:
-    ext_a = extract_blueprint_mask(reference, image_kind=image_kind, observation=observation)
-    measured = reference_extract(reference, observation, image_kind=image_kind, _preextracted=ext_a)
-    ext_b = extract_blueprint_mask(render, image_kind='silhouette')
-    a_raw, abox = ext_a['mask'], ext_a['bbox']
-    b_raw, bbox = ext_b['mask'], ext_b['bbox']
-    a, b = _normalized(a_raw, abox), _normalized(b_raw, bbox)
-    iou = float(np.count_nonzero(a & b) / max(int(np.count_nonzero(a | b)), 1))
-    aligned = compute_aligned_mask_metrics(
-        a, b, contour_confidence=ext_a['contour_confidence'], world_aligned=False,
-    )
-    scale_error = None
-    if measured['extent_m'] is not None:
-        if render_extent_m is None or len(render_extent_m) != 2 or not all(math.isfinite(v) and v > 0 for v in render_extent_m):
-            raise ValueError('VISION_RENDER_SCALE_REQUIRED: verified metric render extents required')
-        scale_error = max(abs(actual / expected - 1) for actual, expected in zip(render_extent_m, measured['extent_m'], strict=False))
-    rgb = np.full((*a.shape, 3), 255, dtype='uint8')
-    rgb[a & ~b] = [220, 40, 40]  # reference-only red
-    rgb[b & ~a] = [40, 80, 220]  # candidate-only blue
-    rgb[a & b] = [95, 95, 115]
-    output = io.BytesIO()
-    Image.fromarray(rgb).save(output, format='PNG')
-    ref_ratio = (abox[2] - abox[0]) / (abox[3] - abox[1])
-    render_ratio = (bbox[2] - bbox[0]) / (bbox[3] - bbox[1])
-    return {
-        'attachment_id': observation.attachment_id,
-        'view_type': observation.view_type,
-        'silhouette_iou': round(iou, 4),
-        'scale_error_frac': round(scale_error, 4) if scale_error is not None else None,
-        'proportion_deltas': {'bbox_width_to_height': round(render_ratio - ref_ratio, 4)},
-        'image_kind_used': ext_a['image_kind_used'],
-        'contour_confidence': ext_a['contour_confidence'],
-        'chamfer_median_norm': aligned['chamfer_median_norm'],
-        'chamfer_p90_norm': aligned['chamfer_p90_norm'],
-        'datum_aligned_iou': aligned['datum_aligned_iou'],
-        'station_deltas': aligned['station_deltas'],
-    }, output.getvalue()
-
-
-def score_vision_view(view: dict[str, Any]) -> float:
-    """Unified appearance score: (1 - chamfer_p90) for line_art, silhouette_iou for silhouette."""
-    if view.get('image_kind_used') == 'line_art' and view.get('chamfer_p90_norm') is not None:
-        return max(0.0, 1.0 - float(view['chamfer_p90_norm']))
-    return float(view.get('silhouette_iou') or 0.0)
-
-
-def view_converged(view: dict[str, Any]) -> bool:
-    """Dual convergence check: silhouette IoU >= 0.94 OR line-art Chamfer P90 <= 0.025 (with <=2% scale)."""
-    if view.get('contour_confidence') == 'low':
-        return False
-    scale_err = view.get('scale_error_frac')
-    if scale_err is not None and float(scale_err) > 0.02:
-        return False
-    if view.get('image_kind_used') == 'line_art' and view.get('chamfer_p90_norm') is not None:
-        return float(view['chamfer_p90_norm']) <= 0.025
-    return float(view.get('silhouette_iou') or 0.0) >= 0.94
-
-
-def score_vision_entry(entry: dict[str, Any]) -> float:
-    """Rank visual-diff rounds by worst-view appearance score minus worst available metric scale error."""
-    views = entry['report']['views']
-    return min(score_vision_view(v) for v in views) - max((v.get('scale_error_frac') or 0.0) for v in views)

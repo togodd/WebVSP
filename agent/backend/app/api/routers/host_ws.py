@@ -67,10 +67,7 @@ def build_router() -> APIRouter:
     def host_call(body: HostCall, request: Request) -> dict[str, Any]:
         """Run one API call on the connected page (tools and tests use this)."""
         current = agent_state(request)
-        if (
-            body.api.startswith(("agent_workspace_", "engineering_"))
-            or body.api == "agent_operation_get_receipt"
-        ):
+        if body.api.startswith(("agent_workspace_", "engineering_")):
             raise HTTPException(
                 status_code=403, detail="Scoped tools require an Agent run"
             )

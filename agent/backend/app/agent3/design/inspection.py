@@ -12,7 +12,6 @@ from .receipt_schemas import ApplyReceipt, InspectionReceipt
 from .request_schemas import ApplyCandidate, InspectCandidate
 from .validation import _invalid_host
 
-
 _LENGTH = {0: "mm", 1: "cm", 2: "m", 3: "in", 4: "ft", 5: "yd", 6: "unitless"}
 _UNIT_SELECTORS = {
     "ParasiteDrag.LengthUnit": "ParasiteDragMgr/ParmContainer/ParasiteDrag/LengthUnit",
@@ -66,11 +65,21 @@ class InspectionTools:
             raise _invalid_host(detail="Native named-set inspection did not match the request")
         if any(geom.summary and geom.summary.type.casefold() != geom.type.casefold() for geom in reply.geometries or []):
             raise _invalid_host(detail="Native part summary did not match the geometry")
+        geometry_count = item.metadata.get("geometry_count")
+        if geometry_count is None and item.metadata.get("source") == "workspace_vsp3":
+            # Only direct Vehicle/Geom nodes are components. Nested Geom nodes hold set flags.
+            try:
+                vehicle = ElementTree.fromstring(self.state.artifacts.read_bytes(item.content_hash)).find("Vehicle")
+            except ElementTree.ParseError:
+                vehicle = None
+            if vehicle is None:
+                raise _invalid_host(detail="Missing Vehicle in workspace snapshot")
+            geometry_count = len(vehicle.findall("Geom"))
         if reply.vehicle_summary is not None:
             known_ids = {geom["id"] for geom in item.metadata.get("geometries", [])}
             if args.geometry_ids is None and args.geometry_id is None and reply.geometries is not None and len(reply.geometries) == reply.total:
                 known_ids = {geom.id for geom in reply.geometries}
-            if len(known_ids) == item.metadata["geometry_count"]:
+            if len(known_ids) == geometry_count:
                 member_ids = {identifier for named in reply.vehicle_summary.named_sets for identifier in named.geometry_ids}
                 member_ids.update(geom.id for geom in reply.vehicle_summary.geometries or [])
                 if not member_ids <= known_ids:
@@ -152,7 +161,7 @@ class InspectionTools:
                 or reply.geometry is not None
                 or reply.parameters is not None
                 or len(reply.geometries) != expected_length
-                or reply.total != item.metadata["geometry_count"]
+                or reply.total != geometry_count
             ):
                 raise _invalid_host()
         elif (
@@ -202,18 +211,11 @@ class InspectionTools:
 
     def apply(self, args: ApplyCandidate) -> ToolResult:
         item = self.project_artifact(args.candidate_ref, _CANDIDATE_TYPE)
-        mode = item.metadata.get("apply_mode", "full_model")
-        if mode == "patch_edit":
-            if args.replacement_base_ref:
-                raise ScopeError("INVALID_ARGUMENT", "A patch uses its original live base.",
-                                 "Preview a rebase in the workbench if the live model changed.")
-            base_ref = item.metadata["base_ref"]
-        else:
-            if not args.replacement_base_ref:
-                raise ScopeError("REPLACEMENT_BASE_REQUIRED", "Full-model replacement needs explicit approval and a live base.",
-                                 "Save or open a copy, or freeze the current live model and request replacement.")
-            base_ref = args.replacement_base_ref
-        base = self.project_artifact(base_ref, _BASE_TYPE)
+        mode = "full_model"
+        if not args.replacement_base_ref:
+            raise ScopeError("REPLACEMENT_BASE_REQUIRED", "Full-model replacement needs explicit approval and a live base.",
+                             "Save or open a copy, or freeze the current live model and request replacement.")
+        base = self.project_artifact(args.replacement_base_ref, _BASE_TYPE)
         identity = base.metadata.get("identity") or {}
         if identity.get("sessionId") != getattr(self.runtime, "_browser_session", None) or not identity.get("modelEpoch"):
             raise ScopeError("STALE_MODEL", "The base is from a different browser session or has no live identity.",

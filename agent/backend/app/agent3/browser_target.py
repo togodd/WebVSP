@@ -8,13 +8,13 @@ from app.primitives import timeout_for
 # Unknown routes and reads with a page effect (such as preview) are treated
 # conservatively. A lost reply is not proof of an unmodified tab or workspace.
 READ_ONLY_CALLS = frozenset({
+    "engineering_design_blank_base",
     "engineering_design_render_views",
     "engineering_design_native_analysis",
     "engineering_design_python",
-    "engineering_model_inspect", "engineering_geometry_inspect", "engineering_geometry_inspect_v1",
+    "engineering_model_inspect", "engineering_geometry_inspect",
     "engineering_design_candidate_inspect", "engineering_design_snapshot_read",
     "engineering_design_solver_build", "engineering_design_fltk_files",
-    "agent_workspace_list", "agent_workspace_read", "agent_operation_get_receipt",
 })
 
 
@@ -71,13 +71,12 @@ def call_browser(state: Any, session_id: str | None, project_id: str, run_id: st
             if api == "agent_workspace_write_bytes":
                 code = "OUTCOME_UNKNOWN" if transport_code == "HOST_OFFLINE" else transport_code
                 raise _unconfirmed_byte_write(args, "The browser did not confirm the write.", code=code) from error
-            ref = args.get("plan_id") or args.get("receipt_id")
-            if api == "agent_workspace_restore" and ref:
-                ref = "restore_" + ref
-            raise ToolError("The browser may already have started this operation. Check its receipt or inspect the "
-                            "original tab before deciding whether to retry; do not retry automatically.",
-                            code="OUTCOME_UNKNOWN", transport_code=transport_code, effect_state="unknown",
-                            next_action="check_receipt" if ref else "inspect_original_tab", operation_ref=ref) from error
+            raise ToolError(
+                "The browser may already have started this operation. Inspect the original tab "
+                "before deciding whether to retry; do not retry automatically.",
+                code="OUTCOME_UNKNOWN", transport_code=transport_code, effect_state="unknown",
+                next_action="inspect_original_tab",
+            ) from error
         if timed_out:
             guidance = ("Narrow the read or wait for the page to become ready before retrying."
                         if possibly_dispatched else "The operation was not dispatched; wait for the page before retrying.")

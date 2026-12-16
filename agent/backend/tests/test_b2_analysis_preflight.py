@@ -49,3 +49,57 @@ def test_foot_geometry_area_converts_when_parasite_output_uses_metres():
     assert drag.settings['Vinf'] == pytest.approx(30.48)
     assert sweep.settings['Sref'] == pytest.approx(113.98115037203188)
     assert sweep.settings['Vinf'] == pytest.approx(100)
+
+
+def test_reference_only_parasite_drag_sets_explicit_sea_level_altitude():
+    parsed = AnalyzeInput.model_validate({
+        'snapshot_ref': 'candidate',
+        'analyses': ['comp_mass', 'parasite_drag'],
+        'reference': {
+            'length_unit': 'm', 'mass_set': 0, 'parasite_drag_set': 4,
+            'sref': 15, 'bref': 12.25, 'cref': 1.24695,
+        },
+    })
+    _, drag = parsed.resolved()
+    assert drag.settings['FreestreamPropChoice'] == 0
+    assert drag.settings['AltLengthUnit'] == 1
+    assert drag.settings['Altitude'] == 0.0
+
+
+def test_explicit_non_isa_parasite_mode_does_not_receive_inactive_altitude():
+    parsed = AnalyzeInput.model_validate({
+        'snapshot_ref': 'candidate',
+        'analyses': ['parasite_drag'],
+        'reference': {'length_unit': 'm', 'sref': 15},
+        'options': {
+            'analysis': 'parasite_drag',
+            'settings': {'FreestreamPropChoice': 2, 'Pressure': 101325, 'Density': 1.225},
+        },
+    })
+    drag, = parsed.resolved()
+    assert drag.settings['FreestreamPropChoice'] == 2
+    assert 'Altitude' not in drag.settings
+
+
+def test_sweep_diagnostics_use_native_wake_inputs_and_mass_keeps_precision():
+    from app.agent3.design.analysis_summary import summarize_sweep
+    from app.agent3.design.analysis_tool import _extract_metric_summary
+
+    cg = [2.8470691491183224, 0, -0.004993867854323162]
+    mass = {'mass_kg': 727.00012, 'cg': cg}
+    assert _extract_metric_summary('comp_mass', {'data': {'mass_properties': mass}}) == mass
+    settings = {'WakeNumIter': 5, 'MachStart': .094, 'NumWakeNodes': 8, 'GeomSet': -1}
+    case = {
+        'alpha_deg': 7.0,
+        'cl': 0.955,
+        'cd': 0.03,
+        'cmy': -0.062,
+        'mach': 0.094,
+        'beta_deg': 0.0,
+        'log10_max_residual': -1,
+    }
+    digest = summarize_sweep({'data': {'sweepInputs': settings, 'cases': [case]},
+                              'effective_inputs': {'sweep': settings}}, [])
+    assert digest['effective_setup'] == settings
+    assert 'WakeNumIter 20-32' in digest['convergence_hint']['actions'][0]
+    assert not digest['convergence']['standard_converged']

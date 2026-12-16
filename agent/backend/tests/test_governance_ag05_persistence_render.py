@@ -12,7 +12,6 @@ from PIL import Image
 
 from app.agent3.media import get_thread_attachments, ingest_thread_attachment
 from app.agent3.persistence.schema import SCHEMA
-from app.agent3.prior_knowledge import is_builtin_id
 from app.agent3.store import AgentStore
 from app.agent3.task_state import EngineeringTaskStore
 from app.bootstrap import AppState
@@ -23,7 +22,7 @@ _AGENT_DIR = Path(__file__).resolve().parents[2]
 if str(_AGENT_DIR) not in sys.path:
     sys.path.insert(0, str(_AGENT_DIR))
 
-from native_worker.render_audit import compute_geometry_audit
+from native_worker.render_audit import compute_geometry_audit, compute_seam_audit
 from native_worker.render_raster import (
     camera_basis,
     clip_segment_2d,
@@ -36,12 +35,14 @@ from native_worker.render_raster import (
 def test_agent_store_initializes_all_consolidated_tables_eagerly(tmp_path: Path) -> None:
     store = AgentStore(tmp_path / "agent.db")
     expected_tables = {
-        "a3_vision_rounds",
         "a3_thread_attachments",
         "a3_engineering_tasks",
-        "a3_task_usage",
         "a3_task_receipts",
         "a3_task_questions",
+    }
+    removed_tables = {
+        "a3_vision_rounds",
+        "a3_task_usage",
         "a3_prior_releases",
         "a3_prior_active",
         "a3_prior_cards",
@@ -50,11 +51,11 @@ def test_agent_store_initializes_all_consolidated_tables_eagerly(tmp_path: Path)
     with store.open_connection() as conn:
         existing = {row["name"] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert expected_tables.issubset(existing)
+    assert removed_tables.isdisjoint(existing)
     assert "a3_thread_attachments" in SCHEMA
     assert "a3_engineering_tasks" in SCHEMA
-    assert "a3_prior_cards" in SCHEMA
 
-    # Attachments, task state, and prior lookup all work without any lazy DDL helpers.
+    # Attachments and task state work without lazy DDL helpers.
     thread = store.create_thread("proj_1", "Consolidation Check")
     att = ingest_thread_attachment(None, store, thread.id, "notes.txt", b"hello airfoil", "text/plain")
     listed = get_thread_attachments(store, thread.id)
@@ -63,27 +64,30 @@ def test_agent_store_initializes_all_consolidated_tables_eagerly(tmp_path: Path)
     tasks = EngineeringTaskStore(store)
     task = tasks.ensure_task(thread.id, "proj_1", "verify schema")
     assert tasks.current(thread.id)["id"] == task["id"]
-    assert is_builtin_id(store, "nonexistent_card") is False
 
 
 def test_open_connection_closes_handle_and_rolls_back_on_error(tmp_path: Path) -> None:
     store = AgentStore(tmp_path / "agent.db")
     with store.open_connection() as conn:
-        conn.execute("INSERT INTO a3_vision_rounds (scope, iteration, report) VALUES ('s_ok', 1, '{}')")
+        conn.execute(
+            "INSERT INTO a3_task_receipts (task_id, receipt_key, data) VALUES ('t_ok', 'k1', '{}')"
+        )
     # Exiting open_connection() must close the SQLite handle.
     with pytest.raises(sqlite3.ProgrammingError, match="closed"):
         conn.execute("SELECT 1")
 
     with pytest.raises(RuntimeError, match="boom"):
         with store.open_connection() as err_conn:
-            err_conn.execute("INSERT INTO a3_vision_rounds (scope, iteration, report) VALUES ('s_err', 1, '{}')")
+            err_conn.execute(
+                "INSERT INTO a3_task_receipts (task_id, receipt_key, data) VALUES ('t_err', 'k1', '{}')"
+            )
             raise RuntimeError("boom")
     with pytest.raises(sqlite3.ProgrammingError, match="closed"):
         err_conn.execute("SELECT 1")
 
     with store.open_connection() as verify_conn:
-        assert verify_conn.execute("SELECT COUNT(*) FROM a3_vision_rounds WHERE scope='s_ok'").fetchone()[0] == 1
-        assert verify_conn.execute("SELECT COUNT(*) FROM a3_vision_rounds WHERE scope='s_err'").fetchone()[0] == 0
+        assert verify_conn.execute("SELECT COUNT(*) FROM a3_task_receipts WHERE task_id='t_ok'").fetchone()[0] == 1
+        assert verify_conn.execute("SELECT COUNT(*) FROM a3_task_receipts WHERE task_id='t_err'").fetchone()[0] == 0
 
 
 def test_canonical_ddl_ownership_and_no_external_private_store_connect() -> None:
@@ -205,3 +209,19 @@ def test_render_audit_and_raster_run_without_openvsp_and_detect_anomalies() -> N
         font_mono=font,
     )
     assert canvas.size == (tile, tile)
+
+
+def test_aft_surface_separation_does_not_depend_on_nose_mesh_order():
+    def part(name, triangles):
+        verts = np.array(triangles, dtype=float).reshape(-1, 3)
+        return dict(name=name, type=name, verts=verts, tris=np.arange(len(verts)).reshape(-1, 3),
+                    min=verts.min(axis=0), max=verts.max(axis=0))
+
+    nose = [0, -1, 0, 0, 1, 0, 0, 0, 1]
+    aft = [5, -1, 0, 5, 1, 0, 6, 0, 0]
+    tail = part('Tail', [[5, -2, 0.2, 5, 2, 0.2, 6, 0, 0.2]])
+    for triangles in [[nose] * 300 + [aft], [aft] + [nose] * 300]:
+        body = part('Body', triangles)
+        audit = compute_seam_audit([body, tail], np.array([0, -2, 0]), np.array([6, 2, 1]))
+        assert audit['floating_seams'][0]['min_surface_gap'] == pytest.approx(0.2)
+        assert len(audit['assembly_groups']) == 2

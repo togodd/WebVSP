@@ -396,13 +396,3 @@ def engineering_image_block(state: Any, project_id: str, descriptor: dict) -> di
         raise AttachmentError('INVALID_IMAGE', 'Engineering image hash differs')
     mime, _, _ = _image_info(raw)
     return {'type': 'image', 'base64': base64.b64encode(raw).decode('ascii'), 'mime_type': mime}
-
-
-def read_image_attachment(store: AgentStore, thread_id: str, attachment_id: str) -> bytes:
-    """Explicit scoped read for deterministic measurements, with integrity checking."""
-    row = _fetch_rows(store, thread_id, [attachment_id])[0]
-    raw = bytes(row['content'])
-    if row['kind'] != 'image' or hashlib.sha256(raw).hexdigest() != row['sha256']:
-        raise AttachmentError('INVALID_IMAGE', 'Image integrity check failed')
-    _image_info(raw)
-    return raw

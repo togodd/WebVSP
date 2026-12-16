@@ -82,7 +82,7 @@ def create_inline_skill(
     pid = str(project_id or "")
     if (
         not pid
-        or pid in {".", "..", "reference", "__builtin_engineering_priors__"}
+        or pid in {".", "..", "reference"}
         or "/" in pid
         or "\\" in pid
         or "\x00" in pid

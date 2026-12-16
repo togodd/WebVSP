@@ -149,7 +149,7 @@ def _convergence_hint(analysis: str, data: dict[str, Any], reference: dict[str, 
     if not unconverged and failed_cases == 0:
         return None
 
-    sweep_inputs = data.get("sweep_inputs") or {}
+    sweep_inputs = data.get("sweepInputs") or data.get("sweep_inputs") or {}
     merged = {**reference, **sweep_inputs}
     geom_set = merged.get("GeomSet")
     ref_flag = merged.get("RefFlag", merged.get("ref_flag"))
@@ -178,14 +178,14 @@ def _convergence_hint(analysis: str, data: dict[str, Any], reference: dict[str, 
     if not actions:
         if not negative_drag_cases and not nonfinite_cases and not missing and acceptable_convergence(max_residual):
             actions.append(
-                "Residual grade is 'coarse' (<= -0.05): already accepted by al.buildup(...). "
-                "Disclose the coarse residual grade candidly and proceed without re-running or increasing WakeNumIter."
+                "Coarse residuals support exploratory trends only. If a converged result was requested, "
+                "retry once with a narrower bracket or more wake iterations, preserving the original flow."
             )
         else:
             actions.append(
-                "Make at most ONE bounded diagnostic retry (e.g. narrow alpha range or WakeNumIter 24-32 without rebuilding geometry) "
-                "if stronger convergence is needed; if finite physical coefficients remain at exploratory residual grade "
-                "(common on high-sweep LERX/delta wake roll-up), disclose the residual grade candidly and proceed rather than looping."
+                "Make at most one bounded retry (e.g. narrower alpha range or WakeNumIter 24-32 without rebuilding geometry) "
+                "if tighter convergence is needed; if finite physical coefficients remain at coarse residual grade, "
+                "disclose the residual grade and proceed rather than looping."
             )
     hint_status = (
         "invalid_nonphysical"
@@ -275,7 +275,8 @@ def _attach_vspaero_setup(digest: dict[str, Any], evidence: dict[str, Any], data
     sweep = (evidence.get("effective_inputs") or {}).get("sweep") or {}
     digest["effective_setup"] = {key: sweep[key] for key in (
         "GeomSet", "ThinGeomSet", "RefFlag", "Sref", "bref", "cref", "Xcg", "Ycg", "Zcg",
-        "AlphaStart", "AlphaEnd", "AlphaNpts", "MachStart", "BetaStart", "ReCref", "Vinf", "Rho",
+        "AlphaStart", "AlphaEnd", "AlphaNpts", "MachStart", "MachEnd", "BetaStart", "BetaEnd",
+        "ReCref", "ReCrefEnd", "Vinf", "Rho", "WakeNumIter", "NumWakeNodes",
     ) if key in sweep}
     reference = digest["reference"]
     hint = _convergence_hint(analysis, data, reference if isinstance(reference, dict) else {})
@@ -377,7 +378,7 @@ def summarize_sweep(evidence: dict[str, Any], products: list[dict[str, Any]]) ->
     for item in (data.get("cases") or [])[:16]:
         cases.append({key: item.get(key) for key in (
             "alpha_deg", "beta_deg", "mach", "reynolds", "cl", "cd", "cdi", "cdi_wake",
-            "cmy", "cmz", "ld", "deflection_deg", "log10_max_residual", "converged") if key in item})
+            "cmy", "cmz", "ld", "deflection_deg", "log10_max_residual", "converged", "invalid") if key in item})
     digest["cases"] = cases
     digest["case_count"] = len(data.get("cases") or [])
     if isinstance(data.get("trim"), dict):
@@ -453,41 +454,6 @@ def summarize_sweep(evidence: dict[str, Any], products: list[dict[str, Any]]) ->
     return _bound_digest(digest)
 
 
-def _valid_station(cg: Any) -> bool:
-    return isinstance(cg, (list, tuple)) and len(cg) == 3 and all(
-        type(value) in (int, float) and math.isfinite(value) for value in cg
-    )
-
-
-def _coincident_point_masses(components: list[dict[str, Any]], cg_m: Any) -> list[dict[str, Any]]:
-    """Flag shared stations, not duplicate weight. Only compare copies of the same geom."""
-    stations: dict[tuple[str, float, float, float], dict[str, Any]] = {}
-    for comp in components:
-        gid, cg = comp.get('geom_id'), comp.get('cg')
-        if not isinstance(gid, str) or not gid or not str(comp.get('name')).endswith('_pm'):
-            continue
-        if not _valid_station(cg):
-            continue
-        key = (gid, cg[0], cg[1], cg[2])
-        group = stations.setdefault(key, {
-            'geom_id': gid, 'name': comp['name'], 'cg': cg, 'copy_count': 0, 'subtotal_mass_kg': 0.0,
-        })
-        group['copy_count'] += 1
-        group['subtotal_mass_kg'] += float(comp['mass_kg'])
-    groups = [group for group in stations.values() if group['copy_count'] > 1][:12]
-    if _valid_station(cg_m):
-        for group in groups:
-            # The copies coincide with each other, not necessarily with the vehicle's roll axis.
-            _, y, z = group['cg']
-            dy, dz = y - cg_m[1], z - cg_m[2]
-            offset_ixx = group['subtotal_mass_kg'] * (dy * dy + dz * dz)
-            if math.isfinite(offset_ixx):
-                group['dy_from_vehicle_cg_m'] = dy
-                group['dz_from_vehicle_cg_m'] = dz
-                group['ixx_offset_about_vehicle_cg_kg_m2'] = offset_ixx
-    return groups
-
-
 def summarize_comp_mass(evidence: dict[str, Any], products: list[dict[str, Any]]) -> dict[str, Any]:
     digest, data = _base_digest(evidence, products)
     digest["totals"] = data.get("totals")
@@ -521,13 +487,6 @@ def summarize_comp_mass(evidence: dict[str, Any], products: list[dict[str, Any]]
                 compact_mp["components_truncated"] = True
             if zero_count > 0:
                 compact_mp["zero_mass_shell_count"] = zero_count
-            coincident = _coincident_point_masses(nonzero, mp.get('cg') if mp.get('length_unit') == 'm' else None)
-            if coincident:
-                compact_mp['coincident_point_masses'] = coincident
-                digest['warnings'].append(
-                    'Shared stations do not imply double counting or zero Ixx. Use reported offsets from vehicle CG: '
-                    'subtotal mass * (dy² + dz²), excluding intrinsic inertia. Actual inertia and direction of error are unknown.'
-                )
             by_name: dict[str, list[float]] = {}
             for c in nonzero:
                 nm = str(c.get("name") or "")
@@ -625,23 +584,10 @@ def summarize_parasite_drag(evidence: dict[str, Any], products: list[dict[str, A
                 sw_v = _finite_float(swets[idx]) if idx < len(swets) else None
                 if sw_v is not None:
                     row["swet"] = round(sw_v, 4)
-                comp_rows.append(row)
-            comp_rows.sort(key=lambda r: float(r.get("cd0") or 0.0), reverse=True)
+                comp_rows.append((cd_v, idx, row))
+            comp_rows.sort(key=lambda item: item[0], reverse=True)
             if comp_rows:
-                digest["components"] = comp_rows[:12]
-                # Flag a dominant term with an unusually high form factor for
-                # review. This is a screening heuristic, not a solver rejection.
-                leading = comp_rows[0]
-                total = digest.get("drag", {}).get("total_cd0")
-                if (isinstance(total, (int, float)) and total > 0 and len(comp_rows) > 1
-                        and leading.get("ff", 0) >= 10 and leading["cd0"] >= 0.5 * total):
-                    digest["drag"]["review_required"] = {
-                        "component": leading["name"], "form_factor": leading["ff"],
-                        "fraction_of_total_cd0": round(leading["cd0"] / total, 4),
-                        "reason": "One high-form-factor component dominates modeled drag. Check its geometry, "
-                                  "reference length, drag correlation and flight configuration before sizing. "
-                                  "Report sensitivity, not a general feasibility verdict; do not silently drop it.",
-                    }
+                digest["components"] = [row for _, _, row in comp_rows[:12]]
     digest["units"] = {
         "LengthUnit": _compact_scalar(eff.get("LengthUnit")),
         "VelocityUnit": _compact_scalar(eff.get("VelocityUnit")),

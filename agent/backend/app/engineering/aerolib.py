@@ -16,7 +16,6 @@ import os
 import tempfile
 import types
 from dataclasses import dataclass
-from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -116,137 +115,6 @@ def atmosphere(
     return base
 
 
-def _budget_quantity(value: float, label: str) -> Fraction:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
-        raise ValueError(f"{label} must be a nonnegative finite number")
-    return Fraction(str(value))
-
-
-def battery_draw_kw(
-    *,
-    drive_efficiency: float,
-    shaft_kw: float | None = None,
-    thrust_kw: float | None = None,
-    propeller_efficiency: float | None = None,
-    auxiliary_kw: float = 0,
-) -> float:
-    """Battery kW for one steady operating point, given exactly one power boundary.
-
-    For measured shaft power, omit propeller_efficiency. For useful thrust
-    power T*V, supply it. Efficiencies are fractions. Auxiliary loads draw
-    directly from the battery. This does not predict the power required.
-    """
-    if (shaft_kw is None) == (thrust_kw is None):
-        raise ValueError("Supply either shaft_kw or thrust_kw (T*V), not both")
-
-    def efficiency(value: float, label: str) -> Fraction:
-        fraction = _budget_quantity(value, label)
-        if not 0 < fraction <= 1:
-            raise ValueError(f"{label} must be in (0, 1]")
-        return fraction
-
-    if shaft_kw is not None:
-        if propeller_efficiency is not None:
-            raise ValueError("Omit propeller_efficiency: measured shaft_kw already includes propeller losses")
-        shaft = _budget_quantity(shaft_kw, "shaft_kw")
-    else:
-        if propeller_efficiency is None or thrust_kw is None:
-            raise ValueError("thrust_kw requires propeller_efficiency to derive shaft power")
-        shaft = _budget_quantity(thrust_kw, "thrust_kw") / efficiency(propeller_efficiency, "propeller_efficiency")
-    return float(shaft / efficiency(drive_efficiency, "drive_efficiency") + _budget_quantity(auxiliary_kw, "auxiliary_kw"))
-
-
-def transit_minutes(distance_km: float, ground_speed_m_s: float) -> float | None:
-    """Time for one constant-groundspeed leg. None means no forward progress."""
-    km = _budget_quantity(distance_km, "distance_km")
-    if (isinstance(ground_speed_m_s, bool) or not isinstance(ground_speed_m_s, (float, int))
-            or not math.isfinite(ground_speed_m_s)):
-        raise ValueError("ground_speed_m_s must be finite")
-    if not km:
-        return 0.0
-    if ground_speed_m_s <= 0:
-        return None
-    return float(km * 1000 / (60 * Fraction(str(ground_speed_m_s))))
-
-
-def whole_units(available: float, per_unit: float, *, deductions: list[float] | tuple[float, ...] = ()) -> tuple[int, float]:
-    """Return (count, remaining). Pass original decimal amounts, not float differences.
-
-    `n, left = al.whole_units(gross, cost, deductions=[setup, reserve])`.
-    A negative remainder with zero units means the fixed costs alone exceed the budget.
-    """
-    budget = _budget_quantity(available, "available")
-    for amount in deductions:
-        budget -= _budget_quantity(amount, "deduction")
-    unit = _budget_quantity(per_unit, "per_unit")
-    if not unit:
-        raise ValueError("per_unit must be positive")
-    if budget < 0:
-        return 0, float(budget)
-    count, remaining = divmod(budget, unit)
-    return count, float(remaining)
-
-
-def energy_schedule(
-    usable_kwh: float,
-    legs: list[tuple[float, float]],
-    *,
-    reserve: tuple[float, float] | None = None,
-    reserve_kwh: float | None = None,
-    deductions_kwh: list[float] | tuple[float, ...] = (),
-    flexible_kw: float | None = None,
-) -> dict[str, Any]:
-    """Check a battery schedule in (minutes, battery kW) pairs, not a performance prediction.
-
-    `legs` are fixed flying segments. Pass other known energy costs in
-    `deductions_kwh` without subtracting them in floating point first. Their
-    durations are unknown and not counted in scheduled_flying_min. Protect either a (minutes, kW) reserve
-    or a fixed reserve_kwh, never both. Omit both for net energy. For maximum whole minutes at a
-    flexible power, omit that segment from legs. A negative fixed margin means
-    even zero flexible minutes is infeasible; scheduled times then return None.
-    """
-    def segment(pair: tuple[float, float]) -> tuple[Fraction, Fraction]:
-        if not isinstance(pair, (list, tuple)) or len(pair) != 2:
-            raise ValueError("Each leg and reserve must be a (minutes, battery_kw) pair")
-        minutes = _budget_quantity(pair[0], "minutes")
-        return minutes, minutes * _budget_quantity(pair[1], "battery_kw") / 60
-
-    available = _budget_quantity(usable_kwh, "usable_kwh")
-    fixed_min = fixed_kwh = Fraction(0)
-    by_leg = []
-    for leg in legs:
-        duration, energy = segment(leg)
-        fixed_min += duration
-        fixed_kwh += energy
-        by_leg.append(float(energy))
-    if reserve is not None and reserve_kwh is not None:
-        raise ValueError("Use reserve=(minutes, kW) OR reserve_kwh, not both. Omit both for net energy.")
-    if reserve_kwh is not None:
-        protected = _budget_quantity(reserve_kwh, "reserve_kwh")
-    else:
-        _, protected = segment(reserve if reserve is not None else (0, 0))
-    deductions = sum((_budget_quantity(v, "deduction_kwh") for v in deductions_kwh), Fraction(0))
-    fixed_kwh += deductions
-    margin = available - fixed_kwh - protected
-    result = {
-        "usable_kwh": float(available), "leg_kwh_in_order": by_leg, "fixed_flying_min": float(fixed_min), "fixed_kwh": float(fixed_kwh),
-        "deductions_kwh": float(deductions),
-        "reserve_kwh": float(protected), "required_before_flexible_kwh": float(fixed_kwh + protected),
-        "fixed_margin_kwh": float(margin), "fixed_feasible": margin >= 0,
-    }
-    if flexible_kw is not None:
-        per_min = _budget_quantity(flexible_kw, "flexible_kw") / 60
-        if not per_min:
-            raise ValueError("Omit flexible_kw for a fixed plan. A finite time limit requires positive flexible_kw.")
-        whole = margin // per_min if margin >= 0 else None
-        result.update(
-            max_whole_min=whole,
-            scheduled_flying_min=None if whole is None else float(fixed_min + whole),
-            remaining_above_reserve_kwh=None if whole is None else float(margin - whole * per_min),
-        )
-    return result
-
-
 def mission_closure(
     mission: dict[str, Any] | None = None,
     buildup: dict[str, Any] | None = None,
@@ -318,113 +186,6 @@ def mission_closure(
             ),
         }
     return _raw_mission_closure(mission, eff_buildup, eff_loaded, eff_cl_max, baseline=baseline)
-
-
-def electric_mission(
-    *, empty_kg: float, payload_kg: float, battery_kg: float, pack_wh_kg: float,
-    usable_fraction: float, sref_m2: float, aspect_ratio: float, cd0: float,
-    oswald_e: float, cl_max: float, propeller_efficiency: float, drive_efficiency: float,
-    legs: list[tuple[float, float, float]], reserve: tuple[float, float, float] | None = None,
-    altitude_m: float = 0, auxiliary_kw: float = 0, state_of_health: float = 1,
-) -> dict[str, Any]:
-    """Screen one fixed-wing electric loading. Each leg and optional reserve is (minutes, TAS m/s, climb m/s).
-
-    Empty mass excludes payload and battery. Use installed pack Wh/kg, and a usable
-    window BEFORE reserve. All legs use one representative ISA altitude, steady
-    unbanked flight and a parabolic polar; no regeneration or takeoff transients.
-    An invalid flight point has no energy margin. This is not native evidence.
-    """
-    def positive(value: float, name: str) -> Fraction:
-        amount = _budget_quantity(value, name)
-        if not amount:
-            raise ValueError(f"{name} must be positive")
-        return amount
-
-    def fraction(value: float, name: str) -> Fraction:
-        amount = positive(value, name)
-        if amount > 1:
-            raise ValueError(f"{name} must be in (0, 1]")
-        return amount
-
-    battery = positive(battery_kg, "battery_kg")
-    mass = positive(empty_kg, "empty_kg") + _budget_quantity(payload_kg, "payload_kg") + battery
-    nominal = battery * positive(pack_wh_kg, "pack_wh_kg") / 1000
-    usable = nominal * fraction(usable_fraction, "usable_fraction") * fraction(state_of_health, "state_of_health")
-    efficiency = fraction(propeller_efficiency, "propeller_efficiency") * fraction(drive_efficiency, "drive_efficiency")
-    _budget_quantity(auxiliary_kw, "auxiliary_kw")
-    positive(sref_m2, "sref_m2")
-    positive(aspect_ratio, "aspect_ratio")
-    positive(cd0, "cd0")
-    positive(cl_max, "cl_max")
-    if fraction(oswald_e, "oswald_e") < Fraction(3, 10):
-        raise ValueError("The conceptual polar requires oswald_e >= 0.3")
-    if (isinstance(altitude_m, bool) or not isinstance(altitude_m, (int, float))
-            or not math.isfinite(altitude_m) or not -5000 <= altitude_m <= 80000):
-        raise ValueError("altitude_m must be within the ISA range [-5000, 80000]")
-    if not isinstance(legs, (list, tuple)) or not legs:
-        raise ValueError("Supply at least one task leg before reserve")
-
-    segments = []
-    profile = list(legs)
-    if reserve is not None:
-        profile.append(reserve)
-    for i, leg in enumerate(profile):
-        if not isinstance(leg, (list, tuple)) or len(leg) != 3:
-            raise ValueError("Each leg and reserve must be (minutes, speed_m_s, climb_m_s)")
-        minutes, speed, climb = leg
-        positive(minutes, "minutes")
-        positive(speed, "speed_m_s")
-        if isinstance(climb, bool) or not isinstance(climb, (int, float)) or not abs(climb) < speed:
-            raise ValueError("climb_m_s must have magnitude below speed_m_s")
-        protected = i == len(legs)
-        segments.append({
-            "name": "reserve" if protected else f"leg_{i + 1}", "kind": "reserve" if protected else "cruise",
-            "duration_s": minutes * 60, "speed_m_s": speed, "climb_m_s": climb, "altitude_m": altitude_m,
-        })
-    result = {
-        "status": "screening", "loaded_kg": float(mass), "battery_kg": battery_kg,
-        "empty_kg": empty_kg, "payload_kg": payload_kg, "sref_m2": sref_m2, "aspect_ratio": aspect_ratio,
-        "nominal_kwh": float(nominal), "usable_kwh": float(usable),
-        "task_min": sum(leg[0] for leg in legs), "reserve_min": reserve[0] if reserve is not None else 0,
-    }
-    # Use the same CL check, polar and climb power as ledger closure. Count the
-    # timed reserve once and add battery-side loads AFTER propulsion losses.
-    closure = mission_closure(
-        mission={"propulsion_type": "electric", "energy_available_wh": float(usable * 1000),
-                 "propulsive_efficiency": float(efficiency), "assumption_source": "explicit_assumption",
-                 "segments": segments},
-        mass_kg=float(mass), sref_m2=sref_m2, aspect_ratio=aspect_ratio, cd0=cd0,
-        oswald_e=oswald_e, cl_max=cl_max,
-    )
-    if not closure.get("segments"):
-        return {
-            **result, **closure, "segments": [], "peak_battery_kw": None,
-            "task_kwh": None, "reserve_kwh": None, "required_kwh": None,
-            "margin_kwh": None, "positive_margin": False,
-        }
-
-    rows = []
-    pairs = []
-    for point, leg, (minutes, _, _) in zip(closure["segments"], segments, profile, strict=True):
-        power = point["source_power_w"] / 1000 + auxiliary_kw
-        pairs.append((minutes, power))
-        rows.append({"name": leg["name"], "minutes": minutes, "speed_m_s": leg["speed_m_s"],
-                     "climb_m_s": leg["climb_m_s"], "required_cl": point["required_cl"],
-                     "cd": point["cd"], "battery_kw": power})
-    schedule = energy_schedule(float(usable), pairs[:len(legs)], reserve=pairs[-1] if reserve is not None else None)
-    for row, energy in zip(rows[:len(legs)], schedule["leg_kwh_in_order"], strict=True):
-        row["kwh"] = energy
-    if reserve is not None:
-        rows[-1]["kwh"] = schedule["reserve_kwh"]
-    # Segment receipts round source power to milliwatts. Do not promote a
-    # rounding-scale surplus into a demonstrated positive energy margin.
-    resolution = 0.0000005 * (result["task_min"] + result["reserve_min"]) / 60
-    return {
-        **result, "segments": rows, "peak_battery_kw": max(power for _, power in pairs),
-        "task_kwh": schedule["fixed_kwh"], "reserve_kwh": schedule["reserve_kwh"],
-        "required_kwh": schedule["required_before_flexible_kwh"], "margin_kwh": schedule["fixed_margin_kwh"],
-        "positive_margin": schedule["fixed_margin_kwh"] > resolution,
-    }
 
 
 def airfoil(
@@ -855,11 +616,6 @@ _PUBLIC_EXPORTS: dict[str, Any] = {
     "dynamics": dynamics,
     "performance": performance,
     "buildup": buildup,
-    "battery_draw_kw": battery_draw_kw,
-    "transit_minutes": transit_minutes,
-    "whole_units": whole_units,
-    "energy_schedule": energy_schedule,
-    "electric_mission": electric_mission,
     "mission_closure": mission_closure,
     "resolve_vehicle_taxonomy": resolve_vehicle_taxonomy,
     "ledger": ledger,
@@ -890,7 +646,7 @@ _HELP_RECIPES: dict[str, str] = {
     ),
     "airfoil": (
         "Fields: name='naca2412', reynolds=5e5, mach=0.08, alpha_min_deg=-6, alpha_max_deg=18, alpha_points=25, n_weights_per_side=6, sweep_c4_deg=0.0, save=True\n"
-        "Returns: {summary: {cl_max, cd_min, cm0, mach_dd, cl_max_3d_est, ld_max}, kulfan_parameters: {upper_weights, lower_weights, TE_thickness, leading_edge_weight}}\n"
+        "Returns: {summary: {cl_max, cd_min, cm0, mach_dd, cl_max_3d_est, ld_max_2d}, kulfan_parameters: {upper_weights, lower_weights, TE_thickness, leading_edge_weight}}\n"
         "Example: af = al.airfoil('sd7062', reynolds=5e5, mach=0.08)"
     ),
     "tradeoff": (
@@ -909,23 +665,23 @@ _HELP_RECIPES: dict[str, str] = {
     "buildup": (
         "1-call post-vsp_analyze multi-physics closure (aero polar + mass + stability + mission closure + optional 4-DOF dynamics & Class II loads).\n"
         "First call al.ledger.update(baseline_ref=cand_ref, length_unit='m', specs=[...], mission={...}, load_cases=[...]), then:\n"
-        "Example: bu = al.buildup(snapshot_ref=cand_ref, alpha_deg=2.0, include_dynamics=True, loads={'aircraft_class':'uav','category':'normal','mtow_kg':28.0,'sref_m2':1.6,'aspect_ratio':16.0,'taper_ratio':0.55,'t_c_ratio':0.15,'sweep_c4_deg':0.0,'fuselage_length_m':3.6,'fuselage_diameter_m':0.36,'htail_area_m2':0.32,'vtail_area_m2':0.22,'altitude_m':3000,'v_cruise_m_s':25,'cl_max':1.4,'payload_mass_kg':5.0,'battery_mass_kg':9.0})\n"
-        "Returns: {status, drag: {parasite, induced, wave, total}, lift, ld, mass: {mass_kg, cg}, stability: {static_margin, x_np, x_cg, cl_alpha, cm_alpha, ...}, dynamics: {longitudinal, lateral, trim}, mission_closure: {status, endurance_hr, range_km, ...}, loads_weight: {empty_mass_kg, vn_envelope, ...}}"
+        "Example: res = al.buildup(snapshot_ref=cand_ref, alpha_deg=2.0, include_dynamics=True, loads={'aircraft_class':'uav','category':'normal','mtow_kg':28.0,'sref_m2':1.6,'aspect_ratio':16.0,'taper_ratio':0.55,'t_c_ratio':0.15,'sweep_c4_deg':0.0,'fuselage_length_m':3.6,'fuselage_diameter_m':0.36,'htail_area_m2':0.32,'vtail_area_m2':0.22,'altitude_m':3000,'v_cruise_m_s':25,'cl_max':1.4,'payload_mass_kg':5.0,'battery_mass_kg':9.0})\n"
+        "Returns full ledger report: {buildup: {status, drag: {parasite, induced, wave, total}, lift, mass: {mass_kg, cg}, stability: {static_margin_at_aft_cg, neutral_point}, convergence_grade}, dynamics: {status, overall_mil_level, longitudinal, lateral_directional, trim}, loads_weight: {class2_weights: {breakdown_kg: {empty_total, ...}}, cg_potato, vn_envelope}, mission_closure: {status, range_km, energy_wh, margin_wh, fuel_required_kg, fuel_margin_kg}, closure_checklist, blocking}"
     ),
     "loads_weight": (
         "Class II component weight buildup + FAR-23/25 V-n structural flight envelope.\n"
-        "Key fields: aircraft_class ('uav'|'ga'|'transport'|'evtol'|'fighter'|'glider'), category ('normal'|'utility'|'aerobatic'|'transport'), mtow_kg, sref_m2, aspect_ratio, taper_ratio, t_c_ratio, sweep_c4_deg, fuselage_length_m, fuselage_diameter_m, htail_area_m2, vtail_area_m2, altitude_m, v_cruise_m_s, cl_max, payload_mass_kg, fuel_mass_kg or battery_mass_kg.\n"
+        "Key fields: aircraft_class ('ga'|'uav'|'transport'|'evtol'|'glider'|'helicopter'|'hybrid'|'supersonic'), category ('normal'|'utility'|'aerobatic'|'transport'), mtow_kg, sref_m2, aspect_ratio, taper_ratio, t_c_ratio, sweep_c4_deg, fuselage_length_m, fuselage_diameter_m, htail_area_m2, vtail_area_m2, altitude_m, v_cruise_m_s, cl_max, payload_mass_kg, fuel_mass_kg or battery_mass_kg.\n"
         "Returns: {status, class2_weights: {breakdown_kg, empty_weight_fraction, mtow_target_kg, n_limit, n_ultimate}, cg_potato: {status, points}, vn_envelope: {speeds_m_s, load_factors, wing_root_bending}, warnings}"
     ),
     "dynamics": (
         "4-DOF longitudinal/lateral dynamic modes (SciPy eig), MIL-F-8785C ratings & full-envelope trim.\n"
         "Usually run automatically via `al.buildup(..., include_dynamics=True)`.\n"
-        "Standalone: dyn = al.dynamics(buildup=bu) -> {longitudinal: {short_period, phugoid}, lateral: {dutch_roll, roll_subsidence, spiral}, trim, mil_f_8785c_ratings}"
+        "Standalone: dyn = al.dynamics(buildup=bu) -> {status, overall_mil_level, longitudinal: {short_period, phugoid}, lateral_directional: {dutch_roll, roll, spiral}, trim, flight_condition, fidelity}"
     ),
     "performance": (
         "Cross-configuration performance (Payload-Range, Field/VTOL, Climb/Ceiling, V-h envelope, eVTOL transition, Korn M_dd, DAPCA-IV cost).\n"
-        "Key fields: aircraft_class ('uav'|'ga'|'transport'|'evtol'|'fighter'|'glider'|'helicopter'), propulsion_type, engine_type, mtow_kg, sref_m2, aspect_ratio, cd0, oswald_e, cl_max, cruise_altitude_m, v_cruise_m_s (plus optional battery_energy_wh or fuel_mass_kg, max_power_kw or max_thrust_n, 4D taxonomy).\n"
-        "Returns: {payload_range, climb_ceiling, field_performance, flight_envelope, summary}\n"
+        "Key fields: aircraft_class ('ga'|'uav'|'transport'|'evtol'|'glider'|'helicopter'|'hybrid'|'supersonic'), propulsion_type, engine_type, mtow_kg, sref_m2, aspect_ratio, cd0, oswald_e, cl_max, cruise_altitude_m, v_cruise_m_s (plus optional battery_energy_wh or fuel_mass_kg, max_power_kw or max_thrust_n, 4D taxonomy).\n"
+        "Returns: {status, applicability, payload_range, climb_ceiling, field_performance, flight_envelope, cost_dapca_iv, fidelity}\n"
         "Example: pf = al.performance(aircraft_class='uav', propulsion_type='electric', mtow_kg=12.0, sref_m2=1.0, aspect_ratio=12.0, cd0=0.028, oswald_e=0.82, cl_max=1.4, cruise_altitude_m=1500, v_cruise_m_s=28.0, battery_energy_wh=900)"
     ),
     "ledger": (
@@ -945,21 +701,6 @@ _HELP_RECIPES: dict[str, str] = {
         "  al.artifacts.read_json(artifact_ref) -> parsed JSON evidence\n"
         "  al.artifacts.read_text(artifact_ref) / read_bytes(artifact_ref)\n"
         "  al.artifacts.save_to_work(artifact_ref, '/work/out.stp', overwrite=True)"
-    ),
-    "whole_units": "count, remaining = al.whole_units(gross, per_unit, deductions=[setup, reserve])",
-    "energy_schedule": (
-        "al.energy_schedule(24, [(6, 42), (8, 15)], reserve=(15, 18), flexible_kw=22). "
-        "For fixed costs given as energy, pass deductions_kwh=[cost, ...] instead of pre-subtracting. "
-        "Check the original plan separately with all flying legs included and no flexible_kw."
-    ),
-    "electric_mission": (
-        "Fixed-wing estimate without optimization. Example (assumptions, not design defaults):\n"
-        "al.electric_mission(empty_kg=225, payload_kg=80, battery_kg=100, pack_wh_kg=190, "
-        "usable_fraction=0.85, sref_m2=11, aspect_ratio=10, cd0=0.032, oswald_e=0.8, cl_max=1.5, "
-        "propeller_efficiency=0.8, drive_efficiency=0.93, auxiliary_kw=0.4, altitude_m=250, "
-        "legs=[(4, 28, 2), (36, 32, 0)], reserve=(12, 30, 0))\n"
-        "Returns loaded_kg, nominal_kwh, usable_kwh, segments (battery_kw/kwh), task_kwh, reserve_kwh, "
-        "required_kwh, margin_kwh. If margin_kwh is None inspect reason and segment. Recalculate for changed loading."
     ),
     "mission_closure": (
         "Usually run automatically inside `al.buildup(...)` after `vsp_analyze`. For standalone pre-3D sizing use `al.tradeoff(...)`.\n"
@@ -1006,9 +747,8 @@ def help(topic: str | None = None) -> str:
 
     lines = [
         "aerolib (SI units; import aerolib as al):",
-        "Fixed-wing electric concept: al.electric_mission per loading. Check margin_kwh is not None before formatting.\n"
-        "For explicit optimization studies: al.atmosphere -> al.airfoil -> al.tradeoff (or al.screen)",
-        "Typical post-vsp_analyze workflow: al.ledger.update -> al.buildup(snapshot_ref=..., include_dynamics=True, loads=...) -> al.performance",
+        "Pre-3D conceptual sizing: al.atmosphere -> al.airfoil -> al.tradeoff (or al.screen)",
+        "Post-vsp_analyze closure: al.ledger.update -> al.buildup(snapshot_ref=..., include_dynamics=True, loads=...) -> al.performance",
         "",
     ]
     for name, obj in _PUBLIC_EXPORTS.items():
@@ -1020,7 +760,7 @@ def help(topic: str | None = None) -> str:
             lines.append(f"- al.{name}: {', '.join(mnames)}")
     lines.append("")
     lines.append("Quick Reference & Return Keys (no need to call al.help() repeatedly):")
-    for key in ("electric_mission", "atmosphere", "airfoil", "tradeoff", "screen", "buildup", "loads_weight", "dynamics", "performance", "ledger", "artifacts"):
+    for key in ("atmosphere", "airfoil", "tradeoff", "screen", "buildup", "loads_weight", "dynamics", "performance", "ledger", "artifacts"):
         lines.append(f"\n[{key}]\n{_HELP_RECIPES[key]}")
     return "\n".join(lines)
 
@@ -1034,8 +774,6 @@ __all__ = [
     "class2_component_weights",
     "convert",
     "dynamics",
-    "electric_mission",
-    "energy_schedule",
     "help",
     "ledger",
     "loads_weight",
@@ -1047,7 +785,4 @@ __all__ = [
     "screen",
     "sweep",
     "tradeoff",
-    "battery_draw_kw",
-    "transit_minutes",
-    "whole_units",
 ]

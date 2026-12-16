@@ -43,12 +43,6 @@ class LiveInspectionTools:
             reject("ENGINE_ERROR")
         if isinstance(value, dict) and value.get("ok") is False:
             code = value.get("code")
-            if (
-                api == "engineering_geometry_inspect_v1"
-                and code == "BROWSER_TOOL_FAILED"
-                and value.get("message") == "Unknown engineering operation"
-            ):
-                reject("UNSUPPORTED_BRIDGE")
             reject(
                 code
                 if isinstance(code, str) and code in _ROUTE_ERRORS

@@ -8,7 +8,29 @@ import math
 import re
 from typing import Any
 
-from app.agent3.design.analysis_comparators import _sweep
+from app.agent3.convergence import standard_convergence
+
+
+def _sweep(record: dict[str, Any]) -> dict[str, Any]:
+    data = record.get("data") or {}
+    return {
+        "inputs": {"solver_build": record.get("solver_build")},
+        "reference": data.get("reference"),
+        "sweep_inputs": data.get("sweepInputs"),
+        "solver": data.get("solver"),
+        "source": record.get("source"),
+        "cases": [
+            {
+                **row,
+                "alpha": row.get("alpha_deg"),
+                "beta": row.get("beta_deg"),
+                "residual": row.get("log10_max_residual"),
+                "converged": not row.get("invalid")
+                and standard_convergence(row.get("log10_max_residual")),
+            }
+            for row in data.get("cases", [])
+        ],
+    }
 
 # Historical artifacts are read through this module; newer sweeps use native receipts.
 _LEGACY_SWEEP_TYPE = "aero_result"

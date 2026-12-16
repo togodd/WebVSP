@@ -172,24 +172,36 @@ def build(
         parasite = records["parasite_drag"]
         fields = result_fields(parasite, "Parasite_Drag")
         inputs = parasite.get("effective_inputs") or {}
-        if length_unit != "m" or scalar(inputs.get("LengthUnit")) != 2 or scalar(inputs.get("VelocityUnit")) != 1:
+        pd_lu = scalar(inputs.get("LengthUnit"))
+        pd_vu = scalar(inputs.get("VelocityUnit"))
+        if lu_norm not in {"m", "ft"} or (pd_lu, pd_vu) not in {(2, 1), (4, 0)}:
             raise ValueError(
-                f"ParasiteDrag buildup requires consistent SI length and speed units "
-                f"(got length_unit={length_unit!r}, LengthUnit={scalar(inputs.get('LengthUnit'))!r}, "
-                f"VelocityUnit={scalar(inputs.get('VelocityUnit'))!r}). Re-run vsp_analyze with "
-                'options={"analysis":"parasite_drag","settings":{"LengthUnit":2,"VelocityUnit":1,"AltLengthUnit":1,"FreestreamPropChoice":0,"Vinf":<m/s>,"Altitude":<m>,"Sref":<m2>}}.'
+                f"ParasiteDrag buildup requires consistent SI (m, LengthUnit=2, VelocityUnit=1) or "
+                f"Imperial (ft, LengthUnit=4, VelocityUnit=0) length and speed units "
+                f"(got length_unit={length_unit!r}, LengthUnit={pd_lu!r}, VelocityUnit={pd_vu!r})."
             )
+        ft_to_m = 0.3048
+        slug_ft3_to_kg_m3 = 14.5939029372 / (ft_to_m ** 3)
+        pd_l_scale = ft_to_m if pd_lu == 4 else 1.0
+        pd_v_scale = ft_to_m if pd_vu == 0 else 1.0
+        pd_rho_scale = slug_ft3_to_kg_m3 if pd_lu == 4 else 1.0
+        sw_l_scale = ft_to_m if lu_norm == "ft" else 1.0
+        sw_v_scale = ft_to_m if lu_norm == "ft" else 1.0
+        sw_rho_scale = slug_ft3_to_kg_m3 if lu_norm == "ft" else 1.0
+
+        def _scale(val: Any, factor: float) -> float | None:
+            return float(val) * factor if finite(val) else None
+
         diffs = []
-        for key, label, value, tol in (
-            ("FC_Sref", "sref", reference["sref"], 1e-4),
-            ("FC_Vinf", "vinf", flow["vinf"], 1e-3),
-            ("FC_Mach", "mach", flow["mach"], 1.5e-2),
-            ("FC_Rho", "rho", flow["rho"], 1.5e-2),
+        for obs, label, value, tol in (
+            (_scale(fields.get("FC_Sref"), pd_l_scale * pd_l_scale), "sref", _scale(reference["sref"], sw_l_scale * sw_l_scale), 1e-4),
+            (_scale(fields.get("FC_Vinf"), pd_v_scale), "vinf", _scale(flow["vinf"], sw_v_scale), 1e-3),
+            (fields.get("FC_Mach"), "mach", flow["mach"], 1.5e-2),
+            (_scale(fields.get("FC_Rho"), pd_rho_scale), "rho", _scale(flow["rho"], sw_rho_scale), 1.5e-2),
         ):
-            obs = fields.get(key)
             if not (finite(obs) and finite(value) and abs(obs - value) <= max(tol * max(abs(obs), abs(value)), 1e-6)):
                 diffs.append(f"{label} (parasite={obs!r} vs sweep={value!r})")
-        re_expected = fields["Re_L"] * reference["cref"] if finite(fields.get("Re_L")) else None
+        re_expected = (fields["Re_L"] / pd_l_scale) * (reference["cref"] * sw_l_scale) if finite(fields.get("Re_L")) else None
         if not (finite(re_expected) and finite(flow["reynolds"]) and abs(re_expected - flow["reynolds"]) <= max(2e-2 * max(abs(re_expected), abs(flow["reynolds"])), 1e-6)):
             diffs.append(f"reynolds (parasite Re_L*cref={re_expected!r} vs sweep={flow['reynolds']!r})")
         if diffs:

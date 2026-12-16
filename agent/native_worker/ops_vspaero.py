@@ -573,11 +573,9 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
                     "file_tails": wd_info["tails"],
                 },
                 next_action=(
-                    f"Do NOT rebuild or modify the wing geometry — your wings are fine. OpenVSP 3.55.0 VSPAERO VLM "
-                    f"is subsonic/transonic and aborts on complex supersonic meshes at Mach={mach_start:.2f}. "
+                    f"OpenVSP VSPAERO VLM aborted at supersonic Mach={mach_start:.2f}. "
                     f"Use native `wave_drag` (Eminton-Lord) for Ma={mach_start:.2f} supersonic zero-lift wave drag, "
-                    "and run `vspaero_sweep` + `vspaero_stability` at subsonic takeoff/landing (e.g. Ma=0.25-0.30) "
-                    "and/or transonic cruise (e.g. Ma=0.80-0.85)."
+                    "and run `vspaero_sweep` / `vspaero_stability` at subsonic Mach conditions."
                 ),
             )
         raise WorkerDiagnosticError(

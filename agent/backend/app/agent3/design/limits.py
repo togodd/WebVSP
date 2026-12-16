@@ -21,18 +21,12 @@ _MAX_BYTES = (
 )  # Native snapshots are chunked above 3 MiB; this bounds artifact assembly.
 
 
-_MAX_OPERATIONS = 128  # Keep in sync with designBridge.ts.
-
-
 _SHA256 = re.compile(r"[a-f0-9]{64}")
 
 
 _Name = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)
 ]
-
-
-_LocalRef = Annotated[str, StringConstraints(pattern=r"^[A-Za-z][A-Za-z0-9_-]{0,31}$")]
 
 
 _ANALYSIS_READBACK_KEYS = frozenset(

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import math
-import re
 from typing import Any, Literal
 
 from pydantic import Field
@@ -303,7 +302,7 @@ def compact_python_data(data: dict[str, Any]) -> dict[str, Any]:
     summary = data.get("model_summary") or {}
     result["model_summary"] = {key: summary[key] for key in ("vspaero", "units") if key in summary}
     result["model_summary"]["wings"] = [
-        {key: row[key] for key in ("id", "span", "area", "ar", "mac") if key in row}
+        {key: row[key] for key in ("id", "name", "rel_rotation_deg", "span", "projected_span", "area", "ar", "span_squared_over_area", "mac", "total_chord") if key in row}
         for row in summary.get("wings", [])[:8]
     ]
     result["model_summary"]["control_groups"] = [
@@ -436,7 +435,7 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
     import ast
 
     try:
-        ast.parse(effective_code, filename="<vsp_python>")
+        ast.parse(effective_code, filename="<run_python>")
     except SyntaxError as syn_err:
         line_no = int(syn_err.lineno or 1)
         raise ScopeError(
@@ -483,59 +482,6 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
         error.details.setdefault("script_ref", draft.id)
         if auto_base_ref:
             error.details.setdefault("base_ref", auto_base_ref)
-        if error.code in {"PYTHON_EXEC_ERROR", "ISOLATED_OPERATION_FAILED"}:
-            message = str(error)
-            location = re.search(r"<(?:exec|string)>:(\d+)", message)
-            lines = effective_code.splitlines()
-            line = int(location[1]) if location else 0
-            patch_hint = " Fix the failing statement before retrying; adding diagnostics after it cannot run."
-            if 0 < line <= len(lines):
-                patch_hint += f" Line {line}: {lines[line - 1].strip()[:220]}"
-
-            if "Parameter ID is required" in message:
-                error.next_action = (
-                    "Check the lookup result before calling GetParmVal or SetParmValUpdate. "
-                    "Use vsp.FindParm(geom_id, name, group), not (geom_id, group, name); "
-                    "if the ID is empty, use vk.find_parms(geom_id, name) to confirm the exact group. "
-                    "Retry on the same snapshot_ref with the corrected lookup."
-                )
-            elif "SetBasisUnits" in message and "AttributeError" in message:
-                error.next_action = (
-                    "Remove SetBasisUnits and retry on the same snapshot_ref. "
-                    "Enter geometry and mass in the declared units." + patch_hint
-                )
-            elif "SetVSPAERODefaults" in message and "AttributeError" in message:
-                error.next_action = (
-                    "Remove SetVSPAERODefaults and use vk.configure_vspaero with the required settings."
-                    + patch_hint
-                )
-            elif "Can't Find Control Surface Group" in message:
-                error.next_action = (
-                    "For a new control surface group, call vk.add_control_surface with mode and omit cs_group."
-                    + patch_hint
-                )
-            elif "GetTotalNumSurfs expects a string argument" in message:
-                error.next_action = (
-                    'vk.add_* returns a dict. Extract result["geom_id"] before passing it to controls, mass or sets.'
-                    + patch_hint
-                )
-            elif "AttributeError" in message and "module 'openvsp'" in message and "Geom" in message:
-                error.next_action = (
-                    "Use vsp.FindGeoms() for all geometry IDs, len(vsp.FindGeoms()) for the count, "
-                    "and vsp.GetGeomName(gid) for names. Check the documented API for other operations."
-                    + patch_hint
-                )
-            elif "AttributeError" in message and (
-                "module 'openvsp'" in message or "'str' object has no attribute" in message
-            ):
-                error.next_action = (
-                    "Use documented vk build helpers or valid OpenVSP 3.55.0 symbols; "
-                    "check diagnostic.api_hint / context_lines above." + patch_hint
-                )
-            elif location:
-                error.next_action = "The Python script failed, not the browser connection." + patch_hint
-            elif "fs_write(" not in (error.next_action or ""):
-                error.next_action = (error.next_action or "Fix the failing line in the script.") + patch_hint
         raise
 
     if receipt.geometry_count != len(receipt.geometries):
@@ -596,17 +542,6 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
         **({"base_ref": auto_base_ref} if auto_base_ref else {}),
         "script_ref": draft.id,
         "script_base_ref": source.id,
-        **(
-            {
-                "patch_tip": (
-                    "For subsequent parameter/geometry tweaks, edit `/work/build.py` via "
-                    "fs_write(action='edit', path='/work/build.py', old_text='...', text='...') "
-                    "and re-run run_python(runtime='vsp', script_path='/work/build.py', snapshot_ref='blank')."
-                )
-            }
-            if (not unchanged and args.code is not None and len(effective_code) >= 2500)
-            else {}
-        ),
         "source_sha256": source.content_hash,
         "serialized_base_sha256": receipt.serialized_base_sha256,
         "serialized_result_sha256": receipt.snapshot_sha256,
@@ -676,7 +611,7 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
                 result_data["view_image"] = rdata["view_image"]
                 result_data["model_identity"] = rdata.get("model_identity")
                 result_data["render_summary"] = render_res.summary
-            for audit_key in ("visual_check", "geometry_audit", "seam_audit", "mesh_quality", "slice_audit", "blueprint_diff"):
+            for audit_key in ("geometry_audit", "seam_audit", "mesh_quality", "slice_audit", "blueprint_diff"):
                 if rdata.get(audit_key) is not None:
                     result_data[audit_key] = rdata[audit_key]
         except (ScopeError, ValueError) as render_err:
@@ -714,7 +649,4 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
     )
     if anomalies:
         summary_text += f" [WARNING: {len(anomalies)} structural anomaly(s) detected]"
-    check = result_data.get('visual_check') or {}
-    if check.get('status') == 'flagged':
-        summary_text += f" [Review before delivery: {check['issues']}]"
     return _result(summary_text, result_data, effect="no_change" if unchanged else "committed")

@@ -11,7 +11,7 @@ from native_worker.render_raster import camera_basis, rasterize_tile
 from PIL import Image, ImageDraw
 
 from app.api.main import create_app
-from app.config import Settings, vision_max_rounds
+from app.config import Settings
 from app.engineering.blueprint import (
     BlueprintCalibration,
     BlueprintViewCalibration,
@@ -19,15 +19,9 @@ from app.engineering.blueprint import (
     derive_calibration_metrics,
     orient_blueprint_image,
 )
-from app.engineering.domain.vision import (
-    ReferenceImageObservation,
-    ScaleAnchor,
-    VisualDiffReport,
-)
 from app.engineering.vision import (
     compute_aligned_mask_metrics,
     extract_blueprint_mask,
-    visual_diff,
 )
 
 
@@ -215,28 +209,16 @@ def test_lineart_border_text_stripping_10pct_error_and_open_contour_guard() -> N
     assert 70 <= bx0 <= 90 and 310 <= bx1 <= 330
     assert 70 <= by0 <= 90 and 310 <= by1 <= 330
 
-    # Render matching solid silhouette vs 10% narrower wing silhouette
-    obs = ReferenceImageObservation(
-        attachment_id="bp_top",
-        view_type="top_ortho",
-        camera_assumptions="Top orthographic line art",
-        scale_anchors=[ScaleAnchor(
-            point_a_uv=[0.5, 0.2], point_b_uv=[0.5, 0.8], axis="length",
-            value_m=12.0, source="multi_view_calibrated", confirmed_by_human=True,
-        )],
-    )
-    match_sil = Image.fromarray((~ext["mask"]).astype(np.uint8) * 255, mode="L").convert("RGB")
-    diff_ok, _ = visual_diff(ref_lineart, _png_bytes(match_sil), obs, render_extent_m=[12.0, 12.0], image_kind="auto")
-    assert diff_ok["image_kind_used"] == "line_art"
-    assert diff_ok["contour_confidence"] == "high"
-    assert diff_ok["chamfer_p90_norm"] <= 0.015
-    assert diff_ok["scale_error_frac"] <= 0.02
+    # Matching mask vs 10% narrower wing mask via compute_aligned_mask_metrics
+    diff_ok = compute_aligned_mask_metrics(ext["mask"], ext["mask"], contour_confidence=ext["contour_confidence"])
+    assert diff_ok["datum_aligned_iou"] == 1.0
+    assert diff_ok["chamfer_p90_norm"] == 0.0
+    assert diff_ok["scale_error_frac"] == 0.0
 
-    # 10% geometry error (wing span shrunk 10%, reported extent 10.8m vs 12.0m) MUST be caught!
+    # 10% geometry error (wing span shrunk ~13%) MUST be caught!
     shrunk_ref = _make_lineart_planform(400, 400, wing_half_span=104, fuse_len=240, with_border_and_text=False)
     ext_shrunk = extract_blueprint_mask(shrunk_ref, image_kind="line_art")
-    shrunk_sil = Image.fromarray((~ext_shrunk["mask"]).astype(np.uint8) * 255, mode="L").convert("RGB")
-    diff_err, _ = visual_diff(ref_lineart, _png_bytes(shrunk_sil), obs, render_extent_m=[10.8, 12.0], image_kind="auto")
+    diff_err = compute_aligned_mask_metrics(ext["mask"], ext_shrunk["mask"], contour_confidence=ext["contour_confidence"])
     assert diff_err["scale_error_frac"] >= 0.08
     assert diff_err["chamfer_p90_norm"] > 0.015
 
@@ -321,28 +303,6 @@ def test_blueprint_overlay_subpixel_alignment_unit_conversion_and_partial_model(
     )
     # Full blueprint mask stays inside the tile and fuselage-only IoU is ~0.10 (reflecting missing wings, zero crop)
     assert 0.05 <= partial_diff["views"]["top_ortho"]["datum_aligned_iou"] <= 0.20
-
-
-def test_vision_budget_ceiling_lifted_and_low_confidence_non_blocking(tmp_path) -> None:
-    assert vision_max_rounds() == 6
-    rep = VisualDiffReport(
-        iteration=6,
-        budget_limit=6,
-        snapshot_sha256="a" * 64,
-        render_artifact_ref="art_r",
-        views=[{
-            "attachment_id": "blueprint:top_ortho",
-            "view_type": "top_ortho",
-            "silhouette_iou": 0.4,
-            "image_kind_used": "line_art",
-            "contour_confidence": "low",
-        }],
-        geometry_confidence="low",
-        converged=False,
-        stop_reason="in_progress",
-        contour_confidence_low=True,
-    )
-    assert rep.iteration == 6 and rep.budget_limit == 6
 
 
 def test_tightly_cropped_and_highres_lineart_and_disabled_low_conf_iou() -> None:

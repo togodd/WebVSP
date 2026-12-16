@@ -2,19 +2,17 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated
 
-from pydantic import Field, StringConstraints, field_validator
+from pydantic import Field, StringConstraints
 
 from .common import Identifier, Number, Strict
-from .limits import _MAX_OPERATIONS, _LocalRef
 from .live_contracts import (
     BrowserContext,
     BrowserIdentity,
     InspectionAirfoil,
     SemanticGeometry,
 )
-from .operation_schemas import Section
 
 
 class PartSummary(Strict):
@@ -175,120 +173,6 @@ class SnapshotChunk(Strict):
     data_base64: str
     eof: bool
     size: int = Field(ge=1)
-
-
-class ReadParameter(Strict):
-    parameter_ref: Identifier
-    name: Identifier
-    # Native provenance from the page, so a caller can match this receipt against
-    # the value it read before the build without trusting a bare name.
-    group: str | None = None
-    groupName: str | None = None
-    container: str | None = None
-    previous: Number
-    actual: Number
-    # VSP may recompute a derived parameter: report what was asked and what took effect.
-    requested: Number | None = None
-    recomputed: bool | None = None
-
-
-class ReadOperation(Strict):
-    kind: Literal[
-        "set_airfoil_profile", "set_driver_group", "rescale_wing", "add_geometry_analysis", "add_fea_struct", "add_fea_part", "configure_actuator_disk", "batch_set_parameters", "set_geom_set", "set_mass_props", "transform_geometry", "add_parm_link", "add_control_surface",
-        "add_geometry",
-        "set_parameter",
-        "set_container_parameter",
-        "set_airfoil",
-        "add_section",
-        "delete_section",
-        "rename_geometry",
-        "reparent_geometry",
-        "delete_geometry",
-        "vspaero_auto_group",
-        "vspaero_group_name",
-        "vspaero_add_all",
-        "vspaero_ref_wing",
-        "set_section_shape",
-    ]
-    geometry_id: Identifier | None = None
-    container_id: Identifier | None = None
-    container_name: str | None = None
-    ref: _LocalRef | None = None
-    type: Identifier | None = None
-    name: str | None = None
-    section_id: Identifier | None = None
-    resolved_section: Section | None = None
-    section_resolution: (
-        Literal["explicit", "group_suffix", "single_wing_panel", "ghost_panel_redirect"]
-        | None
-    ) = None
-    naca4: str | None = None
-    details: dict | None = None
-    parameters: list[ReadParameter] | None = Field(default=None, max_length=128)
-
-    @field_validator("geometry_id", "ref", "section_id", "naca4", mode="before")
-    @classmethod
-    def blank_identifier_means_absent(cls, value):
-        # A page may spell "this operation has no geometry" as an empty string. Treating
-        # that as absent keeps a valid build from being rejected as a bad receipt.
-        return None if value == "" else value
-
-
-class WriteDrift(Strict):
-    name: str
-    requested: Number
-    effective: Number | None = None
-
-
-class AirfoilDrift(Strict):
-    geometry_id: Identifier
-    section_index: int
-    effective_shape: Number | None = None
-
-
-class MeasuredPlanform(Strict):
-    """Planform read back from the native tessellation, not from the parameter names."""
-
-    id: Identifier
-    name: str
-    span: Number
-    rootChord: Number
-    tipChord: Number
-    leSweep: Number
-    teSweep: Number
-    shape: Literal["delta", "swept", "tapered", "rectangular", "vertical", "unknown"]
-    # A vertical surface (tail rotated out of the horizontal plane) has no planform.
-    vertical: bool | None = None
-
-
-class MeasuredTotals(Strict):
-    id: Identifier
-    name: str
-    totals: dict[str, Number]
-
-
-class BuiltSnapshot(Strict):
-    snapshot_sha256: str
-    snapshot_base64: str | None = None
-    snapshot_size: int | None = Field(default=None, ge=0)
-    geometry_count: int = Field(ge=0)
-    readback: list[ReadOperation] = Field(min_length=1, max_length=_MAX_OPERATIONS)
-    # Final whole-wing native totals, so a build receipt can be checked without
-    # spending another inspect call (and without trusting a level parameter).
-    totals: list[MeasuredTotals] | None = Field(default=None, max_length=24)
-    # A later operation or driver may rewrite an earlier value; that is reported,
-    # not a failed build.
-    changed_after_write: list[WriteDrift] = Field(
-        default_factory=list, max_length=_MAX_OPERATIONS
-    )
-    changed_after_write_airfoil: list[AirfoilDrift] = Field(
-        default_factory=list, max_length=_MAX_OPERATIONS
-    )
-    already_at_value: list[str] | None = Field(default=None, max_length=_MAX_OPERATIONS)
-    warnings: list[str] | None = Field(default=None, max_length=16)
-    planform: list[MeasuredPlanform] | None = Field(default=None, max_length=24)
-    adv_link_readback: list[dict] | None = Field(default=None, max_length=64)
-    configuration_counts: dict[str, int] | None = None
 
 
 class SolverBuild(Strict):

@@ -139,11 +139,6 @@ class LoadsWeightSpec(Strict):
         return self
 
 
-class LoadsWeightActionInput(Strict):
-    version: int | None = Field(default=None, ge=0)
-    loads: LoadsWeightSpec
-
-
 class HttpLoadsWeightSpec(LoadsWeightSpec):
     """HTTP-facing Class II loads/weight spec supporting C4 configurations without inflating LLM tool schema."""
     aircraft_class: Literal["ga", "uav", "transport", "evtol", "glider", "helicopter", "supersonic", "hybrid"] = "ga"

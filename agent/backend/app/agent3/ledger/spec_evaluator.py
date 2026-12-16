@@ -5,7 +5,6 @@ import json
 from math import isclose
 from typing import Any
 
-from .closure_provenance import bind_spec_evidence_provenance
 from .dependencies import DEPENDENCIES, evaluate
 from .snapshots import SNAPSHOT_TYPES, owned_artifact
 
@@ -139,7 +138,7 @@ def evaluate_spec(
     def bind(result: dict, method: str | None = None) -> dict:
         if method:
             result.setdefault("method", method)
-        return bind_spec_evidence_provenance(result, spec, ledger)
+        return result
 
     if qty in {"span", "area"}:
         result = bind_geometry(

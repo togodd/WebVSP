@@ -138,7 +138,7 @@ class ContextTools:
                         tail_line = " | ".join(lines[-3:])[-320:]
                     if tail_line:
                         message = bounded_error_detail(f"{message} [solver log: {tail_line}]", 620)
-            if api in {'python', 'study'} and effect == 'no_change' and type(result.get('solver_launches')) is int \
+            if api == "python" and effect == "no_change" and type(result.get("solver_launches")) is int \
                     and 0 <= result['solver_launches'] <= 40:
                 structured.setdefault('solver_launches', result['solver_launches'])
                 structured.setdefault('solver_usage_verified', True)

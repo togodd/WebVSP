@@ -7,14 +7,11 @@ Handles:
   2. Pinned parameter drift check — inspects newly created frozen 3D candidates directly via
      `DesignTools.inspect` against user-pinned `(geom_id, geom_name, group, parm, parm_id, value)`,
      falling back to case-insensitive `geom_name` matching after `snapshot_ref='blank'` rebuilds.
-  3. Soft reflection hint — gentle guidance if the exact same tool error repeats 3+ times consecutively.
 """
 from __future__ import annotations
 
 import re
 from typing import Any, Literal
-
-from .effects import Effect, effects_for, task_limits
 
 _LIVE_MUTATING_ACTIONS = frozenset({"apply_live", "open_model"})
 _WORKSPACE_FS_ACTIONS = frozenset({"write", "edit", "mkdir", "rename", "delete", "save_candidate"})
@@ -34,9 +31,6 @@ def grant_key_for_call(tool_name: str, args: dict[str, Any] | None) -> str:
 
 def workspace_write_access(store: Any, project_id: str, thread_id: str) -> tuple[bool, str]:
     """Return `(allowed, mode)` for direct workspace file writes inside `run_python(runtime='engineering')`."""
-    limits = task_limits(store, thread_id)
-    if any(limits.get(effect) is False for effect in (Effect.WRITE, Effect.SAVE, Effect.OVERWRITE)):
-        return False, "deny"
     policy = store.get_permission_policy(project_id) if hasattr(store, "get_permission_policy") else {}
     granted = store.granted_tools(project_id, thread_id) if hasattr(store, "granted_tools") else set()
     mode = str(policy.get("workspace_write") or "ask")
@@ -57,16 +51,8 @@ def evaluate_policy(
     """Return `('allow'|'ask'|'deny', human_reason)` using permission policy & action-scoped grants."""
     policy = store.get_permission_policy(project_id) if hasattr(store, "get_permission_policy") else {}
     granted = store.granted_tools(project_id, thread_id) if hasattr(store, "granted_tools") else set()
-    effects = effects_for(tool_name, args)
-    limits = task_limits(store, thread_id)
-    if any(limits.get(effect) is False for effect in effects):
-        return "deny", "Task prohibits this side effect. For live model reads use inspect_live without a snapshot."
     if tool_name in {"inspect_live", "vsp_inspect", "vsp_render", "fs_read"} and policy.get("readonly_compute") == "deny":
         return "deny", "Project forbids read access."
-    if Effect.OVERWRITE in effects and not limits.get(Effect.OVERWRITE):
-        if policy.get('workspace_write') == 'deny':
-            return 'deny', 'Project forbids workspace writes.'
-        return 'ask', f"Confirm model overwrite: {args.get('path')}"
     gkey = grant_key_for_call(tool_name, args)
 
     if tool_name in {"run_python", "vsp_analyze"}:
@@ -86,13 +72,14 @@ def evaluate_policy(
     # Live model mutations (apply_live / open_model)
     if action in _LIVE_MUTATING_ACTIONS:
         mode = str(policy.get("live_model_edit") or "ask")
-        target = str(args.get("candidate_ref") or args.get("path") or "")
         label = "Apply candidate model to live viewport" if action == "apply_live" else "Open workspace model into live viewport"
         if mode == "deny":
-            return "deny", f"Project policy forbids live viewport model edits (live_model_edit=deny): {target}"
-        if (mode == "allow" or gkey in granted) and (not thread_id or not hasattr(store, 'task_instructions') or limits.get(Effect(action))):
+            return "deny", f"Project policy forbids live viewport model edits (live_model_edit=deny): {args.get('path') or label}"
+        if mode == "allow" or gkey in granted:
             return "allow", None
-        return "ask", f"{label} ({target})" if target else label
+        # Snapshot references are internal keys; only expose a meaningful workspace path.
+        target_path = str(args.get("path") or "").strip()
+        return "ask", f"{label}: {target_path}" if target_path else label
 
     # Workspace mutations (write / edit / mkdir / rename / delete / save_candidate)
     if action in _WORKSPACE_FS_ACTIONS:
@@ -362,37 +349,24 @@ def format_pinned_conflicts_reason(conflicts: list[dict[str, Any]]) -> str:
     return f"Candidate modifies pinned parameter(s): {'; '.join(parts)}{suffix}"
 
 
-def consecutive_error_hint(recent_errors: list[tuple[str, str]]) -> str | None:
-    """Return a gentle non-blocking reflection hint after 3 identical consecutive failures."""
-    if len(recent_errors) < 3:
-        return None
-    tail = recent_errors[-3:]
-    if tail[0] == tail[1] == tail[2]:
-        tool_name, err_key = tail[0]
-        return (
-            f"Reflection note: `{tool_name}` failed 3 times consecutively with `{err_key}`. "
-            "Pause and inspect `/docs/api/aerolib`, `/docs/api/vspkit`, or the target file with `fs_read` "
-            "before trying a different approach."
-        )
-    return None
-
-
-def browser_effect_allowed(store, project_id, thread_id, action, run_id='', automatic=False):
-    """Manual clicks and already dispatched calls still respect current denials.
-    An event, unlike a click, needs both explicit task scope and standing policy.
-    """
+def browser_effect_allowed(store, project_id, thread_id, action, run_id="", automatic=False):
+    """Project permission policy governs Agent effects; a direct browser action represents the user's choice."""
     thread = store.get_thread(thread_id)
     if not thread or thread.project_id != project_id:
         return False
     if run_id and not store.can_dispatch(thread_id, run_id):
         return False
-    if action not in {'apply_live','open_model','save_candidate','overwrite'}:
+    if action not in {"apply_live", "open_model", "save_candidate", "overwrite"}:
         return False
-    args = {'action': action} if action != 'overwrite' else {'action': 'save_candidate', 'overwrite': True}
-    mode, _ = evaluate_policy(store, project_id, thread_id, 'fs_write', args)
-    if automatic:
-        return bool(run_id and action == 'apply_live' and mode == 'allow' and task_limits(store, thread_id).get(Effect.APPLY))
-    return mode != 'deny'
+
+    if automatic or run_id:
+        args = {"action": action} if action != "overwrite" else {"action": "save_candidate", "overwrite": True}
+        mode, _ = evaluate_policy(store, project_id, thread_id, "fs_write", args)
+        if automatic:
+            return bool(run_id and action == "apply_live" and mode == "allow")
+        return mode != "deny"
+
+    return True
 
 
 def authorize_dispatch(runtime, project_id, thread_id, call, approval):

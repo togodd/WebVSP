@@ -18,14 +18,9 @@ FORBIDDEN_SUFFIXES = {
     ".rb", ".go", ".rs", ".c", ".cc", ".cpp", ".jar", ".exe", ".bat",
 }
 KNOWN_PERMISSIONS = {
-    "run_python", "vsp_analyze", "vsp_render", "fs_read", "fs_write", "ask_user",
-    # Legacy names retained for backwards-compatible custom skills
-    "vsp_inspect", "vsp_edit", "vsp_compare", "vsp_python",
-    "workspace", "knowledge", "design_ledger",
+    "run_python", "vsp_analyze", "vsp_render", "vsp_inspect",
+    "inspect_live", "fs_read", "fs_write", "ask_user",
 }
-
-_ATX_HEADING = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*)|$)")
-_CODE_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 
 
 class SkillPolicyError(ValueError):
@@ -121,140 +116,6 @@ def parse_skill(path: Path, *, allow_retired: bool = False) -> dict[str, Any]:
         "body": body.strip(),
         "digest": hashlib.sha256(text.encode("utf-8")).hexdigest()[:16],
     }
-
-
-def model_sections(body: str, section: int | str | None = None) -> dict[str, Any]:
-    """Outline a verified skill body; a 1-based selector returns only that section."""
-    sections: list[dict[str, Any]] = []
-    starts: list[int] = []
-
-    def add(start: int, heading: str | None, level: int) -> None:
-        starts.append(start)
-        sections.append({"index": len(starts), "heading": heading, "level": level})
-
-    offset = 0
-    fence = ""
-    for line in body.splitlines(keepends=True):
-        start, offset = offset, offset + len(line)
-        line = line.rstrip("\r\n")
-        marker = _CODE_FENCE.match(line)
-        if fence:
-            if marker:
-                run, tail = marker.groups()
-                if run[0] == fence[0] and len(run) >= len(fence) and not tail.strip():
-                    fence = ""
-            continue
-        if marker:
-            run, tail = marker.groups()
-            if run[0] == "~" or "`" not in tail:
-                fence = run
-                continue
-        match = _ATX_HEADING.match(line)
-        if match:
-            hashes, title = match.groups()
-            if not starts:
-                if body[:start].strip():
-                    add(0, None, 0)
-                else:
-                    start = 0
-            heading = re.sub(r"(?:^|[ \t]+)#+[ \t]*$", "", title or "").strip()
-            add(start, heading, len(hashes))
-    if not starts and body.strip():
-        add(0, None, 0)
-
-    if section is None:
-        return {"body": body, "sections": sections, "section": None}
-
-    def _slice_entries(entries: list[dict[str, Any]], label: str, *, mode: str | None = None) -> dict[str, Any]:
-        ordered = sorted(entries, key=lambda entry: entry["index"])
-        bodies = [
-            body[starts[e["index"] - 1]: (starts[e["index"]] if e["index"] < len(starts) else len(body))].strip()
-            for e in ordered
-        ]
-        out: dict[str, Any] = {
-            "body": "\n\n".join(bodies),
-            "sections": sections,
-            "section": label,
-            "matched_sections": [e["index"] for e in ordered],
-        }
-        if mode:
-            out["section_match_mode"] = mode
-        return out
-
-    if isinstance(section, str):
-        requested = section.strip()
-        if not requested:
-            return {"body": body, "sections": sections, "section": None}
-        if requested.isdigit():
-            section = int(requested)
-        else:
-            matches = [e for e in sections if e["heading"] and e["heading"].casefold() == requested.casefold()]
-            if not matches:
-                matches = [e for e in sections if e["heading"] and requested.casefold() in e["heading"].casefold()]
-            if len(matches) == 1:
-                section = matches[0]["index"]
-            elif len(matches) > 1:
-                return _slice_entries(matches[:3], requested, mode="heading_multi")
-            else:
-                stop = {"and", "the", "for", "with", "from", "into", "skill"}
-                req_words = {
-                    w[:-1] if len(w) > 3 and w.endswith("s") else w
-                    for w in re.findall(r"[a-z0-9]+|[\u4e00-\u9fff]+", requested.casefold())
-                    if w not in stop
-                }
-                fuzzy = []
-                for entry in sections:
-                    heading = entry.get("heading")
-                    if not heading:
-                        continue
-                    words = {
-                        w[:-1] if len(w) > 3 and w.endswith("s") else w
-                        for w in re.findall(r"[a-z0-9]+|[\u4e00-\u9fff]+", heading.casefold())
-                    }
-                    score = len(req_words & words)
-                    if score:
-                        fuzzy.append((score, entry["index"], entry))
-                if fuzzy:
-                    chosen = [entry for _, _, entry in sorted(fuzzy, key=lambda item: (-item[0], item[1]))[:3]]
-                    return _slice_entries(chosen, requested, mode="heading_fuzzy")
-
-                # Search section bodies when the caller passed a topic keyword (e.g. "bwb", "convergence").
-                needle = requested.casefold()
-                body_hits = []
-                for entry in sections:
-                    idx = entry["index"]
-                    chunk = body[starts[idx - 1]: (starts[idx] if idx < len(starts) else len(body))].casefold()
-                    if needle in chunk:
-                        body_hits.append((10, idx, entry))
-                    elif req_words:
-                        chunk_words = {
-                            w[:-1] if len(w) > 3 and w.endswith("s") else w
-                            for w in re.findall(r"[a-z0-9]+|[\u4e00-\u9fff]+", chunk)
-                        }
-                        overlap = len(req_words & chunk_words)
-                        if overlap:
-                            body_hits.append((overlap, idx, entry))
-                if body_hits:
-                    chosen = [entry for _, _, entry in sorted(body_hits, key=lambda item: (-item[0], item[1]))[:3]]
-                    return _slice_entries(chosen, requested, mode="body_keyword")
-
-                # Graceful fallback: never fail a skill load on a topic guess; return the full compact SKILL.md.
-                headings = [e["heading"] for e in sections if e["heading"]]
-                return {
-                    "body": body,
-                    "sections": sections,
-                    "section": None,
-                    "requested_section": requested,
-                    "section_fallback": True,
-                    "note": (
-                        f"No heading or body passage matched {requested!r}; returned full SKILL.md "
-                        f"(headings: {', '.join(headings) if headings else 'none'})."
-                    ),
-                }
-    if type(section) is not int or not 1 <= section <= len(starts):
-        raise ValueError(f"无效的 Skill 分段编号：{section}（可用分段数：{len(starts)}）")
-    end = starts[section] if section < len(starts) else len(body)
-    return {"body": body[starts[section - 1]:end], "sections": sections, "section": section}
 
 
 def list_scripts(skill_dir: Path) -> list[str]:

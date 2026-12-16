@@ -143,7 +143,6 @@ _FORBIDDEN_ATTR_OR_IMPORT_NAMES = frozenset({
     "save",
     "savez",
     "savez_compressed",
-    "load",
     "DataSource",
     "Importer",
     "external",
@@ -153,6 +152,21 @@ _FORBIDDEN_ATTR_OR_IMPORT_NAMES = frozenset({
     "DaeBuilder",
     "export_code",
 })
+
+_UNSAFE_LOADER_MODULES = frozenset({
+    "pickle",
+    "marshal",
+    "shelve",
+    "dill",
+    "cloudpickle",
+    "joblib",
+    "numpy",
+    "np",
+    "torch",
+    "yaml",
+})
+
+_UNSAFE_LOADER_ATTRS = frozenset({"load", "loads"})
 
 _FORBIDDEN_SUBMODULES = frozenset({
     "scipy.io",
@@ -191,11 +205,6 @@ _AEROLIB_FUNCTIONS = frozenset({
     "dynamics",
     "performance",
     "buildup",
-    "energy_schedule",
-    "electric_mission",
-    "battery_draw_kw",
-    "transit_minutes",
-    "whole_units",
     "mission_closure",
     "resolve_vehicle_taxonomy",
     "help",
@@ -384,16 +393,18 @@ def _make_scoped_open(
                 )
             if not rel:
                 raise IsADirectoryError("Cannot open /work directory itself for writing.")
-            if target.suffix.lower() == ".vsp3" and "b" not in mode:
+            if target.suffix.lower() == ".vsp3":
                 raise PermissionError(
-                    "Writing `.vsp3` files in text mode is forbidden because it corrupts OpenVSP geometry files. "
-                    "Use `fs_write(action='save_candidate')` or binary mode with validated `.vsp3` bytes."
+                    "Direct .vsp3 writes are disabled in engineering Python; "
+                    "build models in runtime='vsp' and save via fs_write(action='save_candidate')."
                 )
             target.parent.mkdir(parents=True, exist_ok=True)
+        handle = builtins.open(target, mode, buffering=buffering, encoding=encoding, errors=errors, newline=newline)
+        if is_write:
             work_rel = f"/work/{rel}"
             if work_rel not in written_paths:
                 written_paths.append(work_rel)
-        return builtins.open(target, mode, buffering=buffering, encoding=encoding, errors=errors, newline=newline)
+        return handle
 
     return scoped_open
 
@@ -508,6 +519,16 @@ def _install_audit_hook(work_dir: Path | None, tmp_dir: Path, allow_work_write: 
             )
             if is_write:
                 if not _is_allowed_write(target):
+                    if (
+                        allow_work_write
+                        and resolved_work is not None
+                        and _is_under(target, resolved_work)
+                        and target.suffix.lower() == ".vsp3"
+                    ):
+                        raise PermissionError(
+                            "Direct .vsp3 writes are disabled in engineering Python; "
+                            "build models in runtime='vsp' and save via fs_write(action='save_candidate')."
+                        )
                     raise PermissionError(f"Sandbox blocked write outside /work: {target}")
             elif not _is_allowed_read(target):
                 raise PermissionError(f"Sandbox blocked read outside /work: {target}")
@@ -571,9 +592,15 @@ def _make_safe_builtins(
         ):
             raise ImportError(f"Import of {name!r} is not allowed in engineering Python scripts.")
         if fromlist:
+            unsafe_loader_mod = any(p in _UNSAFE_LOADER_MODULES for p in parts)
             for item in fromlist:
                 s = str(item)
-                if s == "*" or s.startswith("_") or s in _FORBIDDEN_ATTR_OR_IMPORT_NAMES:
+                if (
+                    s == "*"
+                    or s.startswith("_")
+                    or s in _FORBIDDEN_ATTR_OR_IMPORT_NAMES
+                    or (unsafe_loader_mod and s in _UNSAFE_LOADER_ATTRS)
+                ):
                     raise ImportError(f"Import of {s!r} from {name!r} is not allowed.")
                 if f"{full_name}.{s}" in _FORBIDDEN_SUBMODULES:
                     raise ImportError(f"Import of {s!r} from {name!r} is not allowed.")

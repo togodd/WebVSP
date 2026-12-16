@@ -286,14 +286,14 @@ def run_python(snapshot_path: Path, args: dict[str, Any], workdir: Path) -> dict
         }
         try:
             with contextlib.redirect_stdout(stdout_buf):
-                exec(compile(code, "<vsp_python>", "exec"), ns, ns)
+                exec(compile(code, "<run_python>", "exec"), ns, ns)
         except Exception as exc:
             raw_msg = str(exc)
             if raw_msg.startswith("SOLVER_LAUNCH_LIMIT_EXCEEDED:"):
                 raise
             code_lines = code.splitlines()
             tb_entries = traceback.extract_tb(exc.__traceback__)
-            user_frame = next((f for f in reversed(tb_entries) if f.filename == "<vsp_python>"), None)
+            user_frame = next((f for f in reversed(tb_entries) if f.filename == "<run_python>"), None)
             line_no = user_frame.lineno if user_frame is not None else getattr(exc, "lineno", None)
             code_line = (
                 code_lines[line_no - 1].strip()
@@ -311,7 +311,7 @@ def run_python(snapshot_path: Path, args: dict[str, Any], workdir: Path) -> dict
             except Exception:
                 pass
             tb_short = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__, limit=-6))[-1200:]
-            loc_suffix = f" (at <vsp_python> line {line_no}: {code_line})" if line_no else ""
+            loc_suffix = f" (at <run_python> line {line_no}: {code_line})" if line_no else ""
             hint_suffix = f" | {hint_text}" if hint_text else ""
             raise WorkerDiagnosticError(
                 f"{type(exc).__name__}: {raw_msg}{loc_suffix}{hint_suffix}",

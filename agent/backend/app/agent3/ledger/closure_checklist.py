@@ -3,34 +3,10 @@ from __future__ import annotations
 
 from app.engineering.performance import classify_applicability
 
-from .closure_provenance import (
-    mission_closure_input_fingerprint,
-    spec_evidence_input_fingerprint,
-    spec_requirement_fingerprint,
-)
-
-
-def _has_evidence_source(row: dict) -> bool:
-    def present(value) -> bool:
-        if isinstance(value, str):
-            return bool(value.strip())
-        if isinstance(value, dict):
-            return any(present(item) for item in value.values())
-        if isinstance(value, (list, tuple, set)):
-            return any(present(item) for item in value)
-        return False
-
-    for key in ("source", "sources", "evidence_ref", "source_artifact"):
-        if present(row.get(key)):
-            return True
-    return False
-
 
 def _spec_evidence_state(
-    spec: dict,
     row: dict | None,
     baseline_sha: str | None,
-    ledger: dict,
 ) -> tuple[str, str]:
     if not isinstance(row, dict):
         return "ready", "No evidence bound"
@@ -46,22 +22,6 @@ def _spec_evidence_state(
         return "unverified", "Evidence is not bound to a model file hash"
     if result_sha != baseline_sha:
         return "stale", "Evidence belongs to a different model file"
-    requirement_fingerprint = row.get("requirement_fingerprint_sha256")
-    if not isinstance(requirement_fingerprint, str) or not requirement_fingerprint:
-        return "unverified", "Evidence is not bound to this requirement revision"
-    if requirement_fingerprint != spec_requirement_fingerprint(spec):
-        return "stale", "Requirement changed after this evidence was recorded"
-    if not isinstance(spec.get("source_text"), str) or not spec["source_text"].strip():
-        return "unverified", "The original requirement wording is missing"
-    if not isinstance(row.get("method"), str) or not row["method"].strip():
-        return "unverified", "The verification method is missing"
-    if not _has_evidence_source(row):
-        return "unverified", "The measurement source is missing"
-    input_fingerprint = row.get("input_fingerprint_sha256")
-    if not isinstance(input_fingerprint, str) or not input_fingerprint:
-        return "unverified", "Evidence is missing the inputs used for this measurement"
-    if input_fingerprint != spec_evidence_input_fingerprint(spec, ledger, row):
-        return "stale", "Analysis condition, loading, or result inputs changed after measurement"
     if status == "fail":
         return "fail", str(row.get("reason") or "The measured result is outside the requirement")
     return "verified", ""
@@ -88,7 +48,6 @@ def build_closure_checklist(ledger: dict, applicability: dict) -> list[dict]:
         deps_ok: bool = True,
         missing_msg: str = "",
         require_snapshot_binding: bool = False,
-        require_mission_provenance: bool = False,
     ) -> tuple[str, str]:
         if requires_applicable and not_app:
             return "not_applicable", "; ".join(applicability.get("reasons") or ["Out of validated scope"])
@@ -109,31 +68,6 @@ def build_closure_checklist(ledger: dict, applicability: dict) -> list[dict]:
                     return "unverified", "Mission result is not bound to a model snapshot"
                 if result_sha != baseline_sha:
                     return "stale", "Mission result belongs to a different model snapshot"
-                if require_mission_provenance:
-                    cl_max = obj.get("cl_max_used")
-                    fingerprint = obj.get("input_fingerprint_sha256")
-                    if not isinstance(cl_max, (int, float)) or not isinstance(fingerprint, str) or not fingerprint:
-                        return "unverified", "Mission result is missing its condition and loading input fingerprint"
-                    current_fingerprint = mission_closure_input_fingerprint(
-                        baseline=ledger.get("baseline"),
-                        mission=ledger.get("mission"),
-                        load_cases=ledger.get("load_cases"),
-                        buildup=ledger.get("buildup"),
-                        cl_max=cl_max,
-                    )
-                    if fingerprint != current_fingerprint:
-                        return "stale", "Mission, loading, or flight-condition inputs changed"
-                    fidelity = obj.get("fidelity")
-                    if (
-                        not isinstance(fidelity, dict)
-                        or not isinstance(fidelity.get("method"), str)
-                        or not fidelity["method"].strip()
-                        or not isinstance(obj.get("segments"), list)
-                        or not obj["segments"]
-                        or not isinstance(obj.get("assumption_source"), str)
-                        or not obj["assumption_source"].strip()
-                    ):
-                        return "unverified", "Mission result is missing its method, segment results, or assumption source"
             if st in {"pass", "verified"}:
                 return "verified", ""
             if st == "fail":
@@ -149,7 +83,7 @@ def build_closure_checklist(ledger: dict, applicability: dict) -> list[dict]:
         spec_rows = []
         for spec_id, spec in ledger["specs"].items():
             evidence_row = ev.get(spec_id)
-            status, reason = _spec_evidence_state(spec, evidence_row, baseline_sha, ledger)
+            status, reason = _spec_evidence_state(evidence_row, baseline_sha)
             spec_rows.append({
                 "spec_id": spec_id,
                 "name": spec.get("name"),
@@ -171,7 +105,7 @@ def build_closure_checklist(ledger: dict, applicability: dict) -> list[dict]:
         elif "fail" in statuses:
             status, reason = "fail", "One or more measured results fail a hard or stated requirement"
         elif "unverified" in statuses:
-            status, reason = "unverified", "One or more results lack complete source provenance"
+            status, reason = "unverified", "One or more results lack verification evidence"
         elif "ready" in statuses:
             status, reason = "ready", "Awaiting evidence for one or more requirements"
         else:
@@ -189,7 +123,6 @@ def build_closure_checklist(ledger: dict, applicability: dict) -> list[dict]:
             deps_ok=has_buildup,
             missing_msg="Run aerodynamic buildup to close mission",
             require_snapshot_binding=True,
-            require_mission_provenance=True,
         )
         items.append({"domain": "mission", "status": mc_st, "reason": mc_rsn})
     else:

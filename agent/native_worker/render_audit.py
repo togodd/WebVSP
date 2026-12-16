@@ -1,8 +1,7 @@
 """Deterministic native geometry, seam, mesh-quality, and pure-mesh section-slice audits.
 
 Zero OpenVSP/PIL dependency so every geometric audit can be tested and reused identically
-against native sidecar meshes or synthetic test fixtures, matching
-``web/frontend/src/viewport/renderEngineeringViews.ts`` field-for-field.
+against native sidecar meshes or synthetic test fixtures.
 """
 from __future__ import annotations
 
@@ -37,46 +36,15 @@ def _part_gap_3d(
     return best
 
 
-def _unsupported_gear(parts: list[dict[str, Any]], tolerance: float, contacts: list[set[int]]) -> list[dict[str, Any]]:
-    """Per-surface airframe reachability, not just one GEAR-to-body contact."""
-    def gear(p):
-        return str(p.get("type")).lower() == "gear"
-
-    if not any(gear(p) for p in parts):
-        return []
-    boxes = [(pid, index, box) for pid, p in enumerate(parts) if str(p.get("type")).lower() not in ("prop", "propeller")
-             for index, box in enumerate(p.get("surface_boxes") or [(p["min"], p["max"])])]
-    if len(boxes) > 512:
-        return []
-    anchor = max((i for i, (pid, _, _) in enumerate(boxes) if not gear(parts[pid])),
-                 key=lambda i: boxes[i][2][1][0] - boxes[i][2][0][0], default=None)
-    if anchor is None:
-        return []
-    supported = {anchor}
-    pending = [anchor]
-    while pending:
-        parent, _, current = boxes[pending.pop()]
-        for i, (pid, _, box) in enumerate(boxes):
-            if pid != parent and pid not in contacts[parent]:
-                continue
-            if i not in supported and _box_gap_3d(*current, *box) <= tolerance:
-                supported.add(i)
-                pending.append(i)
-    return [{"name": parts[pid]["name"], "surface": index,
-             "min_gap_m": _round_n(min(_box_gap_3d(*box, *boxes[j][2]) for j in supported), 3)}
-            for i, (pid, index, box) in enumerate(boxes) if gear(parts[pid]) and i not in supported][:6]
-
-
 def compute_geometry_audit(
     parts: list[dict[str, Any]],
     overall_min: np.ndarray,
     overall_max: np.ndarray,
 ) -> dict[str, Any]:
-    """Scale-aware deterministic geometry audit matching ``renderEngineeringViews.ts`` field-for-field."""
+    """Scale-aware deterministic geometry, connectivity, symmetry, and envelope audit."""
     detached_parts: list[dict[str, Any]] = []
     asymmetry_warnings: list[dict[str, Any]] = []
     envelope_overhangs: list[dict[str, Any]] = []
-    width_ratios: dict[str, float] = {}
 
     l_ref = max(float(np.max(overall_max - overall_min)), 1e-6)
     gap_thresh = max(0.002 * l_ref, 0.01)
@@ -140,12 +108,11 @@ def compute_geometry_audit(
         )
     ]
     non_wing_centerline = [p for p in centerline if str(p.get("type") or "").upper() != "WING"]
-    fuse_part = next((p for p in non_wing_centerline if re.fullmatch(r"fuselage|body|机身", p["name"], re.I)), None)
+    fuse_part = next((p for p in non_wing_centerline if re.fullmatch(r"fuselage|body", p["name"], re.I)), None)
     if fuse_part is None:
         fuse_cands = [
             p for p in non_wing_centerline
-            if re.search(r"fuse|body|hull|机身", p["name"], re.I)
-            and not re.search(r"canopy|cockpit|intake|inlet|chin|座舱|进气", p["name"], re.I)
+            if re.search(r"fuse|body|hull", p["name"], re.I)
         ]
         if fuse_cands:
             fuse_part = max(fuse_cands, key=lambda p: float(p["max"][0] - p["min"][0]))
@@ -153,20 +120,18 @@ def compute_geometry_audit(
             body_cands = [
                 p for p in non_wing_centerline
                 if re.fullmatch(r"FUSELAGE|POD|STACK|BODY", str(p.get("type") or ""), re.I)
-                and not re.search(r"canopy|cockpit|intake|inlet|chin|座舱|进气", p["name"], re.I)
             ]
             if body_cands:
                 fuse_part = max(body_cands, key=lambda p: float(p["max"][0] - p["min"][0]))
             elif non_wing_centerline and all(not p.get("type") for p in non_wing_centerline):
                 non_wing_named = [
                     p for p in non_wing_centerline
-                    if not re.search(r"wing|tail|fin|stab|canard|rudder|翼|尾", p["name"], re.I)
+                    if not re.search(r"wing|tail|fin|stab|canard|rudder", p["name"], re.I)
                 ]
                 if non_wing_named:
                     fuse_part = max(non_wing_named, key=lambda p: float(p["max"][0] - p["min"][0]))
 
     if fuse_part is not None:
-        fuse_width = float(fuse_part["max"][1] - fuse_part["min"][1])
         for p in parts:
             if p is fuse_part:
                 continue
@@ -178,14 +143,6 @@ def compute_geometry_audit(
                     "aft_overhang": _round_n(aft, 3),
                     "fwd_overhang": _round_n(fwd, 3),
                 })
-            if fuse_width > 1e-3 and re.search(r"canopy|cockpit|bubble|座舱", p["name"], re.I):
-                width_ratios["canopy_to_fuselage_width"] = _round_n(
-                    float(p["max"][1] - p["min"][1]) / fuse_width, 3
-                )
-            if fuse_width > 1e-3 and re.search(r"intake|inlet|chin|进气", p["name"], re.I):
-                width_ratios["intake_to_fuselage_width"] = _round_n(
-                    float(p["max"][1] - p["min"][1]) / fuse_width, 3
-                )
 
     return {
         "part_count": len(parts),
@@ -198,7 +155,6 @@ def compute_geometry_audit(
         "detached_parts": detached_parts[:12],
         "asymmetry_warnings": asymmetry_warnings[:12],
         "envelope_overhangs": envelope_overhangs[:12],
-        "width_ratios": width_ratios,
         "part_bounds": [
             {
                 "name": p["name"],
@@ -279,13 +235,19 @@ def _select_overlap_tris(
     box_max: np.ndarray,
     limit: int = 512,
 ) -> np.ndarray:
-    """Return (K, 3, 3) triangle vertices whose triangle AABB intersects [box_min, box_max]."""
+    """Sample intersecting triangle boxes, or the nearest boxes when none intersect."""
     if tris.shape[0] == 0:
         return np.zeros((0, 3, 3), dtype=np.float64)
     tri_v = verts[tris]  # (T, 3, 3)
     t_min = tri_v.min(axis=1)
     t_max = tri_v.max(axis=1)
     mask = np.all(t_min <= box_max, axis=1) & np.all(t_max >= box_min, axis=1)
+    if not mask.any():
+        # A tapered body can have no triangles in the overlap box at tail
+        # height. Sampling the first triangles measures the nose instead.
+        separation = np.maximum(0, np.maximum(box_min - t_max, t_min - box_max))
+        nearest = np.argsort(np.sum(separation**2, axis=1), kind="stable")[:min(limit, 256)]
+        return tri_v[nearest]
     hits = tri_v[mask]
     if hits.shape[0] > limit:
         idx = np.linspace(0, hits.shape[0] - 1, limit, dtype=np.int32)
@@ -487,7 +449,6 @@ def compute_seam_audit(
     floating_seams: list[dict[str, Any]] = []
 
     n = len(parts)
-    contacts: list[set[int]] = [set() for _ in parts]
     # Track connected assemblies by index before trimming the pair receipt.
     group = [-1 if str(p.get('type')).lower() in ('prop', 'propeller') else i for i, p in enumerate(parts)]
     for i in range(n):
@@ -514,11 +475,6 @@ def compute_seam_audit(
             ov_max = np.minimum(pi["max"], pj["max"]) + pad
             ta_ov = _select_overlap_tris(va_all, ta_all, ov_min, ov_max, limit=512)
             tb_ov = _select_overlap_tris(vb_all, tb_all, ov_min, ov_max, limit=512)
-            if ta_ov.shape[0] == 0:
-                ta_ov = va_all[ta_all[: min(256, ta_all.shape[0])]]
-            if tb_ov.shape[0] == 0:
-                tb_ov = vb_all[tb_all[: min(256, tb_all.shape[0])]]
-
             aabb_overlaps = aabb_gap <= contact_tol
             contact_kind: str | None = None
             if aabb_overlaps and _tris_intersect(ta_ov, tb_ov):
@@ -548,8 +504,6 @@ def compute_seam_audit(
                 min_surf_dist = min(d_ab, d_ba)
 
             if aabb_overlaps and min_surf_dist <= contact_tol and min(group[i], group[j]) >= 0:
-                contacts[i].add(j)
-                contacts[j].add(i)
                 if group[i] != group[j]:
                     group = [group[i] if k == group[j] else k for k in group]
             if aabb_overlaps and min_surf_dist > float_tol:
@@ -591,9 +545,7 @@ def compute_seam_audit(
             floating_seams.append(entry)
 
     pairs_out.sort(key=lambda r: (0 if r["status"] == "floating_seam" else 1, r["min_surface_gap"]))
-    unsupported = _unsupported_gear(parts, contact_tol, contacts)
     return {
-        **({"unsupported_gear": unsupported} if unsupported else {}),
         "assembly_groups": [[p["name"] for i, p in enumerate(parts) if group[i] == k] for k in dict.fromkeys(group) if k >= 0],
         "evaluated_pairs": len(pairs_out),
         "floating_seam_count": len(floating_seams),
@@ -644,73 +596,6 @@ def _slice_triangles_at_x(verts: np.ndarray, tris: np.ndarray, x_plane: float) -
     pab = va[:, 1:3] + tab[:, None] * (vb[:, 1:3] - va[:, 1:3])
     pac = va[:, 1:3] + tac[:, None] * (vc[:, 1:3] - va[:, 1:3])
     return np.stack([pab, pac], axis=1)
-
-
-def sample_top_surface(parts: list[dict], low: np.ndarray, high: np.ndarray) -> dict | None:
-    """Match sampleTopSurface: sample the upper envelope, not a solid union or a tangency test."""
-    nx, ny = 64, 192
-    dx, dy = (high[0] - low[0]) / nx, (high[1] - low[1]) / ny
-    if dx <= 0 or dy <= 0 or len(parts) > 24 or any(p.get('is_negative') or p.get('has_mixed_polarity') for p in parts):
-        return None
-    ys = low[1] + (np.arange(ny) + 0.5) * dy
-    exposure = [{'name': p['name'], 'projected': 0, 'visible': 0, 'left': 0, 'right': 0} for p in parts]
-    heights = np.full((nx, ny), -np.inf)
-    owners = np.full((nx, ny), -1, dtype=int)
-    budget = 2_000_000
-    for i in range(nx):
-        x = low[0] + (i + 0.5) * dx
-        depth, owner = heights[i], owners[i]
-        for idx, p in enumerate(parts):
-            if not p['min'][0] <= x <= p['max'][0]:
-                continue
-            segs = _slice_triangles_at_x(p['verts'], p['tris'], x)
-            y0, z0 = segs[:, 0].T
-            y1, z1 = segs[:, 1].T
-            starts = np.searchsorted(ys, np.minimum(y0, y1))
-            counts = np.searchsorted(ys, np.maximum(y0, y1)) - starts
-            total = int(counts.sum())
-            budget -= total
-            if budget < 0:
-                return None
-            if not total:
-                continue
-            # Expand only actual segment/grid intersections, not a segments × grid array.
-            rows = np.repeat(np.arange(len(segs)), counts)
-            cols = np.arange(total) + (starts + counts - np.cumsum(counts))[rows]
-            t = (ys[cols] - y0[rows]) / (y1[rows] - y0[rows])
-            local = np.full(ny, -np.inf)
-            np.maximum.at(local, cols, z0[rows] + t * (z1[rows] - z0[rows]))
-            exposure[idx]['projected'] += int(np.isfinite(local).sum())
-            owner[local == depth] = -1
-            owner[local > depth] = idx
-            np.maximum(depth, local, out=depth)
-        for j in np.flatnonzero(owner >= 0):
-            a = int(owner[j])
-            exposure[a]['visible'] += 1
-            exposure[a]['left' if ys[j] < 0 else 'right'] += 1
-
-    boundaries = []
-    for axis, ids, z, pitch in (('x', owners.T, heights.T, dx), ('y', owners, heights, dy)):
-        a, b = ids[:, 1:-2], ids[:, 2:-1]
-        resolved = (a >= 0) & (b >= 0) & (a != b) & (ids[:, :-3] == a) & (ids[:, 3:] == b)
-        joins: dict[tuple[int, int], list[float]] = {}
-        jumps: dict[tuple[int, int], int] = {}
-        for i, j in np.argwhere(resolved):
-            pair = (min(a[i, j], b[i, j]), max(a[i, j], b[i, j]))
-            angles = joins.setdefault(pair, [])
-            if abs(z[i, j + 2] - z[i, j + 1]) > pitch:
-                jumps[pair] = jumps.get(pair, 0) + 1
-                continue
-            delta = math.atan2(z[i, j + 1] - z[i, j], pitch) - math.atan2(z[i, j + 3] - z[i, j + 2], pitch)
-            angles.append(abs(math.degrees(delta)))
-        for pair, angles in joins.items():
-            count = jumps.get(pair, 0)
-            if len(angles) + count >= 4:
-                p90 = _round_n(sorted(angles)[math.ceil(0.9 * len(angles)) - 1], 1) if len(angles) >= 4 else None
-                boundaries.append({'parts': [parts[k]['name'] for k in pair], 'axis': axis,
-                                   'samples': len(angles), 'jumps': count, 'p90_slope_change_deg': p90})
-    boundaries.sort(key=lambda row: -(row['samples'] + row['jumps']))
-    return {'nx': nx, 'ny': ny, 'exposure': exposure, 'boundaries': boundaries[:16]}
 
 
 def _scanline_even_odd_fill(

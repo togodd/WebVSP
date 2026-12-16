@@ -14,14 +14,6 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.agent3.design.requirements import (
-    CORRECTION,
-    continues_brief,
-    refresh_decisions,
-    starts_design,
-    revise,
-)
-from app.agent3.ledger.contracts import DesignBrief
 from app.agent3.models import utcnow
 from app.config import task_prompt_token_limit
 
@@ -56,29 +48,20 @@ Budget = RunBudget  # Historical JSON/API name remains readable.
 
 
 class EngineeringTask(Schema):
+    model_config = ConfigDict(extra="ignore", strict=True)
+
     id: str
     thread_id: str
     project_id: str
     objective: str
-    brief: DesignBrief | None = None
-    instruction_start: int = Field(default=0, ge=0)
-    grant_start: int = Field(default=0, ge=0)
     status: TaskStatus = "active"
     version: int = Field(default=1, ge=1)
     stages: list[Stage] = Field(default_factory=list)
     constraints: list[str] = Field(default_factory=list)
     budget: Budget = Field(default_factory=Budget)
-    locked_packs: list[dict[str, str]] = Field(default_factory=list)  # Historical task metadata.
     checkpoint: dict[str, Any] | None = None
     evidence_refs: list[str] = Field(default_factory=list)
     updated_at: str
-
-    @model_validator(mode="after")
-    def reconcile_brief(self):
-        # Project legacy conflicts without writing on reads or changing task versions.
-        if self.brief:
-            refresh_decisions(self.brief)
-        return self
 
 
 class QuestionOption(Schema):
@@ -154,57 +137,25 @@ class EngineeringTaskStore:
 
     def ensure_task(self, thread_id: str, project_id: str, objective: str, *, run_id: str | None = None) -> dict:
         """Reuse the current task until it is completed or stopped."""
+        del run_id
         with self._connection(write=True) as connection:
             current = self._current(connection, thread_id)
             active = current and current["status"] not in {"completed", "stopped"}
-            if active and current["project_id"] != project_id:
-                raise TaskStateError("task project differs from thread project")
-            # Persist the original event offset, not a copy of an authorization.
-            # A resume without a new user event never advances this boundary.
-            start = current["instruction_start"] if current else 0
-            grant_start = current["grant_start"] if current else 0
-            turn = connection.execute(
-                "SELECT seq FROM a3_events WHERE thread_id=? AND run_id=? AND type='user_message'",
-                (thread_id, run_id),
-            ).fetchone() if run_id else None
-            base = None
-            source = "request"
-            if current and current["project_id"] == project_id:
-                previous = current["brief"]
-                if run_id and previous and run_id in previous["run_ids"]:
-                    return current
-                # Legacy callers may ensure the original task again without a turn ID.
-                if active and not run_id and previous and (
-                    objective == current["objective"] or previous["inputs"][-1:] == [objective]
-                ):
-                    return current
-                if continues_brief(previous, objective, status=current["status"]):
-                    base = previous
-                    if not base and (not active or objective != current["objective"]):
-                        base = revise(None, current["objective"])
-                    if CORRECTION.search(objective):
-                        source = "correction"
-                elif turn:
-                    # Loss of brief continuity can expire grants, but does not
-                    # release restrictions without an independent delegation.
-                    grant_start = turn["seq"]
-                    if starts_design(objective):
-                        start = grant_start
-            elif turn:
-                start = grant_start = turn["seq"]
-            brief = revise(base, objective, source, run_id=run_id)
             if active:
-                if brief != current["brief"] or start != current["instruction_start"]:
-                    return self._save_task(connection, {
-                        **current, "brief": brief, "instruction_start": start, "grant_start": grant_start, "version": current["version"] + 1,
-                        "updated_at": utcnow().isoformat(),
-                    })
+                if current["project_id"] != project_id:
+                    raise TaskStateError("task project differs from thread project")
                 return current
-            task = EngineeringTask(id="task_" + uuid4().hex, thread_id=thread_id,
-                                   project_id=project_id, objective=objective, brief=brief, instruction_start=start, grant_start=grant_start,
-                                   updated_at=utcnow().isoformat()).model_dump(mode="json")
-            connection.execute("INSERT INTO a3_engineering_tasks(id, thread_id, data) VALUES (?, ?, ?)",
-                               (task["id"], thread_id, _json(task)))
+            task = EngineeringTask(
+                id="task_" + uuid4().hex,
+                thread_id=thread_id,
+                project_id=project_id,
+                objective=objective,
+                updated_at=utcnow().isoformat(),
+            ).model_dump(mode="json")
+            connection.execute(
+                "INSERT INTO a3_engineering_tasks(id, thread_id, data) VALUES (?, ?, ?)",
+                (task["id"], thread_id, _json(task)),
+            )
             return task
 
     def current(self, thread_id: str) -> dict | None:
@@ -226,8 +177,6 @@ class EngineeringTaskStore:
             task = self._task(connection, task_id)
             if expected is not None and expected != task["version"]:
                 raise TaskStateError("stale task version")
-            if 'objective' in fields and fields['objective'] != task['objective']:
-                fields['brief'] = revise(task['brief'], fields['objective'], 'correction')
             if "budget" in fields:
                 # Question receipts are bound to this task version. Reject before
                 # changing it even if an answer is already queued but not claimed.
@@ -377,15 +326,4 @@ class EngineeringTaskStore:
             for question in questions:
                 question["status"] = "claimed"
                 self._save_question(connection, question)
-            if questions:
-                task = self._task(connection, questions[0]['task_id'])
-                answers = []
-                for question in questions:
-                    answer = question['answer']
-                    answers.extend(o['label'] for o in question['options'] if o['id'] in answer['selected'])
-                    if answer['custom']:
-                        answers.append(answer['custom'])
-                if answers and task['brief']:
-                    task['brief'] = revise(task['brief'], '\n'.join(answers), 'clarification')
-                    self._save_task(connection, task)
             return questions

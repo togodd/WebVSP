@@ -1,20 +1,18 @@
 """Clean single-layer atomic toolset (v5): 8 orthogonal primitives, zero dual-layer facades.
 
 Tools:
-  1. run_python   — Execute Python (`openvsp`/`vspkit` on Native/WASM OR `aerolib` multi-physics+ledger on backend)
-  2. vsp_analyze  — Parallel multi-modal native OpenVSP solver across all 16 NativeAnalysisName modalities
-  3. vsp_render   — Native orthographic/detail/xray/section/custom PNG views + deterministic mesh audits
-  4. fs_read      — Paginated line-numbered reads & directory listing over /work, /skills, /priors, /docs/api
-  5. fs_write     — Workspace CRUD, deterministic line-range edits, candidate save, model open & live apply
-  6. ask_user     — Unconstrained human clarification when requirements are ambiguous
-  7. inspect_live — Native read without a model snapshot
-  8. vsp_inspect — Read the exact frozen candidate
+  1. vsp_inspect  — Read a frozen candidate snapshot (geometries, sets, parameters, unit evidence)
+  2. inspect_live — Read the live native model without creating a snapshot
+  3. run_python   — Execute Python (`openvsp`/`vspkit` on Native/WASM OR `aerolib` physics+ledger on backend)
+  4. vsp_analyze  — Parallel multi-modal native OpenVSP solver across all NativeAnalysisName modalities
+  5. vsp_render   — Native orthographic/detail/xray/section/custom PNG views + deterministic mesh audits
+  6. fs_read      — Paginated line-numbered reads & directory listing over /work, /knowledge, /skills, /docs/api
+  7. fs_write     — Workspace CRUD, deterministic edits, candidate save, model open & live apply
+  8. ask_user     — Human clarification when critical requirements are ambiguous
 """
 from __future__ import annotations
 
-import ast
 import copy
-import re
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -23,21 +21,15 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from app.agent3.design.analysis_options import AnalyzeInput, FlowSpec, ReferenceSpec
 from app.agent3.design.analysis_tool import execute as run_native_analysis
 from app.agent3.design.common import Number, ScopeError, _failure
-from app.agent3.design.limits import _BASE_TYPE
 from app.agent3.design.inspection import model_unit_evidence
-from app.agent3.design.request_schemas import InspectCandidate
+from app.agent3.design.limits import _BASE_TYPE
 from app.agent3.design.operation_schemas import Snapshot
 from app.agent3.design.python_tool import PythonInput
 from app.agent3.design.python_tool import execute as run_vsp_python
 from app.agent3.design.render_tool import RenderInput
 from app.agent3.design.render_tool import execute as run_vsp_render
+from app.agent3.design.request_schemas import InspectCandidate
 from app.agent3.design.tools import DesignTools
-from app.agent3.design.visual_delivery import (
-    check_revision_budget,
-    needs_outline,
-    record_blank_probe,
-    record_comparison,
-)
 from app.agent3.engineering_python import detect_python_runtime, run_engineering_python
 from app.agent3.fs_tools import (
     FsReadInput,
@@ -68,14 +60,11 @@ class RunPythonInput(BaseModel):
         default=None,
         min_length=1,
         max_length=4096,
-        description="Workspace '/work/.../*.py' script path to execute (preferred for iterative multi-step modeling).",
+        description="Workspace '/work/.../*.py' script path to execute.",
     )
     runtime: Literal["auto", "vsp", "engineering"] = Field(
         default="auto",
-        description=(
-            "'auto' routes `openvsp`/`vspkit` scripts (or explicit non-blank `snapshot_ref`) to Native/WASM OpenVSP, "
-            "and `aerolib`/numpy/scipy/pure-Python scripts to fast backend engineering Python."
-        ),
+        description="'auto' routes openvsp/vspkit scripts to Native/WASM OpenVSP, and aerolib/numerical scripts to backend Python.",
     )
     snapshot_ref: str = Field(
         default="blank",
@@ -109,7 +98,7 @@ class AnalyzeV5Input(BaseModel):
     snapshot_ref: str = Field(
         min_length=1,
         max_length=4096,
-        description="Frozen snapshot/candidate ref, '/work/<file>.vsp3' to analyze exact workspace bytes, or 'live' to freeze the current model.",
+        description="Frozen snapshot/candidate ref, '/work/<file>.vsp3', or 'live' to freeze the current model.",
     )
     analyses: list[NativeAnalysisName] | None = Field(
         default=None,
@@ -119,11 +108,11 @@ class AnalyzeV5Input(BaseModel):
     )
     flow: FlowSpec | None = Field(
         default=None,
-        description="Shared flight condition. Use a single alpha_deg, uniformly spaced alpha_deg list, or a start/end/points grid.",
+        description="Shared flight condition (SI units).",
     )
     reference: ReferenceSpec | None = Field(
         default=None,
-        description="Shared reference dimensions, CG and integer geometry sets.",
+        description="Shared reference dimensions, CG, and integer geometry sets.",
     )
     options: dict[str, Any] | None = Field(
         default=None,
@@ -136,7 +125,7 @@ class AnalyzeV5Input(BaseModel):
     )
     export_format: CadExportFormat | None = Field(
         default=None,
-        description="CAD export format (e.g. 'step', 'stl', 'iges'); automatically implies analyses=['export_cad'] if omitted.",
+        description="CAD export format (e.g. 'step', 'stl', 'iges'); implies analyses=['export_cad'] if omitted.",
     )
     polar_path: str | None = Field(default=None, max_length=1024, description="Optional '/work/.../*.polar' file to import.")
 
@@ -191,6 +180,8 @@ class RenderV5Input(BaseModel):
             raise ValueError(f"custom camera cannot be combined with view_preset={self.view_preset!r}")
         if self.silhouette_view is not None and self.camera is not None:
             raise ValueError("silhouette_view and custom camera cannot be combined")
+        if self.silhouette_view is not None and self.view_preset != "ortho_4view":
+            raise ValueError(f"silhouette_view cannot be combined with view_preset={self.view_preset!r}")
         return self
 
 
@@ -209,27 +200,6 @@ class AskUserInput(BaseModel):
     multi_select: bool = False
     allow_custom: bool = True
     unit: str | None = Field(default=None, max_length=32)
-
-
-def _budget_advice(code: str, stdout: str) -> str:
-    """Flag likely lost whole units without silently rounding the user's inputs."""
-    if '//' not in code and 'flexible_kw' not in code and 'whole_units' not in code:
-        return ''
-    try:
-        tree = ast.parse(code)
-    except (SyntaxError, ValueError, RecursionError):
-        return ''
-    floor_division = any(isinstance(node, ast.FloorDiv) for node in ast.walk(tree))
-    decimal_inputs = any(isinstance(node, ast.Constant) and isinstance(node.value, float) for node in ast.walk(tree))
-    # In particular a float difference just below an exact fit can survive
-    # serialization to an exact-decimal helper. Do not add an epsilon to it.
-    noisy_output = re.search(r'\.\d{0,7}(?:9{10}|0{10}\d{0,5}[1-9])', stdout[:8000])
-    if not (floor_division and decimal_inputs or noisy_output):
-        return ''
-    return ('Check decimal boundaries before quoting a count or time. Float // or pre-subtraction can lose a unit. '
-            'Recompute from the original amounts with al.whole_units(gross, per_unit, deductions=[...]) or '
-            'al.energy_schedule(gross, legs, deductions_kwh=[...], reserve_kwh=..., flexible_kw=...). '
-            'Do not round up a real shortfall. Verify that the next whole unit exceeds the budget.')
 
 
 def _clean_json_schema(model_cls: type[BaseModel]) -> dict[str, Any]:
@@ -307,9 +277,7 @@ def _resolve_snapshot_ref(
             raise ScopeError(
                 "NOT_FOUND",
                 f"Workspace model not found: /work/{rel}",
-                "The named file was not available at this path. Report it as missing and continue with independent inputs. "
-                "Only list the workspace if the user asked to locate an alternative or the path is ambiguous. "
-                "Retry after the file is uploaded or a corrected path is provided.",
+                "Verify the file path in `/work` and retry.",
                 stage="preflight",
                 path=f"/work/{rel}",
             )
@@ -373,10 +341,9 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
         if target_rt == "engineering":
             from app.agent3.governance import workspace_write_access
 
+            tid = str(getattr(runtime, "_thread_id", "") or "")
             work_dir = server_work_root(runtime.state, project_id)
-            allow_write, ws_mode = workspace_write_access(
-                runtime.store, project_id, str(getattr(runtime, "_thread_id", "") or "")
-            )
+            allow_write, ws_mode = workspace_write_access(runtime.store, project_id, tid)
             out = run_engineering_python(
                 code,
                 runtime=runtime,
@@ -394,14 +361,10 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
                     hint=out.get("hint"),
                 )
             summary = f"Executed engineering Python in {out['elapsed_ms']:.0f} ms"
-            if advice := _budget_advice(code, out.get("stdout") or ""):
-                out["precision_review"] = advice
-                summary += f". {advice}"
             if out.get("ledger_updated"):
                 summary += f" (ledger v{out.get('ledger_version')})"
             return ToolResult(call_id="", ok=True, summary=summary, data=out)
 
-        check_revision_budget(runtime)
         derived_label = args.label
         if not derived_label and rel_script:
             derived_label = rel_script.rsplit("/", 1)[-1][:120] or "script.py"
@@ -410,19 +373,13 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
             vsp_args = PythonInput(
                 snapshot_ref=resolved_snap,
                 code=code,
-                render=args.render or ('ortho_4view' if needs_outline(getattr(runtime, '_request_text', '')) else None),
+                render=args.render,
                 render_options=args.render_options,
                 label=derived_label,
                 decision_note=args.decision_note,
                 max_solver_launches=args.max_solver_launches,
             )
-            res = run_vsp_python(design_ctx, vsp_args)
-            if args.snapshot_ref == 'blank':
-                record_blank_probe(res, runtime)
-            record_comparison(res, runtime)
-            if (rel_script or needs_outline(getattr(runtime, '_request_text', ''))) and isinstance(res.data, dict):
-                res.data.pop("patch_tip", None)
-            return res
+            return run_vsp_python(design_ctx, vsp_args)
         except ValidationError as err:
             return _format_validation_error(err)
         except ScopeError as err:
@@ -467,30 +424,47 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
             raw_snap = str(payload.pop("snapshot_ref"))
             snap = _resolve_snapshot_ref(design_ctx, runtime, project_id, raw_snap, allow_blank=False)
             parsed = RenderInput.model_validate({"snapshot_ref": snap, "annotations": payload})
-            result = run_vsp_render(design_ctx, parsed)
-            record_comparison(result, runtime)
-            return result
+            return run_vsp_render(design_ctx, parsed)
         except ValidationError as err:
             return _format_validation_error(err)
         except ScopeError as err:
             return _failure(err)
 
     def handle_fs_read(raw_args: dict[str, Any]) -> ToolResult:
-        return execute_fs_read(runtime, project_id, raw_args)
+        try:
+            return execute_fs_read(runtime, project_id, raw_args)
+        except ValidationError as err:
+            return _format_validation_error(err)
 
     def handle_fs_write(raw_args: dict[str, Any]) -> ToolResult:
-        return execute_fs_write(runtime, project_id, raw_args, design_tools=design_ctx)
+        try:
+            return execute_fs_write(runtime, project_id, raw_args, design_tools=design_ctx)
+        except ValidationError as err:
+            return _format_validation_error(err)
 
     def handle_ask_user(raw_args: dict[str, Any]) -> ToolResult:
-        parsed = AskUserInput.model_validate(raw_args)
+        try:
+            parsed = AskUserInput.model_validate(raw_args)
+        except ValidationError as err:
+            return _format_validation_error(err)
         return ToolResult(call_id="", ok=True, summary="Asked user for clarification", data=parsed.model_dump(mode="json"))
 
-    def inspect_live(raw_args):
-        return design_ctx.inspect_live(**LiveRead.model_validate(raw_args).model_dump())
-
-    def inspect_candidate(raw_args):
-        args = InspectCandidate.model_validate(raw_args)
+    def inspect_live(raw_args: dict[str, Any]) -> ToolResult:
         try:
+            parsed = LiveRead.model_validate(raw_args)
+        except ValidationError as err:
+            return _format_validation_error(err)
+        return design_ctx.inspect_live(**parsed.model_dump())
+
+    def inspect_candidate(raw_args: dict[str, Any]) -> ToolResult:
+        try:
+            args = InspectCandidate.model_validate(raw_args)
+        except ValidationError as err:
+            return _format_validation_error(err)
+        try:
+            ref = _resolve_snapshot_ref(design_ctx, runtime, project_id, args.candidate_ref)
+            if ref != args.candidate_ref:
+                args = args.model_copy(update={"candidate_ref": ref})
             item = design_ctx.project_snapshot(args.candidate_ref)
             result = design_ctx.inspect(args)
             if result.ok and result.data:
@@ -501,26 +475,44 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
         except ScopeError as err:
             return _failure(err)
 
-    specs: list[tuple[ToolSpec, Any, Any]] = [
-        (ToolSpec(name="vsp_inspect", family="compute", effect="read", approval="auto",
-                  description="Read frozen candidate_ref and SHA-256, native geometry IDs/types/values and unit evidence. "
-                  "Before planning a VLM solve, request include=['sets','summary'], limit=50 and include_analysis_settings=true "
-                  "to see exact set members and stored reference quantities. OpenVSP has no global GetLengthUnit. "
-                  "Saved native analysis and CAD export unit selectors can disagree or be defaults. "
-                  "Use a supported scale with a cited source or clarify an uncertain scale.",
-                  parameters=_clean_json_schema(InspectCandidate), timeout_s=60), inspect_candidate, InspectCandidate.model_validate),
-        (ToolSpec(name="inspect_live", family="compute", effect="read", approval="auto",
-                  description="Read the current live native model without writes or snapshots: geometries, sets, modes, AdvLink names/count. Pass geometry (unique name or ID) and parameter_names for native parameter values. Pin version across reads of the same open model in this turn. After a reopen or stale version, omit version to read the current model.",
-                  parameters=_clean_json_schema(LiveRead), timeout_s=60), inspect_live, LiveRead.model_validate),
+    specs: list[tuple[ToolSpec, Any]] = [
+        (
+            ToolSpec(
+                name="vsp_inspect",
+                family="compute",
+                effect="read",
+                approval="auto",
+                description=(
+                    "Inspect a frozen snapshot or candidate (geometries, named sets, parameters, analysis settings, "
+                    "and unit evidence). Accepts a frozen ref, 'live', or '/work/<file>.vsp3'."
+                ),
+                parameters=_clean_json_schema(InspectCandidate),
+                timeout_s=60,
+            ),
+            inspect_candidate,
+        ),
+        (
+            ToolSpec(
+                name="inspect_live",
+                family="compute",
+                effect="read",
+                approval="auto",
+                description=(
+                    "Read the current live OpenVSP model without creating a snapshot: geometries, sets, modes, "
+                    "AdvLinks, or specific geometry parameter values."
+                ),
+                parameters=_clean_json_schema(LiveRead),
+                timeout_s=60,
+            ),
+            inspect_live,
+        ),
         (
             ToolSpec(
                 name="run_python",
                 family="compute",
                 description=(
-                    "Execute Python code or a '/work/.../*.py' script. "
-                    "Use `import openvsp as vsp; import vspkit as vk` for 3D CAD geometry modeling, "
-                    "or `import aerolib as aero` for 2D NeuralFoil airfoils, constraint screening, IPOPT Pareto, "
-                    "Class II weights/V-n, 4-DOF dynamics, performance, native buildup, ledger updates, and reading analysis artifacts."
+                    "Execute Python code or a '/work/.../*.py' script. Use `openvsp`/`vspkit` for 3D CAD geometry "
+                    "modeling on a frozen snapshot, or `aerolib` for physics, sizing, dynamics, performance, and ledger work."
                 ),
                 parameters=_clean_json_schema(RunPythonInput),
                 effect="artifact",
@@ -528,22 +520,14 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
                 timeout_s=300,
             ),
             handle_run_python,
-            RunPythonInput.model_validate,
         ),
         (
             ToolSpec(
                 name="vsp_analyze",
                 family="analysis",
                 description=(
-                    "Run one or more native OpenVSP analyses in parallel on a frozen snapshot "
-                    "(comp_mass, parasite_drag, vspaero_sweep, vspaero_stability, wave_drag, blade_element, export_cad, etc.). "
-                    "Use vsp_inspect first on the frozen candidate to check the model scale and actual set membership. "
-                    "For thin-only VLM select a wing/tail-only user set. If needed add a new set with "
-                    "vk.geometry_set(name, wing_ids) in run_python on the candidate, preserving existing sets. "
-                    "Freeze the final edited candidate before running a single batch on it. "
-                    "Flow uses SI and reference dimensions use the declared native length unit. "
-                    "Use the returned metrics (results_by_analysis for a batch) and evidence artifact_refs in your report. "
-                    "Read the full artifact via aero.artifacts.read_json(ref) only for required details absent from the receipt."
+                    "Run 1-6 native OpenVSP analyses in parallel on a frozen snapshot "
+                    "(comp_mass, parasite_drag, vspaero_sweep, vspaero_stability, wave_drag, blade_element, export_cad, etc.)."
                 ),
                 parameters=_clean_json_schema(AnalyzeV5Input),
                 effect="artifact",
@@ -551,15 +535,14 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
                 timeout_s=300,
             ),
             handle_vsp_analyze,
-            AnalyzeV5Input.model_validate,
         ),
         (
             ToolSpec(
                 name="vsp_render",
                 family="render",
                 description=(
-                    "Render native orthographic/detail/xray/section/custom PNG views and deterministic geometry/interference audits "
-                    "for a frozen snapshot."
+                    "Render native orthographic, detail, xray, section-sheet, blueprint-overlay, or custom-camera "
+                    "PNG views and geometry/interference audits for a frozen snapshot."
                 ),
                 parameters=_clean_json_schema(RenderV5Input),
                 effect="artifact",
@@ -567,38 +550,35 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
                 timeout_s=180,
             ),
             handle_vsp_render,
-            RenderV5Input.model_validate,
         ),
         (
             ToolSpec(
                 name="fs_read",
                 family="workspace",
                 description=(
-                    "Read line-numbered paginated slices or list/search across '/work' (project files & content grep), "
-                    "'/knowledge' (project Knowledge Base documents & hybrid RAG search), "
-                    "'/skills' (domain skills & references), '/priors' (aerospace prior cards), and '/docs/api' (aerolib & vspkit signatures)."
+                    "Read paginated line-numbered slices or list/search '/work' (project files), "
+                    "'/knowledge' (Knowledge Base & hybrid search), '/skills' (domain skills), "
+                    "and '/docs/api' (aerolib, vspkit, components)."
                 ),
                 parameters=_clean_json_schema(FsReadInput),
                 effect="read",
                 approval="auto",
             ),
             handle_fs_read,
-            FsReadInput.model_validate,
         ),
         (
             ToolSpec(
                 name="fs_write",
                 family="workspace",
                 description=(
-                    "Create/overwrite or line-range/exact-substring edit '/work' files (auto-checks Python syntax), create folders, "
-                    "rename or delete files/folders, save frozen candidate_ref '.vsp3' files, open a '/work' model, or apply a candidate to the live viewport."
+                    "Write or edit '/work' files (with Python syntax checking), mkdir/rename/delete, "
+                    "save a frozen candidate_ref '.vsp3', open a '/work' model, or apply a candidate to the live viewport."
                 ),
                 parameters=_clean_json_schema(FsWriteInput),
                 effect="write",
                 approval="auto",
             ),
             handle_fs_write,
-            FsWriteInput.model_validate,
         ),
         (
             ToolSpec(
@@ -610,10 +590,9 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
                 approval="auto",
             ),
             handle_ask_user,
-            AskUserInput.model_validate,
         ),
     ]
-    for spec, handler, _validator in specs:
+    for spec, handler in specs:
         registry.register(spec, handler)
     return registry
 

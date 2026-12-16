@@ -2,8 +2,8 @@
 
 Provides line-numbered, paginated reads across:
   - `/work/...`       (project workspace: browser /work or server project directory)
+  - `/knowledge/...`  (project Knowledge Base documents & hybrid search)
   - `/skills/...`     (read-only enabled skills & reference docs)
-  - `/priors/...`     (read-only verified aerospace prior cards)
   - `/docs/api/...`   (live auto-generated `aerolib` & `vspkit` API reference)
 
 And clean CRUD / deterministic line-range editing / atomic candidate saving / live-model
@@ -28,7 +28,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.agent3.design.common import ScopeError, _failure
 from app.agent3.design.limits import _BASE_TYPE, _CANDIDATE_TYPE
-from app.agent3.design.visual_delivery import require_visual_check
 from app.agent3.models import ToolResult
 from app.agent3.tools import ToolError
 from app.engineering import aerolib
@@ -46,7 +45,7 @@ class FsReadInput(BaseModel):
             "Path to read or list: '/work' or '/work/...' (project files), "
             "'/knowledge' or '/knowledge/<source_id>' (project Knowledge Base documents & hybrid search via pattern), "
             "'/skills' or '/skills/<name>/SKILL.md' or '/skills/<name>/references/<file>', "
-            "'/priors' (aerospace prior cards), '/docs/api/aerolib', or '/docs/api/vspkit'."
+            "'/docs/api/aerolib', '/docs/api/vspkit', or '/docs/api/components'."
         ),
     )
     line_start: int = Field(default=1, ge=1, le=200_000, description="1-based start line (or 1-based match offset when pattern is set).")
@@ -81,15 +80,7 @@ class FsWriteInput(BaseModel):
         max_length=160,
         description="Optional frozen base_ref required when applying a full_model candidate on top of a non-blank live model.",
     )
-    overwrite: bool = Field(default=False, description="Allow overwriting an existing file on write/save_candidate/rename.")
-
-    @classmethod
-    def model_validate(cls, obj: Any, *args: Any, **kwargs: Any) -> FsWriteInput:
-        if isinstance(obj, dict) and "new_text" in obj and "text" not in obj:
-            patched = dict(obj)
-            patched["text"] = patched.pop("new_text")
-            obj = patched
-        return super().model_validate(obj, *args, **kwargs)
+    overwrite: bool = Field(default=False, description="Set true only to replace an existing destination.")
 
 
 def _normalize_rel_work(raw: str | None, *, allow_root: bool = True) -> str:
@@ -457,39 +448,6 @@ def _read_skills_virtual(runtime: Any, project_id: str, path: str, args: FsReadI
     )
 
 
-def _read_priors_virtual(path: str, args: FsReadInput) -> ToolResult:
-    from app.engineering.builtin_priors import load_bundle
-
-    bundle = load_bundle()
-    cards = bundle.get("cards") or []
-    rel = path[len("/priors"):].strip("/")
-    if not rel:
-        rows = [
-            {
-                "path": f"/priors/{c.card_id}",
-                "card_id": c.card_id,
-                "metric": c.metric,
-                "definition": str(c.definition)[:200],
-                "si_value": c.si_value,
-                "si_unit": c.si_unit,
-                "aliases": list(c.aliases[:4]),
-                "source_id": c.source_id,
-            }
-            for c in cards
-        ]
-        if args.pattern:
-            q = args.pattern.lower()
-            rows = [r for r in rows if q in json.dumps(r, ensure_ascii=False).lower()]
-        return ToolResult(call_id="", ok=True, summary=f"Listed {len(rows)} verified prior cards", data={"path": "/priors", "entries": rows})
-
-    match = next((c for c in cards if c.card_id == rel), None)
-    if match is None:
-        raise ToolError(f"Unknown prior card {rel!r}. List '/priors' first.", code="NOT_FOUND")
-    text = json.dumps(match.model_dump(mode="json") if hasattr(match, "model_dump") else match.__dict__, indent=2, ensure_ascii=False)
-    sliced = _format_numbered_slice(text, args.line_start, args.line_count, args.pattern)
-    return ToolResult(call_id="", ok=True, summary=f"Read /priors/{rel}", data={"path": f"/priors/{rel}", **sliced})
-
-
 def _read_docs_api_virtual(runtime: Any, project_id: str, path: str, args: FsReadInput) -> ToolResult:
     rel = path[len("/docs/api"):].strip("/").lower()
     if not rel:
@@ -510,12 +468,20 @@ def _read_docs_api_virtual(runtime: Any, project_id: str, path: str, args: FsRea
         query = args.pattern or (rel.split("/", 1)[1] if "/" in rel else "")
         res = inspect_python_api({"module": "vspkit", "query": query})
         if isinstance(res, dict) and isinstance(res.get("matches"), list):
-            lines = [f"vspkit API ({len(res['matches'])} functions; import vspkit as vk):"]
-            for m in res["matches"]:
+            matches = res["matches"]
+            lines = [f"vspkit API ({len(matches)} functions; import vspkit as vk):"]
+            for m in matches:
                 sig = str(m.get("signature") or m.get("name") or "")
                 desc_lines = str(m.get("description") or "").splitlines()
                 desc = desc_lines[0][:140] if desc_lines else ""
                 lines.append(f"- vk.{sig} — {desc}" if desc else f"- vk.{sig}")
+            if not matches:
+                if res.get("hint"):
+                    lines.append(f"\nHint: {res['hint']}")
+                if isinstance(res.get("available_names"), list) and res["available_names"]:
+                    lines.append("Available functions: " + ", ".join(str(n) for n in res["available_names"]))
+            elif res.get("tip"):
+                lines.append(f"\n{res['tip']}")
             text = "\n".join(lines)
         else:
             text = json.dumps(res, indent=2, ensure_ascii=False) if isinstance(res, dict) else str(res)
@@ -658,8 +624,6 @@ def execute_fs_read(runtime: Any, project_id: str, raw_args: dict[str, Any]) -> 
         return _read_knowledge_virtual(runtime, project_id, path, args)
     if path == "/skills" or path.startswith("/skills/"):
         return _read_skills_virtual(runtime, project_id, path, args)
-    if path == "/priors" or path.startswith("/priors/"):
-        return _read_priors_virtual(path, args)
     if path == "/docs/api" or path.startswith("/docs/api/"):
         return _read_docs_api_virtual(runtime, project_id, path, args)
 
@@ -757,36 +721,6 @@ def _check_python_syntax_if_py(rel: str, text: str) -> str | None:
         return f"SyntaxError at line {error.lineno}: {error.msg}"
 
 
-def _analysis_coverage(runtime: Any, sha256: str) -> dict[str, list[str]]:
-    """Same-run receipt coverage only; never infer validity from a previous design."""
-    if not getattr(runtime, '_run_id', None):
-        return {}
-    current, other = set(), set()
-    for event in runtime.store.run_tool_results(runtime._thread_id, runtime._run_id, 'vsp_analyze'):
-        if not event.payload.get('ok'):
-            continue
-        data = event.payload.get('data') or {}
-        for item in data.get('batch') or [data]:
-            if not isinstance(item, dict) or item.get('ok') is False:
-                continue
-            digest = item.get('digest') or {}
-            source = item.get('snapshot_sha256') or digest.get('snapshot_sha256')
-            kind = item.get('analysis')
-            if source and kind and digest.get('artifact_ref'):
-                (current if source == sha256 else other).add(kind)
-    if not current and not other:
-        return {}
-    return {'on_saved_model': sorted(current), 'other_versions_only': sorted(other - current)}
-
-
-def checked_candidate(runtime: Any, project_id: str, ref: str):
-    database = runtime.state.database
-    item = database.get_artifact(ref)
-    if item is None or item.project_id != project_id or item.type not in {_BASE_TYPE, _CANDIDATE_TYPE}:
-        raise ToolError(f"Unknown frozen model candidate_ref {ref!r}.", code="DESIGN_NOT_FOUND")
-    return item, require_visual_check(database, item, getattr(runtime, '_request_text', ''))
-
-
 def execute_fs_write(runtime: Any, project_id: str, raw_args: dict[str, Any], *, design_tools: Any = None) -> ToolResult:
     args = FsWriteInput.model_validate(raw_args)
     has_live = runtime.has_live_browser() if hasattr(runtime, "has_live_browser") else False
@@ -804,13 +738,10 @@ def execute_fs_write(runtime: Any, project_id: str, raw_args: dict[str, Any], *,
             if not repl_ref:
                 cand = runtime.state.database.get_artifact(args.candidate_ref)
                 if cand is not None and cand.project_id == project_id:
-                    meta = cand.metadata if isinstance(cand.metadata, dict) else {}
-                    apply_mode = meta.get("apply_mode") or "full_model"
-                    if apply_mode == "full_model":
-                        snap_res = design_tools.snapshot(Snapshot(name="auto-live-base"))
-                        if not snap_res.ok or not isinstance(snap_res.data, dict) or not snap_res.data.get("base_ref"):
-                            return snap_res
-                        repl_ref = str(snap_res.data["base_ref"])
+                    snap_res = design_tools.snapshot(Snapshot(name="auto-live-base"))
+                    if not snap_res.ok or not isinstance(snap_res.data, dict) or not snap_res.data.get("base_ref"):
+                        return snap_res
+                    repl_ref = str(snap_res.data["base_ref"])
             res = design_tools.apply(
                 ApplyCandidate(
                     candidate_ref=args.candidate_ref,
@@ -860,8 +791,9 @@ def execute_fs_write(runtime: Any, project_id: str, raw_args: dict[str, Any], *,
         rel = _normalize_rel_work(args.path, allow_root=False)
         if not re.search(r"\.vsp3$", rel, re.IGNORECASE):
             raise ToolError("save_candidate path must end with .vsp3.", code="INVALID_ARGUMENT")
-        item, check = checked_candidate(runtime, project_id, args.candidate_ref)
-        coverage = _analysis_coverage(runtime, item.content_hash)
+        item = runtime.state.database.get_artifact(args.candidate_ref)
+        if item is None or item.project_id != project_id or item.type not in {_BASE_TYPE, _CANDIDATE_TYPE}:
+            raise ToolError(f"Unknown frozen model candidate_ref {args.candidate_ref!r}.", code="DESIGN_NOT_FOUND")
         raw_bytes = runtime.state.artifacts.read_bytes(item.content_hash)
         root = server_work_root(runtime.state, project_id)
         result = atomic_write_verified(
@@ -879,7 +811,6 @@ def execute_fs_write(runtime: Any, project_id: str, raw_args: dict[str, Any], *,
                     artifact_type="workspace_saved_vsp3",
                     data=raw_bytes,
                     metadata={
-                        **({'visual_check': check} if check else {}),
                         "path": f"/work/{rel}",
                         "candidate_ref": args.candidate_ref,
                         "snapshot_sha256": item.content_hash,
@@ -892,19 +823,10 @@ def execute_fs_write(runtime: Any, project_id: str, raw_args: dict[str, Any], *,
                 result.data = {**(result.data or {}), "artifact_id": saved_art.id}
             except Exception:
                 pass
-        if result.ok and coverage:
-            result.data = {**(result.data or {}), "analysis_coverage": coverage}
-            if missing := coverage["other_versions_only"]:
-                result.summary += (
-                    f" Earlier evidence for {', '.join(missing)} does NOT match the saved model. "
-                    f"Re-run any analysis needed for your claims on snapshot_ref='{item.id}' "
-                    "or explicitly label the old numbers as applying only to the previous version."
-                )
         if isinstance(result.data, dict):
             result.data = {
                 **result.data,
                 "action": "save_candidate",
-                **({'visual_check': check} if check else {}),
                 "path": f"/work/{rel}",
                 "candidate_ref": args.candidate_ref,
                 "storage_scope": "server_project",

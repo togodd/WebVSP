@@ -1,11 +1,18 @@
+import hashlib
+import os
 from types import SimpleNamespace
+
 import pytest
-from app.agent3.governance import evaluate_policy
+
+from app.agent3.fs_tools import atomic_write_verified
+from app.agent3.governance import browser_effect_allowed, evaluate_policy
+from app.agent3.models import Approval, ToolCall
+from app.agent3.store import AgentStore
+from app.agent3.toolset_v5 import build_v5_registry
 
 
 class Store:
-    def __init__(self, texts, policy=None, grants=()):
-        self.texts = texts
+    def __init__(self, policy=None, grants=()):
         self.policy = policy or {}
         self.grants = set(grants)
 
@@ -15,72 +22,13 @@ class Store:
     def granted_tools(self, project, thread):
         return self.grants
 
-    def list_all_messages(self, thread):
-        return [{"role": "user", "content": s} for s in self.texts]
-
-
-@pytest.mark.parametrize(
-    "name,args",
-    [
-        ("run_python", {"runtime": "vsp", "snapshot_ref": "live", "code": "print(1)"}),
-        ("fs_write", {"action": "apply_live", "candidate_ref": "x"}),
-        ("fs_write", {"action": "save_candidate", "path": "/work/new.vsp3"}),
-    ],
-)
-def test_plain_readonly_without_brief_denies_model_effect(name, args):
-    s = Store(
-        ["只读检查当前模型。不修改模型，不创建候选，不保存或另存模型文件。"],
-        grants=["fs_write:apply_live"],
-    )
-    assert evaluate_policy(s, "p", "t", name, args)[0] == "deny"
-
-
-@pytest.mark.parametrize(
-    "messages",
-    [
-        ["允许替换当前模型。", "现在禁止替换当前模型。"],
-        ["不替换当前模型。"],
-        ["如果允许替换当前模型，可行吗？", "不替换当前模型。"],
-    ],
-)
-def test_no_brief_revoke_blocks_old_approval(messages):
-    assert (
-        evaluate_policy(
-            Store(messages, grants=["fs_write:apply_live"]),
-            "p",
-            "t",
-            "fs_write",
-            {"action": "apply_live"},
-        )[0]
-        == "deny"
-    )
-
 
 def test_modeling_keeps_project_policy():
+    assert evaluate_policy(Store(), "p", "t", "run_python", {"runtime": "vsp"})[0] == "allow"
     assert (
-        evaluate_policy(
-            Store(["允许建模但不替换当前模型。"]),
-            "p",
-            "t",
-            "run_python",
-            {"runtime": "vsp"},
-        )[0]
-        == "allow"
-    )
-    assert (
-        evaluate_policy(
-            Store(["允许建模。"], {"isolated_modeling": "deny"}),
-            "p",
-            "t",
-            "run_python",
-            {},
-        )[0]
+        evaluate_policy(Store({"isolated_modeling": "deny"}), "p", "t", "run_python", {})[0]
         == "deny"
     )
-
-
-from app.agent3.models import ToolCall
-from app.agent3.toolset_v5 import build_v5_registry
 
 
 @pytest.mark.parametrize("failure", [False, True])
@@ -102,7 +50,7 @@ def test_live_inspect_never_freezes(failure):
         )
 
     runtime = SimpleNamespace(
-        state=None, store=Store(["只读"]), _thread_id="t", browser_call=browser
+        state=None, store=Store(), _thread_id="t", browser_call=browser
     )
     result = build_v5_registry(runtime, "p").execute(ToolCall(name="inspect_live"), "t")
     assert calls and set(calls) == {"engineering_model_inspect"}
@@ -125,59 +73,8 @@ def test_serialization_identity(change):
     assert receipt.unchanged_from("a" * 64) is not change
 
 
-def test_save_as_does_not_grant_overwrite():
-    s = Store(
-        ["允许另存模型。"], {"workspace_write": "allow"}, ["fs_write:save_candidate"]
-    )
-    assert (
-        evaluate_policy(
-            s,
-            "p",
-            "t",
-            "fs_write",
-            dict(action="save_candidate", path="/work/test.vsp3", overwrite=True),
-        )[0]
-        != "allow"
-    )
-
-
-from app.agent3.governance import browser_effect_allowed, workspace_write_access
-from app.agent3.fs_tools import atomic_write_verified
-from app.agent3.store import AgentStore
-import hashlib, json, os
-from pathlib import Path
-
-
-@pytest.mark.parametrize("case", ["READONLY", "A3", "HARD-60", "B2"])
-def test_original_events_reopen(tmp_path, case):
-    inputs = json.loads(
-        (
-            Path(__file__).resolve().parents[3]
-            / "docs/agent-evolution/aircraft-loop-phase1-live-20261213/inputs.json"
-        ).read_text()
-    )
-    path = tmp_path / "local.db"
-    store = AgentStore(path)
-    tid = store.create_thread("p", "test").id
-    for msg in inputs[case]["turns"]:
-        store.append_event(tid, "user_message", {"text": msg})
-    store.append_event(tid, "assistant_message", {"text": "允许替换当前模型"})
-    store = AgentStore(path)
-    assert evaluate_policy(store, "p", tid, "inspect_live", {})[0] == "allow"
-    assert not browser_effect_allowed(store, "p", tid, "apply_live", "retired", True)
-    assert evaluate_policy(store, "p", tid, "run_python", {"snapshot_ref": "live"})[
-        0
-    ] == ("deny" if case == "READONLY" else "allow")
-    if case in ("READONLY", "HARD-60"):
-        assert not browser_effect_allowed(store, "p", tid, "apply_live")
-        assert not browser_effect_allowed(store, "p", tid, "open_model")
-    assert browser_effect_allowed(store, "p", tid, "save_candidate") == (
-        case != "READONLY"
-    )
-
-
 def test_queue_rechecks():
-    s = Store(["允许替换当前模型"], {"live_model_edit": "allow"})
+    s = Store({"live_model_edit": "allow"})
     s.get_thread = lambda tid: SimpleNamespace(project_id="p") if tid == "t" else None
     s.can_dispatch = lambda tid, rid: rid == "active"
 
@@ -187,14 +84,6 @@ def test_queue_rechecks():
     assert (
         auto() and not auto("other") and not auto(tid="old") and not auto(rid="stopped")
     )
-    s.texts.append("如果禁止替换当前模型，会如何？")
-    assert auto()
-    s.texts.append("禁止替换当前模型")
-    assert not auto()
-    s.texts.append("允许替换当前模型吗？")
-    assert not auto()
-    s.texts.append("重新允许替换当前模型")
-    assert auto()
     s.policy["live_model_edit"] = "deny"
     assert not auto()
 
@@ -215,12 +104,6 @@ def test_atomic_save_race(tmp_path, monkeypatch):
         overwrite=False,
     )
     assert not res.ok and (tmp_path / "a.vsp3").read_bytes() == b"user"
-
-
-def test_indirect_script_denied():
-    assert not workspace_write_access(
-        Store(["只读"], {"workspace_write": "allow"}), "p", "t"
-    )[0]
 
 
 def test_unapproved_and_retired_calls_cannot_dispatch(tmp_path):
@@ -247,8 +130,6 @@ def test_unapproved_and_retired_calls_cannot_dispatch(tmp_path):
 
 
 def test_claim_once_even_after_reopen(tmp_path):
-    from app.agent3.models import Approval
-
     path = tmp_path / "test.db"
     store = AgentStore(path)
     tid = store.create_thread("p", "test").id

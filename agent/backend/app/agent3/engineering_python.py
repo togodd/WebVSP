@@ -34,6 +34,8 @@ from app.agent3._eng_worker import (
     _BLOCKED_BUILTINS,
     _FORBIDDEN_ATTR_OR_IMPORT_NAMES,
     _FORBIDDEN_SUBMODULES,
+    _UNSAFE_LOADER_ATTRS,
+    _UNSAFE_LOADER_MODULES,
 )
 from app.agent3.ledger.repo import SQLiteLedgerRepo
 from app.agent3.ledger.service import LedgerService
@@ -70,6 +72,7 @@ def detect_python_runtime(code: str, *, has_explicit_snapshot: bool = False) -> 
         return "vsp" if has_explicit_snapshot else "engineering"
     imports: set[str] = set()
     used_names: set[str] = set()
+    has_vsp_attr_call = False
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -78,18 +81,28 @@ def detect_python_runtime(code: str, *, has_explicit_snapshot: bool = False) -> 
             imports.add(node.module.split(".")[0])
         elif isinstance(node, ast.Name):
             used_names.add(node.id)
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id in {"vk", "vsp", "vspkit", "openvsp"}
+        ):
+            has_vsp_attr_call = True
 
-    has_vsp = bool(imports & _VSP_IMPORTS) or "vk" in used_names or "vsp" in used_names
-    has_eng = bool(imports & _ENG_IMPORTS) or bool({"aero", "aerolib", "al"} & used_names)
-    if has_vsp and has_eng and (imports & _VSP_IMPORTS) and (imports & _ENG_IMPORTS):
+    vsp_imported = bool(imports & _VSP_IMPORTS)
+    eng_imported = bool(imports & _ENG_IMPORTS)
+    if vsp_imported and eng_imported:
         raise ValueError(
             "Mixed imports detected: `openvsp`/`vspkit` and `aerolib` run in separate runtimes. "
             "Run conceptual sizing/analysis with `runtime='engineering'` (`import aerolib as al`) "
             "and 3D OpenVSP CAD modeling in a separate `runtime='vsp'` (`import openvsp as vsp; import vspkit as vk`) call."
         )
-    if has_eng and not has_vsp:
+    if vsp_imported:
+        return "vsp"
+    has_eng = eng_imported or bool({"aero", "aerolib", "al"} & used_names)
+    if has_eng:
         return "engineering"
-    if has_vsp or has_explicit_snapshot:
+    if has_vsp_attr_call or has_explicit_snapshot:
         return "vsp"
     return "engineering"
 
@@ -97,6 +110,34 @@ def detect_python_runtime(code: str, *, has_explicit_snapshot: bool = False) -> 
 def check_engineering_script_safety(code: str) -> None:
     """AST syntax + import allowlist + C-level raw file I/O blocklist."""
     tree = ast.parse(code, filename="<aerolib_script>")
+
+    unsafe_loader_names: set[str] = set(_UNSAFE_LOADER_MODULES)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                parts = alias.name.split(".")
+                if any(p in _UNSAFE_LOADER_MODULES for p in parts):
+                    unsafe_loader_names.add(alias.asname or parts[0])
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            parts = node.module.split(".")
+            if any(p in _UNSAFE_LOADER_MODULES for p in parts):
+                for alias in node.names:
+                    if alias.name != "*":
+                        unsafe_loader_names.add(alias.asname or alias.name)
+    changed = True
+    while changed:
+        changed = False
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign):
+                is_unsafe_val = (
+                    (isinstance(node.value, ast.Name) and node.value.id in unsafe_loader_names)
+                    or (isinstance(node.value, ast.Attribute) and node.value.attr in unsafe_loader_names)
+                )
+                if is_unsafe_val:
+                    for target in node.targets:
+                        if isinstance(target, ast.Name) and target.id not in unsafe_loader_names:
+                            unsafe_loader_names.add(target.id)
+                            changed = True
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -152,11 +193,13 @@ def check_engineering_script_safety(code: str) -> None:
                     f"Import from {node.module!r} is not allowed in engineering Python scripts. "
                     "Use open('/work/...') for workspace files and `aero.artifacts` for project artifacts."
                 )
+            unsafe_loader_mod = any(p in _UNSAFE_LOADER_MODULES for p in parts)
             for alias in node.names:
                 if (
                     alias.name == "*"
                     or alias.name.startswith("_")
                     or alias.name in _FORBIDDEN_ATTR_OR_IMPORT_NAMES
+                    or (unsafe_loader_mod and alias.name in _UNSAFE_LOADER_ATTRS)
                     or f"{full}.{alias.name}" in _FORBIDDEN_SUBMODULES
                 ):
                     raise ValueError(f"Import of {alias.name!r} from {node.module!r} is not allowed.")
@@ -165,6 +208,11 @@ def check_engineering_script_safety(code: str) -> None:
         elif isinstance(node, ast.Attribute):
             if node.attr in _FORBIDDEN_ATTR_OR_IMPORT_NAMES:
                 raise ValueError(f"Access to restricted attribute {node.attr!r} is not allowed.")
+            if node.attr in _UNSAFE_LOADER_ATTRS and (
+                (isinstance(node.value, ast.Name) and node.value.id in unsafe_loader_names)
+                or (isinstance(node.value, ast.Attribute) and node.value.attr in unsafe_loader_names)
+            ):
+                raise ValueError(f"Access to restricted loader attribute {node.attr!r} is not allowed.")
             if node.attr.startswith("_") and node.attr not in _ALLOWED_DUNDER_ATTRS:
                 raise ValueError(f"Access to private/dunder attribute {node.attr!r} is not allowed.")
 
@@ -243,21 +291,12 @@ def _stripped_worker_env(tmp_dir: str) -> dict[str, str]:
     }
 
 
-# Pure budget helpers share the same RPC bridge as modeling and file operations.
-_CALCULATION_METHODS = {
-    "aerolib": {"energy_schedule", "electric_mission", "battery_draw_kw", "whole_units", "transit_minutes", "help"},
-    "artifacts": {"read_json"},
-    "ledger": {"get"},
-}
-
-
 def _dispatch_rpc(
     req: dict[str, Any],
     *,
     sandbox_aero: Any,
     allow_work_write: bool,
     workspace_write_mode: str,
-    calculation_only: bool = False,
 ) -> dict[str, Any]:
     target = str(req.get("target") or "")
     method = str(req.get("method") or "")
@@ -265,8 +304,6 @@ def _dispatch_rpc(
     kwargs = req.get("kwargs") if isinstance(req.get("kwargs"), dict) else {}
 
     try:
-        if calculation_only and method not in _CALCULATION_METHODS.get(target, ()):
-            raise PermissionError("Read-only calculation permits arithmetic, aerolib budget helpers and reading existing evidence only.")
         if target == "aerolib":
             fn = getattr(sandbox_aero, method, None)
         elif target == "ledger":
@@ -339,7 +376,6 @@ def run_engineering_python(
     timeout_s: float = _DEFAULT_TIMEOUT_S,
     allow_work_write: bool = True,
     workspace_write_mode: str = "allow",
-    calculation_only: bool = False,
 ) -> dict[str, Any]:
     """Execute a backend `aerolib` engineering script in an isolated subprocess sandbox."""
     try:
@@ -372,8 +408,6 @@ def run_engineering_python(
     before_version = service.repo.read(project_id).get("version")
     sandbox_aero = aerolib.make_sandbox_module()
     parent_written_paths: list[str] = []
-    electric_screens: list[dict[str, Any]] = []
-    screen_count = 0
     started = time.perf_counter()
     limit_s = max(1.0, float(timeout_s))
     deadline = started + limit_s
@@ -456,24 +490,7 @@ def run_engineering_python(
                             sandbox_aero=sandbox_aero,
                             allow_work_write=allow_work_write,
                             workspace_write_mode=workspace_write_mode,
-                            calculation_only=calculation_only,
                         )
-                        # Capture the actual RPC inputs and results, independent of what
-                        # the script chose to print. Keep parameter sweeps bounded.
-                        if (msg.get('target') == 'aerolib' and msg.get('method') == 'electric_mission'
-                                and resp['ok'] and isinstance(resp.get('result'), dict)):
-                            screen_count += 1
-                            screen = resp['result']
-                            inputs = msg['kwargs']
-                            if len(inputs['legs']) <= 64:
-                                electric_screens.append({
-                                    'inputs': inputs,
-                                    **{k: screen[k] for k in ('status', 'loaded_kg', 'task_min', 'reserve_min',
-                                       'usable_kwh', 'task_kwh', 'reserve_kwh', 'required_kwh', 'margin_kwh',
-                                       'positive_margin', 'peak_battery_kw', 'reason', 'segment') if k in screen},
-                                })
-                                if len(electric_screens) > 12:
-                                    del electric_screens[6]
                         proc.stdin.write((json.dumps(resp, ensure_ascii=False, default=str) + "\n").encode("utf-8"))
                         proc.stdin.flush()
                     elif msg_type == "done":
@@ -578,6 +595,5 @@ def run_engineering_python(
         "ledger_updated": after_version != before_version,
         "ledger_version": after_version,
         "files_written": merged_written[:50],
-        **({'electric_screens': electric_screens, 'electric_screen_count': screen_count} if screen_count else {}),
         "elapsed_ms": elapsed_ms,
     }

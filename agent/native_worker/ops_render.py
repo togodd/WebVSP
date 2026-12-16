@@ -1,7 +1,6 @@
 """Headless native orthographic, detail 3/4, X-Ray, wireframe, & section-sheet renderer for OpenVSP 3.55.0.
 
-Provides contract-identical parity with ``web/frontend/src/viewport/renderEngineeringViews.ts``
-without requiring a browser tab or WebGL GPU by coordinating:
+Provides authoritative headless rendering and mesh audits without requiring a browser tab or WebGL GPU by coordinating:
 - ``render_extract``: OpenVSP mesh, feature/XSec lines, set membership, polarity & SS_CONTROL extraction.
 - ``render_audit``: scale-aware geometry, seam, mesh-quality, & pure-mesh section-slice audits.
 - ``render_raster``: vectorized NumPy barycentric Z-buffer, WBOIT X-Ray, depth-tested lines & Pillow overlays.
@@ -22,7 +21,6 @@ from native_worker.render_audit import (
     compute_mesh_quality,
     compute_seam_audit,
     compute_section_slices,
-    sample_top_surface,
 )
 from native_worker.render_extract import extract_parts
 from native_worker.render_raster import (
@@ -193,10 +191,6 @@ def run_render_views(snapshot_sha: str, args: dict[str, Any], workdir: Path) -> 
     overall_min = np.min(np.vstack([p["min"] for p in parts]), axis=0)
     overall_max = np.max(np.vstack([p["max"] for p in parts]), axis=0)
     geometry_audit = compute_geometry_audit(parts, overall_min, overall_max)
-    if not is_single_view and view_preset == 'ortho_4view':
-        top = sample_top_surface(parts, overall_min, overall_max)
-        if top is not None:
-            geometry_audit['top_surface'] = top
 
     seam_audit: dict[str, Any] | None = None
     mesh_quality: dict[str, Any] | None = None

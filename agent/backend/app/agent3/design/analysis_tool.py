@@ -15,7 +15,6 @@ from .analysis_codecs import get_codec
 from .analysis_options import AnalyzeInput, NativeOptions, NativeReceipt
 from .analysis_summary import _THIN_SWEEP_REPAIR
 from .common import ScopeError, _descriptor, _result
-from .limits import _CANDIDATE_TYPE
 
 
 def _batch_scope_error(analysis: str, error: ScopeError) -> dict[str, Any]:
@@ -32,28 +31,9 @@ def _extract_cg_triplet(raw_cg) -> list[float] | None:
     return None
 
 
-def _find_snapshot_mass_cg(tools, snapshot_sha256: str, batch_items: list[dict] | None = None) -> list[float] | None:
-    if batch_items:
-        mass_item = next((i for i in batch_items if i.get("analysis") == "comp_mass"), None)
-        if mass_item:
-            cg = _extract_cg_triplet(((mass_item.get("digest") or {}).get("mass_properties") or {}).get("cg"))
-            if cg is not None:
-                return cg
-    for item in reversed(tools.state.database.list_artifacts(tools.project_id)):
-        if item.type != "native_analysis_json":
-            continue
-        meta = item.metadata or {}
-        if meta.get("analysis") != "comp_mass" or meta.get("snapshot_sha256") != snapshot_sha256:
-            continue
-        try:
-            raw = tools.state.artifacts.read_bytes(item.content_hash)
-            doc = json.loads(raw)
-        except Exception:
-            continue
-        cg = _extract_cg_triplet(((doc.get("data") or {}).get("mass_properties") or {}).get("cg"))
-        if cg is not None:
-            return cg
-    return None
+def _mass_cg(item: dict | None) -> list[float] | None:
+    digest = (item or {}).get("digest") or {}
+    return _extract_cg_triplet((digest.get("mass_properties") or {}).get("cg"))
 
 
 def _reconcile_stability_cg(digest: dict, mass_cg: list[float] | None) -> str | None:
@@ -97,41 +77,16 @@ def _reconcile_stability_cg(digest: dict, mass_cg: list[float] | None) -> str | 
         )
     if mismatch:
         return (
-            f"CG MISMATCH WARNING: vspaero_stability ran with moment center {recon['vspaero_cg']} instead of "
-            f"native comp_mass CG {recon['comp_mass_cg']}.{sm_clause} "
-            f"Do NOT report raw VSPAERO SM/CMm_alpha computed about Xcg={vsp_cg[0]:.3f} as true stability! "
-            f"Pass settings Xcg={mass_cg[0]:.5f}, Ycg={mass_cg[1]:.5f}, Zcg={mass_cg[2]:.5f} on vspaero_stability "
-            f"(with alpha_points=1 at your operating AoA for fast convergence) to confirm true native CMm_alpha and SM."
+            f"CG mismatch: vspaero_stability ran about {recon['vspaero_cg']} while comp_mass CG is {recon['comp_mass_cg']}.{sm_clause} "
+            f"Re-run vspaero_stability with Xcg={mass_cg[0]:.5f}, Ycg={mass_cg[1]:.5f}, Zcg={mass_cg[2]:.5f} for derivatives about the mass CG."
         )
     if "statically_stable_about_mass_cg" in recon and not recon["statically_stable_about_mass_cg"]:
         return (
-            f"STABILITY VERDICT:{sm_clause} "
-            "To make the aircraft statically stable (SM > 0, e.g. +5%..+22% MAC), X_np MUST be greater (more aft) than Xcg: "
-            "shift mass CG FORWARD (smaller Xcg; note set_mass_props CGx is in each component's LOCAL frame, so world_x = X_Rel_Location + CGx!) "
-            "and/or shift MainWing/HTail AFT (larger X_np). Do NOT claim positive stability while X_np <= Xcg."
+            f"Non-positive static margin about mass CG:{sm_clause} "
+            "Sign convention: static_margin = (X_np - X_cg) / MAC (positive when X_np is aft of X_cg); "
+            "report negative margin honestly for relaxed-stability designs."
         )
     return None
-
-
-def _stale_snapshot_hint(tools, source) -> str | None:
-    active_tid = getattr(tools.runtime, "_thread_id", None)
-    latest = next(
-        (
-            item
-            for item in reversed(tools.state.database.list_artifacts(tools.project_id))
-            if item.type == _CANDIDATE_TYPE
-            and not (item.metadata or {}).get("read_only")
-            and (not active_tid or (item.metadata or {}).get("thread_id") == active_tid)
-        ),
-        None,
-    )
-    if latest is None or latest.id == source.id or latest.content_hash == source.content_hash:
-        return None
-    label = (latest.metadata or {}).get("label") or latest.id[:8]
-    return (
-        f" STALE SNAPSHOT WARNING: you ran vsp_analyze on older snapshot '{source.id}', NOT your latest candidate "
-        f"'{latest.id}' ('{label}'). If you already edited geometry or geometry sets, pass snapshot_ref='{latest.id}'!"
-    )
 
 
 def _analyze_one(tools, source, options: NativeOptions):
@@ -143,7 +98,7 @@ def _analyze_one(tools, source, options: NativeOptions):
     build = tools.browser("solver_build", {}, SolverBuild).solver_build if codec.uses_solver else None
     cache_key = hashlib.sha256(
         json.dumps(
-            {"configuration_contract": 2 if options.analysis == "parasite_drag" else 1,
+            {"configuration_contract": 2 if options.analysis in {"parasite_drag", "comp_mass"} else 1,
              "snapshot": source.content_hash, "build": build, "options": options.model_dump(mode="json")},
             sort_keys=True,
         ).encode()
@@ -191,12 +146,6 @@ def _analyze_one(tools, source, options: NativeOptions):
             and "non-finite" in str(error).lower()
         ):
             error.next_action = "The returned coefficients are unusable. " + _THIN_SWEEP_REPAIR
-        err_upper = f"{error.code} {error}".upper()
-        if any(tag in err_upper for tag in ("EMPTY_GEOM_SET", "OVERLAPPING_GEOM_SETS", "VSPGEOM_INVALID")):
-            stale = _stale_snapshot_hint(tools, source)
-            if stale:
-                error.args = (str(error) + stale,)
-                error.next_action = (error.next_action or "") + stale
         raise
     if receipt.snapshot_sha256 != source.content_hash or receipt.analysis != options.analysis:
         raise _invalid_host(detail="Native analysis did not bind to the requested frozen model")
@@ -264,12 +213,12 @@ def _extract_metric_summary(analysis: str, evidence: dict[str, Any]) -> dict[str
         mp = data.get("mass_properties") if isinstance(data.get("mass_properties"), dict) else {}
         mval = _finite_scalar(mp.get("mass_kg"))
         if mval is not None:
-            out["mass_kg"] = round(mval, 3)
+            out["mass_kg"] = mval
         cg = mp.get("cg")
         if isinstance(cg, list) and len(cg) == 3:
             parsed = [_finite_scalar(v) for v in cg]
             if all(v is not None for v in parsed):
-                out["cg"] = [round(v, 4) for v in parsed if v is not None]
+                out["cg"] = parsed
     elif analysis == "parasite_drag":
         drag = data.get("drag") if isinstance(data.get("drag"), dict) else {}
         cd0 = _finite_scalar(drag.get("total_cd0") if drag.get("total_cd0") is not None else drag.get("cd0"))
@@ -359,6 +308,10 @@ def _save_evidence(tools, source, evidence, files, *, cache_key=None):
 
 def execute(tools, args: AnalyzeInput):
     source = tools.project_snapshot(args.snapshot_ref)
+    return _execute_native(tools, source, args)
+
+
+def _execute_native(tools, source, args: AnalyzeInput):
     if args.polar_path is not None:
         codec = get_codec("vspaero_sweep")
         evidence, files = codec.import_workspace(tools, source, args.polar_path)
@@ -387,6 +340,7 @@ def execute(tools, args: AnalyzeInput):
     if args.analyses is None:
         opt0 = options_list[0]
         cm_cg: list[float] | None = None
+        cm_payload = None
         if auto_cg_requested and opt0.analysis in {"vspaero_sweep", "vspaero_stability"}:
             from .comp_mass import CompMassOptions
             ref = args.reference
@@ -399,14 +353,14 @@ def execute(tools, args: AnalyzeInput):
                 **({"densities_kg_m3": dict(ref.densities_kg_m3)} if ref.densities_kg_m3 else {}),
             })
             _, cm_payload, _ = _analyze_one(tools, source, NativeOptions(analysis="comp_mass", mass=cm_cfg))
-            cm_cg = _extract_cg_triplet(((cm_payload.get("digest") or {}).get("mass_properties") or {}).get("cg"))
+            cm_cg = _mass_cg(cm_payload)
             if cm_cg is not None:
                 s0 = dict(opt0.settings or {})
                 s0["Xcg"], s0["Ycg"], s0["Zcg"] = cm_cg[0], cm_cg[1], cm_cg[2]
                 opt0 = opt0.model_copy(update={"settings": s0})
         summary, payload, effect = _analyze_one(tools, source, opt0)
         if payload.get("analysis") == "vspaero_stability":
-            mass_cg = cm_cg if cm_cg is not None else _find_snapshot_mass_cg(tools, source.content_hash)
+            mass_cg = _mass_cg(cm_payload)
             stab_warn = _reconcile_stability_cg(payload.get("digest"), mass_cg)
             if stab_warn:
                 payload["next_action"] = stab_warn
@@ -422,6 +376,18 @@ def execute(tools, args: AnalyzeInput):
                     f"WARNING: {len(excl)} geometry/geometries with PointMass > 0 were outside mass_set "
                     f"({excl_names}). Re-run with reference.mass_set=0 (SET_ALL) so internal packaging mass is included in CG."
                 )
+        headlines = {}
+        for item in (cm_payload, payload):
+            if not item:
+                continue
+            digest = item.get("digest") or {}
+            if ref_id := digest.get("artifact_ref"):
+                headline = {"artifact_ref": ref_id, **(item.get("metrics") or {})}
+                if digest.get("effective_setup"):
+                    headline["effective_setup"] = digest["effective_setup"]
+                headlines[item["analysis"]] = headline
+        if headlines:
+            payload["results_by_analysis"] = headlines
         return _result(summary, payload, effect=effect)
 
     started = time.perf_counter()
@@ -522,19 +488,34 @@ def execute(tools, args: AnalyzeInput):
                 vu_raw = eff.get("VelocityUnit")
                 lu_v = lu_raw[0] if isinstance(lu_raw, list) and lu_raw else lu_raw
                 vu_v = vu_raw[0] if isinstance(vu_raw, list) and vu_raw else vu_raw
-                # Only propagate ParasiteDrag freestream into VSPAERO when SI units (m, m/s) are active.
+                # Propagate ParasiteDrag freestream into VSPAERO for both SI (m, m/s) and Imperial (ft, ft/s).
                 is_si_pd = (lu_v in (None, 2)) and (vu_v in (None, 1))
-                if is_si_pd:
+                is_ft_pd = (lu_v == 4) and (vu_v == 0)
+                if is_si_pd or is_ft_pd:
+                    ref_is_ft = bool(args.reference is not None and args.reference.length_unit == "ft")
+                    target_is_ft = ref_is_ft if args.reference is not None else is_ft_pd
+                    ft_to_m = 0.3048
+                    slug_ft3_to_kg_m3 = 14.5939029372 / (ft_to_m ** 3)
+                    # Convert to target model length units if ParasiteDrag unit system differs from reference.length_unit.
+                    l_conv = 1.0 if (is_ft_pd == target_is_ft) else (ft_to_m if is_ft_pd else 1.0 / ft_to_m)
+                    rho_conv = 1.0 if (is_ft_pd == target_is_ft) else (slug_ft3_to_kg_m3 if is_ft_pd else 1.0 / slug_ft3_to_kg_m3)
+                    scale_by_key = {
+                        "Vinf": l_conv,
+                        "MachStart": 1.0,
+                        "Rho": rho_conv,
+                        "Re_L": 1.0 / l_conv,
+                        "Sref": l_conv * l_conv,
+                    }
                     for src_key, dst_key in (("vinf", "Vinf"), ("mach", "MachStart"), ("rho", "Rho"), ("re_per_length", "Re_L"), ("sref", "Sref")):
                         val = fs.get(src_key)
                         if isinstance(val, (int, float)) and not isinstance(val, bool) and val > 0:
-                            p1_flow[dst_key] = float(val)
+                            p1_flow[dst_key] = float(val) * scale_by_key[dst_key]
                     for eff_key, dst_key in (("Vinf", "Vinf"), ("Mach", "MachStart"), ("Density", "Rho"), ("Re_L", "Re_L"), ("Sref", "Sref")):
                         if dst_key not in p1_flow and eff_key in eff:
                             raw_v = eff[eff_key]
                             v0 = raw_v[0] if isinstance(raw_v, list) and raw_v else raw_v
                             if isinstance(v0, (int, float)) and not isinstance(v0, bool) and v0 > 0:
-                                p1_flow[dst_key] = float(v0)
+                                p1_flow[dst_key] = float(v0) * scale_by_key[dst_key]
 
         auto_cg_requested = args.reference is not None and args.reference.cg == "auto_from_mass"
         updated_phase2: list[NativeOptions] = []
@@ -629,7 +610,7 @@ def execute(tools, args: AnalyzeInput):
             )
             mass_item["next_action"] = excl_msg
             cg_notes.append(excl_msg)
-    mass_cg = _find_snapshot_mass_cg(tools, source.content_hash, batch_items=items)
+    mass_cg = _mass_cg(mass_item)
     stab_item = next((i for i in items if i["analysis"] == "vspaero_stability"), None)
     if stab_item and mass_cg is not None:
         stab_warn = _reconcile_stability_cg(stab_item.get("digest"), mass_cg)
@@ -637,19 +618,6 @@ def execute(tools, args: AnalyzeInput):
             stab_item["next_action"] = stab_warn
             cg_notes.append(stab_warn)
     sweep_item = next((i for i in items if i["analysis"] == "vspaero_sweep"), None)
-    pd_item = next((i for i in items if i["analysis"] == "parasite_drag"), None)
-    if pd_item:
-        pd_in = (pd_item.get("digest") or {}).get("effective_inputs") or {}
-        lu = pd_in.get("LengthUnit")
-        vu = pd_in.get("VelocityUnit")
-        lu_val = lu[0] if isinstance(lu, list) and lu else lu
-        vu_val = vu[0] if isinstance(vu, list) and vu else vu
-        if (lu_val is not None and lu_val != 2) or (vu_val is not None and vu_val != 1):
-            cg_notes.append(
-                f"SI unit check: parasite_drag ran with LengthUnit={lu_val}, VelocityUnit={vu_val}. "
-                "For SI meter al.buildup(...), re-run parasite_drag with LengthUnit=2 (m), VelocityUnit=1 (m/s), "
-                "AltLengthUnit=1 (m), FreestreamPropChoice=0 (ISA), and match vspaero_sweep Vinf, MachStart, Rho, ReCref=Re_L*cref to it."
-            )
     if sweep_item and mass_cg is not None:
         sweep_ref = (sweep_item.get("digest") or {}).get("reference") or {}
         if all(isinstance(sweep_ref.get(k), (int, float)) for k in ("xcg", "ycg", "zcg")):
@@ -657,16 +625,13 @@ def execute(tools, args: AnalyzeInput):
             if any(abs(a - b) > max(1e-6, 1e-4 * max(abs(a), abs(b))) for a, b in zip(mass_cg, sweep_cg, strict=False)):
                 cg_notes.append(
                     f"CG alignment check: vspaero_sweep moment center {sweep_cg} differs from native comp_mass CG "
-                    f"[{mass_cg[0]:.6f}, {mass_cg[1]:.6f}, {mass_cg[2]:.6f}] (including Zcg). Before calling ledger buildup "
-                    f"on the empty/baseline CG, re-run ONLY vsp_analyze(analyses=['vspaero_sweep', 'vspaero_stability']) on this "
-                    f"SAME snapshot_ref with settings Xcg={mass_cg[0]:.6f}, Ycg={mass_cg[1]:.6f}, Zcg={mass_cg[2]:.6f} "
-                    f"(or pass a declared load_case whose CG matches {sweep_cg}); no need to edit geometry or re-run comp_mass/parasite_drag."
+                    f"[{mass_cg[0]:.6f}, {mass_cg[1]:.6f}, {mass_cg[2]:.6f}]."
                 )
     if errors:
         failed_names = ", ".join(f"{e['analysis']} ({e['code']})" for e in errors)
         cg_notes.append(
             f"Partial batch failure: {len(errors)} analysis(es) failed [{failed_names}], while {len(items)} succeeded "
-            f"and are preserved in evidence_map. Inspect errors[] and rerun only the failed modality if needed."
+            f"and are preserved in evidence_map."
         )
     cg_note = " ".join(cg_notes) if cg_notes else None
     summary_text = (
@@ -695,13 +660,15 @@ def execute(tools, args: AnalyzeInput):
                 )
                 if drag.get("equivalent_flat_plate_area_unit") == "f (m^2)":
                     headline["equivalent_flat_plate_area_m2"] = drag.get("equivalent_flat_plate_area")
+        if analysis in {"vspaero_sweep", "vspaero_stability"}:
+            setup = (item.get("digest") or {}).get("effective_setup")
+            if setup:
+                headline["effective_setup"] = setup
         results_by_analysis[analysis] = headline
-    citation_note = "Put each full artifact_ref from results_by_analysis beside its reported result, including results reused from prior turns. Snapshot hashes identify the model, not the analysis."
     return _result(
         summary_text,
         {
             "results_by_analysis": results_by_analysis,
-            "citation_note": citation_note,
             "batch": items,
             "evidence_map": evidence_map,
             "snapshot_ref": source.id,

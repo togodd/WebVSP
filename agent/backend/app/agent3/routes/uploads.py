@@ -18,12 +18,11 @@ def _uploads_dir(state: Any) -> Path:
 def safe_project_dir(uploads_root: Path, project_id: str) -> Path:
     """Validate project_id and return a resolved directory strictly inside uploads_root."""
     from app.agent3.knowledge import REFERENCE_PROJECT
-    from app.agent3.prior_knowledge import BUILTIN_PROJECT
 
     pid = str(project_id or "")
     if (
         not pid
-        or pid in {".", "..", BUILTIN_PROJECT, REFERENCE_PROJECT}
+        or pid in {".", "..", REFERENCE_PROJECT, "builtin"}
         or "/" in pid
         or "\\" in pid
         or "\x00" in pid

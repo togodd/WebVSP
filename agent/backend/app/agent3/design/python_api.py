@@ -64,14 +64,7 @@ def _catalogue():
     for path in sorted(root.glob("vspkit_*.py")):
         raw_modules[path.stem] = ast.parse(path.read_text(encoding="utf-8"))
     helpers = resolve_module("vspkit", raw_modules, {}, set())
-    native = {}
-    table = parse("live_api_table")
-    for node in table.body:
-        if isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == "FUNCTIONS" for target in node.targets):
-            native.update((name, {"name": name}) for name in ast.literal_eval(node.value))
-    # Handwritten overloads and compatibility functions share the same import name.
-    native.update((name, describe(node, name)) for name, node in _public_functions(parse("openvsp_live")).items())
-    return {"vspkit": {name: describe(node, name) for name, node in helpers.items()}, "openvsp": native}
+    return {"vspkit": {name: describe(node, name) for name, node in helpers.items()}}
 
 
 def inspect_python_api(args):
@@ -118,7 +111,7 @@ def inspect_python_api(args):
     result = {"module": args["module"], "matches": [catalogue[name] for name in names[:limit]], "total": len(names)}
     if names and args["module"] == "vspkit" and raw and len(parts) == 1:
         result["tip"] = (
-            "Tip: pass comma-separated names (e.g. query='add_loft_body,add_flow_duct') or query='' "
+            "Tip: pass comma-separated names (e.g. pattern='add_loft_body,add_flow_duct') or omit pattern "
             "to inspect all vspkit helpers in ONE call instead of one function per turn."
         )
     if not names and args["module"] == "vspkit":

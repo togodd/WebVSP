@@ -207,36 +207,6 @@ class ModelBaseline(Strict):
     decision_note: str | None = None
 
 
-class LedgerUpdate(Strict):
-    version: int | None = Field(default=None, ge=0)
-    baseline_ref: str | None = Field(default=None, max_length=100)
-    length_unit: Literal["m", "ft"] | None = None
-    des_path: str | None = Field(default=None, max_length=512)
-    parent_candidate_id: str | None = Field(default=None, max_length=100)
-    decision_note: str | None = Field(default=None, max_length=400)
-    specs: list[DesignSpec] | None = Field(default=None, max_length=24)
-    mission: MissionSpec | None = None
-    load_cases: list[LoadCase] | None = Field(default=None, max_length=24)
-    vehicle_profile: VehicleProfile | None = None
-
-    @model_validator(mode="after")
-    def changes(self):
-        if all(
-            value is None
-            for value in (self.baseline_ref, self.specs, self.mission, self.load_cases, self.vehicle_profile)
-        ):
-            raise ValueError("Provide a baseline, constraints, mission, loading cases, or vehicle profile")
-        if self.des_path and not self.baseline_ref:
-            raise ValueError("des_path requires baseline_ref")
-        ids = [item.id for item in self.specs or []]
-        if len(ids) != len(set(ids)):
-            raise ValueError("Constraint IDs must be unique")
-        names = [item.name for item in self.load_cases or []]
-        if len(names) != len(set(names)):
-            raise ValueError("Loading case names must be unique")
-        return self
-
-
 class HttpDesignSpec(DesignSpec):
     source_tag: ProvenanceTag = "user_input"
 
@@ -405,39 +375,3 @@ class TradeoffInput(Strict):
         if self.study is None and not self.candidates:
             raise ValueError("Provide study (AeroSandbox AD/Pareto) and/or candidates (OpenVSP 3D verification)")
         return self
-
-
-class BriefItem(Strict):
-    """A user clause, not a numerical DesignSpec or permission to execute a tool."""
-    id: str
-    revision: int
-    source: Literal['request', 'clarification', 'correction']
-    quote: str
-    subject: str
-    object_key: str | None = None
-    condition: str
-    direction: str
-    method: str
-    kind: Literal['hard', 'evaluation', 'preference', 'prohibition', 'delivery', 'authorization']
-    value: float | None = None
-    unit: str | None = None
-    superseded_by: str | None = None
-    review_quotes: list[str] = Field(default_factory=list)
-    excluded_targets: list[str] = Field(default_factory=list)
-
-
-class BriefDiscussion(Strict):
-    revision: int
-    intent: Literal['question', 'hypothesis', 'hold']
-    quote: str
-
-
-class DesignBrief(Strict):
-    revision: int = 0
-    inputs: list[str] = Field(default_factory=list)
-    run_ids: list[str] = Field(default_factory=list)
-    scope: Literal['specified_candidate', 'authorized_design', 'unspecified'] = 'unspecified'
-    discussions: list[BriefDiscussion] = Field(default_factory=list)
-    items: list[BriefItem] = Field(default_factory=list)
-    unmapped: list[str] = Field(default_factory=list)
-    clarify: list[str] = Field(default_factory=list)

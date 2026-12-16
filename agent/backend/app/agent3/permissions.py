@@ -37,29 +37,3 @@ DOMAINS = {
         },
     },
 }
-
-TOOL_DOMAINS = {
-    "fs_read": "readonly_compute",
-    "inspect_live": "readonly_compute",
-    "vsp_inspect": "readonly_compute",
-    "vsp_render": "readonly_compute",
-    "ask_user": "readonly_compute",
-    "run_python": "isolated_modeling",
-    "vsp_analyze": "isolated_modeling",
-    "fs_write": "workspace_write",
-    "fs_write:write": "workspace_write",
-    "fs_write:edit": "workspace_write",
-    "fs_write:mkdir": "workspace_write",
-    "fs_write:rename": "workspace_write",
-    "fs_write:delete": "workspace_write",
-    "fs_write:save_candidate": "workspace_write",
-    "fs_write:apply_live": "live_model_edit",
-    "fs_write:open_model": "live_model_edit",
-}
-
-
-def decision_for(policy: dict, tool: str) -> str:
-    domain = TOOL_DOMAINS.get(tool)
-    if domain == "readonly_compute":
-        return "allow"
-    return policy.get(domain, DEFAULT_POLICY.get(domain, "ask"))

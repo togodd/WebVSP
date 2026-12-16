@@ -58,14 +58,6 @@ def _compact_saved(row: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def list_saved_components(state: Any, project_id: str, *, limit: int = MAX_COMPONENT_FILES) -> list[dict[str, Any]]:
-    """List compact project/global metadata without reading model bytes."""
-    limit = max(0, min(int(limit), MAX_COMPONENT_FILES))
-    if limit == 0:
-        return []
-    return [_compact_saved(row) for row in _saved_rows(state, project_id)[:limit]]
-
-
 def load_saved_components(state: Any, project_id: str) -> list[dict[str, Any]]:
     """Load saved components for one isolated run, enforcing count and byte limits."""
     rows = _saved_rows(state, project_id)
@@ -204,5 +196,5 @@ def inspect_component_catalog(args: dict[str, Any], state: Any, project_id: str)
         out["airfoils"] = airfoils
     else:
         out["airfoils"] = []
-        out["airfoil_hint"] = "Pass airfoil_query (e.g. 'sc2', 'nlf', 'naca', 's1223') to search 38 builtin + 2,174 UIUC airfoils."
+        out["airfoil_hint"] = "Use fs_read(path='/docs/api/components', pattern='sc2') to search 38 builtin + 2,174 UIUC airfoils."
     return out

@@ -170,8 +170,3 @@ class BrowserGeometryRead(Strict):
     sections: list[BrowserSurface] | None = None
     dimensions: list[BrowserDimension] | None = None
     missing: list[str] = Field(default_factory=list)
-
-
-class BrowserBatchedGeometryRead(BrowserGeometryRead):
-    section_id: Identifier | None
-    unmatched_parameters: list[Identifier] | None = Field(default=None, max_length=32)

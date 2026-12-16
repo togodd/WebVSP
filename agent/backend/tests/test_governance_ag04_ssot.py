@@ -47,9 +47,12 @@ def test_config_validation_and_live_env_reads(monkeypatch: pytest.MonkeyPatch) -
     with pytest.raises(ValueError, match="integer"):
         config.agent_workers()
 
-    monkeypatch.setenv("WEBVSP_CONTEXT_TOKENS", "500")
-    with pytest.raises(ValueError, match=">= 1000"):
-        config.context_tokens()
+    monkeypatch.setenv("WEBVSP_TASK_PROMPT_TOKEN_LIMIT", "500")
+    with pytest.raises(ValueError, match=">= 10000"):
+        config.task_prompt_token_limit()
+    monkeypatch.delenv("WEBVSP_CONTEXT_LIMIT", raising=False)
+    monkeypatch.delenv("WEBVSP_CONTEXT_TOKENS", raising=False)
+    assert config.context_window_limit() == 128_000
 
     monkeypatch.setenv("WEBVSP_NATIVE_WORKER_URL", "http://vsp-worker:8091/")
     monkeypatch.delenv("WEBVSP_ENGINE_EXECUTOR", raising=False)

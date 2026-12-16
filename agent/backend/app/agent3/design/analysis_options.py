@@ -26,7 +26,7 @@ _PARASITE_ONLY_KEYS = {
 _PARASITE_ONLY_ALIASES = {
     k: v
     for k, v in _PARASITE_ALIASES.items()
-    if v in _PARASITE_ONLY_KEYS and k not in {"rho", "Rho", "mach", "MachStart"}
+    if v in _PARASITE_ONLY_KEYS and k != "mach"
 }
 _PARASITE_KNOWN_KEYS = _PARASITE_ONLY_KEYS | {"GeomSet", "UseModeFlag", "Vinf", "RefFlag", "Sref"}
 _VSPAERO_ANALYSES = {"vspaero_sweep", "vspaero_stability"}
@@ -457,10 +457,19 @@ def _apply_declarative_flow_and_reference(
         shared_settings_raw = opts.get("settings") if isinstance(opts.get("settings"), dict) else {}
         if analyses is None and opts.get("analysis") == "parasite_drag":
             existing = dict(shared_settings_raw)
+            pd_inputs_init = opts.get("inputs") if isinstance(opts.get("inputs"), dict) else {}
         else:
             pd_entry_init = dict(bopts.get("parasite_drag") or {})
             existing = dict(pd_entry_init.get("settings") or {}) if isinstance(pd_entry_init.get("settings"), dict) else {}
-        explicit_pd_keys = set(existing) | {k for k in shared_settings_raw if k in _PARASITE_KNOWN_KEYS or k in _PARASITE_ALIASES}
+            pd_inputs_init = pd_entry_init.get("inputs") if isinstance(pd_entry_init.get("inputs"), dict) else {}
+        explicit_pd_values = {
+            **_extract_scalar_inputs(pd_inputs_init),
+            **shared_settings_raw,
+            **existing,
+        }
+        explicit_pd_keys = set(explicit_pd_values) | {
+            k for k in shared_settings_raw if k in _PARASITE_KNOWN_KEYS or k in _PARASITE_ALIASES
+        }
         caller_uses_mach_or_rel = bool(
             {"Mach", "mach", "Re_L", "re_l"} & explicit_pd_keys
             or existing.get("FreestreamPropChoice") == 5
@@ -473,16 +482,22 @@ def _apply_declarative_flow_and_reference(
         }
         if not caller_uses_mach_or_rel:
             pd_defaults["VelocityUnit"] = 0 if uses_feet else 1
+        altitude_keys = {"Altitude", "altitude", "altitude_m"}
+        effective_pd_mode = _infer_parasite_mode(explicit_pd_values)
+        if not (altitude_keys & explicit_pd_keys) and effective_pd_mode in (None, 0, 1):
+            # OpenVSP otherwise falls back to 20,000 when AltLengthUnit is explicit.
+            # A reference-only / speed-only ISA request means sea level unless stated otherwise.
+            pd_defaults["Altitude"] = 0.0
         if flow is not None:
             flow_has_explicit_alt = isinstance(flow_raw, dict) and "altitude_m" in flow_raw
-            if flow_has_explicit_alt or not ({"Altitude", "Alt", "alt", "altitude", "altitude_m", "alt_m", "Hinf"} & explicit_pd_keys):
+            if flow_has_explicit_alt or not (altitude_keys & explicit_pd_keys):
                 pd_alt_unit = existing.get("AltLengthUnit", shared_settings_raw.get("AltLengthUnit", pd_defaults["AltLengthUnit"]))
                 pd_defaults["Altitude"] = float(flow.altitude_m) / (0.3048 if pd_alt_unit == 0 else 1.0)
             if derived_vinf is not None and not caller_uses_mach_or_rel and not ({"Vinf", "vinf"} & explicit_pd_keys):
                 pd_speed_unit = existing.get("VelocityUnit", shared_settings_raw.get("VelocityUnit", pd_defaults["VelocityUnit"]))
                 pd_defaults["Vinf"] = round(derived_vinf / (0.3048 if pd_speed_unit == 0 else 1.0), 6)
         if ref is not None:
-            if ref.sref is not None and not ({"Sref", "sref", "ref_area", "RefArea", "S_ref"} & explicit_pd_keys):
+            if ref.sref is not None and not ({"Sref", "sref"} & explicit_pd_keys):
                 pd_length_unit = existing.get("LengthUnit", shared_settings_raw.get("LengthUnit", pd_defaults["LengthUnit"]))
                 pd_meters_per_unit = {0: 0.001, 1: 0.01, 2: 1.0, 3: 0.0254, 4: 0.3048, 5: 0.9144}.get(pd_length_unit, meters_per_unit) if type(pd_length_unit) is int else meters_per_unit
                 pd_defaults["Sref"] = float(ref.sref) * (meters_per_unit / pd_meters_per_unit) ** 2
@@ -696,7 +711,7 @@ class AnalyzeInput(Strict):
                 target_k = k if k in _PARASITE_ONLY_KEYS else _PARASITE_ONLY_ALIASES.get(k)
                 if target_k is not None:
                     val = shared.pop(k)
-                    if k in ("altitude_m", "alt_m"):
+                    if k == "altitude_m":
                         used_metric_alt_shared = True
                     if target_k in pd_only and pd_only[target_k] != val:
                         raise ValueError(f"Conflicting settings aliases for {target_k}")
@@ -707,7 +722,7 @@ class AnalyzeInput(Strict):
                     (isinstance(raw_alt_u, str) and raw_alt_u.strip().lower() != "m")
                     or (not isinstance(raw_alt_u, str) and raw_alt_u != 1)
                 ):
-                    raise ValueError("Conflicting altitude unit: altitude_m/alt_m requires AltLengthUnit=1 (m)")
+                    raise ValueError("Conflicting altitude unit: altitude_m requires AltLengthUnit=1 (m)")
                 pd_only["AltLengthUnit"] = 1
             if pd_only:
                 pd_entry = dict(batch_opts.get("parasite_drag") or {})

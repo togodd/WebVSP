@@ -1,19 +1,11 @@
 """Tool registry: one contract for every action the agent can take."""
 from __future__ import annotations
 
-import re
 import time
 from collections.abc import Callable
 from typing import Any
 
 from app.agent3.models import Approval, ToolCall, ToolResult, ToolSpec
-
-_NAME_SAFE = re.compile(r"[^A-Za-z0-9_-]")
-
-
-def exposed_name(name: str) -> str:
-    """Provider-safe function name: only letters, digits, `_` and `-` are allowed."""
-    return _NAME_SAFE.sub("_", name)
 
 
 class ToolError(RuntimeError):
