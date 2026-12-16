@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { mockUsage, mockTrace, mockUpdateThread, mockProviders } = vi.hoisted(() => ({
+const { mockUsage, mockTrace, mockUpdateThread, mockProviders, mockThread } = vi.hoisted(() => ({
   mockUsage: vi.fn(),
   mockTrace: vi.fn(),
   mockUpdateThread: vi.fn(),
   mockProviders: vi.fn(),
+  mockThread: vi.fn(),
 }))
 
 vi.mock('../../agent/liveSync', () => ({
@@ -26,6 +27,7 @@ vi.mock('../../agent/workbench/api3', () => ({
     trace: mockTrace,
     updateThread: mockUpdateThread,
     providers: mockProviders,
+    thread: mockThread,
   },
 }))
 vi.mock('../ledger/ledgerStore', () => ({ useLedgerStore: {} }))
@@ -110,6 +112,8 @@ describe('thread-scoped telemetry hydration', () => {
 describe('agentStore thread model & reasoning isolation', () => {
   beforeEach(() => {
     mockUpdateThread.mockReset()
+    mockProviders.mockReset()
+    mockThread.mockReset()
     useAgentStore.setState({
       activeThreadId: 'th-1',
       runActive: false,
@@ -225,5 +229,93 @@ describe('agentStore thread model & reasoning isolation', () => {
     expect(st.threads[0]?.reasoning_effort).toBe('default')
     expect(st.composerDrafts['th-1']).toBe('keep my unsent draft')
     expect(st.lastError?.code).toBe('THREAD_RUNNING')
+  })
+
+  it('P1-5: an earlier loadProviders thread GET never overwrites a newer successful model PATCH', async () => {
+    let resolveStaleGet!: (value: { thread: Record<string, unknown>; events: [] }) => void
+    const staleGetPromise = new Promise<{ thread: Record<string, unknown>; events: [] }>((resolve) => {
+      resolveStaleGet = resolve
+    })
+    mockProviders.mockResolvedValueOnce([])
+    mockThread.mockReturnValueOnce(staleGetPromise)
+    mockUpdateThread.mockResolvedValueOnce({
+      id: 'th-1',
+      project_id: 'proj-1',
+      title: 'Thread 1',
+      status: 'idle',
+      last_seq: 0,
+      provider_id: 'gw-b',
+      model_id: 'beta',
+      resolved_provider_id: 'gw-b',
+      resolved_model_id: 'beta',
+      reasoning_effort: 'default',
+      context_budget: 32_768,
+      supported_reasoning_efforts: [],
+    })
+
+    // 1) Opening the model menu triggers loadProviders(), which fires background GET /threads/th-1.
+    await useAgentStore.getState().loadProviders()
+    expect(mockThread).toHaveBeenCalledWith('th-1')
+
+    // 2) User immediately picks gw-b / beta (32K) before the earlier GET returns.
+    const ok = await useAgentStore.getState().updateThreadModel('gw-b', 'beta')
+    expect(ok).toBe(true)
+    expect(useAgentStore.getState().threads[0]?.model_id).toBe('beta')
+    expect(useAgentStore.getState().telemetry.contextBudget).toBe(32_768)
+
+    // 3) Stale GET resolves with old gw-a / model-a (128K) -> MUST be discarded!
+    resolveStaleGet({
+      thread: {
+        id: 'th-1',
+        project_id: 'proj-1',
+        title: 'Thread 1',
+        status: 'idle',
+        last_seq: 0,
+        provider_id: 'gw-a',
+        model_id: 'model-a',
+        resolved_provider_id: 'gw-a',
+        resolved_model_id: 'model-a',
+        reasoning_effort: 'default',
+        context_budget: 131_072,
+        supported_reasoning_efforts: ['default', 'off', 'low', 'medium'],
+      },
+      events: [],
+    })
+    await Promise.resolve()
+    await Promise.resolve()
+
+    const st = useAgentStore.getState()
+    expect(st.threads[0]?.provider_id).toBe('gw-b')
+    expect(st.threads[0]?.model_id).toBe('beta')
+    expect(st.threads[0]?.context_budget).toBe(32_768)
+    expect(st.telemetry.contextBudget).toBe(32_768)
+    expect(st.telemetry.model).toBe('beta')
+  })
+
+  it('P1-5: an earlier loadProviders thread GET never reverts a newer reasoning_effort PATCH', async () => {
+    let resolveStaleGet!: (value: { thread: Record<string, unknown>; events: [] }) => void
+    const staleGetPromise = new Promise<{ thread: Record<string, unknown>; events: [] }>((resolve) => {
+      resolveStaleGet = resolve
+    })
+    mockProviders.mockResolvedValueOnce([])
+    mockThread.mockReturnValueOnce(staleGetPromise)
+    mockUpdateThread.mockResolvedValueOnce({
+      ...useAgentStore.getState().threads[0],
+      reasoning_effort: 'low',
+    })
+
+    await useAgentStore.getState().loadProviders()
+    const ok = await useAgentStore.getState().updateThreadReasoning('low')
+    expect(ok).toBe(true)
+    expect(useAgentStore.getState().threads[0]?.reasoning_effort).toBe('low')
+
+    resolveStaleGet({
+      thread: { ...useAgentStore.getState().threads[0], reasoning_effort: 'default' },
+      events: [],
+    })
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(useAgentStore.getState().threads[0]?.reasoning_effort).toBe('low')
   })
 })

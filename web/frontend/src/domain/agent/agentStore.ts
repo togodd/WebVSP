@@ -142,9 +142,21 @@ interface AgentStoreState {
 
 let loadThreadsGen = 0
 let selectThreadGen = 0
+let loadProvidersGen = 0
 let sendTurnToken = 0
 let sendTurnInFlight = false
 let evictedUpToSeq = 0
+const threadMetaVersions = new Map<string, number>()
+
+function currentThreadMetaVersion(threadId: string): number {
+  return threadMetaVersions.get(threadId) ?? 0
+}
+
+function bumpThreadMetaVersion(threadId: string): number {
+  const next = currentThreadMetaVersion(threadId) + 1
+  threadMetaVersions.set(threadId, next)
+  return next
+}
 
 function emptyThreadContent(contextBudget?: number) {
   return {
@@ -311,16 +323,20 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
     ...emptyThreadContent(),
 
     loadProviders: async () => {
+      const provGen = ++loadProvidersGen
       try {
         const list = await agent3.providers()
+        if (provGen !== loadProvidersGen) return get().providers
         set({ providers: list, providersLoaded: true })
-        // Refresh active thread metadata so newly deleted/edited gateways reflect immediately.
+        // Refresh active thread metadata so newly deleted/edited gateways reflect immediately,
+        // guarded by per-thread metadata version so a slow GET can NEVER overwrite a newer PATCH.
         const tid = get().activeThreadId
         if (tid) {
+          const metaVer = currentThreadMetaVersion(tid)
           void agent3
             .thread(tid)
             .then(({ thread }) => {
-              if (get().activeThreadId !== tid) return
+              if (get().activeThreadId !== tid || currentThreadMetaVersion(tid) !== metaVer) return
               set((s) => ({
                 threads: s.threads.map((item) => (item.id === tid ? thread : item)),
                 telemetry: {
@@ -343,13 +359,14 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
       if (!tid || get().runActive || get().stopping || get().modelSwitching) return false
       const prevThreads = get().threads
       const prevTelemetry = get().telemetry
+      const mutVer = bumpThreadMetaVersion(tid)
       set({ modelSwitching: true, lastError: null })
       try {
         const updated = await agent3.updateThread(tid, {
           provider_id: providerId,
           model_id: modelId,
         })
-        if (get().activeThreadId !== tid) return true
+        if (get().activeThreadId !== tid || currentThreadMetaVersion(tid) !== mutVer) return true
         const prevThread = prevThreads.find((item) => item.id === tid)
         const prevPid = prevThread?.resolved_provider_id ?? prevThread?.provider_id ?? null
         const nextPid = updated.resolved_provider_id ?? updated.provider_id ?? null
@@ -367,7 +384,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
         }))
         return true
       } catch (err) {
-        if (get().activeThreadId === tid) {
+        if (get().activeThreadId === tid && currentThreadMetaVersion(tid) === mutVer) {
           set({
             threads: prevThreads,
             telemetry: prevTelemetry,
@@ -384,16 +401,17 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
       const tid = get().activeThreadId
       if (!tid || get().runActive || get().stopping || get().modelSwitching) return false
       const prevThreads = get().threads
+      const mutVer = bumpThreadMetaVersion(tid)
       set({ modelSwitching: true, lastError: null })
       try {
         const updated = await agent3.updateThread(tid, { reasoning_effort: effort })
-        if (get().activeThreadId !== tid) return true
+        if (get().activeThreadId !== tid || currentThreadMetaVersion(tid) !== mutVer) return true
         set((s) => ({
           threads: s.threads.map((item) => (item.id === tid ? updated : item)),
         }))
         return true
       } catch (err) {
-        if (get().activeThreadId === tid) {
+        if (get().activeThreadId === tid && currentThreadMetaVersion(tid) === mutVer) {
           set({
             threads: prevThreads,
             lastError: toRuntimeError(err),
@@ -408,9 +426,11 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
     resetForProjectSwitch: () => {
       ++loadThreadsGen
       ++selectThreadGen
+      ++loadProvidersGen
       ++sendTurnToken
       sendTurnInFlight = false
       evictedUpToSeq = 0
+      threadMetaVersions.clear()
       stream.close()
       cancelPendingCandidatePreview()
       cancelPendingLiveSync()
@@ -472,6 +492,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
       })
       try {
         const activePid = useAgent.getState().projectId
+        const metaVer = currentThreadMetaVersion(threadId)
         const [{ thread, events }, taskRes, traceRes, usageRes] = await Promise.all([
           agent3.thread(threadId),
           agent3.engineeringTask(threadId).catch(() => ({ task: null })),
@@ -522,21 +543,33 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
         if (thread.resolved_model_id || thread.model_id) {
           telemetry.model = thread.resolved_model_id || thread.model_id || telemetry.model
         }
-        set((s) => ({
-          threads: s.threads.map((item) => (item.id === thread.id ? thread : item)),
-          events: bounded,
-          lastSeq: maxSeq,
-          toolProgressByCallId: progressMap,
-          task: taskRes.task ?? derived.task,
-          pendingApprovals: derived.approvals,
-          pendingQuestions: derived.questions,
-          runActive: derived.runActive,
-          lastError: derived.lastError,
-          activeToolsById: derived.activeToolsById,
-          activeTool: derived.activeTool,
-          telemetry,
-          loadingThread: false,
-        }))
+        set((s) => {
+          const keepExistingMeta = currentThreadMetaVersion(thread.id) !== metaVer
+          const existingThread = keepExistingMeta ? s.threads.find((item) => item.id === thread.id) : undefined
+          const effectiveThread = existingThread ?? thread
+          const effectiveTelemetry = existingThread
+            ? {
+                ...telemetry,
+                contextBudget: existingThread.context_budget || telemetry.contextBudget,
+                model: existingThread.resolved_model_id || existingThread.model_id || telemetry.model,
+              }
+            : telemetry
+          return {
+            threads: s.threads.map((item) => (item.id === thread.id ? effectiveThread : item)),
+            events: bounded,
+            lastSeq: maxSeq,
+            toolProgressByCallId: progressMap,
+            task: taskRes.task ?? derived.task,
+            pendingApprovals: derived.approvals,
+            pendingQuestions: derived.questions,
+            runActive: derived.runActive,
+            lastError: derived.lastError,
+            activeToolsById: derived.activeToolsById,
+            activeTool: derived.activeTool,
+            telemetry: effectiveTelemetry,
+            loadingThread: false,
+          }
+        })
         stream.open(threadId, maxSeq)
       } catch (err) {
         if (gen !== selectThreadGen || get().activeThreadId !== threadId) return
@@ -562,8 +595,10 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
     renameThread: async (threadId, title) => {
       const trimmed = title.trim()
       if (!trimmed) return false
+      const mutVer = bumpThreadMetaVersion(threadId)
       try {
         const updated = await agent3.rename(threadId, trimmed)
+        if (currentThreadMetaVersion(threadId) !== mutVer) return true
         set((s) => ({ threads: s.threads.map((t) => (t.id === threadId ? updated : t)), lastError: null }))
         return true
       } catch (err) {
