@@ -251,9 +251,7 @@ export async function fetchHydratedTelemetry(
         }
       : undefined,
   )
-  // Thread-scoped `/usage?thread_id=...` returns 0 for empty or freshly compacted threads.
-  if (typeof usg?.last_prompt_tokens === 'number') {
-    hydrated.lastPromptTokens = usg.last_prompt_tokens
-  }
+  // Thread-scoped `/usage?thread_id=...` is authoritative for active-model context fill.
+  hydrated.lastPromptTokens = typeof usg?.last_prompt_tokens === 'number' ? usg.last_prompt_tokens : 0
   return hydrated
 }

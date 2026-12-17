@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { mockUsage, mockTrace, mockUpdateThread, mockProviders, mockThread, mockEngineeringTask } = vi.hoisted(() => ({
+const { mockUsage, mockTrace, mockUpdateThread, mockProviders, mockThread, mockEngineeringTask, mockTurn } = vi.hoisted(() => ({
   mockUsage: vi.fn(),
   mockTrace: vi.fn(),
   mockUpdateThread: vi.fn(),
   mockProviders: vi.fn(),
   mockThread: vi.fn(),
   mockEngineeringTask: vi.fn(),
+  mockTurn: vi.fn(),
 }))
 
 vi.mock('./agentStream', () => ({
@@ -39,6 +40,7 @@ vi.mock('../../agent/workbench/api3', () => ({
     providers: mockProviders,
     thread: mockThread,
     engineeringTask: mockEngineeringTask,
+    turn: mockTurn,
   },
 }))
 vi.mock('../ledger/ledgerStore', () => ({ useLedgerStore: {} }))
@@ -410,8 +412,7 @@ describe('agentStore thread model & reasoning isolation', () => {
       },
       events: [],
     })
-    await Promise.resolve()
-    await Promise.resolve()
+    await new Promise((resolve) => setTimeout(resolve, 0))
     expect(useAgentStore.getState().threads[0]?.context_budget).toBe(16_384)
     expect(useAgentStore.getState().telemetry.contextBudget).toBe(16_384)
 
@@ -423,8 +424,7 @@ describe('agentStore thread model & reasoning isolation', () => {
       },
       events: [],
     })
-    await Promise.resolve()
-    await Promise.resolve()
+    await new Promise((resolve) => setTimeout(resolve, 0))
     expect(useAgentStore.getState().threads[0]?.context_budget).toBe(16_384)
     expect(useAgentStore.getState().telemetry.contextBudget).toBe(16_384)
   })
@@ -524,5 +524,168 @@ describe('agentStore thread model & reasoning isolation', () => {
     })
     expect(okWrongProj).toBe(false)
     expect(mockUpdateThread).not.toHaveBeenCalled()
+  })
+
+  it('P2-4: loadProviders refreshes thread usage together with budget so gateway URL change resets 24K -> 0', async () => {
+    mockProviders.mockResolvedValueOnce([])
+    mockThread.mockResolvedValueOnce({
+      thread: {
+        ...useAgentStore.getState().threads[0],
+        context_budget: 16_384,
+      },
+      events: [],
+    })
+    mockUsage.mockResolvedValueOnce({
+      input_tokens: 24_000,
+      output_tokens: 100,
+      last_prompt_tokens: 0,
+      context_budget: 16_384,
+    })
+
+    await useAgentStore.getState().loadProviders()
+    await Promise.resolve()
+    await Promise.resolve()
+
+    const st = useAgentStore.getState()
+    expect(st.threads[0]?.context_budget).toBe(16_384)
+    expect(st.telemetry.contextBudget).toBe(16_384)
+    expect(st.telemetry.lastPromptTokens).toBe(0)
+  })
+
+  it('P2-4: stale selectThread returning 128K/24K after loadProviders committed 16K/0 must not revert it', async () => {
+    const oldThread = {
+      ...useAgentStore.getState().threads[0],
+      id: 'th-sync',
+      context_budget: 131_072,
+    }
+    const freshThread = {
+      ...oldThread,
+      context_budget: 16_384,
+    }
+    useAgentStore.setState({ activeThreadId: null, threads: [oldThread] })
+
+    let releaseSelectThread!: (val: { thread: typeof oldThread; events: [] }) => void
+    mockThread
+      .mockReturnValueOnce(new Promise((resolve) => { releaseSelectThread = resolve }))
+      .mockResolvedValueOnce({ thread: freshThread, events: [] })
+    mockEngineeringTask.mockResolvedValueOnce({ task: null })
+    mockTrace.mockResolvedValueOnce(null)
+    mockUsage
+      .mockResolvedValueOnce({ last_prompt_tokens: 24_000, context_budget: 131_072 })
+      .mockResolvedValueOnce({ last_prompt_tokens: 0, context_budget: 16_384 })
+    mockProviders.mockResolvedValueOnce([])
+
+    const selPromise = useAgentStore.getState().selectThread('th-sync')
+    await useAgentStore.getState().loadProviders()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(useAgentStore.getState().threads[0]?.context_budget).toBe(16_384)
+    expect(useAgentStore.getState().telemetry.lastPromptTokens).toBe(0)
+
+    // Slow selectThread resolves with old 128K + 24,000 -> MUST keep 16K + 0!
+    releaseSelectThread({ thread: oldThread, events: [] })
+    await selPromise
+
+    const st = useAgentStore.getState()
+    expect(st.threads[0]?.context_budget).toBe(16_384)
+    expect(st.telemetry.contextBudget).toBe(16_384)
+    expect(st.telemetry.lastPromptTokens).toBe(0)
+  })
+
+  it('P2-4: pure reasoning_effort change mid-selectThread keeps both new effort and hydrated prompt tokens', async () => {
+    const baseThread = {
+      ...useAgentStore.getState().threads[0],
+      id: 'th-effort',
+      reasoning_effort: 'default' as const,
+      context_budget: 131_072,
+    }
+    useAgentStore.setState({ activeThreadId: null, threads: [baseThread] })
+
+    let releaseUsage!: (val: { last_prompt_tokens: number; context_budget: number }) => void
+    mockThread.mockResolvedValueOnce({ thread: baseThread, events: [] })
+    mockEngineeringTask.mockResolvedValueOnce({ task: null })
+    mockTrace.mockResolvedValueOnce(null)
+    mockUsage.mockReturnValueOnce(new Promise((resolve) => { releaseUsage = resolve }))
+    mockUpdateThread.mockResolvedValueOnce({ ...baseThread, reasoning_effort: 'low' })
+
+    const selPromise = useAgentStore.getState().selectThread('th-effort')
+    expect(await useAgentStore.getState().updateThreadReasoning('low')).toBe(true)
+
+    releaseUsage({ last_prompt_tokens: 14_500, context_budget: 131_072 })
+    await selPromise
+
+    const st = useAgentStore.getState()
+    expect(st.threads[0]?.reasoning_effort).toBe('low')
+    expect(st.telemetry.lastPromptTokens).toBe(14_500)
+  })
+
+  it('P2-5: sending a turn after switching models never resurrects previous model name or prompt tokens', async () => {
+    const prevStep = {
+      seq: 2,
+      thread_id: 'th-1',
+      run_id: 'run-old',
+      type: 'model_step' as const,
+      created_at: '2026-12-17T00:00:00Z',
+      payload: {
+        step: 1,
+        title: 'qwen3',
+        model: 'qwen3',
+        status: 'ok',
+        prompt_tokens: 24_000,
+        completion_tokens: 500,
+        cached_tokens: 0,
+        reasoning_tokens: 0,
+        duration_ms: 120,
+      },
+    }
+    useAgentStore.setState({
+      events: [prevStep],
+      lastSeq: 2,
+      telemetry: {
+        model: 'qwen3',
+        promptTokens: 24_000,
+        completionTokens: 500,
+        cachedTokens: 0,
+        reasoningTokens: 0,
+        lastPromptTokens: 24_000,
+        contextBudget: 131_072,
+        stepCount: 1,
+        steps: [],
+      },
+    })
+
+    // 1) Switch thread model from qwen3 (128K, 24K used) to beta (16K, 0 used).
+    mockUpdateThread.mockResolvedValueOnce({
+      ...useAgentStore.getState().threads[0],
+      provider_id: 'gw-b',
+      model_id: 'beta',
+      resolved_provider_id: 'gw-b',
+      resolved_model_id: 'beta',
+      context_budget: 16_384,
+    })
+    expect(await useAgentStore.getState().updateThreadModel('gw-b', 'beta')).toBe(true)
+    expect(useAgentStore.getState().telemetry.model).toBe('beta')
+    expect(useAgentStore.getState().telemetry.lastPromptTokens).toBe(0)
+
+    // 2) Send next user message -> backend returns user_message event (no new model_step yet).
+    mockTurn.mockResolvedValueOnce({
+      run: { id: 'run-new', thread_id: 'th-1', status: 'queued', step: 0 },
+      message: {
+        seq: 3,
+        thread_id: 'th-1',
+        run_id: 'run-new',
+        type: 'user_message',
+        created_at: '2026-12-17T00:01:00Z',
+        payload: { text: 'hello beta' },
+      },
+    })
+    expect(await useAgentStore.getState().sendTurn('hello beta')).toBe(true)
+
+    // Active telemetry MUST remain beta / 0 / 16K — NEVER revert to qwen3 / 24,000!
+    const st = useAgentStore.getState()
+    expect(st.telemetry.model).toBe('beta')
+    expect(st.telemetry.lastPromptTokens).toBe(0)
+    expect(st.telemetry.contextBudget).toBe(16_384)
+    expect(st.telemetry.promptTokens).toBe(24_000)
   })
 })
