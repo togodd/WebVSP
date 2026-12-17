@@ -26,6 +26,7 @@ import { randomUuid } from '../../lib/crypto'
 import {
   createProviderDraftGuard,
   mergeFetchedModelsIntoDraft,
+  mergeInitialProvidersCatalog,
   nextDraftRowKey,
   normalizeDraftModel,
   toDraftRow,
@@ -171,16 +172,19 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
 
   useEffect(() => {
     let alive = true
+    const initToken = guardRef.current.beginSave()
     void agent3
       .providers()
       .then((list) => {
         if (!alive) return
-        updateProviders(() => list)
-        const target = list.find((p) => p.active) ?? list[0]
+        const merged = updateProviders((prev) => mergeInitialProvidersCatalog(prev, list))
+        // Preserve any draft edits, new-gateway form, or saved gateway created before initial load settled.
+        if (!guardRef.current.isSaveDraftUnchanged(initToken)) return
+        const target = merged.find((p) => p.active) ?? merged[0]
         if (target) {
           loadGatewayIntoDraft(target)
         } else {
-          openBlankGatewayForm(list)
+          openBlankGatewayForm(merged)
         }
       })
       .catch(() => {})
@@ -343,6 +347,7 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
       setStatus(t('settings.provider.invalidHeader', { line: parsedHeaders.invalidLine }))
       return
     }
+    const preFetchIds = new Set(models.map((m) => m.id.trim()).filter(Boolean))
     const fetchToken = guardRef.current.beginFetch()
     const opId = beginBusy('fetch')
     try {
@@ -356,7 +361,7 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
       })
       // Drop stale responses if user switched gateways, edited connection fields, or started a newer fetch.
       if (!guardRef.current.isFetchCurrent(fetchToken)) return
-      setModels((prevModels) => mergeFetchedModelsIntoDraft(prevModels, res.models))
+      setModels((prevModels) => mergeFetchedModelsIntoDraft(prevModels, res.models, preFetchIds))
       markDraftDirty()
       setStatus(t('settings.modelsFetched', { count: res.fetched_count ?? res.models.length }))
     } catch (err) {

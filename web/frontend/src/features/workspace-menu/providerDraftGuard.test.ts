@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import type { CatalogModel } from '../../agent/workbench/api3'
+import type { CatalogModel, ProviderCatalogItem } from '../../agent/workbench/api3'
 import {
   createProviderDraftGuard,
   mergeFetchedModelsIntoDraft,
+  mergeInitialProvidersCatalog,
   toDraftRow,
   type DraftModelRow,
 } from './providerDraftGuard'
@@ -159,5 +160,59 @@ describe('providerDraftGuard — cross-gateway fetch & per-row probe isolation',
     expect(guard.isBusy()).toBe(true)
     expect(guard.endBusyOp(saveOp)).toBe(false)
     expect(guard.isBusy()).toBe(false)
+  })
+
+  it('P2-3 (round 3): late initial catalog load preserves user draft and newly saved gateway', () => {
+    const guard = createProviderDraftGuard()
+    const initToken = guard.beginSave()
+
+    // User clicks + Add Gateway and types before initial providers() returns.
+    guard.switchGateway('gw_new')
+    guard.markDraftEdited()
+    expect(guard.isSaveDraftUnchanged(initToken)).toBe(false)
+
+    // If user also saved gw_new before initial catalog returned [], merging must keep gw_new!
+    const savedGw: ProviderCatalogItem = {
+      id: 'gw_new',
+      name: 'My New Gateway',
+      kind: 'openai_compat',
+      base_url: 'http://new.local/v1',
+      default_model: '',
+      enabled: true,
+      active: false,
+      builtin: false,
+      key_present: false,
+      key_hint: '',
+      fixed: false,
+      models: [],
+    }
+    const existingServerGw: ProviderCatalogItem = {
+      ...savedGw,
+      id: 'gw_srv',
+      name: 'Server GW',
+    }
+    expect(mergeInitialProvidersCatalog([savedGw], []).map((p) => p.id)).toEqual(['gw_new'])
+    expect(mergeInitialProvidersCatalog([savedGw], [existingServerGw, savedGw]).map((p) => p.id)).toEqual([
+      'gw_new',
+      'gw_srv',
+    ])
+    expect(mergeInitialProvidersCatalog([], [existingServerGw]).map((p) => p.id)).toEqual(['gw_srv'])
+  })
+
+  it('P2-6 (round 3): fetchModels does not resurrect a model row deleted while fetch was in flight', () => {
+    const alpha = toDraftRow(makeModel({ id: 'alpha', context_window: 65_536 }))
+    const beta = toDraftRow(makeModel({ id: 'beta', context_window: 32_768 }))
+    const preFetchIds = new Set([alpha.id, beta.id])
+
+    // User deletes beta before fetchModels resolves with [alpha, beta, gamma].
+    const afterUserDelete = [alpha]
+    const merged = mergeFetchedModelsIntoDraft(
+      afterUserDelete,
+      [makeModel({ id: 'alpha' }), makeModel({ id: 'beta' }), makeModel({ id: 'gamma' })],
+      preFetchIds,
+    )
+    expect(merged.map((m) => m.id)).toEqual(['alpha', 'gamma'])
+    expect(merged[0]?._rowKey).toBe(alpha._rowKey)
+    expect(merged[0]?.context_window).toBe(65_536)
   })
 })

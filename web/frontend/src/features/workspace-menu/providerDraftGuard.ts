@@ -3,7 +3,7 @@
  * Isolates cross-gateway `fetchModels` responses and per-row model test probes
  * so stale async completions can never overwrite another gateway or wedge sibling rows.
  */
-import type { CatalogModel } from '../../agent/workbench/api3'
+import type { CatalogModel, ProviderCatalogItem } from '../../agent/workbench/api3'
 
 export interface DraftModelRow extends CatalogModel {
   _rowKey: string
@@ -42,11 +42,13 @@ export function toDraftRow(m: CatalogModel, existingKey?: string): DraftModelRow
 
 /**
  * Merge newly fetched `/models` rows into the LATEST local draft rows while
- * preserving stable `_rowKey`s, user-edited metadata, and unsaved manual rows.
+ * preserving stable `_rowKey`s, user-edited metadata, unsaved manual rows,
+ * and skipping models explicitly removed while the fetch was in flight.
  */
 export function mergeFetchedModelsIntoDraft(
   currentRows: DraftModelRow[],
   fetchedModels: CatalogModel[],
+  preFetchIds?: ReadonlySet<string>,
 ): DraftModelRow[] {
   const existingById = new Map<string, DraftModelRow>()
   for (const row of currentRows) {
@@ -69,7 +71,7 @@ export function mergeFetchedModelsIntoDraft(
             : norm.context_window,
         supported_reasoning_efforts: norm.supported_reasoning_efforts,
       })
-    } else {
+    } else if (!preFetchIds?.has(norm.id)) {
       merged.push(toDraftRow(norm))
     }
   }
@@ -78,6 +80,19 @@ export function mergeFetchedModelsIntoDraft(
     if (!id || !seen.has(id)) merged.push(prev)
   }
   return merged
+}
+
+/**
+ * Merge an initial server provider list with any gateways already saved locally before
+ * the initial fetch resolved, so a late empty/older catalog response never drops saved items.
+ */
+export function mergeInitialProvidersCatalog(
+  current: readonly ProviderCatalogItem[],
+  fetched: readonly ProviderCatalogItem[],
+): ProviderCatalogItem[] {
+  if (current.length === 0) return [...fetched]
+  const existingIds = new Set(current.map((p) => p.id))
+  return [...current, ...fetched.filter((p) => !existingIds.has(p.id))]
 }
 
 export interface FetchRequestToken {
