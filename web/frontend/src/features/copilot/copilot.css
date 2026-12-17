@@ -1136,8 +1136,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 4px 6px 6px 8px;
-  gap: 6px;
+  padding: 4px 6px 6px 6px;
+  gap: 4px;
 }
 
 .composer-tools {
@@ -1156,14 +1156,28 @@
   flex: 1;
 }
 
+.composer-model-controls .ds-popover-anchor {
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 2 auto;
+}
+
+.composer-model-controls .ds-popover-trigger {
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
+}
+
 .composer-model-pill {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   height: 24px;
   max-width: 170px;
+  width: 100%;
   min-width: 0;
-  padding: 0 7px;
+  overflow: hidden;
+  padding: 0 5px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
   background: var(--bg-surface);
@@ -1210,14 +1224,15 @@
 
 .composer-effort-select {
   height: 24px;
-  max-width: 96px;
+  min-width: 0;
+  max-width: 80px;
   padding: 0 5px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
   background: var(--bg-surface);
   color: var(--text-secondary);
   font-size: 11px;
-  flex-shrink: 0;
+  flex: 0 1 auto;
 }
 
 .composer-effort-select:disabled {

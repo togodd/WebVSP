@@ -51,7 +51,6 @@ export const COPILOT_ZH: Record<keyof typeof COPILOT_EN, string> = {
   'copilot.model.empty': '暂无可用模型',
   'copilot.model.openSettings': '模型设置…',
   'copilot.model.effortAria': '推理模式',
-  'copilot.model.effortPrefix': '推理：{level}',
   'copilot.model.effortDefault': '默认',
   'copilot.model.effortOff': '关闭',
   'copilot.model.effortLow': '低',

@@ -49,7 +49,6 @@ export const COPILOT_EN = {
   'copilot.model.empty': 'No enabled models',
   'copilot.model.openSettings': 'Model Settings…',
   'copilot.model.effortAria': 'Reasoning effort',
-  'copilot.model.effortPrefix': 'Reasoning: {level}',
   'copilot.model.effortDefault': 'Default',
   'copilot.model.effortOff': 'Off',
   'copilot.model.effortLow': 'Low',

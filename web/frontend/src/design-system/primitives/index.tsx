@@ -303,9 +303,10 @@ export function Popover({
     return (
       <div
         ref={triggerRef}
+        className="ds-popover-anchor"
         style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}
       >
-        <span style={{ display: 'inline-flex' }} onClick={() => onOpenChange?.(!open)}>
+        <span className="ds-popover-trigger" style={{ display: 'inline-flex' }} onClick={() => onOpenChange?.(!open)}>
           {trigger}
         </span>
         {portalContent}

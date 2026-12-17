@@ -182,6 +182,7 @@ export function ComposerModelBar() {
         <select
           className="composer-effort-select"
           aria-label={t('copilot.model.effortAria')}
+          title={t('copilot.model.effortAria')}
           data-testid="composer-reasoning-select"
           disabled={locked}
           value={effectiveEffort}
@@ -189,7 +190,7 @@ export function ComposerModelBar() {
         >
           {supportedEfforts.map((effort) => (
             <option key={effort} value={effort}>
-              {t('copilot.model.effortPrefix', { level: t(EFFORT_KEYS[effort]) })}
+              {t(EFFORT_KEYS[effort])}
             </option>
           ))}
         </select>
