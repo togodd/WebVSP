@@ -153,11 +153,30 @@ def _unwrap_vsp_arg(val: Any) -> Any:
     return val
 
 
+def _patch_vec3d_sequence_protocol(raw_module: Any) -> None:
+    """Give SWIG openvsp.vec3d Python sequence ergonomics matching browser WASM vectors."""
+    vec_cls = getattr(raw_module, "vec3d", None)
+    if vec_cls is None or not isinstance(vec_cls, type):
+        return
+    if not hasattr(vec_cls, "__len__"):
+        vec_cls.__len__ = lambda self: 3
+    if not hasattr(vec_cls, "__iter__"):
+        vec_cls.__iter__ = lambda self: iter((float(self.x()), float(self.y()), float(self.z())))
+    if not hasattr(vec_cls, "__getitem__"):
+        def _vec_getitem(self, idx):
+            coords = (float(self.x()), float(self.y()), float(self.z()))
+            return coords[idx]
+        vec_cls.__getitem__ = _vec_getitem
+    if not hasattr(vec_cls, "to_list"):
+        vec_cls.to_list = lambda self: [float(self.x()), float(self.y()), float(self.z())]
+
+
 class _SafeVspModule(types.ModuleType):
     """ModuleType wrapper over native openvsp that unwraps pure geometry receipt dicts and enriches errors."""
 
     def __init__(self, raw_module: Any):
         super().__init__(getattr(raw_module, "__name__", "openvsp"))
+        _patch_vec3d_sequence_protocol(raw_module)
         object.__setattr__(self, "_raw", raw_module)
         object.__setattr__(self, "_wrapped_cache", {})
         for meta_attr in ("__file__", "__package__", "__path__", "__spec__", "__doc__"):
@@ -193,6 +212,9 @@ class _SafeVspModule(types.ModuleType):
         def _safe_call(*call_args: Any, **call_kwargs: Any) -> Any:
             clean_args = tuple(_unwrap_vsp_arg(a) for a in call_args)
             clean_kwargs = {k: _unwrap_vsp_arg(v) for k, v in call_kwargs.items()}
+            if name == "GetUWTess01" and len(clean_args) == 2 and not clean_kwargs:
+                # Match 2-arg convenience calls by filling default u/w tessellation counts (0, 0).
+                clean_args = (clean_args[0], clean_args[1], 0, 0)
             try:
                 return attr(*clean_args, **clean_kwargs)
             except TypeError as exc:
@@ -203,7 +225,10 @@ class _SafeVspModule(types.ModuleType):
                     else:
                         arg_desc.append(f"arg#{idx + 1}={type(a).__name__}")
                 detail = f" [called vsp.{name}({', '.join(arg_desc)})]" if arg_desc else ""
-                raise TypeError(f"{exc}{detail}") from exc
+                doc = getattr(attr, "__doc__", None) or ""
+                sig_line = doc.strip().splitlines()[0][:180] if doc.strip() else ""
+                sig_note = f" | Signature: {sig_line}" if sig_line else ""
+                raise TypeError(f"{exc}{detail}{sig_note}") from exc
 
         _safe_call.__name__ = name
         _safe_call.__qualname__ = f"openvsp.{name}"
@@ -327,9 +352,13 @@ def run_python(snapshot_path: Path, args: dict[str, Any], workdir: Path) -> dict
                     "traceback": tb_short,
                 },
                 next_action=(
-                    f"Edit line {line_no} ({code_line}) with fs_write(action='edit', ...) and re-run run_python to fix {type(exc).__name__}."
-                    if line_no
-                    else f"Fix {type(exc).__name__} in your OpenVSP Python script using the diagnostic/traceback."
+                    f"Edit line {line_no} ({code_line}) in {args.get('script_path')} with fs_write(action='edit', ...) and re-run run_python to fix {type(exc).__name__}."
+                    if (line_no and args.get("script_path"))
+                    else (
+                        f"Fix line {line_no} ({code_line}) directly in your inline run_python `code` argument and retry."
+                        if line_no
+                        else f"Fix {type(exc).__name__} in your OpenVSP Python script using the diagnostic/traceback."
+                    )
                 ),
             ) from exc
     finally:

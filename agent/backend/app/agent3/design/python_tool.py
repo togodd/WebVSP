@@ -498,6 +498,7 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
                 "code": effective_code,
                 "model_name": tools.snapshot_label(source),
                 "max_solver_launches": args.max_solver_launches,
+                **({"script_path": args.script_path} if args.script_path else {}),
                 **({"components": components} if components else {}),
             },
             PythonReceipt,

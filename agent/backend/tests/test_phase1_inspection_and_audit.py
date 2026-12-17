@@ -203,3 +203,32 @@ def test_api_hint_ignores_short_names_and_handles_vspkit_errors(monkeypatch):
     hint = vspkit_inspect.api_hint(TypeError("add_wing() missing 1 required positional argument: 'area'"))
     assert "vk.add_wing(name, span, area)" in hint
     importlib.invalidate_caches()
+
+
+def test_safe_vsp_module_vec3d_sequence_and_getuwtess01_2arg(monkeypatch):
+    import types
+    monkeypatch.setitem(sys.modules, "openvsp", types.SimpleNamespace())
+    from native_worker.ops_model import _SafeVspModule
+
+    class FakeVec3d:
+        def __init__(self, x, y, z):
+            self._x, self._y, self._z = x, y, z
+        def x(self): return self._x
+        def y(self): return self._y
+        def z(self): return self._z
+
+    seen = []
+    def fake_tess(gid, surf, u, w):
+        seen.append((gid, surf, u, w))
+        return "ok"
+
+    raw = types.SimpleNamespace(__name__="openvsp", vec3d=FakeVec3d, GetUWTess01=fake_tess)
+    safe = _SafeVspModule(raw)
+    v = safe.vec3d(1.0, 2.0, 3.0)
+    assert len(v) == 3
+    assert list(v) == [1.0, 2.0, 3.0]
+    assert v[1] == 2.0
+    assert v.to_list() == [1.0, 2.0, 3.0]
+    assert safe.GetUWTess01("g1", 0) == "ok"
+    assert seen == [("g1", 0, 0, 0)]
+
