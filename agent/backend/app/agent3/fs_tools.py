@@ -743,6 +743,7 @@ def execute_fs_write(runtime: Any, project_id: str, raw_args: dict[str, Any], *,
 
         try:
             repl_ref = args.replacement_base_ref
+            base_geom_count: int | None = None
             if not repl_ref:
                 cand = runtime.state.database.get_artifact(args.candidate_ref)
                 if cand is not None and cand.project_id == project_id:
@@ -750,6 +751,19 @@ def execute_fs_write(runtime: Any, project_id: str, raw_args: dict[str, Any], *,
                     if not snap_res.ok or not isinstance(snap_res.data, dict) or not snap_res.data.get("base_ref"):
                         return snap_res
                     repl_ref = str(snap_res.data["base_ref"])
+                    raw_gc = snap_res.data.get("geometry_count")
+                    if isinstance(raw_gc, int) and not isinstance(raw_gc, bool):
+                        base_geom_count = raw_gc
+            elif getattr(runtime, "_apply_live_requires_blank_base", False):
+                base_art = runtime.state.database.get_artifact(repl_ref)
+                raw_gc = (base_art.metadata or {}).get("geometry_count") if base_art is not None else None
+                if isinstance(raw_gc, int) and not isinstance(raw_gc, bool):
+                    base_geom_count = raw_gc
+            if getattr(runtime, "_apply_live_requires_blank_base", False) and base_geom_count != 0:
+                raise ToolError(
+                    "The live canvas is no longer blank; request user approval before replacing the current model.",
+                    code="APPROVAL_REQUIRED",
+                )
             res = design_tools.apply(
                 ApplyCandidate(
                     candidate_ref=args.candidate_ref,

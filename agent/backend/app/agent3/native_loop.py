@@ -216,6 +216,7 @@ class NativeRuntime(Runtime):
         self._executor = build_engine_executor(self)
         self._browser_executor = self._executor.browser
         self._live_canvas_blank = False
+        self._apply_live_requires_blank_base = False
         self._live_applied_runs: set[str] = set()
 
     @property
@@ -241,6 +242,43 @@ class NativeRuntime(Runtime):
         if self.has_live_browser():
             return True
         return bool(self._executor.native is not None and self._executor.mode in {"native", "auto"})
+
+    def _refresh_live_canvas_blank(
+        self,
+        run_id: str,
+        browser_context: dict[str, Any] | None,
+        ui_context: dict[str, Any] | None,
+    ) -> bool:
+        """Re-verify with the bound live browser that the canvas is still provably blank right now."""
+        if (
+            not self._live_canvas_blank
+            or run_id in self._live_applied_runs
+            or not self.has_live_browser()
+            or (isinstance(ui_context, dict) and ui_context.get("dirty") is True)
+        ):
+            self._live_canvas_blank = False
+            return False
+        try:
+            from app.agent3.design.live_contracts import BrowserModel
+
+            raw = self.browser_call("engineering_model_inspect", {})
+            model = BrowserModel.model_validate(raw)
+        except Exception:  # noqa: BLE001 - fail closed into approval on any live-check failure
+            self._live_canvas_blank = False
+            return False
+        if len(model.geometries) != 0:
+            self._live_canvas_blank = False
+            return False
+        if isinstance(browser_context, dict):
+            bc_epoch = browser_context.get("model_epoch")
+            if isinstance(bc_epoch, str) and bc_epoch and model.identity.modelEpoch != bc_epoch:
+                self._live_canvas_blank = False
+                return False
+            bc_rev = browser_context.get("model_revision")
+            if isinstance(bc_rev, int) and not isinstance(bc_rev, bool) and model.context.engineRevision != bc_rev:
+                self._live_canvas_blank = False
+                return False
+        return True
 
     def browser_call(self, api: str, args: dict[str, Any]):
         return self._browser_executor.request(api, args)
@@ -730,6 +768,7 @@ class NativeRuntime(Runtime):
                     registry,
                     token,
                     ui_context=ui_context,
+                    browser_context=browser_context,
                 )
                 if paused:
                     return
@@ -900,6 +939,7 @@ class NativeRuntime(Runtime):
                     registry,
                     token,
                     ui_context=ui_context,
+                    browser_context=browser_context,
                 )
                 if paused:
                     return
@@ -919,6 +959,7 @@ class NativeRuntime(Runtime):
             self._fail_run(thread, run, error)
         finally:
             self._live_canvas_blank = False
+            self._apply_live_requires_blank_base = False
             active_audit_sink.reset(audit_tok)
 
     def _execute_dangling_tools(
@@ -929,6 +970,7 @@ class NativeRuntime(Runtime):
         token: Any,
         *,
         ui_context: dict[str, Any] | None,
+        browser_context: dict[str, Any] | None = None,
     ) -> bool:
         """Execute remaining unanswered tool calls from the latest assistant turn. Returns True if paused."""
         pending = self.store.dangling_tool_calls(thread.id)
@@ -981,6 +1023,13 @@ class NativeRuntime(Runtime):
                 self.store.append_event(thread.id, "run_state", {"status": "waiting_question"}, run.id)
                 return True
 
+            is_apply_live_call = (
+                tc_name == "fs_write"
+                and str(tc_args.get("action") or "").strip().lower() == "apply_live"
+            )
+            if is_apply_live_call and self._live_canvas_blank:
+                self._refresh_live_canvas_blank(run.id, browser_context, ui_context)
+
             decision, reason = evaluate_policy(
                 self.store,
                 thread.project_id,
@@ -1019,11 +1068,27 @@ class NativeRuntime(Runtime):
                 self.store.append_event(thread.id, "run_state", {"status": "waiting_approval"}, run.id)
                 return True
 
+            requires_blank_base = bool(
+                is_apply_live_call
+                and self._live_canvas_blank
+                and evaluate_policy(
+                    self.store,
+                    thread.project_id,
+                    thread.id,
+                    tc_name,
+                    tc_args,
+                    live_canvas_blank=False,
+                )[0] == "ask"
+            )
             tool_ctx_tok = active_tool_call.set((tc_id, tc_name))
+            self._apply_live_requires_blank_base = requires_blank_base
             try:
                 result = registry.execute(ToolCall(id=tc_id, name=tc_name, arguments=tc_args), thread.id)
             finally:
+                self._apply_live_requires_blank_base = False
                 active_tool_call.reset(tool_ctx_tok)
+            if not result.ok and is_apply_live_call and isinstance(result.data, dict) and result.data.get("code") == "APPROVAL_REQUIRED":
+                self._live_canvas_blank = False
             if token.is_set() or not self.store.can_dispatch(thread.id, run.id):
                 raise Cancelled("cancelled during tool execution")
 
