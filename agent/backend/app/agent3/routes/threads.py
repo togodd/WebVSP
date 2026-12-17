@@ -56,6 +56,24 @@ def _serialize_thread(state, store, thread) -> dict[str, Any]:
     return data
 
 
+def _tx_provider_lookup(connection):
+    def _lookup(pid: str) -> dict[str, Any] | None:
+        row = connection.execute("SELECT * FROM a3_providers WHERE id = ?", (pid,)).fetchone()
+        return dict(row) if row else None
+
+    return _lookup
+
+
+def _tx_active_default_lookup(connection):
+    def _lookup() -> dict[str, Any] | None:
+        row = connection.execute(
+            "SELECT active_provider_id, model FROM a3_provider WHERE id = 1"
+        ).fetchone()
+        return dict(row) if row else None
+
+    return _lookup
+
+
 def _prepare_run_snapshot_in_tx(
     state,
     store,
@@ -72,22 +90,12 @@ def _prepare_run_snapshot_in_tx(
         reasoning_effort=thread_row.get("reasoning_effort"),
     )
 
-    def _lookup_provider(pid: str) -> dict[str, Any] | None:
-        row = connection.execute("SELECT * FROM a3_providers WHERE id = ?", (pid,)).fetchone()
-        return dict(row) if row else None
-
-    def _lookup_active_default() -> dict[str, Any] | None:
-        row = connection.execute(
-            "SELECT active_provider_id, model FROM a3_provider WHERE id = 1"
-        ).fetchone()
-        return dict(row) if row else None
-
     cfg, err_code, err_msg = resolve_thread_binding(
         state,
         store,
         fresh_thread,
-        provider_lookup=_lookup_provider,
-        active_default_lookup=_lookup_active_default,
+        provider_lookup=_tx_provider_lookup(connection),
+        active_default_lookup=_tx_active_default_lookup(connection),
     )
     if err_code is not None:
         if err_code == "NO_MODEL_CONFIGURED" and callable(getattr(state, "a3native_client_override", None)):
@@ -123,18 +131,25 @@ def build_router() -> APIRouter:
         state, store = ctx(request)
         if state.database.get_project(body.project_id) is None:
             raise HTTPException(status_code=404, detail="project not found")
-        cur_cfg, err_code, _ = resolve_thread_binding(state, store, None)
-        init_pid: str | None = None
-        init_mid: str | None = None
-        if err_code is None and cur_cfg is not None and cur_cfg.model:
-            init_pid = cur_cfg.provider_id or (FIXED_PROVIDER_ID if state.a3provider_fixed else None)
-            init_mid = cur_cfg.model
+
+        def _resolve_initial_binding(connection) -> tuple[str | None, str | None]:
+            cur_cfg, err_code, _ = resolve_thread_binding(
+                state,
+                store,
+                None,
+                provider_lookup=_tx_provider_lookup(connection),
+                active_default_lookup=_tx_active_default_lookup(connection),
+            )
+            if err_code is None and cur_cfg is not None and cur_cfg.model:
+                pid = cur_cfg.provider_id or (FIXED_PROVIDER_ID if state.a3provider_fixed else None)
+                return pid, cur_cfg.model
+            return None, None
+
         thread = store.create_thread(
             body.project_id,
             body.title,
-            provider_id=init_pid,
-            model_id=init_mid,
             reasoning_effort="default",
+            resolve_binding=_resolve_initial_binding,
         )
         return _serialize_thread(state, store, thread)
 
@@ -240,65 +255,87 @@ def build_router() -> APIRouter:
         thread_id: str, body: ThreadUpdate, request: Request
     ) -> dict[str, Any]:
         state, store = ctx(request)
-        existing = store.get_thread(thread_id)
-        if existing is None:
-            raise HTTPException(status_code=404, detail="thread not found")
         set_binding = body.provider_id is not None or body.model_id is not None
-        next_pid: str | None = None
-        next_mid: str | None = None
-        next_effort: str | None = body.reasoning_effort
-        if set_binding:
-            next_pid = (body.provider_id or "").strip()
-            next_mid = (body.model_id or "").strip()
-            if state.a3provider_fixed:
-                cur_cfg = state.llm.config
-                expected_pid = cur_cfg.provider_id or FIXED_PROVIDER_ID
-                if (
-                    existing.provider_id == IMPORTED_PROVIDER_SENTINEL
-                    and cur_cfg.configured
-                    and next_pid == expected_pid
-                    and next_mid == cur_cfg.model
-                ):
-                    raw_eff = body.reasoning_effort if body.reasoning_effort is not None else existing.reasoning_effort
-                    next_effort = clamp_reasoning_effort(raw_eff, next_mid, cur_cfg.thinking_protocol)
+
+        def _prepare_update_in_tx(
+            connection, fresh_row: dict[str, Any]
+        ) -> tuple[str | None, str | None, str | None]:
+            next_pid: str | None = None
+            next_mid: str | None = None
+            next_effort: str | None = body.reasoning_effort
+            if set_binding:
+                next_pid = (body.provider_id or "").strip()
+                next_mid = (body.model_id or "").strip()
+                if state.a3provider_fixed:
+                    cur_cfg = state.llm.config
+                    expected_pid = cur_cfg.provider_id or FIXED_PROVIDER_ID
+                    if (
+                        fresh_row.get("provider_id") == IMPORTED_PROVIDER_SENTINEL
+                        and cur_cfg.configured
+                        and next_pid == expected_pid
+                        and next_mid == cur_cfg.model
+                    ):
+                        raw_eff = (
+                            body.reasoning_effort
+                            if body.reasoning_effort is not None
+                            else fresh_row.get("reasoning_effort")
+                        )
+                        next_effort = clamp_reasoning_effort(raw_eff, next_mid, cur_cfg.thinking_protocol)
+                    else:
+                        raise HTTPException(
+                            status_code=409,
+                            detail={"code": "FIXED_PROVIDER", "message": "当前部署已固定模型与网关。"},
+                        )
                 else:
-                    raise HTTPException(
-                        status_code=409,
-                        detail={"code": "FIXED_PROVIDER", "message": "当前部署已固定模型与网关。"},
+                    if not next_pid or not next_mid:
+                        raise HTTPException(
+                            status_code=422,
+                            detail={"code": "INVALID_MODEL_BINDING", "message": "请同时指定网关与模型。"},
+                        )
+                    row = _tx_provider_lookup(connection)(next_pid)
+                    err_code, err_msg = validate_provider_model(row, next_mid, subject="目标模型")
+                    if err_code is not None:
+                        raise HTTPException(
+                            status_code=422,
+                            detail={"code": err_code, "message": err_msg or "目标模型不可用。"},
+                        )
+                    assert row is not None
+                    proto = normalize_thinking_protocol(row.get("thinking_protocol"))
+                    raw_eff = (
+                        body.reasoning_effort
+                        if body.reasoning_effort is not None
+                        else fresh_row.get("reasoning_effort")
                     )
-            else:
-                if not next_pid or not next_mid:
-                    raise HTTPException(
-                        status_code=422,
-                        detail={"code": "INVALID_MODEL_BINDING", "message": "请同时指定网关与模型。"},
-                    )
-                row = store.get_provider(next_pid)
-                err_code, err_msg = validate_provider_model(row, next_mid, subject="目标模型")
-                if err_code is not None:
-                    raise HTTPException(
-                        status_code=422,
-                        detail={"code": err_code, "message": err_msg or "目标模型不可用。"},
-                    )
-                assert row is not None
-                proto = normalize_thinking_protocol(row.get("thinking_protocol"))
-                raw_eff = body.reasoning_effort if body.reasoning_effort is not None else existing.reasoning_effort
-                next_effort = clamp_reasoning_effort(raw_eff, next_mid, proto)
-        elif body.reasoning_effort is not None:
-            cur_cfg, _, _ = resolve_thread_binding(state, store, existing)
-            if cur_cfg is not None and cur_cfg.model:
-                next_effort = clamp_reasoning_effort(
-                    body.reasoning_effort, cur_cfg.model, cur_cfg.thinking_protocol
+                    next_effort = clamp_reasoning_effort(raw_eff, next_mid, proto)
+            elif body.reasoning_effort is not None:
+                fresh_thread = SimpleNamespace(
+                    id=fresh_row["id"],
+                    provider_id=fresh_row.get("provider_id"),
+                    model_id=fresh_row.get("model_id"),
+                    reasoning_effort=fresh_row.get("reasoning_effort"),
                 )
-            else:
-                next_effort = "default"
+                cur_cfg, _, _ = resolve_thread_binding(
+                    state,
+                    store,
+                    fresh_thread,
+                    provider_lookup=_tx_provider_lookup(connection),
+                    active_default_lookup=_tx_active_default_lookup(connection),
+                )
+                if cur_cfg is not None and cur_cfg.model:
+                    next_effort = clamp_reasoning_effort(
+                        body.reasoning_effort, cur_cfg.model, cur_cfg.thinking_protocol
+                    )
+                else:
+                    next_effort = "default"
+            return next_pid, next_mid, next_effort
+
         try:
             thread = store.update_thread(
                 thread_id,
                 title=body.title.strip() if body.title is not None else None,
-                provider_id=next_pid,
-                model_id=next_mid,
-                reasoning_effort=next_effort,
+                reasoning_effort=body.reasoning_effort,
                 set_binding=set_binding,
+                prepare_in_tx=_prepare_update_in_tx if (set_binding or body.reasoning_effort is not None) else None,
             )
         except RunEnqueueConflict as error:
             raise HTTPException(

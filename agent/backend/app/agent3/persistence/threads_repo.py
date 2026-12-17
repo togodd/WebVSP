@@ -26,16 +26,20 @@ class ThreadsRepo:
         provider_id: str | None = None,
         model_id: str | None = None,
         reasoning_effort: str | None = None,
+        resolve_binding: Callable[[sqlite3.Connection], tuple[str | None, str | None]] | None = None,
     ) -> Thread:
-        thread = Thread(
-            project_id=project_id,
-            title=title,
-            provider_id=provider_id,
-            model_id=model_id,
-            reasoning_effort=reasoning_effort,
-        )
         now = utcnow().isoformat()
-        with self._connect() as connection:
+        with closing(self._connect(load_vec=False)) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if resolve_binding is not None:
+                provider_id, model_id = resolve_binding(connection)
+            thread = Thread(
+                project_id=project_id,
+                title=title,
+                provider_id=provider_id,
+                model_id=model_id,
+                reasoning_effort=reasoning_effort,
+            )
             connection.execute(
                 "INSERT INTO a3_threads (id, project_id, title, status, last_seq, created_at, updated_at,"
                 " provider_id, model_id, reasoning_effort)"
@@ -101,13 +105,24 @@ class ThreadsRepo:
         model_id: str | None = None,
         reasoning_effort: str | None = None,
         set_binding: bool = False,
+        prepare_in_tx: Callable[
+            [sqlite3.Connection, dict[str, Any]],
+            tuple[str | None, str | None, str | None],
+        ]
+        | None = None,
     ) -> Thread | None:
-        """Atomically update thread metadata; rejects model/reasoning changes while a run is active."""
+        """Atomically validate & update thread metadata inside BEGIN IMMEDIATE.
+
+        Rejects model/reasoning changes while a run is active, and when `prepare_in_tx` is
+        supplied, runs provider/model validation inside the same SQLite write transaction so a
+        concurrent gateway deletion cannot slip between validation and persistence.
+        """
         changing_exec = set_binding or reasoning_effort is not None
         with closing(self._connect(load_vec=False)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
-                "SELECT t.status AS phase, r.status AS owner"
+                "SELECT t.id, t.provider_id, t.model_id, t.reasoning_effort,"
+                " t.status AS phase, r.status AS owner"
                 " FROM a3_threads t LEFT JOIN a3_runs r ON t.active_run_id = r.id"
                 " WHERE t.id = ?",
                 (thread_id,),
@@ -122,6 +137,8 @@ class ThreadsRepo:
                     "THREAD_RUNNING",
                     "当前会话仍有活跃或待审批任务，请等待完成或停止后再切换模型。",
                 )
+            if prepare_in_tx is not None:
+                provider_id, model_id, reasoning_effort = prepare_in_tx(connection, dict(row))
             clauses: list[str] = ["updated_at = ?"]
             params: list[Any] = [utcnow().isoformat()]
             if title is not None:

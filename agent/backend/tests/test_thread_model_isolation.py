@@ -1132,3 +1132,129 @@ def test_legacy_or_imported_assistant_without_identity_resets_token_baseline(
     finally:
         gw_b.shutdown()
         gw_b.server_close()
+
+
+def test_create_and_patch_thread_binding_serialize_against_concurrent_provider_delete(
+    tmp_path: Path, monkeypatch
+):
+    """P1-1 (round 3): POST /threads and PATCH /threads/{id} resolve & validate inside BEGIN IMMEDIATE,
+    so a concurrent DELETE /providers/{id} can NEVER leave a thread bound to a deleted gateway ID
+    that silently routes history to a later recreated non-default gateway reusing that ID."""
+    import sqlite3
+    from concurrent.futures import ThreadPoolExecutor
+
+    _clear_llm_env(monkeypatch)
+    gw_a, seen_a = _start_sse_gateway("A_ORIG")
+    gw_b, seen_b = _start_sse_gateway("B_REUSED")
+    url_a = f"http://127.0.0.1:{gw_a.server_port}/v1"
+    url_b = f"http://127.0.0.1:{gw_b.server_port}/v1"
+    try:
+        root = tmp_path / "create_patch_delete_tx"
+        app = create_app(Settings(root))
+        with TestClient(app) as client:
+            store = app.state.agent.a3store
+            pid = client.post("/api/projects", json={"name": "Tx Bind"}).json()["id"]
+            assert client.put(
+                "/api/agent3/providers/gw_keep",
+                json={
+                    "name": "GW Keep",
+                    "base_url": url_a,
+                    "default_model": "keep-model",
+                    "enabled": True,
+                    "activate": False,
+                    "models": [{"id": "keep-model", "context_window": 131072}],
+                },
+            ).status_code == 200
+            assert client.put(
+                "/api/agent3/providers/gw_a",
+                json={
+                    "name": "GW A",
+                    "base_url": url_a,
+                    "default_model": "qwen3",
+                    "enabled": True,
+                    "activate": True,
+                    "models": [{"id": "qwen3", "context_window": 131072}],
+                },
+            ).status_code == 200
+
+            # Seed an existing thread bound to gw_keep with private history that must NEVER leak to gw_b.
+            t_existing = client.post("/api/agent3/threads", json={"project_id": pid, "title": "Existing"}).json()
+            assert client.patch(
+                f"/api/agent3/threads/{t_existing['id']}",
+                json={"provider_id": "gw_keep", "model_id": "keep-model"},
+            ).status_code == 200
+            store.append_message(t_existing["id"], "user", "history for the original gateway")
+            store.append_message(t_existing["id"], "assistant", "original reply")
+
+            # Hold a real SQLite BEGIN IMMEDIATE write lock that deletes gw_a + clears a3_provider,
+            # launch BOTH POST /threads and PATCH /threads/{t_existing} concurrently so they block
+            # on BEGIN IMMEDIATE, then commit the DELETE!
+            blocker = sqlite3.connect(str(store.path), timeout=30.0)
+            blocker.execute("BEGIN IMMEDIATE")
+            blocker.execute("DELETE FROM a3_providers WHERE id = 'gw_a'")
+            blocker.execute("DELETE FROM a3_provider WHERE id = 1")
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                fut_create = pool.submit(
+                    lambda: client.post("/api/agent3/threads", json={"project_id": pid, "title": "During Delete"})
+                )
+                fut_patch = pool.submit(
+                    lambda: client.patch(
+                        f"/api/agent3/threads/{t_existing['id']}",
+                        json={"provider_id": "gw_a", "model_id": "qwen3"},
+                    )
+                )
+                time.sleep(0.15)
+                blocker.commit()
+                blocker.close()
+                res_create = fut_create.result(timeout=10)
+                res_patch = fut_patch.result(timeout=10)
+
+            # 1) POST /threads saw deleted default inside BEGIN IMMEDIATE -> created UNBOUND, never latched gw_a.
+            assert res_create.status_code == 200, res_create.text
+            created_thread = res_create.json()
+            assert created_thread["provider_id"] is None and created_thread["model_id"] is None
+
+            # 2) PATCH /threads/{id} saw deleted gw_a inside BEGIN IMMEDIATE -> rejected 422, kept gw_keep!
+            assert res_patch.status_code == 422, res_patch.text
+            assert res_patch.json()["detail"]["code"] == "MODEL_BINDING_UNAVAILABLE"
+            after_patch = client.get(f"/api/agent3/threads/{t_existing['id']}").json()["thread"]
+            assert after_patch["provider_id"] == "gw_keep"
+            assert after_patch["model_id"] == "keep-model"
+
+            # 3) Recreate gw_a pointing to a DIFFERENT endpoint gw_b with activate=False (NOT default).
+            assert client.put(
+                "/api/agent3/providers/gw_a",
+                json={
+                    "name": "GW B Reused",
+                    "base_url": url_b,
+                    "default_model": "qwen3",
+                    "enabled": True,
+                    "activate": False,
+                    "models": [{"id": "qwen3", "context_window": 16384}],
+                },
+            ).status_code == 200
+
+        # 4) Reopen DB after restart: neither thread routes to recreated gw_b!
+        reopened = create_app(Settings(root))
+        with TestClient(reopened) as client2:
+            r_new = client2.post(
+                f"/api/agent3/threads/{created_thread['id']}/turns",
+                json={"text": "after restart on created"},
+            )
+            assert r_new.status_code == 422
+            assert len(seen_b) == 0
+
+            r_exist = client2.post(
+                f"/api/agent3/threads/{t_existing['id']}/turns",
+                json={"text": "after restart on existing"},
+            )
+            assert r_exist.status_code == 202
+            assert _wait_thread_idle(client2, t_existing["id"])["thread"]["status"] == "idle"
+            assert len(seen_b) == 0
+            assert len(seen_a) >= 1
+    finally:
+        gw_a.shutdown()
+        gw_a.server_close()
+        gw_b.shutdown()
+        gw_b.server_close()

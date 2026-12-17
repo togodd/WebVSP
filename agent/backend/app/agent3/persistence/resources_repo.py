@@ -29,7 +29,8 @@ class ResourcesRepo:
     def delete_provider(self, provider_id: str) -> bool:
         from app.agent3.provider_config import DELETED_PROVIDER_SENTINEL
 
-        with self._connect() as connection:
+        with closing(self._connect(load_vec=False)) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
             cursor = connection.execute("DELETE FROM a3_providers WHERE id=?", (provider_id,))
             if cursor.rowcount > 0:
                 # Permanently detach threads bound to the deleted gateway so reusing the ID later
