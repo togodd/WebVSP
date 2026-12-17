@@ -263,6 +263,20 @@ def normalize_taxonomy_fields(data: Any) -> Any:
             if out is None:
                 out = dict(data)
             out[field] = mapped
+    eng_raw = (out if out is not None else data).get("engine_type")
+    if isinstance(eng_raw, str):
+        eng_tok = _canonical_token(eng_raw)
+        mapped_eng: str | None = eng_raw
+        if eng_tok in {"", "none", "electric", "electric_prop", "ducted_fan", "electric_motor", "motor", "battery", "unpowered", "glider"}:
+            mapped_eng = None
+        elif eng_tok in {"turbofan", "turbojet", "turbojet_afterburner", "afterburning_turbofan", "afterburning_turbojet"}:
+            mapped_eng = "jet"
+        elif eng_tok in {"piston_prop", "recipro", "reciprocating"}:
+            mapped_eng = "piston"
+        if mapped_eng != eng_raw:
+            if out is None:
+                out = dict(data)
+            out["engine_type"] = mapped_eng
     return out if out is not None else data
 
 _NO_HTAIL_TOPOLOGIES = frozenset({"tailless_flying_wing", "bwb", "vtail_ucav", "rotary_wing"})

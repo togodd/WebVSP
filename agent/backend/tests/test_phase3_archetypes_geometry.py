@@ -278,3 +278,27 @@ def test_ops_vspaero_trim_isolates_elevon_over_elevon_roll(monkeypatch, tmp_path
             stability=False,
         )
     assert active_flags == {"grp_0": 1.0, "grp_1": 0.0}
+
+
+def test_electric_engine_type_coerced_to_none_in_performance():
+    from app.agent3.ledger.contracts_physics import PerformanceSpec
+
+    spec = PerformanceSpec.model_validate(
+        {
+            "aircraft_class": "uav",
+            "propulsion_type": "electric",
+            "engine_type": "ducted_fan",
+            "airframe_topology": "tailsitter_wing",
+            "vtol_mode": "tailsitter_ducted",
+            "propulsion_architecture": "ducted_fan",
+            "mtow_kg": 18.0,
+            "sref_m2": 0.8,
+            "aspect_ratio": 9.8,
+            "cd0": 0.03,
+            "oswald_e": 0.8,
+            "cl_max": 1.2,
+            "cruise_altitude_m": 0.0,
+            "v_cruise_m_s": 24.0,
+        }
+    )
+    assert spec.engine_type is None

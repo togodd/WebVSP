@@ -346,6 +346,7 @@ def configure_vspaero(mode=None, **values):
             if value < lower or value > upper:
                 raise ValueError(f'VSPAERO {name}={value} is outside native limits {lower}..{upper}')
     set_keys = ('GeomSet', 'ThinGeomSet')
+    excluded_disks = []
     if requests.keys() & set(set_keys):
         needed = tuple(k for k in set_keys if k not in requests and k not in automatic_sets)
         current = vspaero_settings(needed) if needed else {}
@@ -361,10 +362,12 @@ def configure_vspaero(mode=None, **values):
                 members.update(vsp.GetGeomSetAtIndex(int(index)))
         disk_geoms = {vsp.GetActuatorDiskGeomID(disk) for disk in vsp.GetActuatorDiskIDVec()}
         excluded = disk_geoms - members
-        if excluded:
+        if excluded and not explicit_sets:
             names = ', '.join(sorted(vsp.GetGeomName(geom) for geom in excluded))
             raise ValueError(f'VSPAERO set selection would remove existing actuator disks: {names}. '
                              'Include their geometries in an explicit analysis set.')
+        if excluded:
+            excluded_disks = sorted(vsp.GetGeomName(geom) for geom in excluded)
     for key, (name, members) in automatic_sets.items():
         requests[key] = _reserve_vspaero_set(name, members)
     if automatic_sets:
@@ -386,11 +389,13 @@ def configure_vspaero(mode=None, **values):
                            else 'Thick-body parasite drag requires ParasiteDrag; use hybrid for coupling.'),
                 'thin': {'set': requests['ThinGeomSet'], 'geometries': thin},
             }
-    if geometry_sets is not None or excluded_packaging or negative_ids:
+    if geometry_sets is not None or excluded_packaging or negative_ids or excluded_disks:
         geometry_sets = dict(geometry_sets or {'strategy': selected or 'explicit'})
         if excluded_packaging:
             geometry_sets['excluded_packaging'] = excluded_packaging
             geometry_sets['packaging_set'] = pkg_set_idx
+        if excluded_disks:
+            geometry_sets['excluded_actuator_disks'] = excluded_disks
         if negative_ids:
             geometry_sets['negative_volume_geoms'] = sorted(negative_ids)
             geometry_sets['parasite_drag_note'] = (

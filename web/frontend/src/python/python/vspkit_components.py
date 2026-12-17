@@ -1478,8 +1478,6 @@ def add_ducted_rotor(name, duct, diameter, *, mode='blades', blades=3, axial_fra
     throat_diameter = 2*math.sqrt(amin/math.pi)
     diameter = _finite(diameter,'rotor diameter',True)
     if actuator_disk is not None and mode != 'disk': raise ValueError('ActuatorDisk requires mode=disk')
-    if hub_diameter is not None and actuator_disk is None:
-        raise ValueError("hub_diameter on add_ducted_rotor requires mode='disk' with actuator_disk={...}")
     if mode not in {'blades','disk'} or len(clearance_bounds) != 2 or not 0 <= clearance_bounds[0] < clearance_bounds[1]:
         raise ValueError('Invalid rotor mode or radial tip clearance bounds')
     clearance = (throat_diameter-diameter)/2
@@ -1493,7 +1491,7 @@ def add_ducted_rotor(name, duct, diameter, *, mode='blades', blades=3, axial_fra
     # ComputeBORXSecPnt returns the unshifted section in its local XY plane.
     angle = math.radians(_get(geom,'Angle','Design'))
     axial = point[0]*math.cos(angle)-point[1]*math.sin(angle) + _finite(axial_offset, 'axial_offset')
-    prop = add_prop(name,diameter,blades=blades,reverse=reverse)
+    prop = add_prop(name,diameter,blades=blades,reverse=reverse,hub_diameter=hub_diameter)
     rotor = prop['geom_id']
     vsp.SetGeomParent(rotor,geom)
     if vsp.GetGeomParent(rotor) != geom: raise ValueError('Rotor parent differs')
