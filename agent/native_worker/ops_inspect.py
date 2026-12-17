@@ -289,7 +289,7 @@ def _part_summary(geom: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str,
         sym_parts.append("xz")
     if sym_flag & 4:
         sym_parts.append("yz")
-    if sym_rot > 1:
+    if sym_rot > 1 and gtype not in ("PROP", "PROPELLER"):
         sym_parts.append(f"rot_n={sym_rot}")
     out["symmetry"] = ",".join(sym_parts) if sym_parts else "none"
     pm = next((r["value"] for r in rows if r["group"] == "Mass_Props" and r["name"] == "PointMass" and finite(r["value"])), None)

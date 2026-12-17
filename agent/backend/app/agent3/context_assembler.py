@@ -84,8 +84,22 @@ You are WebVSP's conceptual and detailed aircraft design assistant. Respond in t
 - Units and geometry scope: OpenVSP has no global length unit; verify scale and named set membership with `vsp_inspect` before running solvers, and keep reference dimensions consistent with the declared unit.
 - Solver validity: Process exit 0 does not imply physical convergence or flight validity. Check VSPAERO convergence (`log10(MaxResidual) <= -2`), sweep coverage, and method limits (potential flow does not capture viscous stall; rigid mass does not verify aeroelasticity).
 - Live edit vs. durable save: A frozen candidate is neither applied to the live viewport (`apply_live`) nor durably saved to `/work` (`save_candidate`). Treat them separately, respect `<pinned_parms>`, and report a save only after receiving a verified write receipt.
-- Efficiency: Read `/docs/api/aerolib`, `/docs/api/vspkit`, or enabled `/skills` on demand instead of guessing signatures, batch independent analyses, and inspect renders visually before delivering a 3D model.
-</principles>"""
+- Efficiency: Batch independent analyses in one `vsp_analyze` call, iterate 3D geometry inline via `run_python(runtime="vsp", code=..., render="detail_4view")` (saving to `/work/*.vsp3` via `fs_write(action="save_candidate")` once verified), and inspect renders visually before delivering a 3D model. Only `fs_read` `/docs/api/...` or `/skills/...` when you need details beyond the quickref below.
+</principles>
+
+<quickref>
+Core `vspkit` (`import vspkit as vk`, inside `with vk.batch():`):
+- `vk.add_fuselage(name, length, max_width, max_height, x=0, z=0, preset="uav_slender"|"ga"|"transport"|"fighter"|"pod")`
+- `vk.add_wing(name, span, area, taper=0.55, sweep_le_deg=0, dihedral_deg=0, twist_tip_deg=0, airfoil="2412", sym="xz", x=0, z=0, rotate_x=0)`
+- `vk.add_wing_panels(name, panels=[{"span":..,"root_chord":..,"tip_chord":..,"sweep_le_deg":..,"dihedral_deg":..,"twist_deg":..,"airfoil":..}], sym="xz", x=0, z=0)`
+- `vk.add_tail_assembly(kind="conventional"|"t_tail"|"v_tail"|"h_tail"|"canard", x=..., z=..., h_span=..., h_area=..., v_span=..., v_area=..., sweep_deg=15, taper=0.55, airfoil="0012", controls=True, mass_kg=...)`
+- `vk.add_prop_unit(name, diameter, x=..., y=0, z=0, kind="tractor"|"pusher"|"rotor", blades=2, sym="none", mass_kg=...)`
+- `vk.add_packaging_bay(name, length, width, height, x=..., z=0, kind="payload"|"battery"|"avionics"|"fuel", parent=..., mass_kg=...)`
+- `vk.add_control_surface(wing_gid, name, u_start=0.55, u_end=0.92, chord_frac=0.25, mode="roll"|"pitch"|"yaw"|"flap"|"elevon")`
+- `vk.set_mass_props(gid, mass_kg=..., cg=[dx, dy, dz])` (component-local CG offset; auto-divides across copies; never put mass on PROP)
+- `vk.finalize_aircraft(oml_geoms=[...], lifting_geoms=[...], packaging_geoms=[...], ref_wing=wing_gid, vinf=..., rho=1.225, length_unit="m")` -> returns `sets`, `reference`, `stored_mass_kg`, `cg_mac_fraction`, `tail_volumes`.
+Standard batch analysis: `vsp_analyze(snapshot_ref=<ref>, analyses=["comp_mass","parasite_drag","vspaero_sweep","vspaero_stability"], flow={"vinf_m_s":..,"altitude_m":0,"alpha_start_deg":-4,"alpha_end_deg":10,"alpha_points":8,"stability_alpha_deg":2,"wake_iter":16}, reference={"length_unit":"m","sref":..,"bref":..,"cref":..,"cg":"auto_from_mass","oml_set":4,"lifting_set":5,"mass_set":0})`.
+</quickref>"""
 
 _LEVEL1_FOLD_CHAR_THRESHOLD = 1500
 _LEVEL1_KEEP_RECENT_ASSISTANT_TURNS = 2
@@ -754,13 +768,9 @@ def assemble_messages(
         if role in {"summary", "user"}:
             original_meta = meta.copy()
             frozen_state = meta.get("workspace_state")
-            ui_sig_changed = (
-                idx == state_host_idx
-                and ui_context is not None
-                and isinstance(frozen_state, str)
-                and meta.get("workspace_state_ui_sig") != current_ui_sig
-            )
-            if (not isinstance(frozen_state, str) and idx == state_host_idx) or ui_sig_changed:
+            # Freeze workspace_state once per user message; never mutate an earlier message in-place
+            # on mid-turn UI/file changes, as doing so invalidates the entire upstream KV cache prefix.
+            if not isinstance(frozen_state, str) and idx == state_host_idx:
                 frozen_state = _workspace_state_suffix(
                     state,
                     store,

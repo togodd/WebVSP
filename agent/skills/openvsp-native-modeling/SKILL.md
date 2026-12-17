@@ -11,7 +11,7 @@ Use this skill to construct a new 3D aircraft model or retrofit an existing `.vs
 
 ## Discovery and script structure
 
-Inspect built-in components and `vspkit` signatures on demand through `fs_read(path="/docs/api/components", pattern=...)` and `fs_read(path="/docs/api/vspkit", pattern=...)`. Run isolated builds via `run_python(runtime="vsp", snapshot_ref="blank", render="detail_4view")`, or write `/work/build.py` when the user asks for a script or multi-round file iteration.
+Inspect built-in components and `vspkit` signatures on demand through `fs_read(path="/docs/api/components", pattern=...)` and `fs_read(path="/docs/api/vspkit", pattern=...)`. Prefer inline `run_python(runtime="vsp", code=..., snapshot_ref="blank", render="detail_4view")` during build-check-fix iterations (zero workspace write approval friction), then save the verified model with `fs_write(action="save_candidate", ...)`; only write `/work/build.py` when the user asks for a script file (pass `overwrite=true` when replacing an existing file).
 
 Structure parametric build scripts in three blocks:
 
