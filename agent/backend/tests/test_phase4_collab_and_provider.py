@@ -182,3 +182,20 @@ def test_probe_streaming_tool_call_uses_1024_token_budget(monkeypatch):
     assert res["ok"] is True
     assert res["status"] == "passed"
     assert captured.get("max_completion_tokens") == 1024 or captured.get("max_tokens") == 1024
+
+
+def test_fs_read_pattern_supports_pipe_alternation():
+    """fs_read pattern='a|b|c' matches lines containing any alternative token (e.g. /docs/api/aerolib)."""
+    from app.agent3.fs_tools import _format_numbered_slice
+
+    doc = "\n".join([
+        "atmosphere(alt_m, velocity_m_s)",
+        "hover_power(weight_n, disk_area_m2)",
+        "ducted_fan_thrust(power_w, diameter_m)",
+        "wing_loading(mass_kg, area_m2)",
+    ])
+    res = _format_numbered_slice(doc, line_start=1, line_count=50, pattern="hover|duct|propulsion")
+    assert res["matched_lines"] == 2
+    assert "hover_power" in res["content"]
+    assert "ducted_fan_thrust" in res["content"]
+    assert "wing_loading" not in res["content"]

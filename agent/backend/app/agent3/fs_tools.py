@@ -162,8 +162,14 @@ def _format_numbered_slice(text: str, line_start: int, line_count: int, pattern:
     lines = text.splitlines()
     total = len(lines)
     if pattern:
-        needle = pattern.lower()
-        matched = [(idx + 1, ln) for idx, ln in enumerate(lines) if needle in ln.lower()]
+        needles = [tok.strip() for tok in pattern.lower().split("|") if tok.strip()]
+        if not needles:
+            needles = [pattern.lower()]
+        matched = [
+            (idx + 1, ln)
+            for idx, ln in enumerate(lines)
+            if any(needle in ln.lower() for needle in needles)
+        ]
         match_offset = max(0, line_start - 1)
         sliced = matched[match_offset : match_offset + line_count]
         rendered = "\n".join(f"L{ln_no}: {ln}" for ln_no, ln in sliced)

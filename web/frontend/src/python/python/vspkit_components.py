@@ -1070,8 +1070,17 @@ def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='
                 params_eff.setdefault('Super_M', _finite(m_val, 'super_ellipse m', True))
             for se_key, se_val in default_se_params.items():
                 params_eff.setdefault(se_key, _finite(se_val, f'super_ellipse {se_key}', se_key != 'Super_MaxWidthLoc'))
-        elif row_shape == 'rounded_rect' and row.get('radius') is not None:
-            params_eff.setdefault('RoundRectXSec_Radius', _finite(row['radius'], 'rounded_rect radius'))
+        elif row_shape == 'rounded_rect':
+            max_r = 0.45 * min(row['width'], row['height'])
+            if row.get('radius') is not None:
+                req_r = _finite(row['radius'], 'rounded_rect radius')
+                params_eff.setdefault('RoundRectXSec_Radius', min(max(0.0, req_r), max_r) if max_r > 0 else 0.0)
+            elif 'RoundRectXSec_Radius' in params_eff:
+                req_r = _finite(params_eff['RoundRectXSec_Radius'], 'rounded_rect radius')
+                params_eff['RoundRectXSec_Radius'] = min(max(0.0, req_r), max_r) if max_r > 0 else 0.0
+            else:
+                # OpenVSP defaults RoundRectXSec_Radius to 0.2 m, which inverts/collapses sections < 0.4 m.
+                params_eff['RoundRectXSec_Radius'] = min(0.2, 0.15 * min(row['width'], row['height']))
         for key, value in params_eff.items():
             _write(section, key, value)
         if kind == 'FUSELAGE':

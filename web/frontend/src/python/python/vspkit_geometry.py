@@ -873,6 +873,17 @@ def add_fuselage(name, length, max_width=None, max_height=None, x=0.0, y=0.0, z=
                 _write_parm(_parm(section, 'ZLocPercent', 'XSec'), row['z'] / length)
             if shape_key != 'point':
                 _api("SetXSecWidthHeight")(section, row['width'], row['height'])
+                if shape_key == 'rounded_rect':
+                    max_r = 0.45 * min(row['width'], row['height'])
+                    req_r = row.get('radius')
+                    eff_r = (
+                        min(max(0.0, float(req_r)), max_r)
+                        if req_r is not None
+                        else min(0.2, 0.15 * min(row['width'], row['height']))
+                    )
+                    r_pid = _api("FindParm")(section, 'RoundRectXSec_Radius', 'XSecCurve')
+                    if r_pid:
+                        _write_parm(r_pid, eff_r)
                 got_w, got_h = vsp.GetXSecWidth(section), vsp.GetXSecHeight(section)
                 if not math.isclose(got_w, row['width'], rel_tol=1e-4, abs_tol=1e-5) or not math.isclose(got_h, row['height'], rel_tol=1e-4, abs_tol=1e-5):
                     raise ValueError(
