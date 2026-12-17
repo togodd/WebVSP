@@ -479,9 +479,17 @@ export function projectConversationTurns(input: {
       }
     }
 
-    // Splice anchored ephemeral reasoning snapshots that belong to this turn
+    // Splice anchored ephemeral reasoning snapshots that belong to this turn,
+    // skipping any snapshot already persisted as a durable reasoning step.
+    const durableThinkingTexts = new Set(
+      processSteps
+        .filter((s): s is Extract<ProcessStep, { kind: 'thinking' }> => s.kind === 'thinking')
+        .map((s) => s.text.trim()),
+    )
     for (const snap of reasoningSnapshots) {
       if (snap.anchorSeq >= turnMinSeq && snap.anchorSeq < turnMaxSeq) {
+        const snapText = snap.text.trim()
+        if (snapText && durableThinkingTexts.has(snapText)) continue
         processSteps.push({
           kind: 'thinking',
           id: snap.id,

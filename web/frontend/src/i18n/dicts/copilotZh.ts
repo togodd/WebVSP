@@ -142,6 +142,7 @@ export const COPILOT_ZH: Record<keyof typeof COPILOT_EN, string> = {
   'card.approval.applyLive.candidateFallback': '当前选中的候选模型',
   'card.approval.applyLive.changes': '将修改 {components} 个部件中的 {parameters} 个参数。',
   'card.approval.applyLive.approve': '仅这一次应用',
+  'card.approval.preview3d': '3D 预览',
   'card.approval.reasonPlaceholder': '拒绝原因（选填）…',
   'card.approval.reject': '拒绝并改向',
   'card.approval.approve': '仅批准这一次',

@@ -187,7 +187,9 @@ export function buildDraftCapturePatch(
   const runId = draft.runId
   const patch: { reasoningSnapshots?: ReasoningSnapshot[]; partialStopTexts?: PartialStopText[] } = {}
 
-  const trimmedReasoning = draft.reasoning.trim()
+  const supersededByDurableReasoning =
+    trigger.kind === 'durable' && trigger.event.type === 'reasoning'
+  const trimmedReasoning = supersededByDurableReasoning ? '' : draft.reasoning.trim()
   if (trimmedReasoning) {
     const durationMs = Math.max(0, now - (draft.reasoningStartedAt ?? draft.startedAt))
     const duplicate = state.reasoningSnapshots.some(

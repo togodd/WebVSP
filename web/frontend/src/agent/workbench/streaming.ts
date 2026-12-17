@@ -54,7 +54,19 @@ export function bufferStreamingDraft(
   return {
     clear: () => clear({ kind: 'manual' }),
     onDurable(event: A3Event) {
-      if (event.thread_id === threadId && closesDraft(event)) {
+      if (event.thread_id !== threadId) return
+      if (event.type === 'reasoning') {
+        if (draft && draft.reasoning) {
+          if (draft.text) {
+            draft = { ...draft, reasoning: '', reasoningStartedAt: null }
+            render(draft)
+          } else {
+            clear({ kind: 'durable', event })
+          }
+        }
+        return
+      }
+      if (closesDraft(event)) {
         clear({ kind: 'durable', event })
       }
     },

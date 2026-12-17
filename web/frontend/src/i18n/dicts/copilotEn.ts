@@ -142,6 +142,7 @@ export const COPILOT_EN = {
   'card.approval.applyLive.candidateFallback': 'Selected candidate model',
   'card.approval.applyLive.changes': '{parameters} parameter changes across {components} components.',
   'card.approval.applyLive.approve': 'Apply once',
+  'card.approval.preview3d': 'Preview 3D',
   'card.approval.reasonPlaceholder': 'Reason (optional)…',
   'card.approval.reject': 'Reject',
   'card.approval.approve': 'Approve once',

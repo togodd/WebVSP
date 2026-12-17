@@ -529,6 +529,9 @@
 .md-body li { margin: 2px 0; }
 .md-body a { color: var(--accent); text-decoration: underline; }
 .md-body table {
+  display: block;
+  overflow-x: auto;
+  max-width: 100%;
   width: 100%;
   border-collapse: collapse;
   margin: 6px 0;
@@ -1238,6 +1241,11 @@
 .composer-effort-select:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.composer-effort-select option {
+  background: var(--bg-surface);
+  color: var(--text-primary);
 }
 
 .composer-model-pop {

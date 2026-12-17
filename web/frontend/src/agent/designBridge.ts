@@ -7,7 +7,14 @@ import { resolveCandidateBytes } from '../kernel/transport/candidateArtifacts'
 import { base64ToBytes, bytesToBase64, sha256Hex } from '../lib/crypto'
 import { createBrowserModelingService, ModelingError, type ModelIdentity } from '../modeling'
 import { openWorkspaceModel } from '../workspace/openWorkspaceModel'
-import { applyGuardedCandidate, CandidateConflict, saveDesignCopy, useCandidateApply } from './candidateApply'
+import { useStore } from '../store'
+import {
+  applyGuardedCandidate,
+  CandidateConflict,
+  notifyAppliedLiveSync,
+  saveDesignCopy,
+  useCandidateApply,
+} from './candidateApply'
 import { useCandidateView } from './candidateView'
 import { AgentHttpError, fetchBoundedBytes } from './httpClient'
 import { serializeWorkerError } from './isolated/workerErrors'
@@ -292,6 +299,15 @@ export async function openCandidateAsModel(): Promise<{ ok: boolean; path?: stri
     const path = await saveDesignCopy(bytes, state.label)
     await check('open_model')
     await openWorkspaceModel(path)
+    const openedEpoch = useStore.getState().tree?.modelEpoch
+    if (openedEpoch) {
+      notifyAppliedLiveSync({
+        sha: state.snapshot.snapshot_sha256,
+        projectId: useAgent.getState().projectId,
+        epoch: openedEpoch,
+        candidateRef: state.snapshot.candidate_ref,
+      })
+    }
     useCandidateApply.getState().clearUndo()
     useCandidateView.getState().markOpened(path)
     return { ok: true, path }

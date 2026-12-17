@@ -7,6 +7,7 @@ import { useState } from 'react'
 import {
   applyCandidateToLive,
   CandidateConflict,
+  captureLiveBase,
 } from '../../agent/candidateApply'
 import { useCandidateView } from '../../agent/candidateView'
 import { openCandidateAsModel, saveCandidateCopyOnly } from '../../agent/designBridge'
@@ -59,10 +60,11 @@ export function FloatingActionPill({ snapshot }: { snapshot: StudioSnapshot }) {
       switch (action) {
         case 'apply': {
           if (!candSnapshot) return
-          if (!candSnapshot.applyBase) {
+          const base = candSnapshot.applyBase ?? await captureLiveBase().catch(() => null)
+          if (!base) {
             throw new CandidateConflict('patch', t('vp.pillMissingBaseline'))
           }
-          await applyCandidateToLive(candSnapshot, candSnapshot.applyBase)
+          await applyCandidateToLive(candSnapshot, base)
           flash(t('vp.pillApplied'))
           break
         }

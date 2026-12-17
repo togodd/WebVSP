@@ -20,7 +20,7 @@ function hasBlockingOverlay(): boolean {
   if (useTransform.getState().mode) return true
   return Boolean(
     document.querySelector(
-      '.modal-backdrop, .studio-modal-backdrop, .cmd-backdrop, .ds-popover, [data-geom-menu]',
+      '.modal-backdrop, .studio-modal-backdrop, .cmd-backdrop, .ds-popover, .copilot-lightbox-backdrop, [data-geom-menu], [data-box-select-active]',
     ),
   )
 }

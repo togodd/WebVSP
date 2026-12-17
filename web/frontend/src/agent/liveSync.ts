@@ -49,7 +49,12 @@ import {
   useModelAssociation,
 } from '../workspace/modelAssociation'
 import { useWorkspaceFiles } from '../workspace/store'
-import { captureLiveBase, runWithApplyTransaction, useCandidateApply } from './candidateApply'
+import {
+  captureLiveBase,
+  registerApplyLiveSyncHook,
+  runWithApplyTransaction,
+  useCandidateApply,
+} from './candidateApply'
 import { useCandidateView } from './candidateView'
 import { agentFetch, fetchBoundedBytes } from './httpClient'
 import { candidateSnapshots, SnapshotCacheMiss } from './snapshotStore'
@@ -89,6 +94,17 @@ export const useLiveSyncStore = create<LiveSyncState>((set, get) => ({
       syncedCandidateRef: null,
     }),
 }))
+
+registerApplyLiveSyncHook({
+  markSynced: ({ sha, projectId, epoch, candidateRef }) =>
+    useLiveSyncStore.setState({
+      syncing: false,
+      syncedSha: sha,
+      syncedProjectId: projectId,
+      syncedEpoch: epoch,
+      syncedCandidateRef: candidateRef ?? null,
+    }),
+})
 
 import { currentEffectThread, effectGuard } from './effectGuard'
 

@@ -16,6 +16,7 @@ import { useAgentStore } from '../../domain/agent/agentStore'
 import { describeTool } from '../../domain/projection/projectConversationTurns'
 import type { StudioSnapshot } from '../../domain/projection/selectStudioState'
 import { useLocale, useT, type I18nKey } from '../../i18n'
+import { previewProjectCandidate } from '../../kernel/transport/candidateArtifacts'
 import { useLayoutStore } from '../../shell/layoutStore'
 import { useStore } from '../../store'
 import { approvalCandidateInfo } from './approvalCandidate'
@@ -43,6 +44,7 @@ export function RuntimeCards({ snapshot }: { snapshot: StudioSnapshot }) {
   const clearError = useAgentStore((s) => s.clearError)
   const reconnectStream = useAgentStore((s) => s.reconnectStream)
   const connectAgent = useAgent((s) => s.connect)
+  const projectId = useAgent((s) => s.projectId)
   const loadTree = useStore((s) => s.loadTree)
 
   const candLabel = useCandidateView((s) => s.label)
@@ -51,6 +53,7 @@ export function RuntimeCards({ snapshot }: { snapshot: StudioSnapshot }) {
   const focusGeom = useCandidateView((s) => s.focusGeom)
   const setDeckOpen = useLayoutStore((s) => s.setDeckOpen)
 
+  const [previewingRef, setPreviewingRef] = useState<string | null>(null)
   const [rejectDraft, setRejectDraft] = useState<{ approvalId: string | null; text: string }>({
     approvalId: null,
     text: '',
@@ -308,6 +311,21 @@ export function RuntimeCards({ snapshot }: { snapshot: StudioSnapshot }) {
               placeholder={t('card.approval.reasonPlaceholder')}
             />
             <div className="rt-card-actions">
+              {(isApplyLive || Boolean(savePath)) && candidateRef && !candidateMatchesPreview && projectId && (
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  disabled={previewingRef === candidateRef}
+                  onClick={() => {
+                    setPreviewingRef(candidateRef)
+                    void previewProjectCandidate(projectId, candidateRef)
+                      .catch(() => {})
+                      .finally(() => setPreviewingRef((cur) => (cur === candidateRef ? null : cur)))
+                  }}
+                >
+                  {t('card.approval.preview3d')}
+                </Button>
+              )}
               <Button
                 variant="soft-danger"
                 size="xs"

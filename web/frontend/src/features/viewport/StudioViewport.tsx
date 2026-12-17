@@ -219,7 +219,12 @@ export function StudioViewport({ snapshot }: { snapshot: StudioSnapshot }) {
               : null
 
   return (
-    <div className="studio-vp" data-testid="studio-viewport" data-vp-bg="dark">
+    <div
+      className="studio-vp"
+      data-testid="studio-viewport"
+      data-vp-bg="dark"
+      data-box-select-active={boxSelectMode ? 'true' : undefined}
+    >
       {showWebGL ? (
         <div className={`studio-vp-grid layout-${layout}`}>
           {panes.slice(0, count).map((pane, idx) => (

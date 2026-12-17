@@ -23,13 +23,39 @@ export interface ApplyHistorySyncHook {
   acknowledgeAiSync: (tree: ModelTree | null) => void
 }
 
+export interface ApplyLiveSyncHook {
+  markSynced: (info: {
+    sha: string
+    projectId: string | null
+    epoch: string
+    candidateRef?: string
+  }) => void
+}
+
 let historySyncHook: ApplyHistorySyncHook | null = null
+let liveSyncHook: ApplyLiveSyncHook | null = null
 
 export function registerApplyHistorySyncHook(hook: ApplyHistorySyncHook | null): () => void {
   historySyncHook = hook
   return () => {
     if (historySyncHook === hook) historySyncHook = null
   }
+}
+
+export function registerApplyLiveSyncHook(hook: ApplyLiveSyncHook | null): () => void {
+  liveSyncHook = hook
+  return () => {
+    if (liveSyncHook === hook) liveSyncHook = null
+  }
+}
+
+export function notifyAppliedLiveSync(info: {
+  sha: string
+  projectId: string | null
+  epoch: string
+  candidateRef?: string
+}): void {
+  liveSyncHook?.markSynced(info)
 }
 
 export type ApplyMode = 'full_model'
@@ -166,6 +192,12 @@ export async function applyGuardedCandidate(
       if (undoStillContiguous) rebindPinnedEpoch(result.epoch)
       await refreshLiveModel(preserveName ? (undoStillContiguous ? existingUndo!.path : path) : null, result.epoch)
       await syncManualBaseline().catch(() => {})
+      notifyAppliedLiveSync({
+        sha: candidate.snapshot_sha256,
+        projectId: useAgent.getState().projectId,
+        epoch: result.epoch,
+        candidateRef: candidate.candidate_ref,
+      })
       return { identity: after.identity, context: { ...live.context, engineRevision: result.revision },
         geometry_count: result.geometryCount, replaced_live_model: !preserveName }
     } finally {
