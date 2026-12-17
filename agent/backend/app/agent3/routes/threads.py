@@ -76,8 +76,18 @@ def _prepare_run_snapshot_in_tx(
         row = connection.execute("SELECT * FROM a3_providers WHERE id = ?", (pid,)).fetchone()
         return dict(row) if row else None
 
+    def _lookup_active_default() -> dict[str, Any] | None:
+        row = connection.execute(
+            "SELECT active_provider_id, model FROM a3_provider WHERE id = 1"
+        ).fetchone()
+        return dict(row) if row else None
+
     cfg, err_code, err_msg = resolve_thread_binding(
-        state, store, fresh_thread, provider_lookup=_lookup_provider
+        state,
+        store,
+        fresh_thread,
+        provider_lookup=_lookup_provider,
+        active_default_lookup=_lookup_active_default,
     )
     if err_code is not None:
         if err_code == "NO_MODEL_CONFIGURED" and callable(getattr(state, "a3native_client_override", None)):
@@ -113,19 +123,12 @@ def build_router() -> APIRouter:
         state, store = ctx(request)
         if state.database.get_project(body.project_id) is None:
             raise HTTPException(status_code=404, detail="project not found")
-        cur_cfg = state.llm.config
+        cur_cfg, err_code, _ = resolve_thread_binding(state, store, None)
         init_pid: str | None = None
         init_mid: str | None = None
-        if state.a3provider_fixed:
-            if cur_cfg.configured and cur_cfg.model:
-                init_pid = cur_cfg.provider_id or FIXED_PROVIDER_ID
-                init_mid = cur_cfg.model
-        elif cur_cfg.configured and cur_cfg.provider_id and cur_cfg.model:
-            row = store.get_provider(cur_cfg.provider_id)
-            err_code, _ = validate_provider_model(row, cur_cfg.model, subject="新建会话")
-            if err_code is None:
-                init_pid = cur_cfg.provider_id
-                init_mid = cur_cfg.model
+        if err_code is None and cur_cfg is not None and cur_cfg.model:
+            init_pid = cur_cfg.provider_id or (FIXED_PROVIDER_ID if state.a3provider_fixed else None)
+            init_mid = cur_cfg.model
         thread = store.create_thread(
             body.project_id,
             body.title,

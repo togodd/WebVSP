@@ -973,3 +973,85 @@ def test_compaction_preserves_user_message_starting_with_continue_unfinished_tas
     finally:
         gw_a.shutdown()
         gw_a.server_close()
+
+
+def test_unbound_thread_enqueue_resolves_default_from_tx_not_stale_memory(
+    tmp_path: Path, monkeypatch
+):
+    """P1-1: Deleting the last gateway before in-memory LLM refresh must NOT let an unbound thread latch it."""
+    _clear_llm_env(monkeypatch)
+    gw_a, seen_a = _start_sse_gateway("A_REPLY")
+    gw_b, seen_b = _start_sse_gateway("B_REPLY")
+    url_a = f"http://127.0.0.1:{gw_a.server_port}/v1"
+    url_b = f"http://127.0.0.1:{gw_b.server_port}/v1"
+    try:
+        root = tmp_path / "unbound_tx_race"
+        app = create_app(Settings(root))
+        with TestClient(app) as client:
+            store = app.state.agent.a3store
+            pid = client.post("/api/projects", json={"name": "Tx Race"}).json()["id"]
+            # 1) Create unbound thread while no provider is configured.
+            th = client.post("/api/agent3/threads", json={"project_id": pid, "title": "Unbound"}).json()
+            tid = th["id"]
+            assert th["provider_id"] is None and th["model_id"] is None
+
+            # 2) Configure and activate gw_a.
+            assert client.put(
+                "/api/agent3/providers/gw_a",
+                json={
+                    "name": "GW A",
+                    "base_url": url_a,
+                    "default_model": "qwen3",
+                    "enabled": True,
+                    "activate": True,
+                    "models": [{"id": "qwen3", "context_window": 131072}],
+                },
+            ).status_code == 200
+            assert app.state.agent.llm.config.provider_id == "gw_a"
+
+            # 3) Commit DB deletion of gw_a WITHOUT refreshing in-memory state.llm.config yet
+            #    (exact race window between store.delete_provider and _refresh_state_llm).
+            assert store.delete_provider("gw_a") is True
+            assert app.state.agent.llm.config.provider_id == "gw_a"
+
+            # 4) First turn on unbound thread during this window MUST fail 422 and NEVER latch gw_a!
+            turn_res = client.post(f"/api/agent3/threads/{tid}/turns", json={"text": "first during delete"})
+            assert turn_res.status_code == 422, turn_res.text
+            assert turn_res.json()["detail"]["code"] == "NO_MODEL_CONFIGURED"
+
+            detail = client.get(f"/api/agent3/threads/{tid}").json()["thread"]
+            assert detail["provider_id"] is None and detail["model_id"] is None
+            assert detail["binding_invalid"] is False
+            assert len(seen_a) == 0
+
+            # Also verify POST /threads during the same stale-memory gap stays unbound.
+            th2 = client.post("/api/agent3/threads", json={"project_id": pid, "title": "During Gap"}).json()
+            assert th2["provider_id"] is None and th2["model_id"] is None
+
+            # 5) Recreate same provider id `gw_a` pointing to gw_b, NOT activated as default.
+            assert client.put(
+                "/api/agent3/providers/gw_a",
+                json={
+                    "name": "GW B Reused ID",
+                    "base_url": url_b,
+                    "default_model": "qwen3",
+                    "enabled": True,
+                    "activate": False,
+                    "models": [{"id": "qwen3", "context_window": 16384}],
+                },
+            ).status_code == 200
+
+        # 6) Reopen DB after restart: thread must STILL be unbound, reject unchosen sends, and never hit gw_b.
+        reopened = create_app(Settings(root))
+        with TestClient(reopened) as client2:
+            after = client2.get(f"/api/agent3/threads/{tid}").json()["thread"]
+            assert after["provider_id"] is None and after["model_id"] is None
+            blocked = client2.post(f"/api/agent3/threads/{tid}/turns", json={"text": "second after reboot"})
+            assert blocked.status_code == 422, blocked.text
+            assert blocked.json()["detail"]["code"] == "NO_MODEL_CONFIGURED"
+            assert len(seen_b) == 0
+    finally:
+        gw_a.shutdown()
+        gw_a.server_close()
+        gw_b.shutdown()
+        gw_b.server_close()

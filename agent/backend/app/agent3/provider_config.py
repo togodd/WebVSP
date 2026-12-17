@@ -466,6 +466,7 @@ def resolve_thread_binding(
     thread: Any,
     *,
     provider_lookup: Any = None,
+    active_default_lookup: Any = None,
 ) -> tuple[LLMConfig | None, str | None, str | None]:
     """Resolve `(config, error_code, error_message)` for a thread without silent fallback.
 
@@ -519,10 +520,30 @@ def resolve_thread_binding(
         return cfg, None, None
 
     # Unbound (legacy pre-migration thread or empty thread created before any model was configured):
-    cfg = state.llm.config
-    if not cfg.configured:
-        return None, "NO_MODEL_CONFIGURED", "尚未配置内网模型，请先打开「设置 → 模型」添加网关并选择模型。"
-    return cfg, None, None
+    # Resolve the live global active default from SQLite (using the caller's transaction lookup
+    # when inside `BEGIN IMMEDIATE`) so a concurrent DELETE/edit can NEVER leak a stale in-memory
+    # `state.llm.config` into a thread binding.
+    pointer = (
+        active_default_lookup()
+        if active_default_lookup is not None
+        else store.provider_settings()
+    )
+    active_pid = str((pointer or {}).get("active_provider_id") or "").strip() if pointer else ""
+    if active_pid:
+        row = provider_lookup(active_pid) if provider_lookup is not None else store.get_provider(active_pid)
+        chosen_model = str(
+            (pointer or {}).get("model") or (row.get("default_model") if row else "") or ""
+        ).strip()
+        err_code, _ = validate_provider_model(row, chosen_model, subject="全局默认")
+        if err_code is None and row is not None:
+            cfg = llm_config_from_provider_row(
+                row,
+                model_id=chosen_model,
+                session=state.llm.config.session,
+                default_timeout_s=state.llm.config.timeout_s,
+            )
+            return cfg, None, None
+    return None, "NO_MODEL_CONFIGURED", "尚未配置内网模型，请先打开「设置 → 模型」添加网关并选择模型。"
 
 
 def build_run_llm_snapshot(config: LLMConfig, *, reasoning_effort: str = "default") -> dict[str, Any]:
