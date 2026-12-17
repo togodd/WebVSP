@@ -3,7 +3,7 @@
 #
 # Usage:
 #   ./deploy/offline/build-cloud-arm64.sh                 # Default: 1 all-in-one image (webvsp-arm64.tar.gz)
-#   ./deploy/offline/build-cloud-arm64.sh --with-worker   # Also build separate webvsp-worker-arm64.tar.gz
+#   ./deploy/offline/build-cloud-arm64.sh --with-worker   # Also build optional external webvsp-worker-arm64.tar.gz
 #   ./deploy/offline/build-cloud-arm64.sh --build-wasm    # Compile OpenVSP WASM from C++ (uses root Dockerfile)
 #
 # Optional env overrides:
@@ -13,7 +13,7 @@
 #   NODE_BASE_IMAGE   (default: node:22-bookworm-slim)
 #   PYTHON_BASE_IMAGE (default: python:3.12-slim-bookworm)
 #   UV_BASE_IMAGE     (default: ghcr.io/astral-sh/uv:0.8.22)
-#   BUILD_JOBS        (default: 4, only for --with-worker or --build-wasm)
+#   BUILD_JOBS        (default: 4, or 2 for --build-wasm unless overridden)
 #   HTTP_PROXY / HTTPS_PROXY / NO_PROXY
 set -euo pipefail
 
@@ -170,6 +170,8 @@ echo "==> Building $app_image ($app_dockerfile)"
 extra_app_args=()
 if [[ "$build_wasm" -eq 1 ]]; then
   extra_app_args+=(--build-arg "BUILD_JOBS=${BUILD_JOBS:-2}")
+else
+  extra_app_args+=(--build-arg "BUILD_JOBS=${BUILD_JOBS:-4}")
 fi
 docker buildx build --platform linux/arm64 --provenance=false --sbom=false \
   "${proxy_args[@]}" "${base_args[@]}" "${extra_app_args[@]}" \
@@ -177,7 +179,7 @@ docker buildx build --platform linux/arm64 --provenance=false --sbom=false \
 verify_and_export "$app_image" "webvsp-arm64.tar.gz"
 
 if [[ "$with_worker" -eq 1 ]]; then
-  echo "==> Building optional sidecar $worker_image (deploy/docker/vsp-worker.Dockerfile)"
+  echo "==> Building optional external worker $worker_image (deploy/docker/vsp-worker.Dockerfile)"
   docker buildx build --platform linux/arm64 --provenance=false --sbom=false \
     "${proxy_args[@]}" \
     --build-arg "PYTHON_BASE_IMAGE=${PYTHON_BASE_IMAGE:-python:3.12-slim-bookworm}" \
@@ -188,8 +190,9 @@ fi
 
 printf '\nDone. Upload each standalone .tar.gz archive separately to the container cloud:\n'
 ls -lh "$output_dir"/*.tar.gz
-printf '\nWebVSP container: port 8000 | volume /data (UID/GID 10001) | replicas 1 | required env vars: none\n'
+printf '\nWebVSP all-in-one container (webvsp-arm64.tar.gz): port 8000 | volume /data (UID/GID 10001) | replicas 1 | required env vars: none\n'
+printf 'Includes: FastAPI, Chrome-109 SPA, OpenVSP WASM, Pyodide, built-in CSP, and embedded native OpenVSP 3.55.0 (OpenMP VSPAERO + STEP AP203)\n'
 if [[ "$with_worker" -eq 1 ]]; then
-  printf 'Optional vsp-worker container: port 8099 | UID/GID 10001 | set WEBVSP_NATIVE_WORKER_URL=http://<worker-svc>:8099 on WebVSP\n'
+  printf 'Optional external vsp-worker container (OS isolation or multi-node scaling): port 8099 | UID/GID 10001 | set WEBVSP_NATIVE_WORKER_URL=http://<worker-svc>:8099 on WebVSP\n'
 fi
 printf 'Version: %s\n' "$image_version"

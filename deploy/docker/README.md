@@ -1,8 +1,8 @@
 # Deployment guide
 
-WebVSP packages into **one all-in-one container image** (`webvsp-arm64.tar.gz`) combining FastAPI, the Chrome-109-safe static frontend, OpenVSP WASM, and vendored Pyodide wheels. Windows Docker Desktop and the air-gapped `linux/arm64` container cloud share the exact same [Dockerfile](Dockerfile), [entrypoint.sh](entrypoint.sh), and single-container runtime contract with **zero required environment variables** and **no Docker Compose required**.
+WebVSP packages into one all-in-one container image (`webvsp-arm64.tar.gz`) that includes FastAPI, the Chrome-109-safe static frontend, OpenVSP WASM, vendored Pyodide wheels, built-in COOP/COEP/CORP and sandbox worker CSP headers, and embedded native headless OpenVSP 3.55.0 (OpenMP VSPAERO, STEP AP203 export, and native view rendering). Windows Docker Desktop and the air-gapped `linux/arm64` container cloud share the exact same [Dockerfile](Dockerfile), [entrypoint.sh](entrypoint.sh), [supervisor.py](supervisor.py), and single-container runtime contract with zero required environment variables, one exposed port (`8000`), one volume (`/data`), and no Docker Compose required.
 
-An optional native sidecar (`webvsp-worker-arm64.tar.gz`, port `8099`) is only needed when you want multi-core OpenMP VSPAERO or STEP AP203 export. Without it, OpenVSP, VSPAERO, IGES/STL/DegenGeom export, and Pyodide all run directly in the browser.
+By default, [supervisor.py](supervisor.py) starts the embedded `native_worker` on `127.0.0.1:8099` before starting FastAPI on port `8000`. You do not need a separate sidecar image for OpenMP VSPAERO or STEP AP203 export. Build the optional standalone worker image (`webvsp-worker-arm64.tar.gz`, port `8099`) when you need OS/filesystem isolation from `/data` for untrusted scripts or multi-node scaling.
 
 ## Unified runtime contract
 
@@ -45,10 +45,10 @@ Open `http://localhost:8090/`.
 Prerequisites: Docker, Docker Buildx (with ARM64 binfmt/QEMU), Python 3.10+, and `gzip`.
 
 ```sh
-# Default: builds 1 all-in-one archive (webvsp-arm64.tar.gz) from prebuilt public/wasm/
+# Default: builds 1 all-in-one archive (webvsp-arm64.tar.gz) with embedded native OpenVSP 3.55.0 from prebuilt public/wasm/
 IMAGE_VERSION=v1 ./deploy/offline/build-cloud-arm64.sh
 
-# Optional: also build and export the native OpenVSP sidecar as a separate single-image archive:
+# Optional: also build a separate native worker archive for OS isolation or multi-node scaling:
 IMAGE_VERSION=v1 ./deploy/offline/build-cloud-arm64.sh --with-worker
 ```
 
@@ -89,9 +89,9 @@ Open WebVSP, open **Settings -> Model Providers**, and edit **公司内网大模
 - **TLS / Timeout / Headers**: check **跳过自签名 HTTPS 证书校验 (`verify_tls=false`)** for self-signed HTTPS, tune timeout seconds, or add custom `Header-Name: value` lines.
 - Click **测试连接**, then **保存并启用**.
 
-### Optional native `vsp-worker` sidecar
+### Optional external `vsp-worker` for OS isolation or multi-node scaling
 
-If you also imported `webvsp-worker-arm64.tar.gz`, deploy a second workload on port `8099` (UID/GID `10001`, writable `/tmp`) and set `WEBVSP_NATIVE_WORKER_URL=http://<worker-service-name>:8099` on the `webvsp` workload.
+The all-in-one image runs native OpenVSP 3.55.0 internally on `127.0.0.1:8099` under the same non-root UID (`10001`) as FastAPI, which is suited for single-tenant or trusted intranet deployments. When stronger OS/filesystem isolation from `/data` is required for untrusted Python scripts, or when scaling native compute on separate nodes, deploy the standalone `webvsp-worker-arm64.tar.gz` image (`deploy/docker/vsp-worker.Dockerfile`, port `8099`, no `/data` mount, `read_only: true`, `cap_drop: [ALL]`) and set `WEBVSP_NATIVE_WORKER_URL=http://<worker-service-name>:8099` on the `webvsp` workload. When `WEBVSP_NATIVE_WORKER_URL` points to a non-loopback host (or `WEBVSP_EMBEDDED_NATIVE_WORKER=0` is set for same-pod Kubernetes sidecars), [supervisor.py](supervisor.py) skips the embedded worker automatically.
 
 ## 3. Optional environment variables
 
@@ -100,7 +100,10 @@ If you also imported `webvsp-worker-arm64.tar.gz`, deploy a second workload on p
 | `PORT` | `8000` | Container listen port |
 | `WEBVSP_AGENT_HOME` | `/data` | Persistent SQLite, artifacts, knowledge, and project data directory |
 | `WEBVSP_EMBED_PROVIDER` | `lexical` | Built-in offline lexical search (`lexical`, `ollama`, or `openai_compat`) |
-| `WEBVSP_NATIVE_WORKER_URL` | empty | Optional native OpenVSP sidecar URL (`http://vsp-worker:8099`) |
+| `WEBVSP_NATIVE_WORKER_URL` | `http://127.0.0.1:8099` | Embedded loopback native OpenVSP worker by default. Point to `http://vsp-worker:8099` for an external worker, or set empty to disable native worker. |
+| `WEBVSP_EMBEDDED_NATIVE_WORKER` | `1` | Set `0` to skip launching the embedded loopback worker (for example, when using a sibling container on `127.0.0.1:8099` in the same Kubernetes pod) |
+| `WEBVSP_NATIVE_READY_TIMEOUT_S` | `60` | Seconds [supervisor.py](supervisor.py) waits for embedded `native_worker` `/healthz` before aborting (useful to increase under slow QEMU emulation) |
+| `WEBVSP_ENGINE_EXECUTOR` | `auto` | Set `browser` to disable the embedded native worker and force browser WASM execution |
 | `WEBVSP_AGENT_LLM_BASE_URL` / `MODEL` / `API_KEY` | unset | Optional initial LLM defaults before saving providers in the UI |
 | `WEBVSP_AGENT_LLM_VERIFY_TLS` | `1` | Set `0` to disable TLS verification globally for self-signed HTTPS LLM gateways |
 | `WEBVSP_AGENT_LLM_TIMEOUT_S` | `180` | Global LLM request timeout in seconds |

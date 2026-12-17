@@ -16,12 +16,4 @@ if ! python -c "from app.config import load_settings; from app.store.sqlite_stor
   exit 1
 fi
 
-echo "Starting WebVSP on 0.0.0.0:${PORT:-8000}..."
-exec uvicorn app.api.entry:app \
-  --host 0.0.0.0 \
-  --port "${PORT:-8000}" \
-  --proxy-headers \
-  --forwarded-allow-ips='*' \
-  --ws-ping-interval 120 \
-  --ws-ping-timeout 900 \
-  --ws-max-size 67108864
+exec python /app/supervisor.py

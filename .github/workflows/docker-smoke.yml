@@ -90,7 +90,16 @@ jobs:
       - run: npm ci --prefix web/frontend
       - run: npx playwright-core install --with-deps chromium
         working-directory: web/frontend
-      - name: Production HTTP and browser smoke
+      - name: All-in-one single-container smoke (embedded native_worker)
+        env:
+          WEBVSP_IMAGE: webvsp:ci
+          WEBVSP_PORT: '8090'
+        run: |
+          docker compose -p webvsp-aio up -d --wait --no-build
+          ./deploy/docker/smoke.sh
+          docker compose -p webvsp-aio stop -t 10
+          docker compose -p webvsp-aio down -v
+      - name: Production HTTP and browser smoke (external sidecar + failover)
         env:
           WEBVSP_IMAGE: webvsp:ci
           WEBVSP_NATIVE_WORKER_IMAGE: webvsp-worker:ci
@@ -107,7 +116,11 @@ jobs:
           WEBVSP_TEST_PAGE=http://127.0.0.1:8090 WEBVSP_TEST_PROD=1 WEBVSP_PROVIDER_HOST=host.docker.internal WEBVSP_COMPOSE_PROJECT=webvsp-ci node web/frontend/scripts/e2e/e2e-dual-executor-resilience.mjs
       - name: Dump compose logs on failure
         if: failure()
-        run: docker compose -p webvsp-ci --profile worker logs --tail=200
+        run: |
+          docker compose -p webvsp-aio logs --tail=200 || true
+          docker compose -p webvsp-ci --profile worker logs --tail=200 || true
       - name: Stop smoke services
         if: always()
-        run: docker compose -p webvsp-ci --profile worker down -v
+        run: |
+          docker compose -p webvsp-aio down -v || true
+          docker compose -p webvsp-ci --profile worker down -v || true
