@@ -232,3 +232,13 @@ def test_safe_vsp_module_vec3d_sequence_and_getuwtess01_2arg(monkeypatch):
     assert safe.GetUWTess01("g1", 0) == "ok"
     assert seen == [("g1", 0, 0, 0)]
 
+
+def test_python_input_accepts_optional_script_path():
+    from app.agent3.design.python_tool import PythonInput
+
+    inline = PythonInput(snapshot_ref="blank", code="print(1)")
+    assert inline.script_path is None
+    from_file = PythonInput(snapshot_ref="blank", code="print(1)", script_path="/work/build.py")
+    assert from_file.script_path == "/work/build.py"
+
+

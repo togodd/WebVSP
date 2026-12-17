@@ -280,6 +280,18 @@ def _part_summary(geom: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str,
     # including XZ mirrors and multi-blade propellers).
     copies = max(1, int(total_fn(geom["id"]))) if callable(total_fn) else 1
     out["copies"] = copies
+    sym_flag = next((int(round(float(r["value"]))) for r in rows if r["group"] == "Sym" and r["name"] == "Sym_Planar_Flag" and finite(r["value"])), 0)
+    sym_rot = next((int(round(float(r["value"]))) for r in rows if r["group"] == "Sym" and r["name"] == "Sym_Rot_N" and finite(r["value"])), 1)
+    sym_parts: list[str] = []
+    if sym_flag & 1:
+        sym_parts.append("xy")
+    if sym_flag & 2:
+        sym_parts.append("xz")
+    if sym_flag & 4:
+        sym_parts.append("yz")
+    if sym_rot > 1:
+        sym_parts.append(f"rot_n={sym_rot}")
+    out["symmetry"] = ",".join(sym_parts) if sym_parts else "none"
     pm = next((r["value"] for r in rows if r["group"] == "Mass_Props" and r["name"] == "PointMass" and finite(r["value"])), None)
     if pm is not None and float(pm) > 0:
         out["point_mass_per_copy_kg"] = round(float(pm), 4)

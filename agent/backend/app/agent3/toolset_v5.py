@@ -378,6 +378,7 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
                 label=derived_label,
                 decision_note=args.decision_note,
                 max_solver_launches=args.max_solver_launches,
+                script_path=(f"/work/{rel_script}" if rel_script else None),
             )
             return run_vsp_python(design_ctx, vsp_args)
         except ValidationError as err:

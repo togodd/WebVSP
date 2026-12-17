@@ -22,6 +22,7 @@ class PartSummary(Strict):
     control_count: int = Field(ge=0)
     stored_mass_kg: Number | None = None
     copies: int | None = Field(default=None, ge=1)
+    symmetry: str | None = None
     point_mass_per_copy_kg: Number | None = None
     rotation_deg: list[Number] | None = Field(default=None, min_length=3, max_length=3)
     panels: list[dict[str, Number | str | None]] | None = Field(default=None, max_length=16)

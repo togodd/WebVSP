@@ -37,6 +37,7 @@ class PythonInput(Strict):
         le=40,
         description="Explicit upper bound for native solver launches. Reads/modeling need zero.",
     )
+    script_path: str | None = Field(default=None, max_length=4096)
 
 
 class ParameterChange(Strict):
