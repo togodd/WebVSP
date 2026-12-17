@@ -31,7 +31,7 @@ _SWEEP_KEYS = (
     "MachStart", "BetaStart", "ReCref", "Vinf", "Rho",
     "Sref", "bref", "cref", "Xcg", "Ycg", "Zcg", "WakeNumIter", "RefFlag",
 )
-_WING_SUMMARY_DIMS = ("TotalProjectedSpan", "TotalArea", "TotalChord", "TotalAR")
+_WING_SUMMARY_DIMS = ("TotalSpan", "TotalProjectedSpan", "TotalArea", "TotalChord", "TotalAR", "MAC")
 _WING_DRIVER_KEYS = (
     "Span", "Area", "Root_Chord", "Tip_Chord", "Taper", "Sweep",
     "Sweep_Location", "Dihedral", "Twist", "InLEMode", "OutLEMode", "InTEMode", "OutTEMode",
@@ -82,12 +82,26 @@ def _matches_query(p: dict[str, Any], query: str | None) -> bool:
 
 def _bbox(gid: str) -> dict[str, list[float]] | None:
     try:
-        lo = vsp.GetGeomBBoxMin(gid, 0, True)
-        hi = vsp.GetGeomBBoxMax(gid, 0, True)
-        mn = [float(lo.x()), float(lo.y()), float(lo.z())]
-        mx = [float(hi.x()), float(hi.y()), float(hi.z())]
-        if all(finite(v) for v in mn + mx):
-            return {"min": mn, "max": mx}
+        total_fn = getattr(vsp, "GetTotalNumSurfs", None)
+        total_surfs = max(1, int(total_fn(gid))) if callable(total_fn) else 1
+        mn = [float("inf"), float("inf"), float("inf")]
+        mx = [float("-inf"), float("-inf"), float("-inf")]
+        found = False
+        for s_idx in range(total_surfs):
+            lo = vsp.GetGeomBBoxMin(gid, s_idx, True)
+            hi = vsp.GetGeomBBoxMax(gid, s_idx, True)
+            lo_v = [float(lo.x()), float(lo.y()), float(lo.z())]
+            hi_v = [float(hi.x()), float(hi.y()), float(hi.z())]
+            if all(finite(v) for v in lo_v + hi_v):
+                found = True
+                for k in range(3):
+                    mn[k] = min(mn[k], lo_v[k])
+                    mx[k] = max(mx[k], hi_v[k])
+        if found:
+            return {
+                "min": [round(v, 4) for v in mn],
+                "max": [round(v, 4) for v in mx],
+            }
     except Exception:
         pass
     return None
@@ -106,44 +120,171 @@ def _read_sets(geom_ids: set[str], named_only: bool) -> list[dict[str, Any]]:
     return sets
 
 
+def _wing_panels_and_sections(
+    gid: str, rows: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Separate OpenVSP wing airfoil sections (XSec_0..N) from real wing panels (XSec_1..N)."""
+    by_group: dict[str, dict[str, float]] = {}
+    for r in rows:
+        grp = str(r.get("group") or "")
+        if re.fullmatch(r"XSec_\d+", grp) and finite(r.get("value")):
+            by_group.setdefault(grp, {})[str(r["name"])] = float(r["value"])
+    airfoils = _extract_airfoil_summary(gid, max_stations=16)
+    af_by_idx = {int(a["station"]): a for a in airfoils if a.get("surface") == 0}
+
+    sections: list[dict[str, Any]] = []
+    panels: list[dict[str, Any]] = []
+    sec_indices = sorted(
+        {int(g.split("_")[1]) for g in by_group} | set(af_by_idx.keys())
+    )[:16]
+    for idx in sec_indices:
+        gmap = by_group.get(f"XSec_{idx}", {})
+        af = af_by_idx.get(idx, {})
+        sec_entry: dict[str, Any] = {
+            "station": idx,
+            "role": "root_airfoil_section" if idx == 0 else "panel_tip_section",
+        }
+        if af.get("naca4"):
+            sec_entry["airfoil"] = f"NACA {af['naca4']}"
+        elif af.get("shape") == vsp.XS_CST_AIRFOIL:
+            sec_entry["airfoil"] = "CST"
+        elif "ThickChord" in af:
+            sec_entry["thick_chord"] = round(float(af["ThickChord"]), 4)
+        if "Twist" in gmap:
+            sec_entry["twist_deg"] = round(gmap["Twist"], 3)
+        if idx == 0:
+            p1 = by_group.get("XSec_1", {})
+            if "Root_Chord" in p1:
+                sec_entry["chord"] = round(p1["Root_Chord"], 4)
+        elif "Tip_Chord" in gmap:
+            sec_entry["chord"] = round(gmap["Tip_Chord"], 4)
+        sections.append(sec_entry)
+
+        if idx >= 1 and gmap:
+            panel_entry: dict[str, Any] = {"panel": idx}
+            for src, dst in (
+                ("Span", "span"),
+                ("Root_Chord", "root_chord"),
+                ("Tip_Chord", "tip_chord"),
+                ("Taper", "taper"),
+                ("Sweep", "sweep_deg"),
+                ("Sweep_Location", "sweep_loc"),
+                ("Dihedral", "dihedral_deg"),
+                ("Twist", "tip_twist_deg"),
+            ):
+                if src in gmap:
+                    panel_entry[dst] = round(gmap[src], 4)
+            panels.append(panel_entry)
+    return panels, sections
+
+
+def _body_station_envelope(geom: dict[str, Any], rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Compact world-space longitudinal station envelope for FUSELAGE/STACK."""
+    length = next(
+        (float(r["value"]) for r in rows if r["group"] == "Design" and r["name"] == "Length" and finite(r["value"])),
+        None,
+    )
+    origin = geom.get("origin") or [0.0, 0.0, 0.0]
+    x0, z0 = float(origin[0]), float(origin[2])
+    get_surfs = getattr(vsp, "GetXSecSurfIDVec", None)
+    surfs = list(get_surfs(geom["id"])) if callable(get_surfs) else []
+    if not surfs:
+        return []
+    surf = surfs[0]
+    n_xsec = vsp.GetNumXSec(surf)
+    if n_xsec <= 0:
+        return []
+    indices = list(range(n_xsec))
+    if len(indices) > 12:
+        step = (len(indices) - 1) / 11.0
+        indices = sorted({round(k * step) for k in range(12)})
+    out: list[dict[str, Any]] = []
+    for i in indices:
+        xid = vsp.GetXSec(surf, i)
+        w = float(vsp.GetXSecWidth(xid))
+        h = float(vsp.GetXSecHeight(xid))
+        xp_id = vsp.GetXSecParm(xid, "XLocPercent")
+        zp_id = vsp.GetXSecParm(xid, "ZLocPercent")
+        xp = float(vsp.GetParmVal(xp_id)) if xp_id else None
+        zp = float(vsp.GetParmVal(zp_id)) if zp_id else 0.0
+        entry: dict[str, Any] = {"station": i}
+        if length is not None and xp is not None and finite(xp):
+            entry["x"] = round(x0 + xp * length, 4)
+        elif xp is not None and finite(xp):
+            entry["x_pct"] = round(xp, 4)
+        if finite(w) and w >= 0:
+            entry["width"] = round(w, 4)
+        if finite(h) and h >= 0:
+            entry["height"] = round(h, 4)
+        if length is not None and finite(zp):
+            zc = z0 + zp * length
+            entry["z_center"] = round(zc, 4)
+            if finite(h) and h >= 0:
+                entry["z_min"] = round(zc - 0.5 * h, 4)
+                entry["z_max"] = round(zc + 0.5 * h, 4)
+        out.append(entry)
+    return out
+
+
 def _part_summary(geom: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str, Any]:
     gtype = geom["type"].upper()
     dims: dict[str, float] = {}
     if gtype == "WING":
         for r in rows:
             if r["group"] == "WingGeom" and r["name"] in _WING_SUMMARY_DIMS and finite(r["value"]):
-                dims[r["name"]] = float(r["value"])
+                dims[r["name"]] = round(float(r["value"]), 4)
     elif gtype == "FUSELAGE":
         for r in rows:
             if r["group"] == "Design" and r["name"] == "Length" and finite(r["value"]):
-                dims["Length"] = float(r["value"])
+                dims["Length"] = round(float(r["value"]), 4)
         max_w = max((float(r["value"]) for r in rows if r["name"] == "Width" and finite(r["value"])), default=None)
         max_h = max((float(r["value"]) for r in rows if r["name"] == "Height" and finite(r["value"])), default=None)
         if max_w is not None:
-            dims["Width"] = max_w
+            dims["Width"] = round(max_w, 4)
         if max_h is not None:
-            dims["Height"] = max_h
+            dims["Height"] = round(max_h, 4)
     elif gtype in ("PROP", "PROPELLER"):
         for r in rows:
             if r["group"] == "Design" and r["name"] in ("Diameter", "NumBlade", "RPM") and finite(r["value"]):
-                dims[r["name"]] = float(r["value"])
+                dims[r["name"]] = round(float(r["value"]), 4)
     else:
         for r in rows:
             if r["group"] == "Design" and r["name"] in ("Length", "Diameter", "Width", "Height", "Radius", "Span", "Chord") and finite(r["value"]):
-                dims[r["name"]] = float(r["value"])
+                dims[r["name"]] = round(float(r["value"]), 4)
     subs = list(vsp.GetSubSurfIDVec(geom["id"]))
     ctrl_count = sum(1 for sid in subs if vsp.GetSubSurfType(sid) == vsp.SS_CONTROL)
     out: dict[str, Any] = {"type": gtype, "dimensions": dims, "control_count": ctrl_count}
+    rot = [
+        next((float(r["value"]) for r in rows if r["group"] == "XForm" and r["name"] == ax and finite(r["value"])), 0.0)
+        for ax in ("X_Rel_Rotation", "Y_Rel_Rotation", "Z_Rel_Rotation")
+    ]
+    if any(abs(v) > 1e-6 for v in rot):
+        out["rotation_deg"] = [round(v, 3) for v in rot]
     if gtype == "WING":
         airfoils = _extract_airfoil_summary(geom["id"], max_stations=2)
         if airfoils:
             out["airfoil_brief"] = airfoils
+        panels, sections = _wing_panels_and_sections(geom["id"], rows)
+        if panels:
+            out["panels"] = panels
+        if sections:
+            out["sections"] = sections
+    elif gtype in ("FUSELAGE", "STACK"):
+        stations = _body_station_envelope(geom, rows)
+        if stations:
+            out["sections"] = stations
+    mains_fn = getattr(vsp, "GetNumMainSurfs", None)
+    total_fn = getattr(vsp, "GetTotalNumSurfs", None)
+    mains = int(mains_fn(geom["id"])) if callable(mains_fn) else 1
+    total = int(total_fn(geom["id"])) if callable(total_fn) else 1
+    copies = (total // mains) if (mains > 0 and total >= mains) else 1
+    out["copies"] = copies
     pm = next((r["value"] for r in rows if r["group"] == "Mass_Props" and r["name"] == "PointMass" and finite(r["value"])), None)
-    if pm is not None:
-        mains = vsp.GetNumMainSurfs(geom["id"])
-        total = vsp.GetTotalNumSurfs(geom["id"])
-        if mains > 0 and total >= mains:
-            out["stored_mass_kg"] = float(pm * total / mains)
+    if pm is not None and float(pm) > 0:
+        out["point_mass_per_copy_kg"] = round(float(pm), 4)
+        out["stored_mass_kg"] = round(float(pm) * copies, 4)
+    elif pm is not None:
+        out["stored_mass_kg"] = 0.0
     return out
 
 
@@ -224,10 +365,17 @@ def _semantic_summary(geom: dict[str, Any], catalogue: list[dict[str, Any]], geo
                 w = float(vsp.GetXSecWidth(xid))
                 h = float(vsp.GetXSecHeight(xid))
                 if finite(w) and finite(h) and w >= 0 and h >= 0:
+                    sec_parms: dict[str, float] = {}
+                    for pname in ("XLocPercent", "YLocPercent", "ZLocPercent"):
+                        pid = vsp.GetXSecParm(xid, pname)
+                        if pid:
+                            pv = float(vsp.GetParmVal(pid))
+                            if finite(pv):
+                                sec_parms[pname] = round(pv, 5)
                     secs.append({
                         "id": xid, "surface": s_idx, "station": i,
                         "shape": int(vsp.GetXSecShape(xid)),
-                        "width": w, "height": h, "parameters": {},
+                        "width": w, "height": h, "parameters": sec_parms,
                     })
         if secs:
             summary["sections"] = secs
@@ -272,10 +420,23 @@ def _vehicle_summary(geom_ids: set[str]) -> dict[str, Any]:
     v_rows = [parm_info(p) for p in vsp.FindContainerParmIDs(cont)] if cont else []
     brief = {r["name"]: r["value"] for r in v_rows if r["group"] == "VSPAERO" and r["name"] in _VSPAERO_BRIEF_KEYS and finite(r["value"])}
     cfg = configuration_summary()
+    total_pm = 0.0
+    mains_fn = getattr(vsp, "GetNumMainSurfs", None)
+    total_fn = getattr(vsp, "GetTotalNumSurfs", None)
+    for gid in geom_ids:
+        pm_id = vsp.FindParm(gid, "PointMass", "Mass_Props")
+        if pm_id:
+            pm_v = float(vsp.GetParmVal(pm_id))
+            if finite(pm_v) and pm_v > 0:
+                mains = int(mains_fn(gid)) if callable(mains_fn) else 1
+                total = int(total_fn(gid)) if callable(total_fn) else 1
+                copies = (total // mains) if (mains > 0 and total >= mains) else 1
+                total_pm += pm_v * copies
     return {
         "named_sets": named_sets, "control_groups": ctrl_groups, "vspaero_brief": brief,
+        "total_stored_mass_kg": round(total_pm, 4),
         **({k: v for k, v in cfg.items() if v}),
-        "mass_scope": "Stored PointMass across symmetric copies, assuming kg. Density and shell mass require comp_mass.",
+        "mass_scope": "Stored PointMass across symmetric copies (total_stored_mass_kg = sum of PointMass * copies). Density and shell mass require comp_mass.",
         "truncated": False,
     }
 
@@ -397,8 +558,11 @@ def run_inspect(snapshot_sha: str, args: dict[str, Any]) -> dict[str, Any]:
                 if not all(own["min"][a] <= par["max"][a] and own["max"][a] >= par["min"][a] for a in range(3)):
                     detached = True
             out_geoms.append({
-                **g, **({"drivers": selected} if selected else {}),
-                **({"detached": True} if detached else {}), "summary": _part_summary(g, rows),
+                **g,
+                **({"bbox": boxes[g["id"]]} if g["id"] in boxes else {}),
+                **({"drivers": selected} if selected else {}),
+                **({"detached": True} if detached else {}),
+                "summary": _part_summary(g, rows),
             })
         return {
             "snapshot_sha256": snapshot_sha, "geometries": out_geoms,

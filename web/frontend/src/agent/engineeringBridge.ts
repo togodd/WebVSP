@@ -100,15 +100,25 @@ export async function runEngineeringRead(api: string, target: BrowserRunTarget, 
       // whole geometry's hundreds of unrelated IDs.
       const stationWanted = !section && !refs && (query.length > 0 || [...wanted].some(name => stationNames.has(name)))
       if (stationWanted) {
+        const isWing = geometry.type.toLowerCase() === 'wing'
+        // XSec_0 on an OpenVSP Wing is the root airfoil station (holds real airfoil & root twist)
+        // with no inboard panel; skip its unused panel-driver placeholders to avoid misleading values.
+        const wingPanelOnlyNames = new Set([
+          'span', 'projectedspan', 'area', 'root_chord', 'tip_chord', 'avg_chord',
+          'taper', 'sweep', 'sweep_location', 'sec_sweep', 'sec_sweep_location', 'dihedral',
+        ])
         const surfaces = await service.parameter.listSurfaces(id, identity)
         for (const surface of surfaces) {
-          for (const station of surface.xsecs) {
+          for (let stationIdx = 0; stationIdx < surface.xsecs.length; stationIdx += 1) {
+            const station = surface.xsecs[stationIdx]
             const stationIds = await read.listCrossSectionParameterIds(station, identity)
             const values = await Promise.all(stationIds.map(parameterId =>
               read.getCrossSectionParameter(station, parameterId, identity)))
             for (const value of values) {
+              const lowerName = value.name.toLowerCase()
+              if (isWing && stationIdx === 0 && wingPanelOnlyNames.has(lowerName)) continue
               const haystack = `${value.name} ${value.group} ${value.container}`.toLowerCase()
-              if (query ? haystack.includes(query) : wanted.has(value.name.toLowerCase())) collected.push(value)
+              if (query ? haystack.includes(query) : wanted.has(lowerName)) collected.push(value)
             }
           }
         }

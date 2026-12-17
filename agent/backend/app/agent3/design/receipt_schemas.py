@@ -21,6 +21,11 @@ class PartSummary(Strict):
     airfoil_brief: list[InspectionAirfoil] | None = Field(default=None, max_length=2)
     control_count: int = Field(ge=0)
     stored_mass_kg: Number | None = None
+    copies: int | None = Field(default=None, ge=1)
+    point_mass_per_copy_kg: Number | None = None
+    rotation_deg: list[Number] | None = Field(default=None, min_length=3, max_length=3)
+    panels: list[dict[str, Number | str | None]] | None = Field(default=None, max_length=16)
+    sections: list[dict[str, Number | str | None]] | None = Field(default=None, max_length=16)
 
 
 class CatalogGeometry(Strict):
@@ -32,6 +37,8 @@ class CatalogGeometry(Strict):
     # Model-space origin of the part: lets a caller verify the layout it intended
     # (wing sitting on the fuselage, tail at the right arm) instead of assuming it.
     origin: list[float] | None = Field(default=None, min_length=3, max_length=3)
+    # Full-symmetry world-coordinate bounding box across all surface copies.
+    bbox: BBox | None = None
     # The handful of parameters worth setting on this part, so a caller does not have to
     # discover them one substring query at a time.
     drivers: list[CatalogParameter] | None = Field(default=None, max_length=64)
@@ -107,6 +114,7 @@ class VehicleSummary(Strict):
     control_groups: list[InspectionControlGroup] = Field(max_length=32)
     vspaero_brief: dict[str, Number]
     mass_scope: str
+    total_stored_mass_kg: Number | None = None
     geometries: list[VehiclePart] | None = Field(default=None, max_length=50)
     adv_links: list[dict] | None = Field(default=None, max_length=32)
     var_presets: list[dict] | None = Field(default=None, max_length=32)

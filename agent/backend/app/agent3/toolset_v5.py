@@ -48,9 +48,9 @@ from app.primitives import CadExportFormat, NativeAnalysisName
 
 class LiveRead(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    geometry: str | None = Field(default=None, min_length=1, max_length=512)
-    parameter_names: list[str] | None = Field(default=None, max_length=48)
-    version: str | None = None
+    geometry: str | None = Field(default=None, min_length=1, max_length=512, description="Optional unique geometry name or ID to inspect parameters for.")
+    parameter_names: list[str] | None = Field(default=None, max_length=48, description="Optional parameter names to filter when geometry is specified.")
+    version: str | None = Field(default=None, description="Optional optimistic-concurrency token returned by a prior inspect_live call; omit on the first read.")
 
 
 class RunPythonInput(BaseModel):
@@ -452,9 +452,11 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
     def inspect_live(raw_args: dict[str, Any]) -> ToolResult:
         try:
             parsed = LiveRead.model_validate(raw_args)
+            return design_ctx.inspect_live(**parsed.model_dump())
         except ValidationError as err:
             return _format_validation_error(err)
-        return design_ctx.inspect_live(**parsed.model_dump())
+        except ScopeError as err:
+            return _failure(err)
 
     def inspect_candidate(raw_args: dict[str, Any]) -> ToolResult:
         try:
@@ -462,6 +464,7 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
         except ValidationError as err:
             return _format_validation_error(err)
         try:
+            froze_live = str(args.candidate_ref or "").strip() == "live"
             ref = _resolve_snapshot_ref(design_ctx, runtime, project_id, args.candidate_ref)
             if ref != args.candidate_ref:
                 args = args.model_copy(update={"candidate_ref": ref})
@@ -471,6 +474,11 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
                 result.data["unit_evidence"] = model_unit_evidence(
                     design_ctx.state.artifacts.read_bytes(item.content_hash)
                 )
+                if froze_live:
+                    result.data["reuse_hint"] = (
+                        f"Frozen live snapshot as candidate_ref={ref!r}. Reuse this candidate_ref across "
+                        "subsequent vsp_render, vsp_analyze, and run_python calls instead of passing 'live' again."
+                    )
             return result
         except ScopeError as err:
             return _failure(err)
@@ -483,8 +491,10 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
                 effect="read",
                 approval="auto",
                 description=(
-                    "Inspect a frozen snapshot or candidate (geometries, named sets, parameters, analysis settings, "
-                    "and unit evidence). Accepts a frozen ref, 'live', or '/work/<file>.vsp3'."
+                    "Inspect a frozen snapshot or candidate in one call: omitting geometry_id returns EVERY part's "
+                    "origin, full-symmetry world bbox, dimensions, wing panels & sections (XSec_0 root airfoil vs XSec_1..N panels), "
+                    "fuselage station widths/heights, stored mass/copies, named sets, VSPAERO config, and unit evidence. "
+                    "Pass candidate_ref='live' once to freeze a reusable candidate_ref for vsp_render/vsp_analyze/run_python."
                 ),
                 parameters=_clean_json_schema(InspectCandidate),
                 timeout_s=60,

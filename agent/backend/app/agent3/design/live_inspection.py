@@ -149,6 +149,6 @@ class LiveInspectionTools:
                 "model_ref": ref,
                 "file_name": model.fileName,
                 "geometry_count": len(model.geometries),
-                "next": "Use run_python(snapshot_ref='live', ...) or vsp_render(snapshot_ref='live') to inspect this live model.",
+                "next": "Call vsp_inspect(candidate_ref='live') once to freeze a reusable candidate_ref and read full model geometry, then pass that candidate_ref to vsp_render, vsp_analyze, or run_python.",
             },
         )

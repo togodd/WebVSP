@@ -144,6 +144,7 @@ from vspkit_geometry import (  # noqa: F401
 from vspkit_inspect import (  # noqa: F401
     api_hint,
     find_parms,
+    inspect_model,
     model_summary,
 )
 from vspkit_studies import study, trim  # noqa: F401

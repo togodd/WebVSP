@@ -24,7 +24,11 @@ class InspectCandidate(CandidateRef):
     geometry_id: Identifier | None = Field(default=None)
     section: Section | None = None
     parameter_query: Identifier | None = Field(default=None)
-    include: list[Identifier] | None = Field(default=None, max_length=8)
+    include: list[Identifier] | None = Field(
+        default=None,
+        max_length=8,
+        description="Optional extras from ['sets', 'links', 'bbox', 'children', 'summary']. Omit on a top-level call to get every part's origin, full bbox, wing panels/sections, fuselage stations, mass, and named sets.",
+    )
     parameter_names: list[Identifier] | None = Field(default=None, min_length=1, max_length=32)
     include_analysis_settings: bool = Field(default=False)
     offset: int = Field(default=0, ge=0, le=100_000)
