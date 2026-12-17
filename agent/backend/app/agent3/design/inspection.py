@@ -138,9 +138,13 @@ class InspectionTools:
         is_links_only = args.include == ["links"] and not any((
             args.container_id, args.container_name, args.geometry_id, args.geometry_ids,
         ))
-        if (reply.links is not None) != is_links_only:
+        wants_links = "links" in (args.include or []) and not any((
+            args.container_id, args.container_name, args.geometry_id, args.geometry_ids,
+        ))
+        if (reply.links is not None) != wants_links:
             raise _invalid_host(detail="Native link inspection scope mismatch")
-        if reply.links is not None:
+        if is_links_only:
+            assert reply.links is not None
             if len(reply.links) != expected_length or len({link.id for link in reply.links}) != expected_length:
                 raise _invalid_host(detail="Native link page differs from the request")
             return _result("Read native parameter links", {

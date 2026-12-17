@@ -242,3 +242,33 @@ def test_python_input_accepts_optional_script_path():
     assert from_file.script_path == "/work/build.py"
 
 
+def test_inspection_accepts_combined_sets_and_links_include():
+    from types import SimpleNamespace
+    from app.agent3.design.inspection import InspectionTools
+    from app.agent3.design.receipt_schemas import InspectionReceipt
+    from app.agent3.design.request_schemas import InspectCandidate
+
+    sha = "a" * 64
+    item = SimpleNamespace(id="base_1", content_hash=sha, metadata={"geometry_count": 1, "geometries": [{"id": "g1"}]})
+
+    class FakeTools(InspectionTools):
+        def project_snapshot(self, ref): return item
+        def payload(self, it): return {"snapshot_sha256": it.content_hash}
+        def snapshot_label(self, it): return "test"
+        def browser(self, op, body, schema):
+            return schema.model_validate({
+                "snapshot_sha256": sha,
+                "geometries": [{"id": "g1", "type": "Fuselage", "name": "Fuselage"}],
+                "sets": [{"index": 0, "name": "All", "geometry_ids": ["g1"]}],
+                "links": [],
+                "total": 1,
+                "next_offset": None,
+            })
+
+    res = FakeTools().inspect(InspectCandidate(candidate_ref="base_1", include=["sets", "links"]))
+    assert res.ok
+    assert res.data["links"] == []
+    assert len(res.data["geometries"]) == 1
+
+
+
