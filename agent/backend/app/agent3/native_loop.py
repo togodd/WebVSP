@@ -70,9 +70,83 @@ _PRIORITY_DATA_KEYS = (
     "errors",
     "diagnostic",
     "next_action",
+    "total",
+    "next_offset",
+    "sets",
     "stdout",
     "batch",
 )
+
+
+def _compact_geometry_row(item: dict[str, Any], tier: int) -> dict[str, Any]:
+    """Progressively slim an inspection geometry entry while ALWAYS preserving id/name/type."""
+    base = {k: item[k] for k in ("id", "name", "type") if k in item}
+    if tier >= 3:
+        return base
+    if item.get("parent_id"):
+        base["parent_id"] = item["parent_id"]
+    if "bbox" in item:
+        base["bbox"] = item["bbox"]
+    if tier >= 2:
+        return base
+    if "origin" in item:
+        base["origin"] = item["origin"]
+    raw_sum = item.get("summary")
+    if isinstance(raw_sum, dict):
+        slim_sum = {
+            k: raw_sum[k]
+            for k in ("dimensions", "stored_mass_kg", "copies", "symmetry", "control_count")
+            if k in raw_sum
+        }
+        if slim_sum:
+            base["summary"] = slim_sum
+    return base
+
+
+def _compact_list_to_budget(key: str, val: list[Any], remaining: int) -> tuple[Any, str | None]:
+    """Compact an oversized list into `remaining` JSON chars without dropping geometry IDs."""
+    if key in {"geometries", "parts"} and val and all(isinstance(x, dict) and "id" in x for x in val):
+        tier_notes = (
+            (1, "Detailed wing panels/fuselage stations compacted to fit budget; call vsp_inspect(candidate_ref=..., geometry_id=...) or use smaller limit/offset for full station arrays."),
+            (2, "Geometry rows compacted to id/name/type/bbox to fit budget; call vsp_inspect(candidate_ref=..., geometry_id=...) or use smaller limit/offset for details."),
+            (3, "Geometry rows compacted to id/name/type to fit budget; call vsp_inspect(candidate_ref=..., geometry_id=...) or use smaller limit/offset for details."),
+        )
+        for tier, note in tier_notes:
+            candidate = [_compact_geometry_row(x, tier) for x in val]
+            if len(json.dumps({key: candidate}, ensure_ascii=False, default=str)) <= remaining:
+                return candidate, note
+        # Even id/name/type for every item exceeded budget: keep as many leading rows as fit.
+        prefix: list[Any] = []
+        used = len(json.dumps({key: []}, ensure_ascii=False)) + 160
+        for row in (_compact_geometry_row(x, 3) for x in val):
+            piece = len(json.dumps(row, ensure_ascii=False, default=str)) + 2
+            if used + piece > remaining:
+                break
+            prefix.append(row)
+            used += piece
+        if prefix:
+            prefix.append({
+                "_truncated": True,
+                "shown": len(prefix),
+                "total": len(val),
+                "hint": "Call vsp_inspect with smaller limit/offset to read remaining geometries.",
+            })
+            return prefix, "Only a prefix of geometry IDs fit in budget; paginate with smaller limit/offset."
+
+    if val and remaining >= 512:
+        prefix = []
+        used = len(json.dumps({key: []}, ensure_ascii=False)) + 160
+        for item in val:
+            piece = len(json.dumps(item, ensure_ascii=False, default=str)) + 2
+            if used + piece > remaining:
+                break
+            prefix.append(item)
+            used += piece
+        if prefix:
+            prefix.append(f"[{len(val) - len(prefix)} more items omitted — paginate with smaller limit/offset or read artifact_ref if present]")
+            return prefix, None
+
+    return f"[{len(val)} items truncated — paginate with smaller limit/offset or read artifact_ref if present]", None
 
 
 def _compact_tool_payload(result: ToolResult) -> str:
@@ -93,7 +167,8 @@ def _compact_tool_payload(result: ToolResult) -> str:
 
     if isinstance(result.data, dict):
         slim_data: dict[str, Any] = {}
-        remaining = _MAX_TOOL_RESULT_CHARS - len(json.dumps(slim, ensure_ascii=False)) - 256
+        compaction_notes: list[str] = []
+        remaining = _MAX_TOOL_RESULT_CHARS - len(json.dumps(slim, ensure_ascii=False)) - 320
         ordered_keys = [k for k in _PRIORITY_DATA_KEYS if k in result.data] + [
             k for k in result.data if k not in _PRIORITY_DATA_KEYS
         ]
@@ -114,13 +189,28 @@ def _compact_tool_payload(result: ToolResult) -> str:
                     slim_data[key] = truncated
                     remaining -= len(entry)
             elif isinstance(val, list):
-                tag = f"[{len(val)} items truncated — read artifact_ref for full data]"
-                slim_data[key] = tag
-                remaining -= len(json.dumps({key: tag}, ensure_ascii=False))
+                compacted_val, note = _compact_list_to_budget(key, val, remaining)
+                entry = json.dumps({key: compacted_val}, ensure_ascii=False, default=str)
+                if len(entry) <= remaining:
+                    slim_data[key] = compacted_val
+                    remaining -= len(entry)
+                    if note:
+                        compaction_notes.append(note)
             elif isinstance(val, dict):
+                if key == "vehicle_summary" and "geometries" in val and "geometries" in result.data:
+                    trimmed_vs = {k: v for k, v in val.items() if k != "geometries"}
+                    entry = json.dumps({key: trimmed_vs}, ensure_ascii=False, default=str)
+                    if len(entry) <= remaining:
+                        slim_data[key] = trimmed_vs
+                        remaining -= len(entry)
+                        continue
                 tag = f"{{dict with {len(val)} keys truncated — read artifact_ref for full data}}"
                 slim_data[key] = tag
                 remaining -= len(json.dumps({key: tag}, ensure_ascii=False))
+        if compaction_notes and remaining > 80:
+            note_text = " ".join(compaction_notes)
+            if len(json.dumps({"compaction_note": note_text}, ensure_ascii=False)) <= remaining:
+                slim_data["compaction_note"] = note_text
         slim["data"] = slim_data
 
     out = json.dumps(slim, ensure_ascii=False, default=str)

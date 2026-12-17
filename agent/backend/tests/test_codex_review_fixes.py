@@ -245,3 +245,73 @@ def test_prompts_do_not_hardcode_oml_or_lifting_set_indices():
         assert not re.search(r'"oml_set"\s*:\s*\d+', text), f"Hardcoded oml_set in {label}"
         assert not re.search(r'"lifting_set"\s*:\s*\d+', text), f"Hardcoded lifting_set in {label}"
         assert "<sets.oml_set>" in text and "<sets.lifting_set>" in text, f"Missing placeholder in {label}"
+
+
+def test_compact_tool_payload_preserves_all_50_geometry_ids_on_large_vsp_inspect():
+    """Codex review #2: 50-wing (~60 KB) vsp_inspect payload keeps every geometry id/name/type/bbox instead of wiping the list."""
+    import json
+    from app.agent3.models import ToolResult
+    from app.agent3.native_loop import _MAX_TOOL_RESULT_CHARS, _compact_tool_payload
+
+    geoms = [
+        {
+            "id": f"G_WING_{i:02d}",
+            "name": f"Wing_{i:02d}",
+            "type": "Wing",
+            "parent_id": "",
+            "origin": [float(i), 0.0, 0.0],
+            "bbox": {"min": [float(i), -5.0, -0.2], "max": [float(i) + 1.5, 5.0, 0.2]},
+            "summary": {
+                "type": "WING",
+                "dimensions": {"TotalSpan": 10.0, "TotalArea": 12.0, "MAC": 1.2},
+                "stored_mass_kg": 4.5,
+                "copies": 2,
+                "panels": [
+                    {
+                        "panel": p,
+                        "span": 2.5,
+                        "root_chord": 1.4,
+                        "tip_chord": 1.0,
+                        "sweep_le_deg": 5.0,
+                        "dihedral_deg": 3.0,
+                        "twist_deg": -1.0,
+                        "airfoil": "NACA 2412",
+                    }
+                    for p in range(1, 5)
+                ],
+                "sections": [
+                    {"xsec": s, "chord": 1.2, "airfoil": "NACA 2412", "twist_deg": 0.0, "camber": 0.02}
+                    for s in range(5)
+                ],
+            },
+        }
+        for i in range(50)
+    ]
+    raw_data = {
+        "candidate_ref": "cand_50",
+        "snapshot_sha256": "a" * 64,
+        "geometries": geoms,
+        "vehicle_summary": {
+            "named_sets": [{"index": 3, "name": "External_OML", "count": 50}],
+            "total_stored_mass_kg": 225.0,
+            "mass_scope": "stored",
+        },
+        "total": 50,
+        "next_offset": None,
+    }
+    assert len(json.dumps(raw_data)) > _MAX_TOOL_RESULT_CHARS
+
+    compacted = _compact_tool_payload(
+        ToolResult(call_id="c1", ok=True, summary="Read native data from isolated candidate", data=raw_data)
+    )
+    assert len(compacted) <= _MAX_TOOL_RESULT_CHARS
+    parsed = json.loads(compacted)
+    out_data = parsed["data"]
+    assert out_data["candidate_ref"] == "cand_50"
+    assert out_data["total"] == 50
+    assert out_data["next_offset"] is None
+    assert isinstance(out_data["geometries"], list)
+    assert len(out_data["geometries"]) == 50
+    assert [g["id"] for g in out_data["geometries"]] == [f"G_WING_{i:02d}" for i in range(50)]
+    assert all("bbox" in g and "name" in g and "type" in g for g in out_data["geometries"])
+    assert "compaction_note" in out_data
