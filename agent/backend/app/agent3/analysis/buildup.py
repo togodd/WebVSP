@@ -4,7 +4,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.agent3.convergence import convergence_grade
+from app.agent3.convergence import convergence_grade, standard_convergence
 
 from .measurements import (
     finite,
@@ -121,6 +121,7 @@ def build(
         flow.setdefault("rho_unit", "slug/ft**3")
     summary.update(reference=reference, condition=flow, log10_max_residual=case["log10_max_residual"],
                    convergence_grade=convergence_grade(case["log10_max_residual"]),
+                   standard_converged=standard_convergence(case["log10_max_residual"]),
                    lift=case["cl"], pitching_moment=case.get("cmy"))
     loads = (records["vspaero_sweep"].get("data") or {}).get("spanwise_loads") or []
     matched_load = next(
@@ -295,7 +296,7 @@ def build(
         summary["stability"] = static_margin(records["vspaero_stability"], reference, flow, loaded)
     else:
         gaps["vspaero_stability"] = "Supply a matching converged native 6-DOF stability point at the aft loaded CG."
-    sweep_std = bool(summary.get("standard_converged", True))
+    sweep_std = bool(summary.get("standard_converged", False))
     stab_std = (
         bool(summary["stability"].get("standard_converged", True))
         if isinstance(summary.get("stability"), dict)

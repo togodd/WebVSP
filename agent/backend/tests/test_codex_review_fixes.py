@@ -1,0 +1,184 @@
+"""Regression tests for Codex review findings (P1-1, P1-2, P1-3, P2-1, P2-2)."""
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+
+def _make_buildup_records(*, sweep_res: float, stab_res: float) -> dict:
+    cg = [1.0, 0.0, 0.0]
+    ref = {"sref": 10.0, "bref": 10.0, "cref": 1.0, "xcg": 1.0, "ycg": 0.0, "zcg": 0.0}
+    stab_fields = {
+        "FC_Sref_": 10.0, "FC_Bref_": 10.0, "FC_Cref_": 1.0,
+        "FC_Xcg_": 1.0, "FC_Ycg_": 0.0, "FC_Zcg_": 0.0,
+        "FC_Mach_": 0.1, "FC_AoA_": 2.0, "FC_Beta_": 0.0,
+        "FC_ReCref_": 1e6, "FC_Vinf_": 34.0, "FC_Rho_": 1.225,
+        "SM": 0.12, "X_np": 1.12,
+    }
+    return {
+        "comp_mass": {
+            "solver_build": "openvsp-3.55.0",
+            "data": {
+                "length_unit": "m",
+                "mass_properties": {
+                    "mass_kg": 50.0,
+                    "cg": cg,
+                },
+            },
+        },
+        "parasite_drag": {
+            "solver_build": "openvsp-3.55.0",
+            "effective_inputs": {"LengthUnit": [2], "VelocityUnit": [1]},
+            "results": {
+                "objects": [
+                    {
+                        "name": "Parasite_Drag",
+                        "fields": [
+                            {"name": "FC_Sref", "value": [10.0]},
+                            {"name": "FC_Vinf", "value": [34.0]},
+                            {"name": "FC_Mach", "value": [0.1]},
+                            {"name": "FC_Rho", "value": [1.225]},
+                            {"name": "Re_L", "value": [1e6]},
+                            {"name": "Total_CD_Total", "value": [0.02]},
+                        ],
+                    }
+                ]
+            },
+        },
+        "vspaero_sweep": {
+            "solver_build": "openvsp-3.55.0",
+            "data": {
+                "reference": ref,
+                "sweepInputs": {"Vinf": 34.0, "Rho": 1.225},
+                "cases": [
+                    {
+                        "alpha_deg": 2.0,
+                        "beta_deg": 0.0,
+                        "mach": 0.1,
+                        "reynolds": 1e6,
+                        "cl": 0.5,
+                        "cdi": 0.015,
+                        "cmy": 0.0,
+                        "log10_max_residual": sweep_res,
+                        "invalid": False,
+                    }
+                ],
+            },
+        },
+        "vspaero_stability": {
+            "solver_build": "openvsp-3.55.0",
+            "data": {
+                "stability": [{"fields": stab_fields, "derivatives": {"CLa": 5.0, "CMa": -0.6}}],
+                "convergence": [{"max_log10_residual": stab_res, "invalid": False} for _ in range(7)],
+            },
+        },
+    }
+
+
+def test_buildup_coarse_sweep_with_standard_stability_cannot_pass():
+    """P1-1: coarse sweep (log10_max_residual > -2.0) must downgrade buildup status to exploratory."""
+    from app.agent3.analysis.buildup import BuildupInput, build
+
+    req = BuildupInput(alpha_deg=2.0, evidence={"vspaero_sweep": "e1"})
+    ev = {k: f"ev_{k}" for k in ("comp_mass", "parasite_drag", "vspaero_sweep", "vspaero_stability")}
+
+    coarse_summary = build(
+        "a" * 64,
+        "m",
+        _make_buildup_records(sweep_res=-0.6, stab_res=-3.0),
+        ev,
+        req,
+        [1.0, 0.0, 0.0],
+    )
+    assert coarse_summary["convergence_grade"] == "coarse"
+    assert coarse_summary["standard_converged"] is False
+    assert coarse_summary["status"] == "exploratory"
+
+    std_summary = build(
+        "a" * 64,
+        "m",
+        _make_buildup_records(sweep_res=-2.5, stab_res=-3.0),
+        ev,
+        req,
+        [1.0, 0.0, 0.0],
+    )
+    assert std_summary["convergence_grade"] == "standard"
+    assert std_summary["standard_converged"] is True
+    assert std_summary["status"] == "pass"
+
+
+def test_single_auto_from_mass_defaults_mass_set_to_zero_and_skips_excluded_point_mass(monkeypatch):
+    """P1-3: single vspaero_stability matches batch auto_from_mass default mass_set=0 and skips incomplete CG."""
+    from app.agent3.design import analysis_tool
+    from app.agent3.design.analysis_options import AnalyzeInput, ReferenceSpec
+
+    calls: list[tuple[str, object]] = []
+
+    def fake_analyze_one(tools, source, opt):
+        calls.append((opt.analysis, opt))
+        if opt.analysis == "comp_mass":
+            excluded = (
+                [{"name": "BatteryPack", "total_mass_stored": 15.0}]
+                if opt.mass and opt.mass.mass_set == 4
+                else []
+            )
+            payload = {
+                "analysis": "comp_mass",
+                "evidence_ref": "ev_cm",
+                "digest": {
+                    "mass_properties": {
+                        "total_mass": 85.0 if excluded else 100.0,
+                        "cg": [2.4, 0.0, 0.0] if excluded else [1.9, 0.0, 0.0],
+                        **({"excluded_point_mass_geoms": excluded} if excluded else {}),
+                    }
+                },
+            }
+            return "ok", payload, "committed"
+        payload = {
+            "analysis": opt.analysis,
+            "evidence_ref": "ev_stab",
+            "digest": {"effective_setup": dict(opt.settings or {})},
+        }
+        return "ok", payload, "committed"
+
+    monkeypatch.setattr(analysis_tool, "_analyze_one", fake_analyze_one)
+
+    source = SimpleNamespace(id="cand_1", content_hash="b" * 64, metadata={})
+    tools = SimpleNamespace(
+        project_snapshot=lambda ref: source,
+        state=SimpleNamespace(database=SimpleNamespace()),
+        project_id="proj_1",
+        runtime=SimpleNamespace(has_isolated_engine=lambda: True),
+    )
+
+    # Case 1: oml_set=4, mass_set omitted -> comp_mass must use mass_set=0 and inject complete CG [1.9, 0, 0]
+    calls.clear()
+    args_default = AnalyzeInput(
+        snapshot_ref="cand_1",
+        options={"analysis": "vspaero_stability"},
+        reference=ReferenceSpec(length_unit="m", sref=10.0, bref=10.0, cref=1.0, oml_set=4, cg="auto_from_mass"),
+    )
+    res1 = analysis_tool.execute(tools, args_default)
+    assert res1.ok
+    assert calls[0][0] == "comp_mass"
+    assert calls[0][1].mass.mass_set == 0
+    assert calls[1][0] == "vspaero_stability"
+    assert calls[1][1].settings["Xcg"] == pytest.approx(1.9)
+
+    # Case 2: explicit mass_set=4 with excluded_point_mass_geoms -> skip CG injection & return warning
+    calls.clear()
+    args_excl = AnalyzeInput(
+        snapshot_ref="cand_1",
+        options={"analysis": "vspaero_stability"},
+        reference=ReferenceSpec(
+            length_unit="m", sref=10.0, bref=10.0, cref=1.0, oml_set=4, mass_set=4, cg="auto_from_mass"
+        ),
+    )
+    res2 = analysis_tool.execute(tools, args_excl)
+    assert res2.ok
+    assert calls[0][1].mass.mass_set == 4
+    assert "Xcg" not in (calls[1][1].settings or {})
+    assert "outside mass_set" in str(res2.data.get("cg_skipped_reason", "")).lower()
+    assert "BatteryPack=15" in str(res2.data.get("cg_skipped_reason", ""))
+    assert "mass_set=0" in str(res2.data.get("next_action", ""))

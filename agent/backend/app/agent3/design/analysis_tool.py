@@ -335,31 +335,48 @@ def _execute_native(tools, source, args: AnalyzeInput):
             },
             effect="committed",
         )
+    def _auto_comp_mass_options(ref: Any) -> NativeOptions:
+        from .comp_mass import CompMassOptions
+
+        cm_cfg = CompMassOptions.model_validate({
+            "length_unit": ref.length_unit,
+            "mass_mode": ref.mass_mode,
+            "stored_mass_unit": ref.stored_mass_unit,
+            **({"geom_set": ref.oml_set} if ref.oml_set is not None else {}),
+            **({"mass_set": ref.mass_set} if ref.mass_set is not None else ({"mass_set": 0} if ref.oml_set is not None else {})),
+            **({"densities_kg_m3": dict(ref.densities_kg_m3)} if ref.densities_kg_m3 else {}),
+        })
+        return NativeOptions(analysis="comp_mass", mass=cm_cfg)
+
     options_list = args.resolved()
     auto_cg_requested = args.reference is not None and args.reference.cg == "auto_from_mass"
     if args.analyses is None:
         opt0 = options_list[0]
         cm_cg: list[float] | None = None
         cm_payload = None
+        cg_skipped_reason: str | None = None
         if auto_cg_requested and opt0.analysis in {"vspaero_sweep", "vspaero_stability"}:
-            from .comp_mass import CompMassOptions
-            ref = args.reference
-            cm_cfg = CompMassOptions.model_validate({
-                "length_unit": ref.length_unit,
-                "mass_mode": ref.mass_mode,
-                "stored_mass_unit": ref.stored_mass_unit,
-                **({"geom_set": ref.oml_set} if ref.oml_set is not None else {}),
-                **({"mass_set": ref.mass_set} if ref.mass_set is not None else {}),
-                **({"densities_kg_m3": dict(ref.densities_kg_m3)} if ref.densities_kg_m3 else {}),
-            })
-            _, cm_payload, _ = _analyze_one(tools, source, NativeOptions(analysis="comp_mass", mass=cm_cfg))
-            cm_cg = _mass_cg(cm_payload)
-            if cm_cg is not None:
-                s0 = dict(opt0.settings or {})
-                s0["Xcg"], s0["Ycg"], s0["Zcg"] = cm_cg[0], cm_cg[1], cm_cg[2]
-                opt0 = opt0.model_copy(update={"settings": s0})
+            _, cm_payload, _ = _analyze_one(tools, source, _auto_comp_mass_options(args.reference))
+            cm_mp = (cm_payload.get("digest") or {}).get("mass_properties") or {}
+            if cm_mp.get("excluded_point_mass_geoms"):
+                excl = cm_mp["excluded_point_mass_geoms"]
+                excl_names = ", ".join(f"{e['name']}={e['total_mass_stored']:g}" for e in excl[:4])
+                cg_skipped_reason = (
+                    f"Skipped auto-injecting comp_mass CG into {opt0.analysis} because "
+                    f"{len(excl)} geometry/geometries with PointMass > 0 were outside mass_set "
+                    f"({excl_names}). Re-run with reference.mass_set=0 (SET_ALL) so internal packaging mass is included in CG."
+                )
+            else:
+                cm_cg = _mass_cg(cm_payload)
+                if cm_cg is not None:
+                    s0 = dict(opt0.settings or {})
+                    s0["Xcg"], s0["Ycg"], s0["Zcg"] = cm_cg[0], cm_cg[1], cm_cg[2]
+                    opt0 = opt0.model_copy(update={"settings": s0})
         summary, payload, effect = _analyze_one(tools, source, opt0)
-        if payload.get("analysis") == "vspaero_stability":
+        if cg_skipped_reason:
+            payload["cg_skipped_reason"] = cg_skipped_reason
+            payload["next_action"] = cg_skipped_reason
+        elif payload.get("analysis") == "vspaero_stability":
             mass_cg = _mass_cg(cm_payload)
             stab_warn = _reconcile_stability_cg(payload.get("digest"), mass_cg)
             if stab_warn:
@@ -449,17 +466,7 @@ def _execute_native(tools, source, args: AnalyzeInput):
     if auto_cg_requested and has_vspaero and not any(opt.analysis == "comp_mass" for opt in options_list):
         # Always prepend comp_mass with exact args.reference settings; _analyze_one reuses its exact-options
         # cache when identical settings already ran on this snapshot SHA, and recomputes fresh if mass_set/mode changed.
-        from .comp_mass import CompMassOptions
-        ref = args.reference
-        cm_cfg = CompMassOptions.model_validate({
-            "length_unit": ref.length_unit,
-            "mass_mode": ref.mass_mode,
-            "stored_mass_unit": ref.stored_mass_unit,
-            **({"geom_set": ref.oml_set} if ref.oml_set is not None else {}),
-            **({"mass_set": ref.mass_set} if ref.mass_set is not None else ({"mass_set": 0} if ref.oml_set is not None else {})),
-            **({"densities_kg_m3": dict(ref.densities_kg_m3)} if ref.densities_kg_m3 else {}),
-        })
-        options_list = [NativeOptions(analysis="comp_mass", mass=cm_cfg), *options_list]
+        options_list = [_auto_comp_mass_options(args.reference), *options_list]
 
     phase1_opts = [opt for opt in options_list if opt.analysis in {"comp_mass", "parasite_drag"}]
     phase2_opts = [opt for opt in options_list if opt.analysis not in {"comp_mass", "parasite_drag"}]
