@@ -178,12 +178,13 @@ def _convergence_hint(analysis: str, data: dict[str, Any], reference: dict[str, 
     if not actions:
         if not negative_drag_cases and not nonfinite_cases and not missing and acceptable_convergence(max_residual):
             actions.append(
-                "Coarse residuals support exploratory trends only. If a converged result was requested, "
-                "retry once with a narrower bracket or more wake iterations, preserving the original flow."
+                "Coarse MaxResidual (often wing-wake proximity to a tail in VLM) while coefficients are finite and "
+                "physically bounded. Disclose the coarse/exploratory grade and proceed for review/screening without "
+                "retrying unless a formal standard-converged buildup is specifically required."
             )
         else:
             actions.append(
-                "Make at most one bounded retry (e.g. narrower alpha range or WakeNumIter 24-32 without rebuilding geometry) "
+                "Make at most one bounded retry (e.g. narrower alpha range or flow.wake_iter=24-32 without rebuilding geometry) "
                 "if tighter convergence is needed; if finite physical coefficients remain at coarse residual grade, "
                 "disclose the residual grade and proceed rather than looping."
             )

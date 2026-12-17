@@ -10,7 +10,9 @@ from .operation_schemas import Section
 
 
 class CandidateRef(Strict):
-    candidate_ref: Identifier
+    candidate_ref: Identifier = Field(
+        description="Frozen snapshot/candidate ref, exact literal 'live' (freezes the current live canvas), or '/work/<file>.vsp3'."
+    )
 
 
 class ApplyCandidate(CandidateRef):

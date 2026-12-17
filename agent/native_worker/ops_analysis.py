@@ -860,7 +860,10 @@ def run_generic_analysis(snapshot_sha: str, options: dict[str, Any], workdir: Pa
             for obj in results["objects"]:
                 for fld in obj["fields"]:
                     if fld["name"] == "ResultsVec" and isinstance(fld["value"], list) and not fld["value"]:
-                        raise ValueError("GeometryAnalysis has no configured interference cases; no geometry checks were performed.")
+                        raise ValueError(
+                            "GeometryAnalysis has no pre-configured interference cases in this .vsp3; "
+                            "use vsp_render (automatic mesh seam_audit & geometry_audit) or surface_intersection instead."
+                        )
 
     products = _collect_new_products(workdir, before)
     if kind == "export_cad" and not products:

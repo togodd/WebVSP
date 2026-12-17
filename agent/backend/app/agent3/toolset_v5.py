@@ -537,7 +537,9 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
                 family="analysis",
                 description=(
                     "Run 1-6 native OpenVSP analyses in parallel on a frozen snapshot "
-                    "(comp_mass, parasite_drag, vspaero_sweep, vspaero_stability, wave_drag, blade_element, export_cad, etc.)."
+                    "(comp_mass, parasite_drag, vspaero_sweep, vspaero_stability, surface_intersection, wave_drag, "
+                    "blade_element, export_cad; note: use vsp_render for automatic mesh seam/detachment audits, as "
+                    "geometry_check requires pre-configured OpenVSP GeometryAnalysis cases). Put wake_iter inside flow."
                 ),
                 parameters=_clean_json_schema(AnalyzeV5Input),
                 effect="artifact",

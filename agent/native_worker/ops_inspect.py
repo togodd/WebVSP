@@ -249,8 +249,10 @@ def _part_summary(geom: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str,
                 dims[r["name"]] = round(float(r["value"]), 4)
     else:
         for r in rows:
-            if r["group"] == "Design" and r["name"] in ("Length", "Diameter", "Width", "Height", "Radius", "Span", "Chord") and finite(r["value"]):
+            if r["group"] == "Design" and r["name"] in ("Length", "Diameter", "FineRatio", "Width", "Height", "Radius", "Span", "Chord") and finite(r["value"]):
                 dims[r["name"]] = round(float(r["value"]), 4)
+        if gtype == "POD" and "Length" in dims and "FineRatio" in dims and dims["FineRatio"] > 1e-9 and "Diameter" not in dims:
+            dims["Diameter"] = round(dims["Length"] / dims["FineRatio"], 4)
     subs = list(vsp.GetSubSurfIDVec(geom["id"]))
     ctrl_count = sum(1 for sid in subs if vsp.GetSubSurfType(sid) == vsp.SS_CONTROL)
     out: dict[str, Any] = {"type": gtype, "dimensions": dims, "control_count": ctrl_count}
@@ -273,11 +275,10 @@ def _part_summary(geom: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str,
         stations = _body_station_envelope(geom, rows)
         if stations:
             out["sections"] = stations
-    mains_fn = getattr(vsp, "GetNumMainSurfs", None)
     total_fn = getattr(vsp, "GetTotalNumSurfs", None)
-    mains = int(mains_fn(geom["id"])) if callable(mains_fn) else 1
-    total = int(total_fn(geom["id"])) if callable(total_fn) else 1
-    copies = (total // mains) if (mains > 0 and total >= mains) else 1
+    # OpenVSP MassProp applies PointMass once per surface (matching vk.set_mass_props division by GetTotalNumSurfs,
+    # including XZ mirrors and multi-blade propellers).
+    copies = max(1, int(total_fn(geom["id"]))) if callable(total_fn) else 1
     out["copies"] = copies
     pm = next((r["value"] for r in rows if r["group"] == "Mass_Props" and r["name"] == "PointMass" and finite(r["value"])), None)
     if pm is not None and float(pm) > 0:
@@ -421,16 +422,13 @@ def _vehicle_summary(geom_ids: set[str]) -> dict[str, Any]:
     brief = {r["name"]: r["value"] for r in v_rows if r["group"] == "VSPAERO" and r["name"] in _VSPAERO_BRIEF_KEYS and finite(r["value"])}
     cfg = configuration_summary()
     total_pm = 0.0
-    mains_fn = getattr(vsp, "GetNumMainSurfs", None)
     total_fn = getattr(vsp, "GetTotalNumSurfs", None)
     for gid in geom_ids:
         pm_id = vsp.FindParm(gid, "PointMass", "Mass_Props")
         if pm_id:
             pm_v = float(vsp.GetParmVal(pm_id))
             if finite(pm_v) and pm_v > 0:
-                mains = int(mains_fn(gid)) if callable(mains_fn) else 1
-                total = int(total_fn(gid)) if callable(total_fn) else 1
-                copies = (total // mains) if (mains > 0 and total >= mains) else 1
+                copies = max(1, int(total_fn(gid))) if callable(total_fn) else 1
                 total_pm += pm_v * copies
     return {
         "named_sets": named_sets, "control_groups": ctrl_groups, "vspaero_brief": brief,
@@ -546,12 +544,10 @@ def run_inspect(snapshot_sha: str, args: dict[str, Any]) -> dict[str, Any]:
                     boxes[par_id] = pbb
         for g in paged:
             rows = [parm_info(p) for p in vsp.GetGeomParmIDs(g["id"])]
-            usable = [p for p in rows if p["active"] and p["value"] is not None and _DRIVER_RE.search(p["name"]) and not _is_wing_source_parm(g["type"], p)]
-            selected = usable[:10]
+            selected: list[dict[str, Any]] = []
             if req_names:
                 exact = [p for n in req_names for p in rows if p["name"].lower() == n][:64]
-                seen_ids = {p["id"] for p in exact}
-                selected = (exact + [p for p in selected if p["id"] not in seen_ids])[:64]
+                selected = exact
             detached = False
             if g.get("parent") and g["id"] in boxes and g["parent"] in boxes:
                 own, par = boxes[g["id"]], boxes[g["parent"]]
