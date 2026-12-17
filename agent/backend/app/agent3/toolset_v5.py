@@ -524,7 +524,8 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
                 effect="read",
                 approval="auto",
                 description=(
-                    "Inspect a frozen snapshot or candidate in one call: omitting geometry_id returns EVERY part's "
+                    "Inspect a frozen snapshot or candidate: omitting geometry_id returns paginated top-level parts "
+                    "(up to limit, default 50 per page; follow next_offset until null if more parts remain) with each part's "
                     "origin, full-symmetry world bbox, dimensions, wing panels & sections (XSec_0 root airfoil vs XSec_1..N panels), "
                     "fuselage station widths/heights, stored mass/copies, named sets, VSPAERO config, and unit evidence. "
                     "Pass candidate_ref='live' once to freeze a reusable candidate_ref for vsp_render/vsp_analyze/run_python."

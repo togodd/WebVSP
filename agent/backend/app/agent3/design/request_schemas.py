@@ -29,12 +29,12 @@ class InspectCandidate(CandidateRef):
     include: list[Identifier] | None = Field(
         default=None,
         max_length=8,
-        description="Optional extras from ['sets', 'links', 'bbox', 'children', 'summary']. Omit on a top-level call to get every part's origin, full bbox, wing panels/sections, fuselage stations, mass, and named sets.",
+        description="Optional extras from ['sets', 'links', 'bbox', 'children', 'summary']. Omit on a top-level call to read paginated parts (up to limit, default 50; follow next_offset until null) with origin, full bbox, wing panels/sections, fuselage stations, mass, and named sets.",
     )
     parameter_names: list[Identifier] | None = Field(default=None, min_length=1, max_length=32)
     include_analysis_settings: bool = Field(default=False)
     offset: int = Field(default=0, ge=0, le=100_000)
-    limit: int = Field(default=20, ge=1, le=50)
+    limit: int = Field(default=50, ge=1, le=50)
 
     @model_validator(mode="after")
     def geometry_scope(self):

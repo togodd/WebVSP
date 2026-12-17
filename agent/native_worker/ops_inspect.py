@@ -469,7 +469,7 @@ def _read_links(offset: int, limit: int) -> dict[str, Any]:
 def run_inspect(snapshot_sha: str, args: dict[str, Any]) -> dict[str, Any]:
     query = args.get("query") or {}
     offset = int(query.get("offset") or 0)
-    limit = int(query.get("limit") or 20)
+    limit = int(query.get("limit") or 50)
     include = list(query.get("include") or [])
     if "links" in include and not any((
         query.get("container_id"), query.get("container_name"),

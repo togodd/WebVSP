@@ -182,3 +182,52 @@ def test_single_auto_from_mass_defaults_mass_set_to_zero_and_skips_excluded_poin
     assert "outside mass_set" in str(res2.data.get("cg_skipped_reason", "")).lower()
     assert "BatteryPack=15" in str(res2.data.get("cg_skipped_reason", ""))
     assert "mass_set=0" in str(res2.data.get("next_action", ""))
+
+
+def test_quickref_presets_and_prop_kinds_match_executable_vspkit():
+    """P2-1: every fuselage preset, prop kind, and add_wing_panels span note in SYSTEM_PROMPT matches vspkit."""
+    import ast
+    import re
+    from pathlib import Path
+
+    from app.agent3.context_assembler import SYSTEM_PROMPT
+
+    repo = Path(__file__).resolve().parents[3]
+    geom_src = (repo / "web/frontend/src/python/python/vspkit_geometry.py").read_text(encoding="utf-8")
+    tree = ast.parse(geom_src)
+    valid_presets: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "_FUSELAGE_PRESETS" for t in node.targets):
+            assert isinstance(node.value, ast.Dict)
+            valid_presets = {k.value for k in node.value.keys if isinstance(k, ast.Constant) and isinstance(k.value, str)}
+    assert valid_presets == {"ga_cabin", "uav_slender", "evtol_cabin", "transport", "supersonic"}
+
+    m_fuse = re.search(r"vk\.add_fuselage\([^\n]+preset=([^\)\n]+)", SYSTEM_PROMPT)
+    assert m_fuse is not None
+    listed_presets = set(re.findall(r'"([^"]+)"', m_fuse.group(1)))
+    assert listed_presets and listed_presets <= valid_presets, (listed_presets, valid_presets)
+
+    m_prop = re.search(r"vk\.add_prop_unit\([^\n]+kind=([^,\)\n]+)", SYSTEM_PROMPT)
+    assert m_prop is not None
+    listed_kinds = set(re.findall(r'"([^"]+)"', m_prop.group(1)))
+    assert listed_kinds == {"tractor", "pusher", "tilt_rotor"}
+
+    assert "semi_span" in SYSTEM_PROMPT
+    assert "FULL mirrored span" in SYSTEM_PROMPT
+
+
+def test_vsp_inspect_default_limit_and_pagination_contract():
+    """P2-2: default InspectCandidate limit is 50 and prompts/tool descriptions require following next_offset."""
+    from pathlib import Path
+    from app.agent3.context_assembler import SYSTEM_PROMPT
+    from app.agent3.design.request_schemas import InspectCandidate
+
+    req = InspectCandidate(candidate_ref="cand_1")
+    assert req.limit == 50
+    assert "next_offset" in SYSTEM_PROMPT
+
+    repo = Path(__file__).resolve().parents[3]
+    toolset_src = (repo / "agent/backend/app/agent3/toolset_v5.py").read_text(encoding="utf-8")
+    ops_src = (repo / "agent/native_worker/ops_inspect.py").read_text(encoding="utf-8")
+    assert "next_offset" in toolset_src
+    assert 'int(query.get("limit") or 50)' in ops_src
