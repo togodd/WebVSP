@@ -286,6 +286,20 @@ def _build_model_receipt(
     ]
     if adv_links:
         receipt["adv_links"] = adv_links
+    sets = [
+        {
+            "index": int(row["index"]),
+            "name": str(row.get("name") or "")[:64],
+            "geometry_ids": list(row.get("geometry_ids") or [])[:48],
+        }
+        for row in (summary.get("sets") or [])
+        if isinstance(row, dict)
+        and isinstance(row.get("index"), int)
+        and row["index"] >= 3
+        and (row.get("geometry_ids") or str(row.get("name") or "") != f"Set_{row['index'] - 3}")
+    ][:24]
+    if sets:
+        receipt["sets"] = sets
     for key in ("vspaero", "units"):
         if key in summary:
             receipt[key] = summary[key]
@@ -295,6 +309,24 @@ def _build_model_receipt(
 def compact_python_data(data: dict[str, Any]) -> dict[str, Any]:
     """Bound the model-facing view to ~22 KB while protecting model_receipt, anomalies & script_ref."""
     result = dict(data)
+    stdout = data["stdout"].encode("utf-8")
+    short_stdout = len(stdout) <= 6000
+    result["stdout"] = stdout[:8000].decode("utf-8", errors="ignore")
+    result["value"] = data["value"][:400]
+    result["profile"] = None
+    result["summary_error"] = (data.get("summary_error") or "")[:300] or None
+    result["stdout_chars"] = len(data["stdout"])
+    result["stdout_truncated"] = len(result["stdout"]) < len(data["stdout"])
+    if data.get("snapshot_unchanged"):
+        # Read-only script left the model untouched: omit duplicate geometry/model_summary/model_receipt boilerplate.
+        result["geometries"] = []
+        result["model_summary"] = {}
+        result.pop("model_receipt", None)
+        result["details_scope"] = (
+            "Read-only run (snapshot unchanged); pass the existing snapshot_ref/candidate_ref to vsp_inspect, "
+            "vsp_render, or vsp_analyze without re-freezing 'live'."
+        )
+        return result
     result["geometries"] = [
         {key: str(row[key])[:80] for key in ("id", "type", "name") if key in row}
         for row in data["geometries"][:48]
@@ -312,18 +344,10 @@ def compact_python_data(data: dict[str, Any]) -> dict[str, Any]:
         }
         for row in summary.get("control_groups", [])[:8]
     ]
-    stdout = data["stdout"].encode("utf-8")
-    short_stdout = len(stdout) <= 6000
-    result["stdout"] = stdout[:8000].decode("utf-8", errors="ignore")
-    result["value"] = data["value"][:400]
-    result["profile"] = None
-    result["summary_error"] = (data.get("summary_error") or "")[:300] or None
     result["details_scope"] = (
         "Edit `/work/build.py` via fs_write(action='edit', old_text=..., text=...) and re-run run_python(runtime='vsp'); "
         "read saved evidence JSON inside run_python(runtime='engineering') via aerolib.artifacts.read_json(ref)."
     )
-    result["stdout_chars"] = len(data["stdout"])
-    result["stdout_truncated"] = len(result["stdout"]) < len(data["stdout"])
 
     def size() -> int:
         return len(json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode())

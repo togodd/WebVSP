@@ -64,7 +64,13 @@ def compute_geometry_audit(
                 if g < best_gap:
                     best_gap = g
                     nearest = o["name"]
-            if best_gap > gap_thresh:
+            ptype = str(p.get("type") or "").upper()
+            if ptype in ("PROP", "PROPELLER", "DISK"):
+                p_span = float(np.max(p["max"] - p["min"]))
+                part_gap_thresh = max(0.05 * l_ref, 0.15, 0.25 * p_span)
+            else:
+                part_gap_thresh = gap_thresh
+            if best_gap > part_gap_thresh:
                 detached_parts.append({
                     "name": p["name"],
                     "min_gap_m": _round_n(best_gap, 3),
@@ -440,22 +446,26 @@ def compute_seam_audit(
 ) -> dict[str, Any]:
     """Pure-mesh triangle-intersection, containment & point-to-triangle surface proximity audit."""
     l_ref = max(float(np.max(overall_max - overall_min)), 1e-6)
-    contact_tol = max(0.002 * l_ref, 0.01)
-    float_tol = max(0.005 * l_ref, 0.02)
+    # Single consistent surface-contact threshold (3mm–12mm) shared by assembly grouping and status,
+    # eliminating contradictions where a 2–5cm gap was simultaneously 'contact' and/or 2 groups.
+    contact_tol = min(max(0.001 * l_ref, 0.003), 0.012)
     near_aabb = max(0.03 * l_ref, 0.15)
+    prop_types = frozenset({"prop", "propeller", "disk"})
 
     by_gid = {str(p.get("geom_id") or ""): i for i, p in enumerate(parts) if p.get("geom_id")}
     pairs_out: list[dict[str, Any]] = []
     floating_seams: list[dict[str, Any]] = []
 
     n = len(parts)
-    # Track connected assemblies by index before trimming the pair receipt.
-    group = [-1 if str(p.get('type')).lower() in ('prop', 'propeller') else i for i, p in enumerate(parts)]
+    # Track connected assemblies by index before trimming the pair receipt (props/disks excluded).
+    group = [-1 if str(p.get("type") or "").lower() in prop_types else i for i, p in enumerate(parts)]
     for i in range(n):
         pi = parts[i]
+        pi_is_prop = str(pi.get("type") or "").lower() in prop_types
         pi_boxes = pi.get("surface_boxes") or [(pi["min"], pi["max"])]
         for j in range(i + 1, n):
             pj = parts[j]
+            pj_is_prop = str(pj.get("type") or "").lower() in prop_types
             is_pc = (
                 (pi.get("parent_id") and by_gid.get(str(pi.get("parent_id"))) == j)
                 or (pj.get("parent_id") and by_gid.get(str(pj.get("parent_id"))) == i)
@@ -470,7 +480,7 @@ def compute_seam_audit(
                 continue
 
             # Overlap/proximity box expanded to guarantee facing faces on both parts are included.
-            pad = max(aabb_gap, 0.0) + float_tol + 1e-4
+            pad = max(aabb_gap, 0.0) + contact_tol + 1e-4
             ov_min = np.maximum(pi["min"], pj["min"]) - pad
             ov_max = np.minimum(pi["max"], pj["max"]) + pad
             ta_ov = _select_overlap_tris(va_all, ta_all, ov_min, ov_max, limit=512)
@@ -503,13 +513,15 @@ def compute_seam_audit(
                 d_ba = _min_points_to_tris_dist(pts_b, ta_ov)
                 min_surf_dist = min(d_ab, d_ba)
 
-            if aabb_overlaps and min_surf_dist <= contact_tol and min(group[i], group[j]) >= 0:
-                if group[i] != group[j]:
-                    group = [group[i] if k == group[j] else k for k in group]
-            if aabb_overlaps and min_surf_dist > float_tol:
-                status = "floating_seam"
-            elif min_surf_dist <= float_tol:
+            if min_surf_dist <= contact_tol:
                 status = "contact"
+                if min(group[i], group[j]) >= 0 and group[i] != group[j]:
+                    group = [group[i] if k == group[j] else k for k in group]
+            elif (pi_is_prop or pj_is_prop):
+                # OpenVSP propeller blades start at r_hub; do not emit false-positive floating_seam on blade roots.
+                status = "near"
+            elif aabb_overlaps or is_pc:
+                status = "floating_seam"
             else:
                 status = "near"
             entry = {
@@ -544,14 +556,23 @@ def compute_seam_audit(
                     continue
             floating_seams.append(entry)
 
+    assembly_groups = sorted(
+        [[p["name"] for i, p in enumerate(parts) if group[i] == k] for k in dict.fromkeys(group) if k >= 0],
+        key=len,
+        reverse=True,
+    )
+    disconnected_parts = [name for grp in assembly_groups[1:] for name in grp]
     pairs_out.sort(key=lambda r: (0 if r["status"] == "floating_seam" else 1, r["min_surface_gap"]))
     return {
-        "assembly_groups": [[p["name"] for i, p in enumerate(parts) if group[i] == k] for k in dict.fromkeys(group) if k >= 0],
+        "contact_tol_m": _round_n(contact_tol, 4),
+        "assembly_groups": assembly_groups,
+        "disconnected_group_count": len(assembly_groups) if len(assembly_groups) > 1 else 0,
+        "disconnected_parts": disconnected_parts[:12],
         "evaluated_pairs": len(pairs_out),
         "floating_seam_count": len(floating_seams),
         "floating_seams": floating_seams[:8],
         "pairs": pairs_out[:16],
-        "scope": "Sampled mesh intersection, containment & proximity. Assembly groups exclude propellers and use the geometry gap tolerance.",
+        "scope": "Sampled mesh intersection, containment & proximity. Assembly groups exclude propellers/disks and share contact_tol_m.",
     }
 
 

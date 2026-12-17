@@ -498,12 +498,9 @@ def summarize_comp_mass(evidence: dict[str, Any], products: list[dict[str, Any]]
                 if len(vals) >= 2
             ][:12]
             if sym_dups:
+                # Keep symmetric PointMass breakdown as structured factual data without emitting an
+                # alarmist warning (vk.set_mass_props already divides total mass across copies).
                 compact_mp["symmetric_point_mass_copies"] = sym_dups
-                sample = ", ".join(f"{d['name']} x{d['copy_count']}={d['subtotal_mass_kg']:g} kg" for d in sym_dups[:4])
-                digest["warnings"].append(
-                    f"Mass-copy note: OpenVSP applies PointMass per surface copy (XZ mirrors and multi-blade props: {sample}). "
-                    "Use vk.set_mass_props(gid, mass_kg=...) which auto-divides by GetTotalNumSurfs, or divide manual PointMass by total copies."
-                )
         digest["mass_properties"] = compact_mp
     else:
         digest["mass_properties"] = mp

@@ -234,6 +234,9 @@ def execute(tools, args: RenderInput):
             1 for p in (seam_d.get("pairs") or [])
             if isinstance(p, dict) and p.get("status") in {"floating_seam", "floating"}
         )
+    asm_groups = seam_d.get("assembly_groups") if isinstance(seam_d.get("assembly_groups"), list) else []
+    if len(asm_groups) > 1:
+        audit_flag_count += len(asm_groups) - 1
 
     artifact = tools.save(
         "engineering_views_png",
@@ -279,8 +282,14 @@ def execute(tools, args: RenderInput):
             flags.append(f"{n_det} detached")
         if n_asym:
             flags.append(f"{n_asym} asymmetric")
-    if isinstance(receipt.seam_audit, dict) and receipt.seam_audit.get("floating_seam_count"):
-        flags.append(f"{receipt.seam_audit['floating_seam_count']} floating seam(s)")
+    if isinstance(receipt.seam_audit, dict):
+        if receipt.seam_audit.get("floating_seam_count"):
+            flags.append(f"{receipt.seam_audit['floating_seam_count']} floating seam(s)")
+        groups = receipt.seam_audit.get("assembly_groups") or []
+        if len(groups) > 1:
+            disc = receipt.seam_audit.get("disconnected_parts") or [n for g in groups[1:] for n in g]
+            sample = ", ".join(str(x) for x in disc[:6])
+            flags.append(f"{len(groups)} disconnected assembly groups ({sample})")
     if isinstance(receipt.mesh_quality, dict):
         nd = int(receipt.mesh_quality.get("degenerate_triangles") or 0)
         if nd:

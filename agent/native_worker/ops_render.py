@@ -203,7 +203,7 @@ def run_render_views(snapshot_sha: str, args: dict[str, Any], workdir: Path) -> 
         )
     if audit_level == "detailed":
         mesh_quality = compute_mesh_quality(parts)
-    if audit_level == "detailed" or (1 < len(parts) <= 16):
+    if audit_level == "detailed" or (1 < len(parts) <= 36):
         seam_audit = compute_seam_audit(parts, overall_min, overall_max)
 
     # Highlight set (matching part names OR Set names) for X-Ray opaque interior highlighting.

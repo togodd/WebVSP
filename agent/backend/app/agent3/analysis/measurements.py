@@ -186,11 +186,22 @@ def static_margin(record, reference, flow, aft_cg):
     if not finite(margin) or not match(neutral, observed["xcg"] + margin * observed["cref"]):
         raise ValueError("Native neutral point and static margin disagree")
     stab_worst = max((row.get("max_log10_residual") for row in point_histories if finite(row.get("max_log10_residual"))), default=None)
-    return {"status": "pass", "neutral_point": neutral, "static_margin_at_aft_cg": margin,
-            "convergence_grade": convergence_grade(stab_worst),
-            "standard_converged": bool(all(standard_convergence(row.get("max_log10_residual")) for row in point_histories)),
-            "reference": observed, "finite_difference_cases": len(point_histories),
-            "derivatives": _stability_derivatives(selected, fields)}
+    std_conv = bool(all(standard_convergence(row.get("max_log10_residual")) for row in point_histories))
+    stability_class = (
+        "statically_stable" if margin > 1e-4 else ("statically_unstable" if margin < -1e-4 else "neutrally_stable")
+    )
+    return {
+        "status": "pass" if std_conv else "exploratory",
+        "solver_converged": std_conv,
+        "static_stability": stability_class,
+        "neutral_point": neutral,
+        "static_margin_at_aft_cg": margin,
+        "convergence_grade": convergence_grade(stab_worst),
+        "standard_converged": std_conv,
+        "reference": observed,
+        "finite_difference_cases": len(point_histories),
+        "derivatives": _stability_derivatives(selected, fields),
+    }
 
 
 def _stability_derivatives(selected, fields):

@@ -441,6 +441,10 @@ def _apply_declarative_flow_and_reference(
             cm_mass["geom_set"] = ref.oml_set
         if ref.mass_set is not None:
             cm_mass["mass_set"] = ref.mass_set
+        elif ref.oml_set is not None:
+            # CompGeom measures external OML wetted area while MassProp defaults to SET_ALL
+            # so internal Packaging PointMass is never silently dropped.
+            cm_mass["mass_set"] = 0
         if ref.densities_kg_m3:
             cm_mass["densities_kg_m3"] = dict(ref.densities_kg_m3)
         if analyses is None and opts.get("analysis") == "comp_mass":
@@ -567,6 +571,9 @@ def _apply_declarative_flow_and_reference(
                 vs_defaults["ReCref"] = round(derived_re_l * float(ref.cref) * meters_per_unit, 2)
             if flow.wake_iter is not None:
                 vs_defaults["WakeNumIter"] = int(flow.wake_iter)
+            else:
+                # OpenVSP's raw default WakeNumIter=5 rarely reaches standard convergence (-2.0).
+                vs_defaults["WakeNumIter"] = 16
         if ref is not None:
             if ref.sref is not None:
                 vs_defaults["Sref"] = float(ref.sref)

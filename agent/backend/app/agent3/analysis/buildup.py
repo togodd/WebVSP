@@ -295,8 +295,24 @@ def build(
         summary["stability"] = static_margin(records["vspaero_stability"], reference, flow, loaded)
     else:
         gaps["vspaero_stability"] = "Supply a matching converged native 6-DOF stability point at the aft loaded CG."
-    summary["status"] = "pass" if not gaps else "unverified"
-    summary["reason"] = None if not gaps else "; ".join(f"{k}: {v}" for k, v in gaps.items())
+    sweep_std = bool(summary.get("standard_converged", True))
+    stab_std = (
+        bool(summary["stability"].get("standard_converged", True))
+        if isinstance(summary.get("stability"), dict)
+        else True
+    )
+    if gaps:
+        summary["status"] = "unverified"
+        summary["reason"] = "; ".join(f"{k}: {v}" for k, v in gaps.items())
+    elif not (sweep_std and stab_std):
+        summary["status"] = "exploratory"
+        summary["reason"] = (
+            "VSPAERO solution reached only coarse convergence (log10(MaxResidual) > -2.0); "
+            "re-run with higher WakeNumIter before treating results as verified."
+        )
+    else:
+        summary["status"] = "pass"
+        summary["reason"] = None
     from app.engineering.fidelity import fidelity_card
     summary["fidelity"] = fidelity_card("buildup_vspaero")
     return summary

@@ -456,7 +456,7 @@ def _execute_native(tools, source, args: AnalyzeInput):
             "mass_mode": ref.mass_mode,
             "stored_mass_unit": ref.stored_mass_unit,
             **({"geom_set": ref.oml_set} if ref.oml_set is not None else {}),
-            **({"mass_set": ref.mass_set} if ref.mass_set is not None else {}),
+            **({"mass_set": ref.mass_set} if ref.mass_set is not None else ({"mass_set": 0} if ref.oml_set is not None else {})),
             **({"densities_kg_m3": dict(ref.densities_kg_m3)} if ref.densities_kg_m3 else {}),
         })
         options_list = [NativeOptions(analysis="comp_mass", mass=cm_cfg), *options_list]
@@ -480,7 +480,14 @@ def _execute_native(tools, source, args: AnalyzeInput):
         for opt, (_, payload, _), _ in p1_results:
             digest = payload.get("digest") or {}
             if opt.analysis == "comp_mass":
-                p1_cg = _extract_cg_triplet((digest.get("mass_properties") or {}).get("cg"))
+                mp_d = digest.get("mass_properties") or {}
+                if mp_d.get("excluded_point_mass_geoms"):
+                    dag_injected["cg_skipped_reason"] = (
+                        "Skipped auto-injecting comp_mass CG into Phase-2 VSPAERO because "
+                        "excluded_point_mass_geoms were outside mass_set."
+                    )
+                else:
+                    p1_cg = _extract_cg_triplet(mp_d.get("cg"))
             elif opt.analysis == "parasite_drag":
                 fs = digest.get("freestream") if isinstance(digest.get("freestream"), dict) else {}
                 eff = digest.get("effective_inputs") if isinstance(digest.get("effective_inputs"), dict) else {}
