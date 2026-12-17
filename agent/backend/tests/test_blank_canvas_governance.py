@@ -53,3 +53,16 @@ def test_is_live_canvas_blank_requires_explicit_zero_geometries_and_clean_state(
     assert _is_live_canvas_blank({"geometry_count": 1}, {"dirty": False}) is False
     assert _is_live_canvas_blank(None, None) is False
     assert _is_live_canvas_blank({}, None) is False
+
+
+def test_vspkit_api_search_handles_regex_alternation_and_def_prefixes():
+    from app.agent3.design.python_api import inspect_python_api
+
+    res = inspect_python_api(
+        {
+            "module": "vspkit",
+            "query": "def add_fuselage|def add_wing|vk.add_tail_assembly|add_packaging_bay",
+        }
+    )
+    names = {m["name"] for m in res["matches"]}
+    assert {"add_fuselage", "add_wing", "add_tail_assembly", "add_packaging_bay"}.issubset(names)

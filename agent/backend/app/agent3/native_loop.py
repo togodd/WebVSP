@@ -1033,6 +1033,15 @@ class NativeRuntime(Runtime):
                 return True
 
             self._record_tool_result(thread, run, tc_name, result)
+            if result.ok and tc_name == "inspect_live" and isinstance(result.data, dict):
+                gcount = result.data.get("geometry_count")
+                if isinstance(gcount, int):
+                    if gcount == 0 and run.id not in self._live_applied_runs and not (
+                        isinstance(ui_context, dict) and ui_context.get("dirty") is True
+                    ):
+                        self._live_canvas_blank = True
+                    elif gcount > 0:
+                        self._live_canvas_blank = False
             if (
                 result.ok
                 and tc_name == "fs_write"

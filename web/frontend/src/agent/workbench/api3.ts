@@ -4,6 +4,13 @@ import { agentBase, request, upload } from '../httpClient'
 import type { UiContext } from './browserContext'
 import type { ReasoningEffort, ThreadReasoningEffort } from './reasoning'
 
+export interface TurnBrowserContext {
+  model_revision: number
+  model_epoch?: string | null
+  values_revision: number
+  geometry_count: number
+}
+
 export interface A3Event {
   thread_id: string
   seq: number
@@ -292,10 +299,29 @@ export const agent3 = {
     request<{ thread: A3Thread; events: A3Event[] }>(`/api/agent3/threads/${threadId}`),
   engineeringTask: (threadId: string) =>
     request<{ task: A3Task | null }>(`/api/agent3/threads/${threadId}/engineering-task`),
-  turn: (threadId: string, text: string, clientMessageId?: string, attachmentIds: string[] = [], uiContext?: UiContext, reasoningEffort?: ReasoningEffort) =>
+  turn: (
+    threadId: string,
+    text: string,
+    clientMessageId?: string,
+    attachmentIds: string[] = [],
+    uiContext?: UiContext,
+    reasoningEffort?: ReasoningEffort,
+    browserContext?: TurnBrowserContext,
+  ) =>
     request<{ run: { id: string }; thread_id: string; status: string; message?: A3Event }>(
       `/api/agent3/threads/${threadId}/turns`,
-      { method: 'POST', body: JSON.stringify({ text, browser_session_id: getEngineSessionId(), client_message_id: clientMessageId, attachment_ids: attachmentIds, ui_context: uiContext, reasoning_effort: reasoningEffort }) },
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          text,
+          browser_session_id: getEngineSessionId(),
+          client_message_id: clientMessageId,
+          attachment_ids: attachmentIds,
+          ui_context: uiContext,
+          reasoning_effort: reasoningEffort,
+          ...(browserContext ? { browser_context: browserContext } : {}),
+        }),
+      },
     ),
   rename: (threadId: string, title: string) =>
     request<A3Thread>(`/api/agent3/threads/${threadId}`, {

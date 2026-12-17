@@ -753,6 +753,16 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
           if (sendTurnToken !== myToken || get().activeThreadId !== threadId) return false
           const activeThread = get().threads.find((item) => item.id === threadId)
           const threadEffort = parseThreadReasoningEffort(activeThread?.reasoning_effort)
+          const curStore = useStore.getState()
+          const curTree = curStore.tree
+          const browserContext = curTree
+            ? {
+                model_revision: Math.max(0, Number(curTree.rev ?? 0)),
+                ...(curTree.modelEpoch ? { model_epoch: curTree.modelEpoch } : {}),
+                values_revision: Math.max(0, Number(curStore.valuesRev ?? 0)),
+                geometry_count: Array.isArray(curTree.geoms) ? curTree.geoms.length : 0,
+              }
+            : undefined
           const res = await agent3.turn(
             threadId,
             finalText,
@@ -760,6 +770,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
             attachmentIds,
             uiContext,
             threadEffort,
+            browserContext,
           )
           if (
             uiContext &&

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import re
 from functools import lru_cache
 from pathlib import Path
 
@@ -70,14 +71,16 @@ def _catalogue():
 def inspect_python_api(args):
     catalogue = _catalogue()[args["module"]]
     def _strip_prefix(token: str) -> str:
-        t = token.strip().casefold()
-        for pfx in ("vk.", "vsp."):
+        t = token.strip().strip("^$").replace(r"\b", "").strip().casefold()
+        if t.startswith("def "):
+            t = t[4:].strip()
+        for pfx in ("vspkit.", "vk.", "vsp."):
             if t.startswith(pfx):
                 t = t[len(pfx):]
-        return t
+        return t.rstrip("(").strip()
 
     raw = args.get("query", "").strip()
-    parts = [_strip_prefix(p) for p in raw.split(",") if p.strip()]
+    parts = [_strip_prefix(p) for p in re.split(r"[,|]", raw) if _strip_prefix(p)]
     if len(parts) > 1:
         seen = set()
         names = []
