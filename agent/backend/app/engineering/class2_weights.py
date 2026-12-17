@@ -237,7 +237,7 @@ def class2_component_weights(params: dict[str, Any]) -> dict[str, Any]:
             w_ht_lb = (0.014 * (n_ult * w_dg_lb) ** 0.414 * (q_psf ** 0.168) * (s_ht_ft2 ** 0.896)) if s_ht_ft2 > 0.0 else 0.0
             w_vt_lb = (0.065 * (n_ult * w_dg_lb) ** 0.376 * (q_psf ** 0.122) * (s_vt_ft2 ** 0.873)) if s_vt_ft2 > 0.0 else 0.0
             w_fuse_lb = (0.045 * (s_fuse_wet_ft2 ** 1.05) * (n_ult * w_dg_lb) ** 0.23) if has_fuse else 0.0
-            default_lg_frac = 0.015 if (topology == "tailsitter_wing" or vtol_mode == "tailsitter_ducted") else 0.025
+            default_lg_frac = 0.015 if (topology == "tailsitter_wing" or vtol_mode in {"tailsitter_ducted", "tailsitter_prop"}) else 0.025
             w_lg_lb = float(params.get("landing_gear_fraction", default_lg_frac)) * w_dg_lb
             w_sys_lb = 0.075 * w_dg_lb
         else:

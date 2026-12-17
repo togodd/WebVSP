@@ -23,6 +23,7 @@ VtolMode = Literal[
     "tiltrotor_tiltwing",
     "multicopter",
     "tailsitter_ducted",
+    "tailsitter_prop",
     "jet_vtol_vectored",
     "helicopter",
 ]
@@ -88,6 +89,11 @@ _VTOL_MODE_ALIASES: dict[str, str] = {
     "quadcopter": "multicopter",
     "tailsitter": "tailsitter_ducted",
     "ducted_tailsitter": "tailsitter_ducted",
+    "tailsitter_open_prop": "tailsitter_prop",
+    "open_prop_tailsitter": "tailsitter_prop",
+    "twin_prop_tailsitter": "tailsitter_prop",
+    "quad_tailsitter": "tailsitter_prop",
+    "prop_tailsitter": "tailsitter_prop",
     "jet_vtol": "jet_vtol_vectored",
     "vectored_thrust": "jet_vtol_vectored",
 }
@@ -294,7 +300,7 @@ def _infer_speed_regime(cruise_mach: float, aircraft_class: str) -> str:
 
 
 def _infer_topology(aircraft_class: str, vtol_mode: str | None) -> str:
-    if vtol_mode == "tailsitter_ducted":
+    if vtol_mode in {"tailsitter_ducted", "tailsitter_prop"}:
         return "tailsitter_wing"
     if vtol_mode in {"multicopter", "helicopter"} or aircraft_class == "helicopter":
         return "rotary_wing"
@@ -320,6 +326,8 @@ def _infer_propulsion_architecture(
         return "unpowered"
     if vtol_mode == "tailsitter_ducted":
         return "ducted_fan"
+    if vtol_mode == "tailsitter_prop":
+        return "electric_prop"
     if vtol_mode == "jet_vtol_vectored":
         return "turbojet"
     if propulsion_type == "hybrid" or aircraft_class == "hybrid":

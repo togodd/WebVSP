@@ -3,7 +3,7 @@
 Use the 4D orthogonal taxonomy fields on `vehicle_profile`, `loads_weight`, and `performance` alongside legacy `aircraft_class` / `propulsion_type` so weight buildup, transition physics, and transonic checks match the actual configuration with zero fixed-wing assumptions leaked into non-conventional layouts:
 
 - `airframe_topology`: `conventional | canard | tailless_flying_wing | bwb | vtail_ucav | tailsitter_wing | rotary_wing`
-- `vtol_mode`: `none_ctol | lift_cruise | tiltrotor_tiltwing | multicopter | tailsitter_ducted | jet_vtol_vectored | helicopter`
+- `vtol_mode`: `none_ctol | lift_cruise | tiltrotor_tiltwing | multicopter | tailsitter_ducted | tailsitter_prop | jet_vtol_vectored | helicopter`
 - `propulsion_architecture`: `electric_prop | piston_prop | turboprop | ducted_fan | turbofan | turbojet | turbojet_afterburner | hybrid_series | hybrid_parallel | unpowered`
 - `speed_regime`: `low_subsonic | high_subsonic_transonic | supersonic`
 
@@ -27,13 +27,13 @@ Use the 4D orthogonal taxonomy fields on `vehicle_profile`, `loads_weight`, and 
   - Pass `vtol_mode="tiltrotor_tiltwing"` or `"lift_cruise"` (or `"multicopter"` with `airframe_topology="rotary_wing"`, omitting `sref_m2`/`aspect_ratio` on `loads_weight`!), `n_rotors`, `hover_disk_loading_pa`, `figure_of_merit`, and `battery_energy_wh`.
   - `aerolib.performance(...)` automatically emits `regime_analysis.evtol_transition`: speed-vs-wing-lift-share transition corridor, tilt schedule, OEI hover margin (`tw_oei >= 1.05`), and battery hover/OEI C-rate voltage-sag warnings.
 
-## 3. V-BAT Class Ducted-Fan Tailsitter
-- **3D OpenVSP (`run_python(runtime="vsp")`)**:
-  - Build cambered/CST shroud with `vk.add_flow_duct("Shroud", diameter=0.65, chord=0.35, airfoil="2412", position=(0.0, 0.0, 0.0))` and coaxial rotor with `vk.add_ducted_rotor("Fan", duct, diameter=0.60, mode="disk", axial_fraction=0.4, hub_diameter=0.12, actuator_disk={"rpm": 4500, "ct": 0.15, "cp": 0.09})`.
-  - Add 4-way cruciform slipstream control vanes via axial symmetry `vk.add_wing("Vanes", span=0.25, area=0.06, sym="rot_x", rot_n=4, x=0.45)` + `vk.add_control_surface(vanes, "PitchVanes", mode="pitch", gains=[1, 0, -1, 0])`.
-- **Conceptual Physics (`aerolib` via `run_python(runtime="engineering")`)**:
-  - Set `airframe_topology="tailsitter_wing"`, `vtol_mode="tailsitter_ducted"`, `propulsion_architecture="ducted_fan"`, `shroud_area_ratio=1.05`, `vane_area_m2`, `vane_moment_arm_m`, `crosswind_m_s=10.0`.
-  - `aerolib.performance(...)` emits `regime_analysis.ducted_tailsitter` (lip-adjusted shroud power reduction & fixed-power thrust gain + 90° pitch-over slipstream vane control authority vs crosswind overturning moment); `mission` honors `shroud_area_ratio` on hover segments.
+## 3. Tailsitter VTOL (Ducted-Fan V-BAT Class & Open-Prop Flying-Wing Tailsitter)
+- **3a. Ducted-Fan Tailsitter (V-BAT Class)**:
+  - **3D OpenVSP (`run_python(runtime="vsp")`)**: Build cambered/CST shroud with `vk.add_flow_duct("Shroud", diameter=0.65, chord=0.35, airfoil="2412", position=(0.0, 0.0, 0.0))`, coaxial rotor with `vk.add_ducted_rotor("Fan", duct, diameter=0.60, mode="disk", axial_fraction=0.4, hub_diameter=0.12, actuator_disk={"rpm": 4500, "ct": 0.15, "cp": 0.09})`, and 4-way cruciform slipstream vanes via `vk.add_wing("Vanes", span=0.25, area=0.06, sym="rot_x", rot_n=4, x=0.45)` + `vk.add_control_surface(vanes, "PitchVanes", mode="pitch", gains=[1, 0, -1, 0])`.
+  - **Conceptual Physics (`aerolib`)**: Set `airframe_topology="tailsitter_wing"`, `vtol_mode="tailsitter_ducted"`, `propulsion_architecture="ducted_fan"`, `shroud_area_ratio=1.05`, `vane_area_m2`, `vane_moment_arm_m`, `crosswind_m_s=10.0` → emits `regime_analysis.ducted_tailsitter` (exploratory hover/pitch-over authority, strictly separate from native cruise VSPAERO).
+- **3b. Open-Prop Flying-Wing Tailsitter (Twin-Prop / Quad-Prop)**:
+  - **3D OpenVSP (`run_python(runtime="vsp")`)**: Build swept reflex-airfoil wing (`vk.add_wing_panels` / `vk.add_multi_wing`) + wingtip fins/winglets (`vk.add_winglet`) + paired elevons immersed in propwash (`vk.add_control_surface(wing, "Elevon", mode="elevon")`) + symmetric wing-mounted tractor prop units (`vk.add_prop_unit("Prop", diameter=..., x=..., y=..., sym="xz", kind="tractor", mass_kg=...)`).
+  - **Conceptual Physics (`aerolib`)**: Set `airframe_topology="tailsitter_wing"`, `vtol_mode="tailsitter_prop"`, `propulsion_architecture="electric_prop"`, `n_rotors=2` (or `4`), `rotor_diameter_m`, `crosswind_m_s=8.0` → emits `regime_analysis.prop_tailsitter` (exploratory open-prop hover power & propwash elevon pitch-over authority, without shrouded-fan gain).
 
 ## 4. Vectored Jet-VTOL UAV
 - **3D OpenVSP (`run_python(runtime="vsp")`)**:

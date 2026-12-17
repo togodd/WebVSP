@@ -242,6 +242,100 @@ def evaluate_ducted_tailsitter(
     }
 
 
+def evaluate_prop_tailsitter(
+    *,
+    mtow_kg: float,
+    n_rotors: int = 2,
+    rotor_diameter_m: float | None = None,
+    figure_of_merit: float = 0.72,
+    hover_drivetrain_efficiency: float = 0.85,
+    elevon_immersed_area_m2: float | None = None,
+    elevon_moment_arm_m: float | None = None,
+    elevon_cl_max: float = 0.95,
+    sref_m2: float | None = None,
+    crosswind_m_s: float = 8.0,
+    field_altitude_m: float = 0.0,
+) -> dict[str, Any]:
+    """Evaluate open-prop twin/quad-rotor flying-wing tailsitter hover power and slipstream pitch-over authority.
+
+    Exploratory conceptual momentum-theory estimate (strictly separate from native cruise VSPAERO).
+    """
+    weight_n = mtow_kg * G0
+    rho = isa_atmosphere(field_altitude_m)["rho_kg_m3"]
+    n_r = max(1, int(n_rotors or 2))
+    fm = min(0.92, max(0.40, float(figure_of_merit)))
+    eta_h = min(0.98, max(0.50, float(hover_drivetrain_efficiency)))
+
+    # Default open-prop diameter scales with MTOW at ~220 Pa disk loading if omitted.
+    if rotor_diameter_m is not None and float(rotor_diameter_m) > 0.0:
+        d_prop = float(rotor_diameter_m)
+    else:
+        a_total_default = weight_n / 220.0
+        d_prop = sqrt(4.0 * (a_total_default / n_r) / pi)
+    a_single = 0.25 * pi * d_prop * d_prop
+    a_total = n_r * a_single
+    dl_pa = weight_n / max(a_total, 1e-6)
+
+    p_hover_w = weight_n * hover_power_per_weight_w_n(
+        dl_pa, rho, fm, drivetrain_efficiency=eta_h, shroud_augmentation=1.0
+    )
+    # Induced velocity at disk: v_i = sqrt(DL / (2 * rho)); slipstream velocity over aft elevons ~ 1.6 * v_i.
+    v_induced = sqrt(dl_pa / max(2.0 * rho, 1e-6))
+    v_slip = 1.6 * v_induced
+    q_slip = 0.5 * rho * v_slip * v_slip
+
+    s_wing = float(sref_m2) if (sref_m2 is not None and float(sref_m2) > 0.0) else max(4.5 * a_total, 0.25)
+    # Immersed elevon area in propwash defaults to ~22% of propwash span * chord fraction (conservative).
+    s_elev = (
+        float(elevon_immersed_area_m2)
+        if (elevon_immersed_area_m2 is not None and float(elevon_immersed_area_m2) > 0.0)
+        else max(0.18 * s_wing, 0.04)
+    )
+    l_elev = (
+        float(elevon_moment_arm_m)
+        if (elevon_moment_arm_m is not None and float(elevon_moment_arm_m) > 0.0)
+        else (0.65 * d_prop)
+    )
+    m_elev_nm = q_slip * s_elev * float(elevon_cl_max) * l_elev
+
+    l_disturb_m = 0.35 * sqrt(s_wing)
+    q_wind = 0.5 * rho * float(crosswind_m_s) ** 2
+    m_disturb_nm = max(1e-3, q_wind * s_wing * 1.15 * l_disturb_m)
+    authority_ratio = m_elev_nm / m_disturb_nm
+    controllable = authority_ratio >= 1.5
+
+    warnings: list[str] = []
+    if not controllable:
+        warnings.append(
+            f"Open-prop tailsitter pitch-over elevon authority ratio {authority_ratio:.2f} < 1.50 in "
+            f"{crosswind_m_s:.1f} m/s crosswind; enlarge propwash-immersed elevons or shorten wing overhang."
+        )
+    if n_r < 2:
+        warnings.append("Single open-prop tailsitter lacks differential-thrust roll/yaw control in hover.")
+    if dl_pa > 450.0:
+        warnings.append(f"Open-prop hover disk loading {dl_pa:.0f} Pa is high (> 450 Pa); hover power draw will be steep.")
+
+    return {
+        "regime": "prop_tailsitter",
+        "n_rotors": n_r,
+        "rotor_diameter_m": round(d_prop, 4),
+        "total_disk_area_m2": round(a_total, 5),
+        "disk_loading_pa": round(dl_pa, 2),
+        "hover_power_kw": round(p_hover_w / 1000.0, 3),
+        "induced_velocity_m_s": round(v_induced, 2),
+        "elevon_slipstream_m_s": round(v_slip, 2),
+        "slipstream_q_pa": round(q_slip, 2),
+        "elevon_max_moment_nm": round(m_elev_nm, 2),
+        "crosswind_overturning_moment_nm": round(m_disturb_nm, 2),
+        "crosswind_m_s": round(float(crosswind_m_s), 2),
+        "pitch_over_authority_ratio": round(authority_ratio, 3),
+        "pitch_over_controllable": controllable,
+        "differential_thrust_available": n_r >= 2,
+        "warnings": warnings,
+        "fidelity": fidelity_card("regime_transition_vtol"),
+    }
+
+
 def evaluate_jet_vtol_hover(
     *,
     mtow_kg: float,
@@ -413,6 +507,20 @@ def evaluate_regime_extensions(
             hover_drivetrain_efficiency=float(spec["drivetrain_efficiency"]) if spec.get("drivetrain_efficiency") is not None else 0.85,
             vane_area_m2=spec.get("vane_area_m2"),
             vane_moment_arm_m=spec.get("vane_moment_arm_m"),
+            sref_m2=sref_m2,
+            crosswind_m_s=crosswind_val,
+            field_altitude_m=field_alt,
+        )
+    elif vtol_mode == "tailsitter_prop":
+        crosswind_val = float(spec["crosswind_m_s"]) if spec.get("crosswind_m_s") is not None else 8.0
+        sections["prop_tailsitter"] = evaluate_prop_tailsitter(
+            mtow_kg=mtow_kg,
+            n_rotors=int(spec.get("n_rotors") or 2),
+            rotor_diameter_m=spec.get("rotor_diameter_m"),
+            figure_of_merit=float(spec["figure_of_merit"]) if spec.get("figure_of_merit") is not None else 0.72,
+            hover_drivetrain_efficiency=float(spec["drivetrain_efficiency"]) if spec.get("drivetrain_efficiency") is not None else 0.85,
+            elevon_immersed_area_m2=spec.get("vane_area_m2"),
+            elevon_moment_arm_m=spec.get("vane_moment_arm_m"),
             sref_m2=sref_m2,
             crosswind_m_s=crosswind_val,
             field_altitude_m=field_alt,

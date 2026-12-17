@@ -181,21 +181,72 @@ def _wing_tip(parent, eta=1.0):
     if _geom_type(parent) != "WING":
         raise ValueError("Wing-tip mounting requires a WING parent")
     values = _get_many(parent, [(n, g) for n, g in (
-        ("TotalSpan", "WingGeom"), ("Root_Chord", "XSec_1"), ("Tip_Chord", "XSec_1"),
-        ("Sweep", "XSec_1"), ("Dihedral", "XSec_1"), ("Sym_Planar_Flag", "Sym"),
+        ("TotalSpan", "WingGeom"), ("Sym_Planar_Flag", "Sym"),
+        ("X_Location", "XForm"), ("Y_Location", "XForm"), ("Z_Location", "XForm"),
     )])
     span = float(values[("WingGeom", "TotalSpan")])
-    root = float(values[("XSec_1", "Root_Chord")])
-    tip = float(values[("XSec_1", "Tip_Chord")])
-    sweep = float(values[("XSec_1", "Sweep")] or 0.0)
-    dihedral = float(values[("XSec_1", "Dihedral")] or 0.0)
     symmetric = int(round(float(values[("Sym", "Sym_Planar_Flag")] or 0))) != 0
-    y = eta * span * (0.5 if symmetric else 1.0)
-    px, py, pz = _parent_pose(parent)
-    le = [px + y * math.tan(math.radians(sweep)), py + y, pz + y * math.tan(math.radians(dihedral))]
-    te = [le[0] + tip, le[1], le[2]]
-    return {"tip_le_xyz": le, "tip_te_xyz": te, "tip_chord": tip, "root_chord": root,
-            "span": span, "sweep_deg": sweep, "dihedral_deg": dihedral, "eta": eta}
+    semi_total = span * (0.5 if symmetric else 1.0)
+    target_y = max(0.0, min(1.0, float(eta))) * semi_total
+
+    # Prefer world coordinates (X_Location) with fallback to relative pose.
+    px_rel, py_rel, pz_rel = _parent_pose(parent)
+    px = float(values[("XForm", "X_Location")]) if values.get(("XForm", "X_Location")) is not None else px_rel
+    py = float(values[("XForm", "Y_Location")]) if values.get(("XForm", "Y_Location")) is not None else py_rel
+    pz = float(values[("XForm", "Z_Location")]) if values.get(("XForm", "Z_Location")) is not None else pz_rel
+
+    # Walk all wing panels (XSec_1..N) accurately for single- and multi-panel wings (flying wing / BWB / cranked).
+    panels = []
+    for idx in range(1, 32):
+        sec = f"XSec_{idx}"
+        if not _api("FindParm")(parent, "Span", sec):
+            break
+        pvals = _get_many(parent, [(n, sec) for n in ("Span", "Root_Chord", "Tip_Chord", "Sweep", "Sweep_Location", "Dihedral")])
+        sp = float(pvals[(sec, "Span")] or 0.0)
+        rc = float(pvals[(sec, "Root_Chord")] or 0.0)
+        tc = float(pvals[(sec, "Tip_Chord")] or rc)
+        sw = float(pvals[(sec, "Sweep")] or 0.0)
+        sl = float(pvals[(sec, "Sweep_Location")] if pvals[(sec, "Sweep_Location")] is not None else 0.25)
+        dh = float(pvals[(sec, "Dihedral")] or 0.0)
+        if sp > 0.0:
+            panels.append((sp, rc, tc, sw, sl, dh))
+
+    if not panels:
+        root = float(_get(parent, "Root_Chord", "XSec_1") or 1.0)
+        tip = float(_get(parent, "Tip_Chord", "XSec_1") or root)
+        sweep = float(_get(parent, "Sweep", "XSec_1") or 0.0)
+        dihedral = float(_get(parent, "Dihedral", "XSec_1") or 0.0)
+        le = [px + target_y * math.tan(math.radians(sweep)), py + target_y, pz + target_y * math.tan(math.radians(dihedral))]
+        te = [le[0] + tip, le[1], le[2]]
+        return {"tip_le_xyz": le, "tip_te_xyz": te, "tip_chord": tip, "root_chord": root,
+                "span": span, "sweep_deg": sweep, "dihedral_deg": dihedral, "eta": eta}
+
+    root_chord = panels[0][1]
+    x_cur, y_cur, z_cur = px, py, pz
+    chord_at_y = root_chord
+    last_sweep = panels[0][3]
+    last_dihedral = panels[0][5]
+    rem = target_y
+    for sp, rc, tc, sw, sl, dh in panels:
+        frac = 1.0 if rem >= sp else (rem / max(sp, 1e-9))
+        dy = sp * frac
+        chord_next = rc + (tc - rc) * frac
+        dx = sl * (rc - chord_next) + dy * math.tan(math.radians(sw))
+        dz = dy * math.tan(math.radians(dh))
+        x_cur += dx
+        y_cur += dy
+        z_cur += dz
+        chord_at_y = chord_next
+        last_sweep = sw
+        last_dihedral = dh
+        rem -= dy
+        if rem <= 1e-9:
+            break
+
+    le = [x_cur, y_cur, z_cur]
+    te = [x_cur + chord_at_y, y_cur, z_cur]
+    return {"tip_le_xyz": le, "tip_te_xyz": te, "tip_chord": chord_at_y, "root_chord": root_chord,
+            "span": span, "sweep_deg": last_sweep, "dihedral_deg": last_dihedral, "eta": eta}
 
 
 def _airfoil_spec(name):
@@ -243,9 +294,11 @@ def add_turbofan_nacelle_pylon(name, fan_diameter, *, bypass_ratio=8.5, length_r
         wing_box = _parent_bbox(parent)
         z = float(wing_box["min"][2]) - 0.55 * diameter
         x = float(mount["tip_le_xyz"][0]) - 0.55 * length
-    # Outer lip -> throat -> max diameter -> bypass exit, then inner return wall.
-    outer = ((0.0, .47), (.05, .495), (.18, .50), (.42, .485), (.70, .43), (.94, .37), (1.0, .35))
-    inner = ((1.0, .285), (.88, .27), (.55, .255), (.22, .30), (.08, .39), (0.0, .425))
+    # Outer lip -> highlight -> max cowl diameter -> bypass nozzle exit, then inner return wall.
+    # STACK circle `width`/`height` are FULL diameters (not radii): throat inner diameter ≈ 1.00*D,
+    # outer max diameter ≈ 1.18*D, cleanly enclosing the 0.54*D core cowl.
+    outer = ((0.0, 1.06), (.05, 1.14), (.18, 1.18), (.42, 1.14), (.70, 1.04), (.94, .92), (1.0, .88))
+    inner = ((1.0, .78), (.88, .76), (.55, .74), (.22, .98), (.08, 1.00), (0.0, 1.02))
     sections = [{"x": length * f, "width": diameter * d, "height": diameter * d, "shape": "circle"} for f, d in outer]
     sections += [{"x": length * f, "width": diameter * d, "height": diameter * d, "shape": "circle"} for f, d in inner]
     sections.append(dict(sections[0]))
@@ -270,12 +323,14 @@ def add_turbofan_nacelle_pylon(name, fan_diameter, *, bypass_ratio=8.5, length_r
     if parent:
         wing_box = _parent_bbox(parent)
         top = float(wing_box["min"][2]) + .02 * diameter
-        bottom = z + .49 * diameter
+        bottom = z + .54 * diameter
         height = top - bottom + .06 * diameter
         if height <= 0:
             raise ValueError("Parent wing is below the nacelle; provide an explicit mounted position")
+        # add_wing splits TotalSpan across XZ mirror, so double span when sym="xz" to preserve per-side pylon height.
+        pylon_span = (2.0 * height) if str(sym).strip().lower() == "xz" else height
         pylon = add_wing(
-            f"{name}_Pylon", span=height, area=height * .32 * length, taper=.55,
+            f"{name}_Pylon", span=pylon_span, area=pylon_span * .32 * length, taper=.55,
             sweep_le_deg=18.0, dihedral_deg=0.0, airfoil="0012", sym=sym,
             x=x + .56 * length, y=y, z=bottom - .03 * diameter, rotate_x=90.0,
         )
@@ -315,9 +370,11 @@ def add_winglet(name, *, parent="", kind="blended", height=1.6, root_chord=None,
         return _receipt(name, [result["geom_id"]], sets={"oml": [result["geom_id"]], "lifting": [], "packaging": []},
                         kind=kind, mount=mount, tip_tank_id=result["geom_id"])
     if kind == "raked":
-        result = add_wing(name, span=height, area=height * (root_chord + tip_chord) / 2,
+        raked_span = (2.0 * height) if str(sym).strip().lower() == "xz" else height
+        result = add_wing(name, span=raked_span, area=raked_span * (root_chord + tip_chord) / 2,
                           taper=tip_chord / root_chord, sweep_le_deg=sweep_deg,
-                          dihedral_deg=cant_deg, airfoil=_airfoil_spec(airfoil), sym=sym, x=x, y=y, z=z)
+                          dihedral_deg=cant_deg, airfoil=_airfoil_spec(airfoil), sym=sym,
+                          x=x, y=y, z=z, rotate_z=-float(toe_out_deg))
         return _receipt(name, [result["geom_id"]], sets={"oml": [result["geom_id"]], "lifting": [result["geom_id"]], "packaging": []},
                         kind=kind, mount=mount, winglet_id=result["geom_id"])
     transition = .42 * height
@@ -334,7 +391,7 @@ def add_winglet(name, *, parent="", kind="blended", height=1.6, root_chord=None,
         ],
         blends={1: {"InLEMode": "match_in_le_trap", "InTEMode": "match_in_te_trap",
                     "OutLEMode": "free", "OutTEMode": "free", "InLEStrength": .7, "InTEStrength": .7}},
-        sym=sym, x=x, y=y, z=z, relative_dihedral=True,
+        sym=sym, x=x, y=y, z=z, rotate_z=-float(toe_out_deg), relative_dihedral=False,
     )
     gid = result["geom_id"]
     return _receipt(name, [gid], sets={"oml": [gid], "lifting": [gid], "packaging": []},
@@ -691,12 +748,13 @@ def add_standard_payload(name, *, standard="arinc600_6mcu", x=1.5, y=0.0, z=0.0,
         if sym == "none":
             sym = "xz"
         length, diameter = 2.6, .42
+        pylon_span = .64 if str(sym).strip().lower() == "xz" else .32
         for index in range(count):
             tank = add_pod(f"{name}_{index + 1:d}_Tank", length, max_width=diameter,
                            x=x + index * (length + .15), y=y, z=z, sym=sym, parent=parent)
-            pylon = add_wing(f"{name}_{index + 1:d}_Pylon", span=.32, area=.32 * .18, taper=.6,
+            pylon = add_wing(f"{name}_{index + 1:d}_Pylon", span=pylon_span, area=pylon_span * .18, taper=.6,
                              sweep_le_deg=12, dihedral_deg=0, rotate_x=90.0, airfoil="0012", sym=sym,
-                             x=x + index * (length + .15) + length * .48, y=y, z=z + .18)
+                             x=x + index * (length + .15) + length * .48, y=y, z=z + .18, parent=parent)
             ids.extend([tank["geom_id"], pylon["geom_id"]])
             set_mass_props(tank["geom_id"], mass_kg=_positive(mass_kg or 310.0, "mass_kg") / count,
                            cg=[.5 * length, 0, 0])

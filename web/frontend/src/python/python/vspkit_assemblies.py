@@ -439,6 +439,21 @@ def _stored_mass_cg_readback():
                     wz = 0.0
                 if sym_flag & getattr(vsp, 'SYM_YZ', 4):
                     wx = 0.0
+            # Axial rotational symmetry (e.g. 4-way cruciform tailsitter vanes) cancels radial CG around the axis.
+            ax_p = _api('FindParm')(gid, 'Sym_Axial_Flag', 'Sym')
+            ax_flag = int(round(float(_api('GetParmVal')(ax_p)))) if ax_p else 0
+            rn_p = _api('FindParm')(gid, 'Sym_Rot_N', 'Sym')
+            rot_n = int(round(float(_api('GetParmVal')(rn_p)))) if rn_p else 1
+            if ax_flag and rot_n >= 2 and (sa_val == 0 or is_root):
+                if ax_flag == getattr(vsp, 'SYM_ROT_X', 1):
+                    wy = 0.0
+                    wz = 0.0
+                elif ax_flag == getattr(vsp, 'SYM_ROT_Y', 2):
+                    wx = 0.0
+                    wz = 0.0
+                elif ax_flag == getattr(vsp, 'SYM_ROT_Z', 3):
+                    wx = 0.0
+                    wy = 0.0
             total_mass += comp_mass
             mx += comp_mass * wx
             my += comp_mass * wy

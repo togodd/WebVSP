@@ -28,6 +28,7 @@ export type VtolMode =
   | 'tiltrotor_tiltwing'
   | 'multicopter'
   | 'tailsitter_ducted'
+  | 'tailsitter_prop'
   | 'jet_vtol_vectored'
   | 'helicopter'
 export type PropulsionArchitecture =
