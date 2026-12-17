@@ -231,3 +231,17 @@ def test_vsp_inspect_default_limit_and_pagination_contract():
     ops_src = (repo / "agent/native_worker/ops_inspect.py").read_text(encoding="utf-8")
     assert "next_offset" in toolset_src
     assert 'int(query.get("limit") or 50)' in ops_src
+
+
+def test_prompts_do_not_hardcode_oml_or_lifting_set_indices():
+    """Codex review #1: SYSTEM_PROMPT and aero-stability-analysis skill must not hardcode oml_set=4/lifting_set=5."""
+    import re
+    from pathlib import Path
+    from app.agent3.context_assembler import SYSTEM_PROMPT
+
+    repo = Path(__file__).resolve().parents[3]
+    skill_src = (repo / "agent/skills/aero-stability-analysis/SKILL.md").read_text(encoding="utf-8")
+    for label, text in (("SYSTEM_PROMPT", SYSTEM_PROMPT), ("aero-stability-analysis/SKILL.md", skill_src)):
+        assert not re.search(r'"oml_set"\s*:\s*\d+', text), f"Hardcoded oml_set in {label}"
+        assert not re.search(r'"lifting_set"\s*:\s*\d+', text), f"Hardcoded lifting_set in {label}"
+        assert "<sets.oml_set>" in text and "<sets.lifting_set>" in text, f"Missing placeholder in {label}"

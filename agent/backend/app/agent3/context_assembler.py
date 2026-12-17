@@ -98,7 +98,7 @@ Core `vspkit` (`import vspkit as vk`, inside `with vk.batch():`):
 - `vk.add_control_surface(wing_gid, name, u_start=0.55, u_end=0.92, chord_frac=0.25, mode="roll"|"pitch"|"yaw"|"flap"|"elevon"|"ruddervator")`
 - `vk.set_mass_props(gid, mass_kg=..., cg=[dx, dy, dz])` (component-local CG offset; auto-divides across copies; never put mass on PROP)
 - `vk.finalize_aircraft(oml_geoms=[...], lifting_geoms=[...], packaging_geoms=[...], ref_wing=wing_gid, vinf=..., rho=1.225, length_unit="m")` -> returns `sets`, `reference`, `stored_mass_kg`, `cg_mac_fraction`, `tail_volumes`.
-Standard batch analysis: `vsp_analyze(snapshot_ref=<ref>, analyses=["comp_mass","parasite_drag","vspaero_sweep","vspaero_stability"], flow={"vinf_m_s":..,"altitude_m":0,"alpha_start_deg":-4,"alpha_end_deg":10,"alpha_points":8,"stability_alpha_deg":2,"wake_iter":16}, reference={"length_unit":"m","sref":..,"bref":..,"cref":..,"cg":"auto_from_mass","oml_set":4,"lifting_set":5,"mass_set":0})`.
+Standard batch analysis: `vsp_analyze(snapshot_ref=<ref>, analyses=["comp_mass","parasite_drag","vspaero_sweep","vspaero_stability"], flow={"vinf_m_s":..,"altitude_m":0,"alpha_start_deg":-4,"alpha_end_deg":10,"alpha_points":8,"stability_alpha_deg":2,"wake_iter":16}, reference={"length_unit":"m","sref":..,"bref":..,"cref":..,"cg":"auto_from_mass","oml_set":<sets.oml_set>,"lifting_set":<sets.lifting_set>,"mass_set":0})` (always use the exact `sets` indices returned by `finalize_aircraft()` or `vsp_inspect()`, never hardcode 3/4/5).
 </quickref>"""
 
 _LEVEL1_FOLD_CHAR_THRESHOLD = 1500

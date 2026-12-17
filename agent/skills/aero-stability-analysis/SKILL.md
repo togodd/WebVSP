@@ -18,7 +18,7 @@ Pass the sets (`oml_set`, `lifting_set`, `mass_set`) and reference dimensions (`
   "snapshot_ref": "<candidate_ref>",
   "analyses": ["comp_mass", "parasite_drag", "vspaero_sweep", "vspaero_stability"],
   "flow": {"altitude_m": 6000, "mach": 0.72, "alpha_deg": [-2, 0, 2, 4, 6], "wake_iter": 24},
-  "reference": {"length_unit": "m", "sref": 20.0, "bref": 10.0, "cref": 2.1, "cg": "auto_from_mass", "oml_set": 4, "lifting_set": 5, "mass_set": 0}
+  "reference": {"length_unit": "m", "sref": 20.0, "bref": 10.0, "cref": 2.1, "cg": "auto_from_mass", "oml_set": "<sets.oml_set>", "lifting_set": "<sets.lifting_set>", "mass_set": 0}
 }
 ```
 
