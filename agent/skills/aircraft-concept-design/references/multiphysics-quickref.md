@@ -57,6 +57,7 @@ al.ledger.update(
             {"name": "cruise", "kind": "cruise", "altitude_m": 3000, "speed_m_s": 85, "climb_m_s": 0, "duration_s": 7200},
         ],
     },
+    # load_cases adds delta items on top of comp_mass (keep items=[] for baseline when payload/battery are already PointMass geoms in the .vsp3):
     load_cases=[
         {"name": "empty", "items": []},
         {"name": "mtow", "items": [{"mass_kg": 300.0, "position_m": [2.2, 0.0, 0.0]}]},

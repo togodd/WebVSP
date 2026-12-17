@@ -47,6 +47,8 @@ def evaluate_policy(
     thread_id: str,
     tool_name: str,
     args: dict[str, Any],
+    *,
+    live_canvas_blank: bool = False,
 ) -> tuple[PolicyDecision, str | None]:
     """Return `('allow'|'ask'|'deny', human_reason)` using permission policy & action-scoped grants."""
     policy = store.get_permission_policy(project_id) if hasattr(store, "get_permission_policy") else {}
@@ -75,7 +77,7 @@ def evaluate_policy(
         label = "Apply candidate model to live viewport" if action == "apply_live" else "Open workspace model into live viewport"
         if mode == "deny":
             return "deny", f"Project policy forbids live viewport model edits (live_model_edit=deny): {args.get('path') or label}"
-        if mode == "allow" or gkey in granted:
+        if mode == "allow" or gkey in granted or (action == "apply_live" and live_canvas_blank):
             return "allow", None
         # Snapshot references are internal keys; only expose a meaningful workspace path.
         target_path = str(args.get("path") or "").strip()
@@ -381,7 +383,14 @@ def authorize_dispatch(runtime, project_id, thread_id, call, approval):
         thread = store.get_thread(thread_id)
         if not thread or thread.project_id != project_id or (run_id and not store.can_dispatch(thread_id, run_id)):
             raise ToolError('This run no longer owns the project thread.', code='STALE_RUN')
-    mode, reason = evaluate_policy(store, project_id, thread_id, call.name, call.arguments)
+    mode, reason = evaluate_policy(
+        store,
+        project_id,
+        thread_id,
+        call.name,
+        call.arguments,
+        live_canvas_blank=bool(getattr(runtime, "_live_canvas_blank", False)),
+    )
     if mode == 'deny':
         raise ToolError(reason, code='POLICY_DENIED')
     if approval is not None:

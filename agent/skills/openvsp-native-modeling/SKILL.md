@@ -16,7 +16,7 @@ Inspect built-in components and `vspkit` signatures on demand through `fs_read(p
 Structure parametric build scripts in three blocks:
 
 1. **`PARAMS = {...}`** holding top-level dimensions, stations, airfoils, and component masses.
-2. **`with vk.batch():`** composing native geometries (`vk.insert_component`, `vk.add_fuselage`, `vk.add_loft_body`, `vk.add_wing` / `vk.add_wing_panels` / `vk.add_multi_wing`, `vk.add_tail_assembly`, `vk.add_prop_unit`, `vk.add_packaging_bay`, `vk.add_control_surface`, `vk.set_mass_props`).
+2. **`with vk.batch():`** composing native geometries (`vk.insert_component`, `vk.add_fuselage`, `vk.add_loft_body`, `vk.add_wing` / `vk.add_wing_panels` / `vk.add_multi_wing`, `vk.add_tail_assembly`, `vk.add_prop_unit`, `vk.add_packaging_bay`, `vk.add_control_surface`, `vk.set_mass_props`). To share sizing outputs cleanly from `runtime="engineering"`, save `/work/sizing.json` and pass `params_path="/work/sizing.json"` to `run_python(runtime="vsp")` so `PARAMS` is pre-injected as a read-only dict.
 3. **`vk.finalize_aircraft(...)`** wiring `External_OML`, `Lifting`, and `Packaging` sets, native Wing `MAC`, stored mass/CG rollup, VSPAERO setup, and ParasiteDrag/CAD units without invoking `MassProp`.
 
 ```python

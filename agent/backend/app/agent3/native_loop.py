@@ -196,6 +196,18 @@ class _DeltaBuffer:
             self.flush()
 
 
+def _is_live_canvas_blank(
+    browser_ctx: dict[str, Any] | None,
+    ui_ctx: dict[str, Any] | None,
+) -> bool:
+    """True only when the bound live viewport explicitly reports 0 geometries and is not dirty."""
+    if not isinstance(browser_ctx, dict) or browser_ctx.get("geometry_count") != 0:
+        return False
+    if isinstance(ui_ctx, dict) and ui_ctx.get("dirty") is True:
+        return False
+    return True
+
+
 class NativeRuntime(Runtime):
     """Zero-LangChain event-sourced agent runtime with full browser/native execution parity."""
 
@@ -203,6 +215,8 @@ class NativeRuntime(Runtime):
         super().__init__(state, store)
         self._executor = build_engine_executor(self)
         self._browser_executor = self._executor.browser
+        self._live_canvas_blank = False
+        self._live_applied_runs: set[str] = set()
 
     @property
     def executor(self) -> EngineExecutor:
@@ -545,13 +559,21 @@ class NativeRuntime(Runtime):
                 self.store.append_event(thread.id, "run_state", {"status": "resumed"}, run.id)
 
                 ui_ctx, browser_ctx, effort, _ = self._turn_context(thread.id, run.id)
+                self._live_canvas_blank = _is_live_canvas_blank(browser_ctx, ui_ctx) and (run.id not in self._live_applied_runs)
                 registry = build_v5_registry(self, thread.project_id)
                 self.registry = registry
 
                 call = approval.call
                 refusal_code = "USER_DENIED"
                 is_pinned_override = isinstance(call.arguments, dict) and "pinned_conflicts" in call.arguments
-                decision, denial = evaluate_policy(self.store, thread.project_id, thread.id, call.name, call.arguments)
+                decision, denial = evaluate_policy(
+                    self.store,
+                    thread.project_id,
+                    thread.id,
+                    call.name,
+                    call.arguments,
+                    live_canvas_blank=self._live_canvas_blank,
+                )
                 if approved and decision == "deny":
                     approved, reason = False, denial
                     refusal_code = "POLICY_DENIED"
@@ -617,6 +639,14 @@ class NativeRuntime(Runtime):
                     raise Cancelled("cancelled during approval execution")
 
                 self._record_tool_result(thread, run, call.name, result)
+                if (
+                    result.ok
+                    and call.name == "fs_write"
+                    and isinstance(call.arguments, dict)
+                    and str(call.arguments.get("action") or "").strip().lower() in {"apply_live", "open_model"}
+                ):
+                    self._live_applied_runs.add(run.id)
+                    self._live_canvas_blank = False
                 if self._check_browser_disconnect(thread, run, result):
                     return True
             except Cancelled:
@@ -626,6 +656,7 @@ class NativeRuntime(Runtime):
                 self._fail_run(thread, run, error)
                 return True
             finally:
+                self._live_canvas_blank = False
                 active_audit_sink.reset(audit_tok)
 
             self._drive_turn(
@@ -656,6 +687,7 @@ class NativeRuntime(Runtime):
         self.registry = registry
         tool_schemas = openai_tool_schemas(registry)
         last_prompt_tokens = 0
+        self._live_canvas_blank = _is_live_canvas_blank(browser_context, ui_context) and (run.id not in self._live_applied_runs)
 
         audit_tok = active_audit_sink.set(
             lambda kind, payload: self.store.append_audit(thread.id, run.id, kind, payload)
@@ -886,6 +918,7 @@ class NativeRuntime(Runtime):
         except Exception as error:  # noqa: BLE001
             self._fail_run(thread, run, error)
         finally:
+            self._live_canvas_blank = False
             active_audit_sink.reset(audit_tok)
 
     def _execute_dangling_tools(
@@ -948,7 +981,14 @@ class NativeRuntime(Runtime):
                 self.store.append_event(thread.id, "run_state", {"status": "waiting_question"}, run.id)
                 return True
 
-            decision, reason = evaluate_policy(self.store, thread.project_id, thread.id, tc_name, tc_args)
+            decision, reason = evaluate_policy(
+                self.store,
+                thread.project_id,
+                thread.id,
+                tc_name,
+                tc_args,
+                live_canvas_blank=self._live_canvas_blank,
+            )
             if decision == "deny":
                 self.store.append_audit(
                     thread.id,
@@ -993,6 +1033,13 @@ class NativeRuntime(Runtime):
                 return True
 
             self._record_tool_result(thread, run, tc_name, result)
+            if (
+                result.ok
+                and tc_name == "fs_write"
+                and str(tc_args.get("action") or "").strip().lower() in {"apply_live", "open_model"}
+            ):
+                self._live_applied_runs.add(run.id)
+                self._live_canvas_blank = False
             if self._check_browser_disconnect(thread, run, result):
                 return True
 
