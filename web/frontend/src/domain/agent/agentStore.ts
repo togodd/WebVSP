@@ -877,6 +877,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
           scope,
           reason,
           uiContext as Record<string, unknown> | undefined,
+          agent3.browserSessionId?.(),
         )
         if (
           !approved &&

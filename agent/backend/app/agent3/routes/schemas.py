@@ -229,13 +229,12 @@ class QuestionAnswerIn(BrowserTargetIn):
     custom: str | None = Field(default=None, max_length=4000)
 
 
-class ApprovalIn(BaseModel):
+class ApprovalIn(BrowserTargetIn):
     approved: bool
     scope: str = "once"  # once | thread | project
     reason: str | None = Field(default=None, max_length=1000)
     text: str | None = Field(default=None, min_length=1, max_length=1000)
     kind: Literal['preference', 'decision', 'assumption', 'fact'] | None = None
-    ui_context: UiContextIn | None = None
 
 
 class IngestIn(BaseModel):

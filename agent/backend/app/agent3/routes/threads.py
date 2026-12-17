@@ -718,7 +718,11 @@ def build_router() -> APIRouter:
         # Claim synchronously so a repeated POST can never dispatch twice. The turn
         # itself may take minutes (solver, model), so do not hold this request
         # open for it; return as soon as the claim is durable.
-        claimed = store.claim_approval(approval.id, body.approved)
+        claimed = store.claim_approval(
+            approval.id,
+            body.approved,
+            browser_session_id=body.browser_session_id,
+        )
         if claimed is None:
             raise HTTPException(
                 status_code=409,

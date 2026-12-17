@@ -1,6 +1,7 @@
 """Browser WASM WebSocket executor, dual-executor router, and engine executor factory."""
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 from app.agent3.browser_target import (
@@ -57,8 +58,17 @@ class BrowserWasmExecutor:
         thread_id, run_id = getattr(runtime, "_thread_id", None), runtime._browser_run
 
         def publish_progress(payload):
-            runtime.store.append_event(
-                thread_id, "tool_progress", {**payload, "api": api, "call_id": call_id, "tool": tool}, run_id
+            runtime.store.event_bus.publish_ephemeral(
+                thread_id,
+                "tool_progress",
+                {
+                    "thread_id": thread_id,
+                    "seq": 0,
+                    "type": "tool_progress",
+                    "payload": {**payload, "api": api, "call_id": call_id, "tool": tool},
+                    "run_id": run_id,
+                    "created_at": datetime.now(UTC).isoformat(),
+                },
             )
 
         def dispatch(payload):

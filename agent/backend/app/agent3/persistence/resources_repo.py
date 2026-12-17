@@ -459,7 +459,13 @@ class ResourcesRepo:
             )
             return row.rowcount == 1
 
-    def claim_approval(self, approval_id: str, approved: bool) -> Approval | None:
+    def claim_approval(
+        self,
+        approval_id: str,
+        approved: bool,
+        *,
+        browser_session_id: str | None = None,
+    ) -> Approval | None:
         """Atomically move a pending approval to decided; returns None if already used.
 
         Two concurrent or repeated decisions must not both dispatch the tool, so the
@@ -485,6 +491,8 @@ class ResourcesRepo:
             )
             if cursor.rowcount != 1:
                 return None
+            if browser_session_id:
+                self._set_run_host(connection, approval.run_id, browser_session_id)
         return approval
 
     @staticmethod

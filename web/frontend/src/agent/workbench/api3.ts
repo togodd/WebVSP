@@ -341,6 +341,7 @@ export const agent3 = {
     }),
   remove: (threadId: string) =>
     request<{ deleted: string }>(`/api/agent3/threads/${threadId}`, { method: 'DELETE' }),
+  browserSessionId: () => getEngineSessionId(),
   resume: (threadId: string, uiContext?: UiContext) =>
     request<{ run: { id: string }; status: string }>(`/api/agent3/threads/${threadId}/resume`,
       { method: 'POST', body: JSON.stringify({ browser_session_id: getEngineSessionId(), ...(uiContext ? { ui_context: uiContext } : {}) }) }),

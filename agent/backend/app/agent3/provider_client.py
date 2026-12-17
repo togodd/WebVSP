@@ -188,7 +188,7 @@ def build_chat_completion_kwargs(
     model_leaf = str(config.model or "").strip().lower().rsplit("/", 1)[-1]
     omit_temp = (
         model_leaf.startswith(("o1", "o3", "o4"))
-        or (model_leaf.startswith("gpt-5") and effort_param not in {None, "none"})
+        or (model_leaf.startswith(("gpt-5", "gpt-6")) and effort_param not in {None, "none"})
     )
     kwargs: dict[str, Any] = {
         "model": config.model,
@@ -431,7 +431,7 @@ def probe_streaming_tool_call(
         client, cfg = _build_openai_client(None, probe_cfg)
         try:
             _, output_field = configured_output_token_limit()
-            probe_limit = min(256, resolve_context_budget(cfg.context_window, cfg.max_output_tokens).output_reserve)
+            probe_limit = min(1024, resolve_context_budget(cfg.context_window, cfg.max_output_tokens).output_reserve)
             kwargs = build_chat_completion_kwargs(
                 cfg,
                 [{"role": "user", "content": "Call the ping tool with {\"message\": \"ok\"}."}],
