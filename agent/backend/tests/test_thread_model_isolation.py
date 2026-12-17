@@ -1055,3 +1055,80 @@ def test_unbound_thread_enqueue_resolves_default_from_tx_not_stale_memory(
         gw_a.server_close()
         gw_b.shutdown()
         gw_b.server_close()
+
+
+def test_legacy_or_imported_assistant_without_identity_resets_token_baseline(
+    tmp_path: Path, monkeypatch
+):
+    """P2-1: Legacy/imported assistant rows lacking provider_id/connection_uid must NOT pollute new gateway token budget or trigger compaction."""
+    _clear_llm_env(monkeypatch)
+    gw_b, seen_b = _start_sse_gateway("B:qwen3")
+    url_b = f"http://127.0.0.1:{gw_b.server_port}/v1"
+    try:
+        root = tmp_path / "legacy_import_tokens"
+        app = create_app(Settings(root))
+        with TestClient(app) as client:
+            store = app.state.agent.a3store
+            pid = client.post("/api/projects", json={"name": "Legacy Import"}).json()["id"]
+            assert client.put(
+                "/api/agent3/providers/gw_b",
+                json={
+                    "name": "GW B",
+                    "base_url": url_b,
+                    "default_model": "qwen3",
+                    "enabled": True,
+                    "activate": True,
+                    "models": [{"id": "qwen3", "context_window": 16384}],
+                },
+            ).status_code == 200
+
+            # Simulate a thread imported from an older version (e.g. 99e1ba77):
+            # - thread arrives marked __imported__
+            # - assistant message has `model: "qwen3"` + `input_tokens: 24000`, NO provider_id/connection_uid
+            # - run snapshot was sanitized/legacy (model + context_window only, no provider_id/connection_uid)
+            imp = store.create_thread(pid, "Imported Legacy", provider_id=IMPORTED_PROVIDER_SENTINEL, model_id=None)
+            tid = imp.id
+            legacy_run, _, _ = store.enqueue_run(
+                tid,
+                message={"text": "old short turn"},
+                llm_snapshot={"model": "qwen3", "context_window": 131072, "reasoning_effort": "default"},
+            )
+            store.finish_run(legacy_run.id, "done")
+            store.set_thread_status(tid, "idle")
+            store.append_message(tid, "user", "old short turn", run_id=legacy_run.id)
+            store.append_message(
+                tid,
+                "assistant",
+                "old reply",
+                run_id=legacy_run.id,
+                metadata={"model": "qwen3", "usage": {"input_tokens": 24000, "output_tokens": 12}},
+            )
+
+            # User confirms local 16K gateway gw_b / qwen3 (same model name!).
+            assert client.patch(
+                f"/api/agent3/threads/{tid}",
+                json={"provider_id": "gw_b", "model_id": "qwen3"},
+            ).status_code == 200
+
+            # /usage MUST reset unverifiable legacy prompt tokens to 0 instead of reusing 24,000!
+            u = client.get("/api/agent3/usage", params={"project_id": pid, "thread_id": tid}).json()
+            assert u["last_prompt_tokens"] == 0
+            assert u["context_budget"] == 16384
+
+            # Sending a short turn MUST NOT trigger spurious compaction!
+            seen_b.clear()
+            assert client.post(f"/api/agent3/threads/{tid}/turns", json={"text": "second short turn"}).status_code == 202
+            res = _wait_thread_idle(client, tid)
+            assert res["thread"]["status"] == "idle"
+            assert not any(e["type"] == "checkpoint" for e in res["events"])
+            assert len(seen_b) == 1
+            assert seen_b[0]["body"].get("stream") is True
+
+        # Reopen DB -> original uncompacted history preserved intact (no summary row).
+        reopened = create_app(Settings(root))
+        with TestClient(reopened):
+            rows = reopened.state.agent.a3store.list_messages_since_summary(tid)
+            assert [r["role"] for r in rows] == ["user", "assistant", "user", "assistant"]
+    finally:
+        gw_b.shutdown()
+        gw_b.server_close()

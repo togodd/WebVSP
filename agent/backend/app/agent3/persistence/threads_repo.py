@@ -789,11 +789,11 @@ class ThreadsRepo:
                         row_pid = row_pid or str(snap.get("provider_id") or "").strip()
                         row_uid = row_uid or str(snap.get("connection_uid") or "").strip()
                         row_model = row_model or str(snap.get("model") or "").strip()
-                if target_model and row_model and row_model != target_model:
+                if target_model and row_model != target_model:
                     return 0
-                if target_pid and row_pid and row_pid != target_pid:
+                if target_pid and row_pid != target_pid:
                     return 0
-                if target_uid and row_uid and row_uid != target_uid:
+                if target_uid and row_uid != target_uid:
                     return 0
                 usage = meta.get("usage") if isinstance(meta.get("usage"), dict) else {}
                 val = int(usage.get("input_tokens") or 0)
