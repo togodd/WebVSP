@@ -105,4 +105,59 @@ describe('providerDraftGuard — cross-gateway fetch & per-row probe isolation',
     guard.switchGateway('gw_b')
     expect(guard.isRowProbeCurrent(probe2)).toBe(false)
   })
+
+  it('P1-3: rejects stale save-form reload when user edits name/models or switches gateways mid-save', () => {
+    const guard = createProviderDraftGuard()
+    guard.switchGateway('gw_a')
+
+    // Case 1: User edits name or deletes a model row while PUT /providers/gw_a is pending.
+    const saveToken1 = guard.beginSave()
+    const op1 = guard.beginBusyOp('mutation')
+    expect(guard.isSaveDraftUnchanged(saveToken1)).toBe(true)
+    guard.markDraftEdited()
+    expect(guard.isSaveDraftUnchanged(saveToken1)).toBe(false)
+    expect(guard.endBusyOp(op1)).toBe(false)
+    expect(guard.isBusy()).toBe(false)
+
+    // Case 2: No edits during save -> save response may safely hydrate the form.
+    const saveToken2 = guard.beginSave()
+    const op2 = guard.beginBusyOp('mutation')
+    expect(guard.isSaveDraftUnchanged(saveToken2)).toBe(true)
+    expect(guard.endBusyOp(op2)).toBe(false)
+
+    // Case 3: User switches to gw_a while deleting gw_b -> activeGatewayId is no longer gw_b.
+    guard.switchGateway('gw_b')
+    const delOp = guard.beginBusyOp('mutation')
+    guard.switchGateway('gw_a')
+    guard.markDraftEdited()
+    expect(guard.activeGatewayId()).toBe('gw_a')
+    expect(guard.isBusy()).toBe(true)
+    expect(guard.endBusyOp(delOp)).toBe(false)
+    expect(guard.isBusy()).toBe(false)
+  })
+
+  it('P2-2: editing base_url mid-fetch drops stale models AND releases busy without wedging UI', () => {
+    const guard = createProviderDraftGuard()
+    guard.switchGateway('gw_a')
+
+    const fetchToken = guard.beginFetch()
+    const fetchOp = guard.beginBusyOp('fetch')
+    expect(guard.isBusy()).toBe(true)
+
+    // User edits API URL before fetchModels resolves -> stale fetch invalidated & busy immediately unlocked!
+    guard.invalidateConnection()
+    expect(guard.isFetchCurrent(fetchToken)).toBe(false)
+    expect(guard.isBusy()).toBe(false)
+
+    // When the stale fetch eventually hits finally { endBusyOp(fetchOp) }, state stays cleanly unbusy.
+    expect(guard.endBusyOp(fetchOp)).toBe(false)
+    expect(guard.isBusy()).toBe(false)
+
+    // In contrast, an in-flight save mutation remains busy across edits until its own endBusyOp runs.
+    const saveOp = guard.beginBusyOp('mutation')
+    guard.invalidateConnection()
+    expect(guard.isBusy()).toBe(true)
+    expect(guard.endBusyOp(saveOp)).toBe(false)
+    expect(guard.isBusy()).toBe(false)
+  })
 })

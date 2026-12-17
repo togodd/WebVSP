@@ -85,6 +85,11 @@ export interface FetchRequestToken {
   readonly fetchEpoch: number
 }
 
+export interface SaveDraftToken {
+  readonly gatewayId: string
+  readonly draftRevision: number
+}
+
 export interface RowProbeToken {
   readonly gatewayId: string
   readonly gatewayProbeEpoch: number
@@ -92,34 +97,58 @@ export interface RowProbeToken {
   readonly rowEpoch: number
 }
 
+export type BusyOpKind = 'fetch' | 'mutation'
+
 export interface ProviderDraftGuard {
   readonly activeGatewayId: () => string
   readonly switchGateway: (gatewayId: string) => void
+  readonly markDraftEdited: () => void
   readonly invalidateConnection: () => void
   readonly invalidateRowProbe: (rowKey: string) => void
   readonly beginFetch: () => FetchRequestToken
   readonly isFetchCurrent: (token: FetchRequestToken) => boolean
+  readonly beginSave: () => SaveDraftToken
+  readonly isSaveDraftUnchanged: (token: SaveDraftToken) => boolean
   readonly beginRowProbe: (rowKey: string) => RowProbeToken
   readonly isRowProbeCurrent: (token: RowProbeToken) => boolean
+  readonly beginBusyOp: (kind: BusyOpKind) => number
+  readonly endBusyOp: (opId: number) => boolean
+  readonly isBusy: () => boolean
 }
 
 export function createProviderDraftGuard(): ProviderDraftGuard {
   let activeGateway = ''
+  let draftRevision = 0
   let fetchEpoch = 0
   let gatewayProbeEpoch = 0
   let rowProbeEpochs: Record<string, number> = {}
+  let nextBusyOpId = 1
+  const busyOps = new Map<number, BusyOpKind>()
+
+  const dropFetchBusyOps = () => {
+    for (const [id, kind] of busyOps.entries()) {
+      if (kind === 'fetch') busyOps.delete(id)
+    }
+  }
 
   return {
     activeGatewayId: () => activeGateway,
     switchGateway: (gatewayId: string) => {
       activeGateway = gatewayId
+      draftRevision += 1
       fetchEpoch += 1
       gatewayProbeEpoch += 1
       rowProbeEpochs = {}
+      dropFetchBusyOps()
+    },
+    markDraftEdited: () => {
+      draftRevision += 1
     },
     invalidateConnection: () => {
+      draftRevision += 1
       fetchEpoch += 1
       gatewayProbeEpoch += 1
+      dropFetchBusyOps()
     },
     invalidateRowProbe: (rowKey: string) => {
       rowProbeEpochs[rowKey] = (rowProbeEpochs[rowKey] ?? 0) + 1
@@ -130,6 +159,12 @@ export function createProviderDraftGuard(): ProviderDraftGuard {
     },
     isFetchCurrent: (token: FetchRequestToken) =>
       activeGateway === token.gatewayId && fetchEpoch === token.fetchEpoch,
+    beginSave: () => ({
+      gatewayId: activeGateway,
+      draftRevision,
+    }),
+    isSaveDraftUnchanged: (token: SaveDraftToken) =>
+      activeGateway === token.gatewayId && draftRevision === token.draftRevision,
     beginRowProbe: (rowKey: string) => {
       const next = (rowProbeEpochs[rowKey] ?? 0) + 1
       rowProbeEpochs[rowKey] = next
@@ -144,5 +179,16 @@ export function createProviderDraftGuard(): ProviderDraftGuard {
       activeGateway === token.gatewayId &&
       gatewayProbeEpoch === token.gatewayProbeEpoch &&
       rowProbeEpochs[token.rowKey] === token.rowEpoch,
+    beginBusyOp: (kind: BusyOpKind) => {
+      const id = nextBusyOpId
+      nextBusyOpId += 1
+      busyOps.set(id, kind)
+      return id
+    },
+    endBusyOp: (opId: number) => {
+      busyOps.delete(opId)
+      return busyOps.size > 0
+    },
+    isBusy: () => busyOps.size > 0,
   }
 }

@@ -102,12 +102,32 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
   const [probes, setProbes] = useState<Record<string, ModelProbeState>>({})
   const [expandedDiagKey, setExpandedDiagKey] = useState<string | null>(null)
   const guardRef = useRef(createProviderDraftGuard())
+  const providersRef = useRef<ProviderCatalogItem[]>([])
 
   // Embedder state (collapsed at bottom)
   const [embedder, setEmbedder] = useState<EmbedderConfig | null>(null)
   const [embMode, setEmbMode] = useState<EmbedderMode>('lexical')
   const [embBaseUrl, setEmbBaseUrl] = useState('')
   const [embModel, setEmbModel] = useState('')
+
+  const syncBusy = () => setBusy(guardRef.current.isBusy())
+
+  const beginBusy = (kind: 'fetch' | 'mutation'): number => {
+    const id = guardRef.current.beginBusyOp(kind)
+    setBusy(true)
+    return id
+  }
+
+  const endBusy = (opId: number) => {
+    setBusy(guardRef.current.endBusyOp(opId))
+  }
+
+  const updateProviders = (updater: (list: ProviderCatalogItem[]) => ProviderCatalogItem[]): ProviderCatalogItem[] => {
+    const next = updater(providersRef.current)
+    providersRef.current = next
+    setProviders(next)
+    return next
+  }
 
   const loadGatewayIntoDraft = (item: ProviderCatalogItem) => {
     guardRef.current.switchGateway(item.id)
@@ -154,7 +174,7 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
       .providers()
       .then((list) => {
         if (!alive) return
-        setProviders(list)
+        updateProviders(() => list)
         const target = list.find((p) => p.active) ?? list[0]
         if (target) {
           loadGatewayIntoDraft(target)
@@ -181,10 +201,16 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
   const activeProvider = providers.find((p) => p.id === selectedId)
   const isFixed = Boolean(activeProvider?.fixed)
 
-  const invalidateAllProbes = () => {
-    guardRef.current.invalidateConnection()
-    setProbes({})
-    setExpandedDiagKey(null)
+  const markDraftDirty = (invalidateConnection = false) => {
+    if (invalidateConnection) {
+      guardRef.current.invalidateConnection()
+      syncBusy()
+      setProbes({})
+      setExpandedDiagKey(null)
+    } else {
+      guardRef.current.markDraftEdited()
+    }
+    setDirty(true)
   }
 
   const confirmDiscardIfDirty = (): boolean => {
@@ -196,14 +222,14 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
     if (item.id === selectedId && !isCreating) return
     if (!confirmDiscardIfDirty()) return
     loadGatewayIntoDraft(item)
-    setBusy(false)
+    syncBusy()
   }
 
   const startNewGateway = () => {
     if (isFixed) return
     if (!confirmDiscardIfDirty()) return
-    openBlankGatewayForm(providers)
-    setBusy(false)
+    openBlankGatewayForm(providersRef.current)
+    syncBusy()
   }
 
   const parseDraftTimeout = (): number | null => {
@@ -233,8 +259,8 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
         ? activeProvider.default_model
         : cleanModels.find((m) => m.enabled !== false)?.id ?? cleanModels[0]?.id ?? ''
 
-    setBusy(true)
-    const saveToken = guardRef.current.beginFetch()
+    const saveToken = guardRef.current.beginSave()
+    const opId = beginBusy('mutation')
     try {
       const updated = await agent3.saveNamedProvider(targetId, {
         name: name.trim() || activeProvider?.name || targetId,
@@ -254,49 +280,55 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
             ? { api_key: apiKey.trim() }
             : {}),
       })
-      setProviders((list) => {
+      updateProviders((list) => {
         const exists = list.some((p) => p.id === updated.id)
         return exists ? list.map((p) => (p.id === updated.id ? updated : p)) : [updated, ...list]
       })
-      if (guardRef.current.isFetchCurrent(saveToken)) {
+      if (guardRef.current.isSaveDraftUnchanged(saveToken)) {
         loadGatewayIntoDraft(updated)
-        setBusy(false)
         setStatus(t('settings.providerSaved', { name: updated.name }))
+      } else if (guardRef.current.activeGatewayId() === updated.id) {
+        // Gateway now exists on server, but user continued editing during save:
+        // preserve all unsaved edits and keep dirty=true instead of clobbering the form.
+        setIsCreating(false)
       }
       void loadStoreProviders()
       return updated
     } catch (err) {
-      if (guardRef.current.isFetchCurrent(saveToken)) {
+      if (guardRef.current.activeGatewayId() === targetId) {
         setStatus(err instanceof Error ? err.message : String(err))
       }
       return null
     } finally {
-      if (guardRef.current.isFetchCurrent(saveToken)) {
-        setBusy(false)
-      }
+      endBusy(opId)
     }
   }
 
   const deleteCurrentGateway = async () => {
     if (!activeProvider || isFixed) return
-    if (activeProvider.active && providers.length > 1) {
+    if (activeProvider.active && providersRef.current.length > 1) {
       setStatus(t('settings.provider.cannotDeleteActive'))
       return
     }
-    setBusy(true)
+    const deletingId = activeProvider.id
+    const deletingName = activeProvider.name
+    const opId = beginBusy('mutation')
     try {
-      await agent3.deleteNamedProvider(activeProvider.id)
-      const remaining = providers.filter((p) => p.id !== activeProvider.id)
-      setProviders(remaining)
-      const next = remaining.find((p) => p.active) ?? remaining[0]
-      if (next) loadGatewayIntoDraft(next)
-      else openBlankGatewayForm(remaining)
+      await agent3.deleteNamedProvider(deletingId)
+      const remaining = updateProviders((list) => list.filter((p) => p.id !== deletingId))
+      if (guardRef.current.activeGatewayId() === deletingId) {
+        const next = remaining.find((p) => p.active) ?? remaining[0]
+        if (next) loadGatewayIntoDraft(next)
+        else openBlankGatewayForm(remaining)
+        setStatus(t('settings.provider.deleted', { name: deletingName }))
+      }
       void loadStoreProviders()
-      setStatus(t('settings.provider.deleted', { name: activeProvider.name }))
     } catch (err) {
-      setStatus(err instanceof Error ? err.message : String(err))
+      if (guardRef.current.activeGatewayId() === deletingId) {
+        setStatus(err instanceof Error ? err.message : String(err))
+      }
     } finally {
-      setBusy(false)
+      endBusy(opId)
     }
   }
 
@@ -311,7 +343,7 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
       return
     }
     const fetchToken = guardRef.current.beginFetch()
-    setBusy(true)
+    const opId = beginBusy('fetch')
     try {
       const res = await agent3.fetchModels({
         provider_id: isCreating ? undefined : selectedId || undefined,
@@ -324,15 +356,13 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
       // Drop stale responses if user switched gateways, edited connection fields, or started a newer fetch.
       if (!guardRef.current.isFetchCurrent(fetchToken)) return
       setModels((prevModels) => mergeFetchedModelsIntoDraft(prevModels, res.models))
-      setDirty(true)
+      markDraftDirty()
       setStatus(t('settings.modelsFetched', { count: res.fetched_count ?? res.models.length }))
     } catch (err) {
       if (!guardRef.current.isFetchCurrent(fetchToken)) return
       setStatus(err instanceof Error ? err.message : String(err))
     } finally {
-      if (guardRef.current.isFetchCurrent(fetchToken)) {
-        setBusy(false)
-      }
+      endBusy(opId)
     }
   }
 
@@ -350,7 +380,7 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
     }
     setModels((prev) => [next, ...prev])
     setExpandedModelKey(next._rowKey)
-    setDirty(true)
+    markDraftDirty()
   }
 
   const updateModelAt = (idx: number, patch: Partial<CatalogModel>, invalidateProbe = false) => {
@@ -367,7 +397,7 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
       setExpandedDiagKey((cur) => (cur === target._rowKey ? null : cur))
     }
     setModels((prev) => prev.map((item, i) => (i === idx ? { ...item, ...patch } : item)))
-    setDirty(true)
+    markDraftDirty()
   }
 
   const removeModelAt = (idx: number) => {
@@ -384,7 +414,7 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
         return copy
       })
     }
-    setDirty(true)
+    markDraftDirty()
   }
 
   const testModel = async (model: DraftModelRow) => {
@@ -437,10 +467,10 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
       if (!saved) return
       targetProvId = saved.id
     }
-    setBusy(true)
+    const opId = beginBusy('mutation')
     try {
       const res = await agent3.selectDefaultProvider(targetProvId, modelId.trim())
-      setProviders((list) =>
+      updateProviders((list) =>
         list.map((p) => (p.id === res.provider.id ? res.provider : { ...p, active: false })),
       )
       void loadStoreProviders()
@@ -448,7 +478,7 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
     } catch (err) {
       setStatus(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusy(false)
+      endBusy(opId)
     }
   }
 
@@ -460,19 +490,19 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
       if (!saved) return
       targetProvId = saved.id
     }
-    setBusy(true)
+    const opId = beginBusy('mutation')
     try {
       const ok = await updateThreadModel(targetProvId, modelId.trim())
       if (ok) {
         setStatus(t('settings.provider.threadSet', { model: modelId.trim() }))
       }
     } finally {
-      setBusy(false)
+      endBusy(opId)
     }
   }
 
   const saveEmbedder = async () => {
-    setBusy(true)
+    const opId = beginBusy('mutation')
     try {
       const saved = await agent3.saveEmbedder({
         mode: embMode,
@@ -484,7 +514,7 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
     } catch (err) {
       setStatus(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusy(false)
+      endBusy(opId)
     }
   }
 
@@ -671,7 +701,7 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
                 placeholder={t('settings.provider.namePlaceholder')}
                 onChange={(e) => {
                   setName(e.target.value)
-                  setDirty(true)
+                  markDraftDirty()
                 }}
               />
             </label>
@@ -685,8 +715,7 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
                 placeholder={t('settings.provider.baseUrlPlaceholder')}
                 onChange={(e) => {
                   setBaseUrl(e.target.value)
-                  setDirty(true)
-                  invalidateAllProbes()
+                  markDraftDirty(true)
                 }}
               />
             </label>
@@ -711,8 +740,7 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
                 onChange={(e) => {
                   setApiKey(e.target.value)
                   if (e.target.value) setClearKey(false)
-                  setDirty(true)
-                  invalidateAllProbes()
+                  markDraftDirty(true)
                 }}
               />
             </label>
@@ -725,8 +753,7 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
                   onChange={(e) => {
                     setClearKey(e.target.checked)
                     if (e.target.checked) setApiKey('')
-                    setDirty(true)
-                    invalidateAllProbes()
+                    markDraftDirty(true)
                   }}
                 />
                 <span>{t('settings.provider.clearKey')}</span>
@@ -747,8 +774,7 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
                     value={protocol}
                     onChange={(e) => {
                       setProtocol(e.target.value as ProviderThinkingProtocol)
-                      setDirty(true)
-                      invalidateAllProbes()
+                      markDraftDirty(true)
                     }}
                   >
                     <option value="auto">{t('settings.provider.protocolAuto')}</option>
@@ -771,7 +797,7 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
                     placeholder="180"
                     onChange={(e) => {
                       setTimeoutS(e.target.value)
-                      setDirty(true)
+                      markDraftDirty()
                     }}
                   />
                 </label>
@@ -784,8 +810,7 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
                   checked={skipTls}
                   onChange={(e) => {
                     setSkipTls(e.target.checked)
-                    setDirty(true)
-                    invalidateAllProbes()
+                    markDraftDirty(true)
                   }}
                 />
                 <span>{t('settings.provider.skipTlsVerify')}</span>
@@ -800,8 +825,7 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
                   placeholder={t('settings.provider.extraHeadersPlaceholder')}
                   onChange={(e) => {
                     setHeadersText(e.target.value)
-                    setDirty(true)
-                    invalidateAllProbes()
+                    markDraftDirty(true)
                   }}
                 />
               </label>
