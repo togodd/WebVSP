@@ -143,6 +143,7 @@ interface AgentStoreState {
 let loadThreadsGen = 0
 let selectThreadGen = 0
 let loadProvidersGen = 0
+let threadMetaRefreshGen = 0
 let sendTurnToken = 0
 let sendTurnInFlight = false
 let evictedUpToSeq = 0
@@ -280,9 +281,12 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
     })
     if (prevRunActive && !nextRunActive && state.activeThreadId) {
       const tid = state.activeThreadId
+      const metaVer = currentThreadMetaVersion(tid)
       void fetchHydratedTelemetry(tid, useAgent.getState().projectId, get().events, get().telemetry.contextBudget).then(
         (hydrated) => {
-          if (get().activeThreadId === tid) set({ telemetry: hydrated })
+          if (get().activeThreadId === tid && currentThreadMetaVersion(tid) === metaVer) {
+            set({ telemetry: hydrated })
+          }
         },
       )
     }
@@ -324,19 +328,31 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
 
     loadProviders: async () => {
       const provGen = ++loadProvidersGen
+      const startTid = get().activeThreadId
+      const startMetaVer = startTid ? currentThreadMetaVersion(startTid) : 0
       try {
         const list = await agent3.providers()
         if (provGen !== loadProvidersGen) return get().providers
         set({ providers: list, providersLoaded: true })
         // Refresh active thread metadata so newly deleted/edited gateways reflect immediately,
-        // guarded by per-thread metadata version so a slow GET can NEVER overwrite a newer PATCH.
+        // guarded by start-of-refresh version, active PATCH lock, and monotonic refresh generation
+        // so neither a prior loadProviders GET nor an overlapping refresh can ever overwrite newer state.
         const tid = get().activeThreadId
         if (tid) {
-          const metaVer = currentThreadMetaVersion(tid)
+          if (get().modelSwitching) return list
+          if (tid === startTid && currentThreadMetaVersion(tid) !== startMetaVer) return list
+          const refreshVer = currentThreadMetaVersion(tid)
+          const refreshGen = ++threadMetaRefreshGen
           void agent3
             .thread(tid)
             .then(({ thread }) => {
-              if (get().activeThreadId !== tid || currentThreadMetaVersion(tid) !== metaVer) return
+              if (
+                get().activeThreadId !== tid ||
+                refreshGen !== threadMetaRefreshGen ||
+                currentThreadMetaVersion(tid) !== refreshVer
+              ) {
+                return
+              }
               set((s) => ({
                 threads: s.threads.map((item) => (item.id === tid ? thread : item)),
                 telemetry: {
@@ -360,6 +376,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
       const prevThreads = get().threads
       const prevTelemetry = get().telemetry
       const mutVer = bumpThreadMetaVersion(tid)
+      threadMetaRefreshGen += 1
       set({ modelSwitching: true, lastError: null })
       try {
         const updated = await agent3.updateThread(tid, {
@@ -367,6 +384,9 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
           model_id: modelId,
         })
         if (get().activeThreadId !== tid || currentThreadMetaVersion(tid) !== mutVer) return true
+        // Bump version & refresh generation again on commit so any read started mid-PATCH is discarded.
+        bumpThreadMetaVersion(tid)
+        threadMetaRefreshGen += 1
         const prevThread = prevThreads.find((item) => item.id === tid)
         const prevPid = prevThread?.resolved_provider_id ?? prevThread?.provider_id ?? null
         const nextPid = updated.resolved_provider_id ?? updated.provider_id ?? null
@@ -402,10 +422,13 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
       if (!tid || get().runActive || get().stopping || get().modelSwitching) return false
       const prevThreads = get().threads
       const mutVer = bumpThreadMetaVersion(tid)
+      threadMetaRefreshGen += 1
       set({ modelSwitching: true, lastError: null })
       try {
         const updated = await agent3.updateThread(tid, { reasoning_effort: effort })
         if (get().activeThreadId !== tid || currentThreadMetaVersion(tid) !== mutVer) return true
+        bumpThreadMetaVersion(tid)
+        threadMetaRefreshGen += 1
         set((s) => ({
           threads: s.threads.map((item) => (item.id === tid ? updated : item)),
         }))
@@ -471,6 +494,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
 
     selectThread: async (threadId) => {
       const gen = ++selectThreadGen
+      threadMetaRefreshGen += 1
       evictedUpToSeq = 0
       stream.close()
       cancelPendingCandidatePreview()
@@ -550,8 +574,9 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
           const effectiveTelemetry = existingThread
             ? {
                 ...telemetry,
-                contextBudget: existingThread.context_budget || telemetry.contextBudget,
-                model: existingThread.resolved_model_id || existingThread.model_id || telemetry.model,
+                contextBudget: existingThread.context_budget || s.telemetry.contextBudget,
+                model: existingThread.resolved_model_id || existingThread.model_id || s.telemetry.model,
+                lastPromptTokens: s.telemetry.lastPromptTokens,
               }
             : telemetry
           return {

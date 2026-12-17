@@ -1,13 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { mockUsage, mockTrace, mockUpdateThread, mockProviders, mockThread } = vi.hoisted(() => ({
+const { mockUsage, mockTrace, mockUpdateThread, mockProviders, mockThread, mockEngineeringTask } = vi.hoisted(() => ({
   mockUsage: vi.fn(),
   mockTrace: vi.fn(),
   mockUpdateThread: vi.fn(),
   mockProviders: vi.fn(),
   mockThread: vi.fn(),
+  mockEngineeringTask: vi.fn(),
 }))
 
+vi.mock('./agentStream', () => ({
+  createAgentStreamController: () => ({
+    open: vi.fn(),
+    close: vi.fn(),
+    clearStopReconcile: vi.fn(),
+    scheduleStopReconcile: vi.fn(),
+    reconnect: vi.fn(),
+  }),
+}))
 vi.mock('../../agent/liveSync', () => ({
   cancelPendingLiveSync: vi.fn(),
   enqueueCandidateLiveSync: vi.fn(),
@@ -28,6 +38,7 @@ vi.mock('../../agent/workbench/api3', () => ({
     updateThread: mockUpdateThread,
     providers: mockProviders,
     thread: mockThread,
+    engineeringTask: mockEngineeringTask,
   },
 }))
 vi.mock('../ledger/ledgerStore', () => ({ useLedgerStore: {} }))
@@ -317,5 +328,162 @@ describe('agentStore thread model & reasoning isolation', () => {
     await Promise.resolve()
 
     expect(useAgentStore.getState().threads[0]?.reasoning_effort).toBe('low')
+  })
+
+  it('P1-2: loadProviders started before PATCH and resolving mid-PATCH never reverts committed model', async () => {
+    let resolveProviders!: (list: unknown[]) => void
+    mockProviders.mockReturnValueOnce(new Promise((resolve) => { resolveProviders = resolve }))
+    let resolvePatch!: (thread: Record<string, unknown>) => void
+    mockUpdateThread.mockReturnValueOnce(new Promise((resolve) => { resolvePatch = resolve }))
+    let resolveStaleDetail!: (val: { thread: Record<string, unknown>; events: [] }) => void
+    mockThread.mockReturnValueOnce(new Promise((resolve) => { resolveStaleDetail = resolve }))
+
+    // 1) Open menu -> loadProviders() starts while thread is still model-a (128K).
+    const provPromise = useAgentStore.getState().loadProviders()
+    // 2) User immediately picks model-b from cached list -> PATCH is in flight.
+    const patchPromise = useAgentStore.getState().updateThreadModel('gw-b', 'beta')
+    // 3) providers() resolves while PATCH is still pending.
+    resolveProviders([])
+    await provPromise
+    // 4) PATCH commits gw-b / beta (32K).
+    resolvePatch({
+      id: 'th-1',
+      project_id: 'proj-1',
+      title: 'Thread 1',
+      status: 'idle',
+      last_seq: 0,
+      provider_id: 'gw-b',
+      model_id: 'beta',
+      resolved_provider_id: 'gw-b',
+      resolved_model_id: 'beta',
+      reasoning_effort: 'default',
+      context_budget: 32_768,
+      supported_reasoning_efforts: [],
+    })
+    expect(await patchPromise).toBe(true)
+
+    // Even if a thread detail GET had been triggered, resolving with stale model-a must never overwrite beta.
+    resolveStaleDetail?.({
+      thread: {
+        id: 'th-1',
+        project_id: 'proj-1',
+        title: 'Thread 1',
+        status: 'idle',
+        last_seq: 0,
+        provider_id: 'gw-a',
+        model_id: 'model-a',
+        resolved_provider_id: 'gw-a',
+        resolved_model_id: 'model-a',
+        reasoning_effort: 'default',
+        context_budget: 131_072,
+        supported_reasoning_efforts: [],
+      },
+      events: [],
+    })
+    await Promise.resolve()
+    await Promise.resolve()
+
+    const st = useAgentStore.getState()
+    expect(st.threads[0]?.provider_id).toBe('gw-b')
+    expect(st.threads[0]?.model_id).toBe('beta')
+    expect(st.threads[0]?.context_budget).toBe(32_768)
+    expect(st.telemetry.model).toBe('beta')
+    expect(st.telemetry.contextBudget).toBe(32_768)
+  })
+
+  it('P1-2: stale thread refresh from an earlier loadProviders never overwrites a newer refresh', async () => {
+    let resolveFirstGet!: (val: { thread: Record<string, unknown>; events: [] }) => void
+    let resolveSecondGet!: (val: { thread: Record<string, unknown>; events: [] }) => void
+    mockProviders.mockResolvedValueOnce([]).mockResolvedValueOnce([])
+    mockThread
+      .mockReturnValueOnce(new Promise((resolve) => { resolveFirstGet = resolve }))
+      .mockReturnValueOnce(new Promise((resolve) => { resolveSecondGet = resolve }))
+
+    await useAgentStore.getState().loadProviders()
+    await useAgentStore.getState().loadProviders()
+
+    // Newer refresh returns first with updated 16K context budget.
+    resolveSecondGet({
+      thread: {
+        ...useAgentStore.getState().threads[0],
+        context_budget: 16_384,
+      },
+      events: [],
+    })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(useAgentStore.getState().threads[0]?.context_budget).toBe(16_384)
+    expect(useAgentStore.getState().telemetry.contextBudget).toBe(16_384)
+
+    // Older refresh arrives late with stale 128K budget -> MUST be discarded!
+    resolveFirstGet({
+      thread: {
+        ...useAgentStore.getState().threads[0],
+        context_budget: 131_072,
+      },
+      events: [],
+    })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(useAgentStore.getState().threads[0]?.context_budget).toBe(16_384)
+    expect(useAgentStore.getState().telemetry.contextBudget).toBe(16_384)
+  })
+
+  it('P2-3: late /usage from selectThread never restores previous model prompt tokens after switching', async () => {
+    const threadA = {
+      id: 'th-4',
+      project_id: 'proj-1',
+      title: 'Thread 4',
+      status: 'idle' as const,
+      last_seq: 0,
+      provider_id: 'gw-a',
+      model_id: 'alpha',
+      resolved_provider_id: 'gw-a',
+      resolved_model_id: 'alpha',
+      reasoning_effort: 'default' as const,
+      context_budget: 131_072,
+      supported_reasoning_efforts: [],
+    }
+    const threadB = {
+      ...threadA,
+      provider_id: 'gw-b',
+      model_id: 'beta',
+      resolved_provider_id: 'gw-b',
+      resolved_model_id: 'beta',
+      context_budget: 16_384,
+    }
+    useAgentStore.setState({
+      activeThreadId: null,
+      threads: [threadA],
+      runActive: false,
+      stopping: false,
+      modelSwitching: false,
+      lastError: null,
+    })
+    mockEngineeringTask.mockResolvedValueOnce({ task: null })
+    mockTrace.mockResolvedValueOnce(null)
+    mockThread.mockResolvedValueOnce({ thread: threadA, events: [] })
+    let releaseUsage!: (u: { last_prompt_tokens: number; context_budget: number }) => void
+    mockUsage.mockReturnValueOnce(new Promise((resolve) => { releaseUsage = resolve }))
+    mockUpdateThread.mockResolvedValueOnce(threadB)
+
+    const hydration = useAgentStore.getState().selectThread('th-4')
+    expect(useAgentStore.getState().loadingThread).toBe(true)
+
+    const ok = await useAgentStore.getState().updateThreadModel('gw-b', 'beta')
+    expect(ok).toBe(true)
+    expect(useAgentStore.getState().telemetry.lastPromptTokens).toBe(0)
+    expect(useAgentStore.getState().telemetry.contextBudget).toBe(16_384)
+
+    // Slow /usage for previous model alpha arrives with 24,000 tokens -> MUST NOT pollute beta's 16K bar!
+    releaseUsage({ last_prompt_tokens: 24_000, context_budget: 131_072 })
+    await hydration
+
+    const st = useAgentStore.getState()
+    expect(st.threads[0]?.model_id).toBe('beta')
+    expect(st.telemetry.model).toBe('beta')
+    expect(st.telemetry.contextBudget).toBe(16_384)
+    expect(st.telemetry.lastPromptTokens).toBe(0)
+    expect(st.lastError).toBeNull()
   })
 })
