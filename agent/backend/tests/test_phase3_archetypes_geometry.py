@@ -302,3 +302,38 @@ def test_electric_engine_type_coerced_to_none_in_performance():
         }
     )
     assert spec.engine_type is None
+
+
+def test_seam_audit_treats_bay_inside_open_aft_fuselage_as_enclosed():
+    import numpy as np
+    from native_worker.render_audit import compute_seam_audit
+
+    def _box_mesh(lo, hi, *, skip_pos_x_cap=False):
+        x0, y0, z0 = lo
+        x1, y1, z1 = hi
+        verts = np.array([
+            [x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0],
+            [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1],
+        ], dtype=np.float64)
+        tris = [
+            [0, 1, 2], [0, 2, 3],  # -Z
+            [4, 5, 6], [4, 6, 7],  # +Z
+            [0, 1, 5], [0, 5, 4],  # -Y
+            [3, 2, 6], [3, 6, 7],  # +Y
+            [0, 3, 7], [0, 7, 4],  # -X
+        ]
+        if not skip_pos_x_cap:
+            tris += [[1, 2, 6], [1, 6, 5]]  # +X
+        return verts, np.array(tris, dtype=np.int32)
+
+    fv, ft = _box_mesh((0.0, -0.2, -0.2), (2.0, 0.2, 0.2), skip_pos_x_cap=True)
+    bv, bt = _box_mesh((0.4, -0.1, -0.1), (1.0, 0.1, 0.1), skip_pos_x_cap=False)
+    parts = [
+        {"geom_id": "F", "name": "Fuselage", "type": "Fuselage", "verts": fv, "tris": ft, "min": fv.min(axis=0), "max": fv.max(axis=0)},
+        {"geom_id": "B", "name": "BatteryBay", "type": "Fuselage", "verts": bv, "tris": bt, "min": bv.min(axis=0), "max": bv.max(axis=0)},
+    ]
+    res = compute_seam_audit(parts, np.array([0.0, -0.2, -0.2]), np.array([2.0, 0.2, 0.2]))
+    assert len(res["assembly_groups"]) == 1
+    assert res["disconnected_group_count"] == 0
+    assert res["floating_seam_count"] == 0
+    assert res["pairs"][0]["contact_kind"] == "enclosed"

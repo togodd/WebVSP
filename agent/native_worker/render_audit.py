@@ -325,13 +325,7 @@ def _tris_intersect(ta: np.ndarray, tb: np.ndarray) -> bool:
     return False
 
 
-def _point_inside_mesh(pt: np.ndarray, verts: np.ndarray, tris: np.ndarray) -> bool:
-    """Even-odd +X perturbed ray parity test against all mesh triangles."""
-    if tris.shape[0] == 0:
-        return False
-    tri_v = verts[tris]
-    # Slightly irrational direction avoids axis-aligned mesh edge/vertex hits.
-    d = np.array([1.0, 1.3729e-5, 2.9173e-5], dtype=np.float64)
+def _ray_parity(pt: np.ndarray, tri_v: np.ndarray, d: np.ndarray) -> bool:
     v0, v1, v2 = tri_v[:, 0, :], tri_v[:, 1, :], tri_v[:, 2, :]
     e1 = v1 - v0
     e2 = v2 - v0
@@ -356,6 +350,20 @@ def _point_inside_mesh(pt: np.ndarray, verts: np.ndarray, tris: np.ndarray) -> b
     t = np.einsum("ij,ij->i", e2[m2], q[m2]) * inv_det[m2]
     hits = int(np.count_nonzero(t > 1e-9))
     return (hits % 2) == 1
+
+
+def _point_inside_mesh(pt: np.ndarray, verts: np.ndarray, tris: np.ndarray) -> bool:
+    """3-ray orthogonal perturbed parity majority test (handles both closed and open-ended fuselages/ducts)."""
+    if tris.shape[0] == 0:
+        return False
+    tri_v = verts[tris]
+    rays = (
+        np.array([1.0, 1.3729e-5, 2.9173e-5], dtype=np.float64),
+        np.array([1.7321e-5, 1.0, 2.2361e-5], dtype=np.float64),
+        np.array([2.6458e-5, 1.4142e-5, 1.0], dtype=np.float64),
+    )
+    votes = sum(1 for d in rays if _ray_parity(pt, tri_v, d))
+    return votes >= 2
 
 
 def _min_points_to_tris_dist(pts: np.ndarray, tri_v: np.ndarray) -> float:
@@ -494,7 +502,7 @@ def compute_seam_audit(
                 aabb_gap <= 1e-9
                 and np.all(pi["min"] >= pj["min"] - 1e-6)
                 and np.all(pi["max"] <= pj["max"] + 1e-6)
-                and _point_inside_mesh(va_all[0], vb_all, tb_all)
+                and _point_inside_mesh(0.5 * (pi["min"] + pi["max"]), vb_all, tb_all)
             ):
                 min_surf_dist = 0.0
                 contact_kind = "enclosed"
@@ -502,7 +510,7 @@ def compute_seam_audit(
                 aabb_gap <= 1e-9
                 and np.all(pj["min"] >= pi["min"] - 1e-6)
                 and np.all(pj["max"] <= pi["max"] + 1e-6)
-                and _point_inside_mesh(vb_all[0], va_all, ta_all)
+                and _point_inside_mesh(0.5 * (pj["min"] + pj["max"]), va_all, ta_all)
             ):
                 min_surf_dist = 0.0
                 contact_kind = "enclosed"
