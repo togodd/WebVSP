@@ -113,10 +113,10 @@ def test_single_auto_from_mass_defaults_mass_set_to_zero_and_skips_excluded_poin
     from app.agent3.design import analysis_tool
     from app.agent3.design.analysis_options import AnalyzeInput, ReferenceSpec
 
-    calls: list[tuple[str, object]] = []
+    calls: list[tuple[str, object, list[str] | None]] = []
 
-    def fake_analyze_one(tools, source, opt):
-        calls.append((opt.analysis, opt))
+    def fake_analyze_one(tools, source, opt, *, extra_warnings=None):
+        calls.append((opt.analysis, opt, extra_warnings))
         if opt.analysis == "comp_mass":
             excluded = (
                 [{"name": "BatteryPack", "total_mass_stored": 15.0}]
@@ -179,6 +179,8 @@ def test_single_auto_from_mass_defaults_mass_set_to_zero_and_skips_excluded_poin
     assert res2.ok
     assert calls[0][1].mass.mass_set == 4
     assert "Xcg" not in (calls[1][1].settings or {})
+    assert calls[1][2] and "outside mass_set" in calls[1][2][0].lower()
+    assert "warning" in res2.summary.lower()
     assert "outside mass_set" in str(res2.data.get("cg_skipped_reason", "")).lower()
     assert "BatteryPack=15" in str(res2.data.get("cg_skipped_reason", ""))
     assert "mass_set=0" in str(res2.data.get("next_action", ""))
@@ -315,3 +317,95 @@ def test_compact_tool_payload_preserves_all_50_geometry_ids_on_large_vsp_inspect
     assert [g["id"] for g in out_data["geometries"]] == [f"G_WING_{i:02d}" for i in range(50)]
     assert all("bbox" in g and "name" in g and "type" in g for g in out_data["geometries"])
     assert "compaction_note" in out_data
+
+
+def test_analyze_one_persists_extra_warnings_in_evidence_and_cache_hit():
+    """Codex review #3: auto_from_mass skip warning is saved into persisted native_analysis_json and preserved on cache hit."""
+    import hashlib
+    import json
+    from app.agent3.design import analysis_tool
+    from app.agent3.design.analysis_options import NativeOptions
+    from app.agent3.design.analysis_tool import NativeReceipt
+    from app.agent3.design.receipt_schemas import SolverBuild
+
+    saved_blobs: dict[str, bytes] = {}
+    saved_items: list[SimpleNamespace] = []
+    browser_launches = 0
+    sha = "c" * 64
+
+    def fake_save(kind, data, meta, parent):
+        digest = hashlib.sha256(data).hexdigest()
+        saved_blobs[digest] = data
+        item = SimpleNamespace(
+            id=f"art_{len(saved_items) + 1}",
+            type=kind,
+            content_hash=digest,
+            size_bytes=len(data),
+            metadata=dict(meta),
+        )
+        saved_items.append(item)
+        return item
+
+    def fake_browser(api, payload, schema):
+        nonlocal browser_launches
+        if api == "solver_build":
+            return SolverBuild(solver_build="d" * 64)
+        browser_launches += 1
+        return NativeReceipt(
+            analysis="vspaero_stability",
+            native_analysis="VSPAEROComputeGeometry",
+            snapshot_sha256=sha,
+            solver_launches=1,
+            warnings=[],
+            effective_inputs={},
+            results={},
+            data={
+                "stability": [{"fields": {"SM": 0.1, "X_np": 1.1}, "derivatives": {"CLa": 4.8, "CMa": -0.5}}],
+                "convergence": [{"max_log10_residual": -3.0, "invalid": False} for _ in range(7)],
+            },
+            products=[],
+        )
+
+    source = SimpleNamespace(id="cand_1", content_hash=sha, metadata={})
+    tools = SimpleNamespace(
+        project_id="proj_1",
+        browser=fake_browser,
+        payload=lambda src: {"snapshot_sha256": src.content_hash},
+        snapshot_label=lambda src: "uav",
+        save=fake_save,
+        state=SimpleNamespace(
+            database=SimpleNamespace(
+                list_artifacts=lambda pid: list(saved_items),
+                get_artifact=lambda aid: next((x for x in saved_items if x.id == aid), None),
+            ),
+            artifacts=SimpleNamespace(read_bytes=lambda h: saved_blobs[h]),
+        ),
+    )
+
+    warn_msg = "WARNING: Skipped auto-injecting comp_mass CG into vspaero_stability because BatteryPack=15 was outside mass_set."
+    opt = NativeOptions(analysis="vspaero_stability")
+
+    # 1. Fresh run with warning persists warning into native_analysis_json artifact & digest
+    sum1, pay1, eff1 = analysis_tool._analyze_one(tools, source, opt, extra_warnings=[warn_msg])
+    assert eff1 == "committed"
+    assert browser_launches == 1
+    assert "warning" in sum1.lower()
+    assert any("Skipped auto-injecting comp_mass CG" in w for w in pay1["digest"]["warnings"])
+
+    ev_item = saved_items[-1]
+    persisted_json = json.loads(saved_blobs[ev_item.content_hash].decode("utf-8"))
+    assert warn_msg in persisted_json["warnings"]
+
+    # 2. Identical warned call hits cache and STILL exposes persisted warning
+    sum2, pay2, eff2 = analysis_tool._analyze_one(tools, source, opt, extra_warnings=[warn_msg])
+    assert eff2 == "no_change"
+    assert pay2.get("cache_hit") is True
+    assert browser_launches == 1
+    assert "warning" in sum2.lower()
+    assert any("Skipped auto-injecting comp_mass CG" in w for w in pay2["digest"]["warnings"])
+
+    # 3. Normal warning-free call does NOT collide with the warned cache entry
+    sum3, pay3, eff3 = analysis_tool._analyze_one(tools, source, opt)
+    assert eff3 == "committed"
+    assert browser_launches == 2
+    assert not any("Skipped auto-injecting comp_mass CG" in w for w in pay3["digest"]["warnings"])

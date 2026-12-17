@@ -89,19 +89,33 @@ def _reconcile_stability_cg(digest: dict, mass_cg: list[float] | None) -> str | 
     return None
 
 
-def _analyze_one(tools, source, options: NativeOptions):
+def _cg_skipped_message(target_label: str, excluded: list[dict[str, Any]]) -> str:
+    excl_names = ", ".join(f"{e['name']}={e['total_mass_stored']:g}" for e in excluded[:4])
+    return (
+        f"WARNING: Skipped auto-injecting comp_mass CG into {target_label} because "
+        f"{len(excluded)} geometry/geometries with PointMass > 0 were outside mass_set "
+        f"({excl_names}). Re-run with reference.mass_set=0 (SET_ALL) so internal packaging mass is included in CG."
+    )
+
+
+def _analyze_one(tools, source, options: NativeOptions, *, extra_warnings: list[str] | None = None):
     codec = get_codec(options.analysis)
     options = codec.prepare(options)
+    clean_extra = [w.strip() for w in (extra_warnings or []) if isinstance(w, str) and w.strip()]
     from .receipt_schemas import SolverBuild
     from .validation import _invalid_host
 
     build = tools.browser("solver_build", {}, SolverBuild).solver_build if codec.uses_solver else None
+    cache_payload: dict[str, Any] = {
+        "configuration_contract": 2 if options.analysis in {"parasite_drag", "comp_mass"} else 1,
+        "snapshot": source.content_hash,
+        "build": build,
+        "options": options.model_dump(mode="json"),
+    }
+    if clean_extra:
+        cache_payload["extra_warnings"] = clean_extra
     cache_key = hashlib.sha256(
-        json.dumps(
-            {"configuration_contract": 2 if options.analysis in {"parasite_drag", "comp_mass"} else 1,
-             "snapshot": source.content_hash, "build": build, "options": options.model_dump(mode="json")},
-            sort_keys=True,
-        ).encode()
+        json.dumps(cache_payload, sort_keys=True).encode()
     ).hexdigest()
     for item in tools.state.database.list_artifacts(tools.project_id):
         if item.type != "native_analysis_json" or item.metadata.get("cache_key") != cache_key:
@@ -127,7 +141,12 @@ def _analyze_one(tools, source, options: NativeOptions):
             "metrics": _extract_metric_summary(options.analysis, cached),
             "snapshot_label": tools.snapshot_label(source),
         }
-        return "Reused the identical frozen-model native analysis", payload, "no_change"
+        cache_summary = (
+            "Reused the identical frozen-model native analysis (with warnings — see digest.warnings)"
+            if clean_extra
+            else "Reused the identical frozen-model native analysis"
+        )
+        return cache_summary, payload, "no_change"
     try:
         receipt = tools.browser(
             "native_analysis",
@@ -159,6 +178,12 @@ def _analyze_one(tools, source, options: NativeOptions):
     evidence = receipt.model_dump(exclude={"products"})
     if build is not None:
         evidence["solver_build"] = build
+    if clean_extra:
+        existing_warnings = list(evidence.get("warnings") or [])
+        for warn in clean_extra:
+            if warn not in existing_warnings:
+                existing_warnings.append(warn)
+        evidence["warnings"] = existing_warnings
     evidence_descriptor, products = _save_evidence(
         tools, source, evidence, {product.name: data for product, data in decoded}, cache_key=cache_key
     )
@@ -180,7 +205,12 @@ def _analyze_one(tools, source, options: NativeOptions):
             else "This analysis has no aerodynamic convergence grade."
         )
     )
-    return "Completed native analysis on the frozen model", {
+    done_summary = (
+        "Completed native analysis on the frozen model (with warnings — see digest.warnings)"
+        if clean_extra
+        else "Completed native analysis on the frozen model"
+    )
+    return done_summary, {
         "analysis": receipt.analysis,
         "snapshot_ref": source.id,
         "snapshot_sha256": receipt.snapshot_sha256,
@@ -359,23 +389,22 @@ def _execute_native(tools, source, args: AnalyzeInput):
             _, cm_payload, _ = _analyze_one(tools, source, _auto_comp_mass_options(args.reference))
             cm_mp = (cm_payload.get("digest") or {}).get("mass_properties") or {}
             if cm_mp.get("excluded_point_mass_geoms"):
-                excl = cm_mp["excluded_point_mass_geoms"]
-                excl_names = ", ".join(f"{e['name']}={e['total_mass_stored']:g}" for e in excl[:4])
-                cg_skipped_reason = (
-                    f"Skipped auto-injecting comp_mass CG into {opt0.analysis} because "
-                    f"{len(excl)} geometry/geometries with PointMass > 0 were outside mass_set "
-                    f"({excl_names}). Re-run with reference.mass_set=0 (SET_ALL) so internal packaging mass is included in CG."
-                )
+                cg_skipped_reason = _cg_skipped_message(opt0.analysis, cm_mp["excluded_point_mass_geoms"])
             else:
                 cm_cg = _mass_cg(cm_payload)
                 if cm_cg is not None:
                     s0 = dict(opt0.settings or {})
                     s0["Xcg"], s0["Ycg"], s0["Zcg"] = cm_cg[0], cm_cg[1], cm_cg[2]
                     opt0 = opt0.model_copy(update={"settings": s0})
-        summary, payload, effect = _analyze_one(tools, source, opt0)
+        if cg_skipped_reason:
+            summary, payload, effect = _analyze_one(tools, source, opt0, extra_warnings=[cg_skipped_reason])
+        else:
+            summary, payload, effect = _analyze_one(tools, source, opt0)
         if cg_skipped_reason:
             payload["cg_skipped_reason"] = cg_skipped_reason
             payload["next_action"] = cg_skipped_reason
+            if "warning" not in summary.lower():
+                summary = f"{summary} (WARNING: auto_from_mass CG skipped — incomplete mass_set)"
         elif payload.get("analysis") == "vspaero_stability":
             mass_cg = _mass_cg(cm_payload)
             stab_warn = _reconcile_stability_cg(payload.get("digest"), mass_cg)
@@ -417,14 +446,20 @@ def _execute_native(tools, source, args: AnalyzeInput):
     results: list[tuple[NativeOptions, tuple[str, dict, str], float]] = []
     dag_injected: dict[str, Any] = {}
 
-    def _run_parallel_wave(wave_opts: list[NativeOptions]) -> list[tuple[NativeOptions, tuple[str, dict, str], float]]:
+    def _run_parallel_wave(
+        wave_opts: list[NativeOptions],
+        *,
+        extra_warnings_by_analysis: dict[str, list[str]] | None = None,
+    ) -> list[tuple[NativeOptions, tuple[str, dict, str], float]]:
         nonlocal first_error
         wave_results: list[tuple[NativeOptions, tuple[str, dict, str], float]] = []
+        extra_map = extra_warnings_by_analysis or {}
         if len(wave_opts) == 1:
             opt = wave_opts[0]
             t0 = time.perf_counter()
             try:
-                res = _analyze_one(tools, source, opt)
+                opt_warns = extra_map.get(opt.analysis)
+                res = _analyze_one(tools, source, opt, extra_warnings=opt_warns) if opt_warns else _analyze_one(tools, source, opt)
                 wave_results.append((opt, res, round((time.perf_counter() - t0) * 1000, 1)))
             except ScopeError as err:
                 if first_error is None:
@@ -438,7 +473,11 @@ def _execute_native(tools, source, args: AnalyzeInput):
 
         def _run_in_ctx(ctx, opt):
             t0 = time.perf_counter()
-            res = ctx.run(_analyze_one, tools, source, opt)
+            opt_warns = extra_map.get(opt.analysis)
+            if opt_warns:
+                res = ctx.run(lambda: _analyze_one(tools, source, opt, extra_warnings=opt_warns))
+            else:
+                res = ctx.run(_analyze_one, tools, source, opt)
             return res, round((time.perf_counter() - t0) * 1000, 1)
 
         max_workers = min(len(wave_opts), 5)
@@ -489,9 +528,8 @@ def _execute_native(tools, source, args: AnalyzeInput):
             if opt.analysis == "comp_mass":
                 mp_d = digest.get("mass_properties") or {}
                 if mp_d.get("excluded_point_mass_geoms"):
-                    dag_injected["cg_skipped_reason"] = (
-                        "Skipped auto-injecting comp_mass CG into Phase-2 VSPAERO because "
-                        "excluded_point_mass_geoms were outside mass_set."
+                    dag_injected["cg_skipped_reason"] = _cg_skipped_message(
+                        "Phase-2 VSPAERO", mp_d["excluded_point_mass_geoms"]
                     )
                 else:
                     p1_cg = _extract_cg_triplet(mp_d.get("cg"))
@@ -570,7 +608,15 @@ def _execute_native(tools, source, args: AnalyzeInput):
             else:
                 updated_phase2.append(opt)
 
-        results.extend(_run_parallel_wave(updated_phase2))
+        phase2_warnings: dict[str, list[str]] = {}
+        if dag_injected.get("cg_skipped_reason"):
+            skip_msg = str(dag_injected["cg_skipped_reason"])
+            for opt in updated_phase2:
+                if opt.analysis in {"vspaero_sweep", "vspaero_stability"}:
+                    s_cur = opt.settings or {}
+                    if auto_cg_requested or not any(k in s_cur for k in ("Xcg", "Ycg", "Zcg")):
+                        phase2_warnings[opt.analysis] = [skip_msg]
+        results.extend(_run_parallel_wave(updated_phase2, extra_warnings_by_analysis=phase2_warnings or None))
         if not results and first_error is not None:
             raise first_error
         order = {opt.analysis: idx for idx, opt in enumerate(options_list)}
@@ -654,6 +700,8 @@ def _execute_native(tools, source, args: AnalyzeInput):
         if errors
         else f"Completed {len(items)} parallel native analyses on one frozen snapshot in {wall_ms:.0f} ms"
     )
+    if dag_injected.get("cg_skipped_reason"):
+        summary_text = f"{summary_text} (WARNING: auto_from_mass CG skipped — incomplete mass_set)"
     fresh_analyses = sum(1 for item in items if not item.get("cache_hit"))
     analysis_launches = fresh_analyses + len(errors)
     all_cached = bool(items) and fresh_analyses == 0 and not errors
