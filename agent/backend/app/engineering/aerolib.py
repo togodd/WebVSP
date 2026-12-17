@@ -397,8 +397,13 @@ def performance(
             "speed_m_s": "v_cruise_m_s",
             "payload_mass_kg": "max_payload_kg",
             "battery_specific_energy_wh_kg": "battery_wh_kg",
+            "max_power_kw": "power_sl_kw",
         },
     )
+    if "max_thrust_n" in payload:
+        mt = payload.pop("max_thrust_n")
+        if "thrust_weight_sl" not in payload and payload.get("mtow_kg"):
+            payload["thrust_weight_sl"] = float(mt) / (float(payload["mtow_kg"]) * 9.80665)
     ctx = _ctx()
     if save and ctx is not None and buildup is None and wb is None and mission_closure_data is None:
         body: dict[str, Any] = {"performance": payload}
@@ -680,7 +685,7 @@ _HELP_RECIPES: dict[str, str] = {
     ),
     "performance": (
         "Cross-configuration performance (Payload-Range, Field/VTOL, Climb/Ceiling, V-h envelope, eVTOL transition, Korn M_dd, DAPCA-IV cost).\n"
-        "Key fields: aircraft_class ('ga'|'uav'|'transport'|'evtol'|'glider'|'helicopter'|'hybrid'|'supersonic'), propulsion_type, engine_type, mtow_kg, sref_m2, aspect_ratio, cd0, oswald_e, cl_max, cruise_altitude_m, v_cruise_m_s (plus optional battery_energy_wh or fuel_mass_kg, max_power_kw or max_thrust_n, 4D taxonomy).\n"
+        "Key fields: aircraft_class ('ga'|'uav'|'transport'|'evtol'|'glider'|'helicopter'|'hybrid'|'supersonic'), propulsion_type, engine_type, mtow_kg, sref_m2, aspect_ratio, cd0, oswald_e, cl_max, cruise_altitude_m, v_cruise_m_s (plus optional power_sl_kw or thrust_weight_sl, battery_wh_kg, max_energy_kg, rotor_diameter_m, 4D taxonomy).\n"
         "Returns: {status, applicability, payload_range, climb_ceiling, field_performance, flight_envelope, cost_dapca_iv, fidelity}\n"
         "Example: pf = al.performance(aircraft_class='uav', propulsion_type='electric', mtow_kg=12.0, sref_m2=1.0, aspect_ratio=12.0, cd0=0.028, oswald_e=0.82, cl_max=1.4, cruise_altitude_m=1500, v_cruise_m_s=28.0, battery_energy_wh=900)"
     ),

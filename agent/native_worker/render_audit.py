@@ -551,12 +551,19 @@ def compute_seam_audit(
             contact_neighbors.setdefault(entry["part_a"], set()).add(entry["part_b"])
             contact_neighbors.setdefault(entry["part_b"], set()).add(entry["part_a"])
 
-    # Two separate adjacent parts (e.g. MainWing & HTail) that both already contact a common
-    # parent/fuselage body are distinct attached surfaces, not a floating seam between each other.
+    # Two separate adjacent parts (e.g. MainWing & HTail on a Fuselage, or Fuselage & Shroud
+    # bridged by MotorFairing + Stators) that already belong to the same connected structural
+    # assembly group are distinct attached components, not a floating seam between each other.
+    group_by_name = {p["name"]: group[i] for i, p in enumerate(parts) if group[i] >= 0}
     floating_seams = []
     for entry in pairs_out:
         if entry["status"] == "floating_seam":
             if entry["relation"] == "adjacent":
+                ga = group_by_name.get(entry["part_a"], -1)
+                gb = group_by_name.get(entry["part_b"], -1)
+                if ga >= 0 and ga == gb:
+                    entry["status"] = "near"
+                    continue
                 na = contact_neighbors.get(entry["part_a"], set())
                 nb = contact_neighbors.get(entry["part_b"], set())
                 if na & nb:

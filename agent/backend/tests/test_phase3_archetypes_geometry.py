@@ -337,3 +337,41 @@ def test_seam_audit_treats_bay_inside_open_aft_fuselage_as_enclosed():
     assert res["disconnected_group_count"] == 0
     assert res["floating_seam_count"] == 0
     assert res["pairs"][0]["contact_kind"] == "enclosed"
+
+
+def test_seam_audit_multihop_connected_shroud_not_floating_seam():
+    """Hollow duct shroud bridged to fuselage via MotorHub -> Stator -> Shroud is connected, not floating_seam."""
+    import numpy as np
+    from native_worker.render_audit import compute_seam_audit
+
+    def _box_mesh(lo, hi):
+        x0, y0, z0 = lo
+        x1, y1, z1 = hi
+        verts = np.array([
+            [x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0],
+            [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1],
+        ], dtype=np.float64)
+        tris = np.array([
+            [0, 1, 2], [0, 2, 3], [4, 5, 6], [4, 6, 7],
+            [0, 1, 5], [0, 5, 4], [3, 2, 6], [3, 6, 7],
+            [0, 3, 7], [0, 7, 4], [1, 2, 6], [1, 6, 5],
+        ], dtype=np.int32)
+        return verts, tris
+
+    fv, ft = _box_mesh((0.0, -0.1, -0.1), (2.0, 0.1, 0.1))
+    hv, ht = _box_mesh((1.95, -0.06, -0.06), (2.4, 0.06, 0.06))
+    sv, st = _box_mesh((2.1, -0.01, 0.04), (2.3, 0.01, 0.32))
+    # Hollow shroud simulated by top + bottom ring walls (AABB overlaps Fuselage/Hub, min surface gap ~0.2m to Fuselage)
+    rv1, rt1 = _box_mesh((1.9, -0.32, 0.28), (2.4, 0.32, 0.34))
+    rv2, rt2 = _box_mesh((1.9, -0.32, -0.34), (2.4, 0.32, -0.28))
+    rv = np.vstack([rv1, rv2])
+    rt = np.vstack([rt1, rt2 + len(rv1)])
+    parts = [
+        {"geom_id": "F", "name": "Fuselage", "type": "Fuselage", "verts": fv, "tris": ft, "min": fv.min(axis=0), "max": fv.max(axis=0)},
+        {"geom_id": "H", "name": "MotorHub", "type": "Pod", "verts": hv, "tris": ht, "min": hv.min(axis=0), "max": hv.max(axis=0)},
+        {"geom_id": "S", "name": "Stator", "type": "Wing", "verts": sv, "tris": st, "min": sv.min(axis=0), "max": sv.max(axis=0)},
+        {"geom_id": "D", "name": "Shroud", "type": "BodyOfRevolution", "verts": rv, "tris": rt, "min": rv.min(axis=0), "max": rv.max(axis=0)},
+    ]
+    res = compute_seam_audit(parts, np.array([0.0, -0.32, -0.34]), np.array([2.4, 0.32, 0.34]))
+    assert res["disconnected_group_count"] == 0
+    assert res["floating_seam_count"] == 0

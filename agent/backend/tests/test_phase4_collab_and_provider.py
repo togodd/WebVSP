@@ -199,3 +199,26 @@ def test_fs_read_pattern_supports_pipe_alternation():
     assert "hover_power" in res["content"]
     assert "ducted_fan_thrust" in res["content"]
     assert "wing_loading" not in res["content"]
+
+
+def test_aerolib_performance_accepts_max_power_and_max_thrust_aliases():
+    """aerolib.performance normalizes max_power_kw -> power_sl_kw and max_thrust_n -> thrust_weight_sl."""
+    from app.engineering import aerolib as al
+
+    out = al.performance(
+        aircraft_class="uav",
+        propulsion_type="electric",
+        mtow_kg=40.0,
+        sref_m2=1.2,
+        aspect_ratio=6.5,
+        cd0=0.028,
+        oswald_e=0.80,
+        cl_max=1.35,
+        cruise_altitude_m=0.0,
+        v_cruise_m_s=28.0,
+        max_power_kw=24.0,
+        max_thrust_n=530.0,
+        save=False,
+    )
+    assert isinstance(out, dict)
+    assert out.get("applicability", {}).get("applicable") is True
