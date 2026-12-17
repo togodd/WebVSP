@@ -145,7 +145,9 @@ export function ComposerModelBar() {
                         data-testid={`composer-model-opt-${provider.id}-${m.id}`}
                         onClick={() => {
                           setOpen(false)
-                          if (!explicitlyBound) void updateThreadModel(provider.id, m.id)
+                          if (!explicitlyBound) {
+                            void updateThreadModel(provider.id, m.id, { expectedThreadId: activeThreadId })
+                          }
                         }}
                       >
                         <span className="composer-model-opt-label">

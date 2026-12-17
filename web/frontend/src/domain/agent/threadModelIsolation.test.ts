@@ -486,4 +486,43 @@ describe('agentStore thread model & reasoning isolation', () => {
     expect(st.telemetry.lastPromptTokens).toBe(0)
     expect(st.lastError).toBeNull()
   })
+
+  it('P1-2 (round 3): pinned target thread/project prevents async apply from mutating a different thread', async () => {
+    const threadA = {
+      ...useAgentStore.getState().threads[0],
+      id: 'th-a',
+      model_id: 'alpha',
+      resolved_model_id: 'alpha',
+    }
+    const threadB = {
+      ...useAgentStore.getState().threads[0],
+      id: 'th-b',
+      model_id: 'alpha',
+      resolved_model_id: 'alpha',
+    }
+    useAgentStore.setState({
+      activeThreadId: 'th-b',
+      threads: [threadA, threadB],
+      runActive: false,
+      stopping: false,
+      modelSwitching: false,
+    })
+
+    // Caller initiated apply on th-a, then user switched to th-b before apply executed.
+    const okWrongThread = await useAgentStore.getState().updateThreadModel('gw-b', 'beta', {
+      expectedThreadId: 'th-a',
+      expectedProjectId: 'proj-1',
+    })
+    expect(okWrongThread).toBe(false)
+    expect(mockUpdateThread).not.toHaveBeenCalled()
+    expect(useAgentStore.getState().threads.find((t) => t.id === 'th-b')?.model_id).toBe('alpha')
+
+    // Caller initiated apply under a different projectId -> also rejected without issuing PATCH.
+    const okWrongProj = await useAgentStore.getState().updateThreadModel('gw-b', 'beta', {
+      expectedThreadId: 'th-b',
+      expectedProjectId: 'proj-other',
+    })
+    expect(okWrongProj).toBe(false)
+    expect(mockUpdateThread).not.toHaveBeenCalled()
+  })
 })

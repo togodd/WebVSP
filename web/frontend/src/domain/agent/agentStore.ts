@@ -115,7 +115,11 @@ interface AgentStoreState {
   telemetry: ThreadTelemetry
 
   loadProviders: () => Promise<ProviderCatalogItem[]>
-  updateThreadModel: (providerId: string, modelId: string) => Promise<boolean>
+  updateThreadModel: (
+    providerId: string,
+    modelId: string,
+    target?: { expectedThreadId?: string | null; expectedProjectId?: string | null },
+  ) => Promise<boolean>
   updateThreadReasoning: (effort: ThreadReasoningEffort) => Promise<boolean>
   resetForProjectSwitch: () => void
   loadThreads: (projectId: string) => Promise<void>
@@ -370,9 +374,19 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
       }
     },
 
-    updateThreadModel: async (providerId, modelId) => {
-      const tid = get().activeThreadId
-      if (!tid || get().runActive || get().stopping || get().modelSwitching) return false
+    updateThreadModel: async (providerId, modelId, target) => {
+      const tid = target?.expectedThreadId ?? get().activeThreadId
+      const currentProjectId = useAgent.getState().projectId
+      if (
+        !tid ||
+        get().activeThreadId !== tid ||
+        (target?.expectedProjectId !== undefined && target.expectedProjectId !== currentProjectId) ||
+        get().runActive ||
+        get().stopping ||
+        get().modelSwitching
+      ) {
+        return false
+      }
       const prevThreads = get().threads
       const prevTelemetry = get().telemetry
       const mutVer = bumpThreadMetaVersion(tid)
@@ -383,7 +397,13 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
           provider_id: providerId,
           model_id: modelId,
         })
-        if (get().activeThreadId !== tid || currentThreadMetaVersion(tid) !== mutVer) return true
+        if (
+          get().activeThreadId !== tid ||
+          useAgent.getState().projectId !== currentProjectId ||
+          currentThreadMetaVersion(tid) !== mutVer
+        ) {
+          return true
+        }
         // Bump version & refresh generation again on commit so any read started mid-PATCH is discarded.
         bumpThreadMetaVersion(tid)
         threadMetaRefreshGen += 1

@@ -6,6 +6,7 @@
  *   with click-to-expand per-model detail panel and 5-outcome streaming probe diagnostics.
  */
 import { useEffect, useRef, useState } from 'react'
+import { useAgent } from '../../agent/store'
 import {
   agent3,
   type CatalogModel,
@@ -483,18 +484,32 @@ export function ProviderSettingsPane({ busy, setBusy, setStatus }: ProviderSetti
   }
 
   const applyModelToThread = async (modelId: string) => {
-    if (!modelId.trim() || !activeThreadId || runActive) return
+    const mid = modelId.trim()
+    const targetTid = activeThreadId
+    const targetProjectId = useAgent.getState().projectId
+    if (!mid || !targetTid || runActive) return
     let targetProvId = selectedId
     if (!isFixed && (isCreating || dirty)) {
       const saved = await persistCurrentGateway()
       if (!saved) return
       targetProvId = saved.id
     }
+    // Pin target project & thread captured at click time: if user closed settings
+    // and switched threads or projects while saving, cancel instead of mutating another thread.
+    if (
+      useAgent.getState().projectId !== targetProjectId ||
+      useAgentStore.getState().activeThreadId !== targetTid
+    ) {
+      return
+    }
     const opId = beginBusy('mutation')
     try {
-      const ok = await updateThreadModel(targetProvId, modelId.trim())
+      const ok = await updateThreadModel(targetProvId, mid, {
+        expectedThreadId: targetTid,
+        expectedProjectId: targetProjectId,
+      })
       if (ok) {
-        setStatus(t('settings.provider.threadSet', { model: modelId.trim() }))
+        setStatus(t('settings.provider.threadSet', { model: mid }))
       }
     } finally {
       endBusy(opId)
