@@ -15,6 +15,7 @@ import { Popover } from '../../design-system/primitives'
 import { useAgentStore } from '../../domain/agent/agentStore'
 import { useT, type I18nKey } from '../../i18n'
 import { useLayoutStore } from '../../shell/layoutStore'
+import { selectSelectableModelGroups } from './composerModelSelection'
 
 const EFFORT_KEYS: Record<ThreadReasoningEffort, I18nKey> = {
   default: 'copilot.model.effortDefault',
@@ -45,37 +46,13 @@ export function ComposerModelBar() {
     [threads, activeThreadId],
   )
 
-  const enabledGroups = useMemo(() => {
-    const needle = query.trim().toLowerCase()
-    return providers
-      .filter((p) => p.enabled)
-      .map((p) => {
-        const enabledModels = (p.models ?? []).filter((m) => m.enabled !== false)
-        const list =
-          enabledModels.length > 0
-            ? enabledModels
-            : p.default_model
-              ? [{ id: p.default_model, label: p.default_model, context_window: 131_072, capabilities: [] as never[] }]
-              : []
-        const filtered = needle
-          ? list.filter(
-              (m) =>
-                m.id.toLowerCase().includes(needle) ||
-                (m.label || '').toLowerCase().includes(needle) ||
-                p.name.toLowerCase().includes(needle),
-            )
-          : list
-        return { provider: p, models: filtered }
-      })
-      .filter((g) => g.models.length > 0)
-  }, [providers, query])
+  const enabledGroups = useMemo(
+    () => selectSelectableModelGroups(providers, query),
+    [providers, query],
+  )
 
   const totalModelCount = useMemo(
-    () =>
-      providers.reduce(
-        (sum, p) => sum + (p.enabled ? (p.models ?? []).filter((m) => m.enabled !== false).length : 0),
-        0,
-      ),
+    () => selectSelectableModelGroups(providers).reduce((sum, g) => sum + g.models.length, 0),
     [providers],
   )
 
