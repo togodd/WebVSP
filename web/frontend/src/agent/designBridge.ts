@@ -169,6 +169,9 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
         const components = Array.isArray(args.components)
           ? (args.components as import('./isolated/types').StagedComponentFile[])
           : undefined
+        const params = args.params && typeof args.params === 'object' && !Array.isArray(args.params)
+          ? (args.params as Record<string, unknown>)
+          : undefined
         const result = await runIsolatedPython({ bytes, name }, args.code as string,
           `${target.project_id}:${target.run_id}`, {
             signal,
@@ -176,6 +179,7 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
             solver: Number(args.max_solver_launches) > 0,
             max_solver_launches: Number(args.max_solver_launches ?? 0),
             components,
+            params,
             timeoutMs: 120_000,
           })
         return { ...await encode(result.bytes, inputSha), serialized_base_sha256: result.serializedBaseSha256, geometry_count: result.geometry_count, geometry_types: result.geometry_types,

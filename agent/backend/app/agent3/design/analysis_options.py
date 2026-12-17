@@ -86,11 +86,15 @@ class CpSlicesInput(Strict):
 
 
 class VspaeroTrimInput(Strict):
-    """Native OpenVSP `vspaero -trim` 2-DOF adjoint trim (requires 1 active control surface group & 1 flight case)."""
+    """Native OpenVSP `vspaero -trim` 2-DOF adjoint trim (1 flight case; auto-isolates pitch/elevon group if needed)."""
 
     cl_required: float = Field(ge=-5.0, le=10.0)
     tolerance: float = Field(default=0.01, gt=0.0, le=0.5)
     max_iterations: int = Field(default=10, ge=1, le=25)
+    control_group: str | int | None = Field(
+        default=None,
+        description="Optional control surface group name or 0-based index to trim with when multiple groups exist.",
+    )
 
 
 FeaExportFormat = Literal["calculix", "nastran", "gmsh", "stl", "mass", "step", "iges"]
@@ -125,6 +129,18 @@ class NativeOptions(Strict):
     cp_slices: CpSlicesInput | None = None
     trim: VspaeroTrimInput | None = None
     stability_mode: Literal["6dof", "pitch", "adjoint", "roll_rate", "pitch_rate", "yaw_rate"] = "6dof"
+
+    @model_validator(mode="before")
+    @classmethod
+    def coerce_optional_flags(cls, raw: Any) -> Any:
+        if not isinstance(raw, dict):
+            return raw
+        out = dict(raw)
+        if out.get("cp_slices") in (False, "", {}):
+            out["cp_slices"] = None
+        if out.get("stability_mode") in (None, ""):
+            out["stability_mode"] = "6dof"
+        return out
 
     @model_validator(mode="after")
     def manual_reference_dimensions(self):

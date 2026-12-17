@@ -38,18 +38,62 @@ def _pos_float(val, label):
     return float(val)
 
 
-def add_tail_assembly(kind, x, z=0.0, *, h_span=None, h_area=None, v_span=None, v_area=None,
+_TAIL_KINDS = frozenset({'conventional', 't_tail', 'v_tail', 'h_tail', 'canard'})
+
+
+def add_tail_assembly(*args, kind=None, x=None, z=0.0, h_span=None, h_area=None, v_span=None, v_area=None,
                       taper=0.5, sweep_deg=15.0, v_dihedral_deg=38.0, airfoil='0010',
-                      controls=True, mass_kg=None, name_prefix=''):
+                      controls=True, mass_kg=None, name_prefix='',
+                      parent='', h_taper=None, v_taper=None, h_sweep_deg=None, v_sweep_deg=None,
+                      h_airfoil=None, v_airfoil=None):
     """Create a complete empennage or canard with verified root overlap, symmetric airfoils, and controls.
 
+    Accepts `add_tail_assembly('conventional', x=..., ...)`, `add_tail_assembly(kind='conventional', x=..., ...)`,
+    or name-first `add_tail_assembly('Tail', kind='conventional', x=..., ...)` for API consistency.
     Kinds: 'conventional', 't_tail', 'v_tail', 'h_tail', 'canard'.
     For 't_tail', H-tail X/Z is computed directly from the V-tail tip with clean overlap (zero floating seams).
     For 'h_tail', twin XZ-mirrored vertical fins are anchored at H-tail tips with same-direction yaw gains.
     """
+    pos = list(args)
+    if len(pos) > 4:
+        raise TypeError(f"add_tail_assembly() takes at most 4 positional arguments ({len(pos)} given)")
+    if pos:
+        first_str = str(pos[0]).strip()
+        first_norm = first_str.lower().replace('-', '_')
+        if kind is not None:
+            if not name_prefix:
+                name_prefix = first_str
+            pos = pos[1:]
+        elif first_norm in _TAIL_KINDS:
+            kind = first_norm
+            pos = pos[1:]
+        elif len(pos) >= 2 and isinstance(pos[1], str) and pos[1].strip().lower().replace('-', '_') in _TAIL_KINDS:
+            if not name_prefix:
+                name_prefix = first_str
+            kind = pos[1].strip().lower().replace('-', '_')
+            pos = pos[2:]
+        else:
+            kind = first_norm
+            pos = pos[1:]
+    if pos:
+        if x is not None:
+            raise TypeError("add_tail_assembly() got multiple values for argument 'x'")
+        x = pos.pop(0)
+    if pos:
+        z = pos.pop(0)
+    if pos:
+        raise TypeError("add_tail_assembly() received unexpected positional arguments")
+    if kind is None:
+        raise ValueError("add_tail_assembly() requires kind ('conventional', 't_tail', 'v_tail', 'h_tail', 'canard')")
     k = str(kind).strip().lower().replace('-', '_')
-    if k not in ('conventional', 't_tail', 'v_tail', 'h_tail', 'canard'):
+    if x is None:
+        raise ValueError("add_tail_assembly() requires numeric x location")
+    if k not in _TAIL_KINDS:
         raise ValueError(f"Unknown tail kind {kind!r}; allowed: 'conventional', 't_tail', 'v_tail', 'h_tail', 'canard'")
+    ht_taper = float(h_taper) if h_taper is not None else float(taper)
+    vt_taper = float(v_taper) if v_taper is not None else float(taper)
+    ht_airfoil = h_airfoil if h_airfoil is not None else airfoil
+    vt_airfoil = v_airfoil if v_airfoil is not None else airfoil
     pfx = f'{name_prefix}_' if name_prefix else ''
     geom_ids = []
     control_groups = []
@@ -64,25 +108,26 @@ def add_tail_assembly(kind, x, z=0.0, *, h_span=None, h_area=None, v_span=None, 
         ha = _pos_float(h_area, 'h_area')
         vs = _pos_float(v_span, 'v_span')
         va = _pos_float(v_area, 'v_area')
-        v_sweep = float(sweep_deg)
+        v_sweep = float(v_sweep_deg) if v_sweep_deg is not None else float(sweep_deg)
         if k == 't_tail':
+            ht_sweep = float(h_sweep_deg) if h_sweep_deg is not None else max(0.0, float(sweep_deg) * 0.5)
             vt = add_wing(
-                f'{pfx}VTail', span=vs, area=va, taper=taper, sweep_le_deg=v_sweep,
-                dihedral_deg=0.0, airfoil=airfoil, sym='none', x=x, y=0.0, z=z, rotate_x=90.0,
+                f'{pfx}VTail', span=vs, area=va, taper=vt_taper, sweep_le_deg=v_sweep,
+                dihedral_deg=0.0, airfoil=vt_airfoil, sym='none', x=x, y=0.0, z=z, rotate_x=90.0, parent=parent,
             )
             vt_id = vt['geom_id']
             vt_tip_x = float(x) + vs * math.tan(math.radians(v_sweep))
             vt_tip_z = float(z) + vs * 0.96
             ht = add_wing(
-                f'{pfx}HTail', span=hs, area=ha, taper=taper, sweep_le_deg=max(0.0, float(sweep_deg) * 0.5),
-                dihedral_deg=0.0, airfoil=airfoil, sym='xz', x=vt_tip_x, y=0.0, z=vt_tip_z,
+                f'{pfx}HTail', span=hs, area=ha, taper=ht_taper, sweep_le_deg=ht_sweep,
+                dihedral_deg=0.0, airfoil=ht_airfoil, sym='xz', x=vt_tip_x, y=0.0, z=vt_tip_z, parent=parent,
             )
             ht_id = ht['geom_id']
         elif k == 'h_tail':
-            ht_sweep = max(0.0, float(sweep_deg) * 0.3)
+            ht_sweep = float(h_sweep_deg) if h_sweep_deg is not None else max(0.0, float(sweep_deg) * 0.3)
             ht = add_wing(
-                f'{pfx}HTail', span=hs, area=ha, taper=min(1.0, max(0.7, taper)), sweep_le_deg=ht_sweep,
-                dihedral_deg=0.0, airfoil=airfoil, sym='xz', x=x, y=0.0, z=z,
+                f'{pfx}HTail', span=hs, area=ha, taper=min(1.0, max(0.7, ht_taper)), sweep_le_deg=ht_sweep,
+                dihedral_deg=0.0, airfoil=ht_airfoil, sym='xz', x=x, y=0.0, z=z, parent=parent,
             )
             ht_id = ht['geom_id']
             ht_tip_y = 0.5 * hs * 0.98
@@ -92,19 +137,20 @@ def add_tail_assembly(kind, x, z=0.0, *, h_span=None, h_area=None, v_span=None, 
                 float(x) + ht_tip_y * math.tan(math.radians(ht_sweep))
             )
             vt = add_wing(
-                f'{pfx}VTail', span=vs, area=va, taper=taper, sweep_le_deg=v_sweep,
-                dihedral_deg=0.0, airfoil=airfoil, sym='xz',
-                x=vt_x, y=ht_tip_y, z=float(z) - 0.25 * vs, rotate_x=90.0,
+                f'{pfx}VTail', span=vs, area=va, taper=vt_taper, sweep_le_deg=v_sweep,
+                dihedral_deg=0.0, airfoil=vt_airfoil, sym='xz',
+                x=vt_x, y=ht_tip_y, z=float(z) - 0.25 * vs, rotate_x=90.0, parent=parent,
             )
             vt_id = vt['geom_id']
         else:
+            ht_sweep = float(h_sweep_deg) if h_sweep_deg is not None else max(0.0, float(sweep_deg) * 0.5)
             ht = add_wing(
-                f'{pfx}HTail', span=hs, area=ha, taper=taper, sweep_le_deg=max(0.0, float(sweep_deg) * 0.5),
-                dihedral_deg=0.0, airfoil=airfoil, sym='xz', x=x, y=0.0, z=z,
+                f'{pfx}HTail', span=hs, area=ha, taper=ht_taper, sweep_le_deg=ht_sweep,
+                dihedral_deg=0.0, airfoil=ht_airfoil, sym='xz', x=x, y=0.0, z=z, parent=parent,
             )
             vt = add_wing(
-                f'{pfx}VTail', span=vs, area=va, taper=taper, sweep_le_deg=v_sweep,
-                dihedral_deg=0.0, airfoil=airfoil, sym='none', x=float(x) - 0.1 * (va / vs), y=0.0, z=z, rotate_x=90.0,
+                f'{pfx}VTail', span=vs, area=va, taper=vt_taper, sweep_le_deg=v_sweep,
+                dihedral_deg=0.0, airfoil=vt_airfoil, sym='none', x=float(x) - 0.1 * (va / vs), y=0.0, z=z, rotate_x=90.0, parent=parent,
             )
             ht_id, vt_id = ht['geom_id'], vt['geom_id']
         geom_ids.extend([ht_id, vt_id])
@@ -132,8 +178,8 @@ def add_tail_assembly(kind, x, z=0.0, *, h_span=None, h_area=None, v_span=None, 
         hs = _pos_float(h_span if h_span is not None else v_span, 'h_span/v_span')
         ha = _pos_float(h_area if h_area is not None else v_area, 'h_area/v_area')
         vt = add_wing(
-            f'{pfx}VTail', span=hs, area=ha, taper=taper, sweep_le_deg=float(sweep_deg),
-            dihedral_deg=float(v_dihedral_deg), airfoil=airfoil, sym='xz', x=x, y=0.0, z=z,
+            f'{pfx}VTail', span=hs, area=ha, taper=vt_taper, sweep_le_deg=float(v_sweep_deg if v_sweep_deg is not None else sweep_deg),
+            dihedral_deg=float(v_dihedral_deg), airfoil=vt_airfoil, sym='xz', x=x, y=0.0, z=z, parent=parent,
         )
         vt_id = vt['geom_id']
         geom_ids.append(vt_id)
@@ -157,8 +203,8 @@ def add_tail_assembly(kind, x, z=0.0, *, h_span=None, h_area=None, v_span=None, 
         hs = _pos_float(h_span, 'h_span')
         ha = _pos_float(h_area, 'h_area')
         cn = add_wing(
-            f'{pfx}Canard', span=hs, area=ha, taper=taper, sweep_le_deg=float(sweep_deg),
-            dihedral_deg=0.0, airfoil=airfoil, sym='xz', x=x, y=0.0, z=z,
+            f'{pfx}Canard', span=hs, area=ha, taper=ht_taper, sweep_le_deg=float(h_sweep_deg if h_sweep_deg is not None else sweep_deg),
+            dihedral_deg=0.0, airfoil=ht_airfoil, sym='xz', x=x, y=0.0, z=z, parent=parent,
         )
         cn_id = cn['geom_id']
         geom_ids.append(cn_id)
@@ -603,6 +649,103 @@ def finalize_aircraft(oml_geoms=None, lifting_geoms=None, packaging_geoms=None, 
 
     n_csg = int(_api('GetNumControlSurfaceGroups')())
     cs_names = [_api('GetVSPAEROControlGroupName')(i) for i in range(n_csg)]
+
+    # Deterministic geometric layout sanity readback (CG %MAC + tail volume coefficients when tail surfaces exist).
+    cg_mac_frac = None
+    tail_volumes = {}
+    sanity_warnings = []
+    try:
+        rw_id = _unwrap_geom_id(ref_wing) if ref_wing is not None else None
+        if rw_id is None:
+            wing_cands = [g for g in oml_ids if _geom_type(g).upper() == 'WING']
+            rw_id = max(wing_cands, key=lambda g: float(_api('GetParmVal')(_parm(g, 'TotalArea', 'WingGeom')))) if wing_cands else None
+        if rw_id and cref > 1e-6:
+            w_bb = _mirrored_bbox_readback(rw_id)
+            x_le_pid = _api('FindParm')(rw_id, 'X_Location', 'XForm') or _api('FindParm')(rw_id, 'X_Rel_Location', 'XForm')
+            x_w_root = float(_api('GetParmVal')(x_le_pid)) if x_le_pid else (w_bb['min'][0] if w_bb else None)
+            if x_w_root is not None:
+                # Exact area-weighted MAC leading edge across single- or multi-panel wings.
+                x_cur = x_w_root
+                area_sum = 0.0
+                x_le_weighted = 0.0
+                for idx in range(1, 32):
+                    sec = f'XSec_{idx}'
+                    p_span = _api('FindParm')(rw_id, 'Span', sec)
+                    if not p_span:
+                        break
+                    sp = float(_api('GetParmVal')(p_span))
+                    if sp <= 0.0:
+                        continue
+                    p_rc = _api('FindParm')(rw_id, 'Root_Chord', sec)
+                    p_tc = _api('FindParm')(rw_id, 'Tip_Chord', sec)
+                    p_tp = _api('FindParm')(rw_id, 'Taper', sec)
+                    p_sw = _api('FindParm')(rw_id, 'Sweep', sec)
+                    p_sl = _api('FindParm')(rw_id, 'Sweep_Location', sec)
+                    c0 = float(_api('GetParmVal')(p_rc)) if p_rc else cref
+                    if p_tc:
+                        c1 = float(_api('GetParmVal')(p_tc))
+                    elif p_tp:
+                        c1 = c0 * float(_api('GetParmVal')(p_tp))
+                    else:
+                        c1 = c0
+                    sw = float(_api('GetParmVal')(p_sw)) if p_sw else 0.0
+                    f_s = float(_api('GetParmVal')(p_sl)) if p_sl else 0.25
+                    x_next = x_cur + f_s * (c0 - c1) + sp * math.tan(math.radians(sw))
+                    area_sum += 0.5 * (c0 + c1) * sp
+                    x_le_weighted += sp * (x_cur * 0.5 * (c0 + c1) + (x_next - x_cur) * (c0 + 2.0 * c1) / 6.0)
+                    x_cur = x_next
+                x_mac_le = (x_le_weighted / area_sum) if area_sum > 1e-6 else x_w_root
+                cg_mac_frac = round((float(eff_cg[0]) - x_mac_le) / cref, 4)
+                if stored_mass is not None and cg_mac_frac > 0.45:
+                    sanity_warnings.append(
+                        f'CG is at {cg_mac_frac*100:.1f}% MAC (x={eff_cg[0]:.3f}, wing MAC LE≈{x_mac_le:.3f}) — likely statically unstable; shift mass forward.'
+                    )
+                elif stored_mass is not None and cg_mac_frac < -0.05:
+                    sanity_warnings.append(
+                        f'CG is far forward at {cg_mac_frac*100:.1f}% MAC (x={eff_cg[0]:.3f}, wing MAC LE≈{x_mac_le:.3f}) — verify trim authority.'
+                    )
+                # Compute Vh / Vv only for distinct aft tail wings (never flag tailless flying wings).
+                vh_sum = 0.0
+                vv_sum = 0.0
+                has_htail = False
+                has_vtail = False
+                for g in lift_ids:
+                    if g == rw_id or _geom_type(g).upper() != 'WING':
+                        continue
+                    gname = str(vsp.GetGeomName(g) or '').lower()
+                    if 'winglet' in gname or 'canard' in gname:
+                        continue
+                    area_p = _api('FindParm')(g, 'TotalArea', 'WingGeom')
+                    t_area = float(_api('GetParmVal')(area_p)) if area_p else 0.0
+                    if t_area <= 1e-6:
+                        continue
+                    tx_p = _api('FindParm')(g, 'X_Location', 'XForm') or _api('FindParm')(g, 'X_Rel_Location', 'XForm')
+                    t_mac_p = _api('FindParm')(g, 'MAC', 'WingGeom') or _api('FindParm')(g, 'TotalChord', 'WingGeom')
+                    tx = float(_api('GetParmVal')(tx_p)) if tx_p else 0.0
+                    t_mac = float(_api('GetParmVal')(t_mac_p)) if t_mac_p else 0.0
+                    arm = (tx + 0.25 * t_mac) - float(eff_cg[0])
+                    if arm <= 0.1 * cref:
+                        continue
+                    rx_p = _api('FindParm')(g, 'X_Rotation', 'XForm') or _api('FindParm')(g, 'X_Rel_Rotation', 'XForm')
+                    rx = abs(float(_api('GetParmVal')(rx_p))) if rx_p else 0.0
+                    is_vert = (abs((rx % 180.0) - 90.0) < 25.0) or ('vtail' in gname or 'fin' in gname)
+                    if is_vert:
+                        has_vtail = True
+                        vv_sum += (t_area * arm) / max(sref * bref, 1e-6)
+                    else:
+                        has_htail = True
+                        vh_sum += (t_area * arm) / max(sref * cref, 1e-6)
+                if has_htail:
+                    tail_volumes['Vh'] = round(vh_sum, 4)
+                    if vh_sum < 0.25:
+                        sanity_warnings.append(f'Horizontal tail volume Vh={vh_sum:.3f} is low (< 0.25); check pitch stability and trim.')
+                if has_vtail:
+                    tail_volumes['Vv'] = round(vv_sum, 4)
+                    if vv_sum < 0.02:
+                        sanity_warnings.append(f'Vertical tail volume Vv={vv_sum:.4f} is low (< 0.02); check directional stability (Cn_beta).')
+    except Exception:
+        pass
+
     return {
         'sets': {
             'oml_set': oml_set,
@@ -617,6 +760,9 @@ def finalize_aircraft(oml_geoms=None, lifting_geoms=None, packaging_geoms=None, 
             'cg': eff_cg,
         },
         'stored_mass_kg': stored_mass,
+        **({'cg_mac_fraction': cg_mac_frac} if cg_mac_frac is not None else {}),
+        **({'tail_volumes': tail_volumes} if tail_volumes else {}),
+        **({'sanity_warnings': sanity_warnings} if sanity_warnings else {}),
         **({'mass_breakdown': mass_breakdown} if mass_breakdown else {}),
         'control_groups': cs_names,
         **({'length_unit': length_unit} if length_unit else {}),

@@ -72,7 +72,10 @@ export function createIsolatedPython(engine: IsolatedEngine, create: (kind: Chil
       const readback = await createAdvLinkReadback(engine.call)
       trace = readback
       let result
-      try { result = await session.run(request.code, true) }
+      const effectiveCode = request.params
+        ? `import json as _webvsp_json\nPARAMS = _webvsp_json.loads(${JSON.stringify(JSON.stringify(request.params))})\ndel _webvsp_json\n${request.code}`
+        : request.code
+      try { result = await session.run(effectiveCode, true) }
       catch (error) {
         if (session.isClosed()) { session.close(); session = undefined }
         throw error

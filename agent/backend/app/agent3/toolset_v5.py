@@ -13,6 +13,7 @@ Tools:
 from __future__ import annotations
 
 import copy
+import json
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -83,6 +84,12 @@ class RunPythonInput(BaseModel):
     label: str | None = Field(default=None, min_length=1, max_length=120)
     decision_note: str | None = Field(default=None, max_length=400)
     max_solver_launches: int = Field(default=0, ge=0, le=40)
+    params_path: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=4096,
+        description="Optional read-only '/work/.../*.json' sizing file injected as `PARAMS` dict (vsp runtime).",
+    )
 
     @model_validator(mode="after")
     def _exactly_one_source(self) -> RunPythonInput:
@@ -90,6 +97,8 @@ class RunPythonInput(BaseModel):
             raise ValueError("Provide either `code` OR `script_path` (not both, not neither).")
         if self.script_path is not None:
             _normalize_rel_work(self.script_path, allow_root=False)
+        if self.params_path is not None:
+            _normalize_rel_work(self.params_path, allow_root=False)
         return self
 
 
@@ -368,6 +377,28 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
         derived_label = args.label
         if not derived_label and rel_script:
             derived_label = rel_script.rsplit("/", 1)[-1][:120] or "script.py"
+        injected_params: dict[str, Any] | None = None
+        if args.params_path:
+            rel_params = _normalize_rel_work(args.params_path, allow_root=False)
+            raw_params = read_work_text(runtime, project_id, rel_params)
+            if len(raw_params.encode("utf-8")) > 1_048_576:
+                raise ToolError(
+                    f"params_path '/work/{rel_params}' exceeds 1 MiB limit.",
+                    code="INVALID_ARGUMENT",
+                )
+            try:
+                parsed_params = json.loads(raw_params)
+            except json.JSONDecodeError as exc:
+                raise ToolError(
+                    f"params_path '/work/{rel_params}' is not valid JSON: {exc}",
+                    code="INVALID_ARGUMENT",
+                ) from exc
+            if not isinstance(parsed_params, dict):
+                raise ToolError(
+                    f"params_path '/work/{rel_params}' must contain a JSON object (dict), got {type(parsed_params).__name__}.",
+                    code="INVALID_ARGUMENT",
+                )
+            injected_params = parsed_params
         try:
             resolved_snap = _resolve_snapshot_ref(design_ctx, runtime, project_id, args.snapshot_ref, allow_blank=True)
             vsp_args = PythonInput(
@@ -379,6 +410,7 @@ def build_v5_registry(runtime: Any, project_id: str) -> Registry:
                 decision_note=args.decision_note,
                 max_solver_launches=args.max_solver_launches,
                 script_path=(f"/work/{rel_script}" if rel_script else None),
+                params=injected_params,
             )
             return run_vsp_python(design_ctx, vsp_args)
         except ValidationError as err:

@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import binascii
 import contextlib
+import copy
 import difflib
 import hashlib
 import io
@@ -309,6 +310,9 @@ def run_python(snapshot_path: Path, args: dict[str, Any], workdir: Path) -> dict
             "vk": vk,
             "vspkit": vk,
         }
+        raw_params = args.get("params")
+        if isinstance(raw_params, dict):
+            ns["PARAMS"] = copy.deepcopy(raw_params)
         try:
             with contextlib.redirect_stdout(stdout_buf):
                 exec(compile(code, "<run_python>", "exec"), ns, ns)

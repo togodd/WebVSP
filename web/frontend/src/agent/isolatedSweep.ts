@@ -134,6 +134,7 @@ export function runIsolatedPython(
     solver?: boolean
     max_solver_launches?: number
     components?: import('./isolated/types').StagedComponentFile[]
+    params?: Record<string, unknown>
   } = {},
 ) {
   if (typeof code !== 'string' || !code.trim() || code.length > 64_000 || !owner) return Promise.reject(new Error('Invalid isolated Python request'))
@@ -146,6 +147,7 @@ export function runIsolatedPython(
       solver: options.solver ?? true,
       max_solver_launches: options.max_solver_launches,
       ...(options.components?.length ? { components: options.components } : {}),
+      ...(options.params ? { params: options.params } : {}),
     },
     { timeoutMs: 120_000, ...options },
   )

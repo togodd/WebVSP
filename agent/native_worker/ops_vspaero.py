@@ -403,15 +403,56 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
             s_vals = cur_sweep.get(s_k)
             if isinstance(s_vals, list) and s_vals and finite(s_vals[0]):
                 vsp.SetDoubleAnalysisInput("VSPAEROSweep", e_k, [float(s_vals[0])])
+        all_groups = list(vsp.GetControlSurfaceGroupIDVec())
+        group_names = [
+            str(vsp.GetVSPAEROControlGroupNameByID(gid) or f"group_{idx}")
+            for idx, gid in enumerate(all_groups)
+        ]
         active_groups = []
-        for gid in list(vsp.GetControlSurfaceGroupIDVec()):
+        for gid in all_groups:
             act_pid = vsp.FindParm(gid, "ActiveFlag", "ControlSurfaceGroup")
             if not act_pid or int(round(vsp.GetParmVal(act_pid))) == 1:
                 active_groups.append(gid)
+        requested_group = trim_req.get("control_group")
+        chosen_gid: str | None = None
+        if requested_group is not None:
+            if isinstance(requested_group, int) and 0 <= requested_group < len(all_groups):
+                chosen_gid = all_groups[requested_group]
+            elif isinstance(requested_group, str):
+                want = requested_group.strip().lower()
+                matches = [
+                    gid for gid, nm in zip(all_groups, group_names, strict=False)
+                    if nm.strip().lower() == want or gid.lower() == want
+                ]
+                if len(matches) == 1:
+                    chosen_gid = matches[0]
+            if chosen_gid is None:
+                raise ValueError(
+                    f"Unknown trim control_group {requested_group!r}; available groups: {group_names}."
+                )
+        elif len(active_groups) > 1:
+            # Auto-isolate a unique pitch/elevon control group on multi-control-surface aircraft
+            # (e.g. Aileron + Flap + Elevator + Rudder) inside this isolated snapshot.
+            pitch_tokens = ("elevator", "elevon_pitch", "elevon", "pitch", "canard", "ruddervator_pitch")
+            for tok in pitch_tokens:
+                matches = [
+                    gid for gid, nm in zip(all_groups, group_names, strict=False)
+                    if gid in active_groups and tok in nm.strip().lower()
+                ]
+                if len(matches) == 1:
+                    chosen_gid = matches[0]
+                    break
+        if chosen_gid is not None:
+            for gid in all_groups:
+                act_pid = vsp.FindParm(gid, "ActiveFlag", "ControlSurfaceGroup")
+                if act_pid:
+                    vsp.SetParmVal(act_pid, 1.0 if gid == chosen_gid else 0.0)
+            vsp.Update()
+            active_groups = [chosen_gid]
         if len(active_groups) != 1:
             raise ValueError(
-                f"VSPAERO native -trim requires exactly 1 active control surface group (found {len(active_groups)}). "
-                "Keep only the pitch/elevon control group active (ActiveFlag=1) or use vspkit.trim() for multi-group trim."
+                f"VSPAERO native -trim requires exactly 1 active control surface group (found {len(active_groups)}: {group_names}). "
+                "Specify trim.control_group='<pitch_group_name>' or keep only the pitch/elevon control group active."
             )
         vsp.SetIntAnalysisInput("VSPAEROSweep", "StopBeforeRun", [1])
 

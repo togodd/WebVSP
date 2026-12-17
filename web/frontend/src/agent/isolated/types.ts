@@ -347,7 +347,7 @@ export interface StagedComponentFile {
 
 export type IsolatedJob =
   | { kind: 'native_analysis'; options: NativeAnalysisOptions }
-  | { kind: 'python'; code: string; owner: string; solver?: boolean; max_solver_launches?: number; components?: StagedComponentFile[] }
+  | { kind: 'python'; code: string; owner: string; solver?: boolean; max_solver_launches?: number; components?: StagedComponentFile[]; params?: Record<string, unknown> }
   | { kind: 'inspect'; query: DesignInspection }
   | { kind: 'preview' }
   | { kind: 'parm_snapshot' | 'vspaero_meta' }

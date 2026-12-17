@@ -38,6 +38,10 @@ class PythonInput(Strict):
         description="Explicit upper bound for native solver launches. Reads/modeling need zero.",
     )
     script_path: str | None = Field(default=None, max_length=4096)
+    params: dict[str, Any] | None = Field(
+        default=None,
+        description="Optional read-only JSON object injected as `PARAMS` dict into the isolated OpenVSP Python namespace.",
+    )
 
 
 class ParameterChange(Strict):
@@ -500,6 +504,7 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
                 "model_name": tools.snapshot_label(source),
                 "max_solver_launches": args.max_solver_launches,
                 **({"script_path": args.script_path} if args.script_path else {}),
+                **({"params": args.params} if args.params is not None else {}),
                 **({"components": components} if components else {}),
             },
             PythonReceipt,
