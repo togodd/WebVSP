@@ -56,7 +56,7 @@ class FsReadInput(BaseModel):
 
 class FsWriteInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    action: Literal["write", "edit", "mkdir", "rename", "delete", "save_candidate", "open_model", "apply_live"] = Field(
+    action: Literal["write", "edit", "mkdir", "rename", "delete", "save_candidate", "save_artifact", "open_model", "apply_live"] = Field(
         description=(
             "write: create/overwrite /work text file; "
             "edit: replace exact `old_text` substring (preferred) OR 1-based inclusive [line_start, line_end] lines in /work text file; "
@@ -64,6 +64,7 @@ class FsWriteInput(BaseModel):
             "rename: move/rename a file or directory under /work (`path` -> `new_path`); "
             "delete: delete a file or directory under /work; "
             "save_candidate: save frozen candidate_ref .vsp3 to /work path; "
+            "save_artifact: save any exported project artifact_ref (e.g. STEP/STL/IGES/polar/PNG) to /work path; "
             "open_model: load a /work .vsp3 into the live OpenVSP view; "
             "apply_live: promote a frozen candidate_ref to the live OpenVSP view."
         ),
@@ -75,6 +76,7 @@ class FsWriteInput(BaseModel):
     line_start: int | None = Field(default=None, ge=1, le=200_000, description="1-based inclusive start line (for edit).")
     line_end: int | None = Field(default=None, ge=1, le=200_000, description="1-based inclusive end line (for edit).")
     candidate_ref: str | None = Field(default=None, max_length=160, description="Frozen candidate_ref (for save_candidate / apply_live).")
+    artifact_ref: str | None = Field(default=None, max_length=160, description="Exported project artifact_ref (for action='save_artifact').")
     replacement_base_ref: str | None = Field(
         default=None,
         max_length=160,
@@ -829,6 +831,37 @@ def execute_fs_write(runtime: Any, project_id: str, raw_args: dict[str, Any], *,
                 "action": "save_candidate",
                 "path": f"/work/{rel}",
                 "candidate_ref": args.candidate_ref,
+                "storage_scope": "server_project",
+            }
+        return result
+
+    if args.action == "save_artifact":
+        ref_id = str(args.artifact_ref or args.candidate_ref or "").strip()
+        if not ref_id or not args.path:
+            raise ToolError("artifact_ref and path are required for action='save_artifact'.", code="INVALID_ARGUMENT")
+        rel = _normalize_rel_work(args.path, allow_root=False)
+        if re.search(r"\.vsp3$", rel, re.IGNORECASE):
+            raise ToolError("Use action='save_candidate' for .vsp3 model files.", code="INVALID_ARGUMENT")
+        item = runtime.state.database.get_artifact(ref_id)
+        if item is None or item.project_id != project_id:
+            raise ToolError(f"Unknown project artifact_ref {ref_id!r}.", code="ARTIFACT_NOT_FOUND")
+        raw_bytes = runtime.state.artifacts.read_bytes(item.content_hash)
+        if len(raw_bytes) > 64 * 1024 * 1024:
+            raise ToolError("Artifact exceeds 64 MiB workspace save limit.", code="ARTIFACT_TOO_LARGE")
+        root = server_work_root(runtime.state, project_id)
+        result = atomic_write_verified(
+            root,
+            rel=rel,
+            data=raw_bytes,
+            sha256=item.content_hash,
+            overwrite=args.overwrite,
+        )
+        if isinstance(result.data, dict):
+            result.data = {
+                **result.data,
+                "action": "save_artifact",
+                "path": f"/work/{rel}",
+                "artifact_ref": ref_id,
                 "storage_scope": "server_project",
             }
         return result

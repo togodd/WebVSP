@@ -432,16 +432,30 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
                 )
         elif len(active_groups) > 1:
             # Auto-isolate a unique pitch/elevon control group on multi-control-surface aircraft
-            # (e.g. Aileron + Flap + Elevator + Rudder) inside this isolated snapshot.
-            pitch_tokens = ("elevator", "elevon_pitch", "elevon", "pitch", "canard", "ruddervator_pitch")
-            for tok in pitch_tokens:
-                matches = [
-                    gid for gid, nm in zip(all_groups, group_names, strict=False)
-                    if gid in active_groups and tok in nm.strip().lower()
-                ]
-                if len(matches) == 1:
-                    chosen_gid = matches[0]
+            # (e.g. Aileron + Flap + Elevator + Rudder, or Elevon + Elevon_Roll) inside this isolated snapshot.
+            non_pitch_tokens = ("roll", "aileron", "yaw", "rudder", "flap", "spoiler", "brake")
+            pitch_exact = ("elevator", "elevon_pitch", "elevon", "pitch", "canard", "ruddervator_pitch")
+            active_named = [
+                (gid, nm.strip().lower())
+                for gid, nm in zip(all_groups, group_names, strict=False)
+                if gid in active_groups
+            ]
+            # 1) Exact name match first (handles ["Elevon", "Elevon_Roll"] deterministically).
+            for tok in pitch_exact:
+                exact_matches = [gid for gid, low in active_named if low == tok]
+                if len(exact_matches) == 1:
+                    chosen_gid = exact_matches[0]
                     break
+            # 2) Substring match excluding roll/yaw/flap groups (handles e.g. "Tail_Elevator" or "Main_Elevon_Pitch").
+            if chosen_gid is None:
+                for tok in pitch_exact:
+                    sub_matches = [
+                        gid for gid, low in active_named
+                        if tok in low and not any(nt in low for nt in non_pitch_tokens if nt != tok and not (tok == "ruddervator_pitch" and nt == "rudder"))
+                    ]
+                    if len(sub_matches) == 1:
+                        chosen_gid = sub_matches[0]
+                        break
         if chosen_gid is not None:
             for gid in all_groups:
                 act_pid = vsp.FindParm(gid, "ActiveFlag", "ControlSurfaceGroup")

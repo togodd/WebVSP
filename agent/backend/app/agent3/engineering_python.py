@@ -318,7 +318,7 @@ def _dispatch_rpc(
                     raise PermissionError("POLICY_DENIED: Project policy forbids workspace writes (workspace_write=deny).")
                 raise PermissionError(
                     "POLICY_ASK: Exporting artifacts into /work requires approval under workspace_write=ask. "
-                    "Grant workspace write permission or use `fs_write`."
+                    "Use `fs_write(action='save_artifact', artifact_ref=..., path='/work/...')` to trigger governed approval."
                 )
             fn = getattr(sandbox_aero.artifacts, method, None)
         else:

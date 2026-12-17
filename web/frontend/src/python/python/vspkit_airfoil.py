@@ -131,7 +131,16 @@ def _parse_airfoil_spec(spec):
         return spec, kind, vsp.XS_FIVE_DIGIT_MOD, None, None, None
     if kind in ("one_six_series", "1_six_series") and isinstance(spec, dict):
         return spec, kind, vsp.XS_ONE_SIX_SERIES, None, None, None
-    raise ValueError(f"Unsupported airfoil profile {spec!r}; use a native family, VKT/CST definition, .dat file, or coordinate loading.")
+    if isinstance(spec, str):
+        try:
+            from vspkit_airfoil_presets import get_airfoil_preset
+
+            preset = get_airfoil_preset(raw)
+            if isinstance(preset, dict) and isinstance(preset.get("kulfan"), dict):
+                return {"type": "cst", **preset["kulfan"]}, "cst", vsp.XS_CST_AIRFOIL, None, None, None
+        except (ImportError, KeyError):
+            pass
+    raise ValueError(f"Unsupported airfoil profile {spec!r}; use a native family, built-in preset (e.g. 'mh60', 's5010', 'clarky'), VKT/CST definition, .dat file, or coordinate loading.")
 
 
 def set_airfoil(geom_id, spec, stations=None):
@@ -264,3 +273,13 @@ def set_airfoil(geom_id, spec, stations=None):
         "resolved_stations": selected, "stations": summaries,
         "shape": int(shape), "shape_name": _shape_name(shape),
     }
+
+
+def apply_airfoil_preset(geom_id, preset_name: str, *, stations="all") -> dict:
+    """Apply a preset through the native CST/NACA writer and return native readback."""
+    from vspkit_airfoil_presets import get_airfoil_preset
+
+    preset = get_airfoil_preset(preset_name)
+    spec = {"type": "cst", **preset["kulfan"]} if "kulfan" in preset else {"type": "biconvex", "tc": preset["max_thickness"]}
+    result = set_airfoil(geom_id, spec, stations=stations)
+    return {**result, "preset": preset["id"], "source": preset["source"]}

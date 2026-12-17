@@ -31,11 +31,11 @@ from vspkit_airfoil import (  # noqa: F401
     _shape_name,
     _xyz_rows,
     airfoil_profile,
+    apply_airfoil_preset,
     set_airfoil,
 )
 from vspkit_airfoil_presets import (  # noqa: F401
     AIRFOIL_PRESETS,
-    apply_airfoil_preset,
     get_airfoil_preset,
     list_airfoil_presets,
 )

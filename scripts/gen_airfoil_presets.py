@@ -248,16 +248,6 @@ def list_airfoil_presets(category: str | None = None) -> list[dict]:
         for preset in AIRFOIL_PRESETS.values()
         if wanted is None or preset["category"] == wanted
     ]
-
-
-def apply_airfoil_preset(geom_id, preset_name: str, *, stations="all") -> dict:
-    """Apply a preset through the native CST/NACA writer and return native readback."""
-    preset = get_airfoil_preset(preset_name)
-    from vspkit_airfoil import set_airfoil
-
-    spec = {"type": "cst", **preset["kulfan"]} if "kulfan" in preset else {"type": "biconvex", "tc": preset["max_thickness"]}
-    result = set_airfoil(geom_id, spec, stations=stations)
-    return {**result, "preset": preset["id"], "source": preset["source"]}
 '''
 
 

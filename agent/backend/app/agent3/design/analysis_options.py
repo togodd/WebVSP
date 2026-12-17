@@ -140,6 +140,8 @@ class NativeOptions(Strict):
             out["cp_slices"] = None
         if out.get("stability_mode") in (None, ""):
             out["stability_mode"] = "6dof"
+        if "export_set" in out and "set" not in out:
+            out["set"] = out.pop("export_set")
         return out
 
     @model_validator(mode="after")
@@ -1002,6 +1004,8 @@ class AnalyzeInput(Strict):
                     base["prop_id"] = self.options.prop_id
                 if self.options.set is not None:
                     base["set"] = self.options.set
+                elif name == "export_cad" and self.reference is not None and self.reference.oml_set is not None:
+                    base["set"] = self.reference.oml_set
             for key, val in override.items():
                 if key == "analysis":
                     continue

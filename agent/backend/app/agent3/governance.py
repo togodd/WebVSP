@@ -14,7 +14,7 @@ import re
 from typing import Any, Literal
 
 _LIVE_MUTATING_ACTIONS = frozenset({"apply_live", "open_model"})
-_WORKSPACE_FS_ACTIONS = frozenset({"write", "edit", "mkdir", "rename", "delete", "save_candidate"})
+_WORKSPACE_FS_ACTIONS = frozenset({"write", "edit", "mkdir", "rename", "delete", "save_candidate", "save_artifact"})
 _SEC_SUFFIX_RE = re.compile(r"^(XSec|XSecCurve|WingSect|Section)_(\d+)$")
 
 PolicyDecision = Literal["allow", "ask", "deny"]
@@ -97,6 +97,7 @@ def evaluate_policy(
             "rename": f"Rename workspace path to {args.get('new_path') or ''}".strip(),
             "mkdir": "Create workspace directory",
             "save_candidate": "Save candidate .vsp3 to workspace",
+            "save_artifact": "Save exported artifact to workspace",
             "write": "Overwrite workspace file" if bool(args.get("overwrite")) else "Write workspace file",
         }
         verb = verbs.get(action, "Modify workspace path")

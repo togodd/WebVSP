@@ -192,3 +192,89 @@ def test_open_prop_and_ducted_tailsitter_taxonomy_and_performance():
     )
     assert "prop_tailsitter" in (perf.get("regime_analysis") or {})
     assert "ducted_tailsitter" not in (perf.get("regime_analysis") or {})
+
+
+def test_set_airfoil_resolves_builtin_presets_and_export_cad_uses_oml_set(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from app.agent3.design.analysis_options import AnalyzeInput, NativeOptions
+    from app.agent3.fs_tools import execute_fs_write
+    from app.agent3.governance import evaluate_policy
+
+    # 1) _parse_airfoil_spec auto-resolves built-in presets like 's5010' and 'mh60' to CST
+    stub = types.ModuleType("openvsp")
+    stub.XS_CST_AIRFOIL = 12
+    _load_vspkit_modules(monkeypatch, stub)
+    import vspkit_airfoil as vaf
+
+    spec, kind, shape, *_ = vaf._parse_airfoil_spec("s5010")
+    assert kind == "cst"
+    assert shape == 12
+    assert isinstance(spec, dict) and "upper_weights" in spec
+
+    # 2) export_cad inherits reference.oml_set and accepts export_set alias
+    ai = AnalyzeInput.model_validate(
+        {
+            "snapshot_ref": "snap_1",
+            "analyses": ["export_cad"],
+            "reference": {"length_unit": "m", "oml_set": 4},
+            "options": {"export_format": "step"},
+        }
+    )
+    resolved = ai.resolved()
+    assert resolved[0].set == 4
+
+    opt_alias = NativeOptions.model_validate({"analysis": "export_cad", "export_format": "step", "export_set": 4})
+    assert opt_alias.set == 4
+
+    # 3) fs_write(action='save_artifact') is governed by workspace_write and saves exported STEP bytes
+    class _Store:
+        def get_permission_policy(self, _p): return {"workspace_write": "ask"}
+        def granted_tools(self, _p, _t): return set()
+
+    dec, reason = evaluate_policy(
+        _Store(), "p1", "t1", "fs_write", {"action": "save_artifact", "artifact_ref": "a1", "path": "/work/fw.step"}
+    )
+    assert dec == "ask" and "artifact" in (reason or "").lower()
+
+    step_bytes = b"ISO-10303-21;\nEND-ISO-10303-21;\n"
+    import hashlib
+    sha = hashlib.sha256(step_bytes).hexdigest()
+    art = SimpleNamespace(id="art_step_1", project_id="p1", content_hash=sha, type="step_export", metadata={})
+    work_dir = tmp_path / "p1"
+    work_dir.mkdir()
+    runtime = SimpleNamespace(
+        state=SimpleNamespace(
+            database=SimpleNamespace(get_artifact=lambda aid: art if aid == "art_step_1" else None),
+            artifacts=SimpleNamespace(read_bytes=lambda h: step_bytes),
+            workspace_root=tmp_path,
+        ),
+        has_live_browser=lambda: False,
+    )
+    monkeypatch.setattr("app.agent3.fs_tools.server_work_root", lambda _s, _p: work_dir)
+    res = execute_fs_write(runtime, "p1", {"action": "save_artifact", "artifact_ref": "art_step_1", "path": "/work/fw.step"})
+    assert res.ok
+    assert (work_dir / "fw.step").read_bytes() == step_bytes
+
+
+def test_ops_vspaero_trim_isolates_elevon_over_elevon_roll(monkeypatch, tmp_path):
+    from tests.test_phase2_modeling_and_trim import _make_fake_vsp_for_trim
+
+    fake_vsp, active_flags = _make_fake_vsp_for_trim(["Elevon", "Elevon_Roll"])
+    monkeypatch.setitem(sys.modules, "openvsp", fake_vsp)
+    sys.modules.pop("native_worker.ops_vspaero", None)
+    import native_worker.ops_vspaero as ops_vspaero
+
+    monkeypatch.setattr(ops_vspaero, "vspaero_settings_container", lambda: "")
+    monkeypatch.setattr(ops_vspaero, "_bind_vspaero_sets", lambda *a, **k: None)
+    monkeypatch.setattr(ops_vspaero, "_validate_geom_sets", lambda *a, **k: None)
+    monkeypatch.setattr(ops_vspaero, "collect_analysis_inputs", lambda name: {"AlphaStart": [2.0], "GeomSet": [-1], "ThinGeomSet": [5]})
+
+    with pytest.raises(RuntimeError, match="REACHED_VSPAERO_SWEEP"):
+        ops_vspaero.run_vspaero(
+            "abc123",
+            {"analysis": "vspaero_sweep", "trim": {"cl_required": 0.31, "tolerance": 0.01}},
+            tmp_path,
+            stability=False,
+        )
+    assert active_flags == {"grp_0": 1.0, "grp_1": 0.0}
